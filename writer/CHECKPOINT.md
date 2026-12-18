@@ -1,210 +1,269 @@
-# Writer track: checkpoint T3c "News after a restart", "Polish my draft", "Say when"
+# Writer track: checkpoint CAL "Calendar reminders"
 
-Branch `track/writer` (up to date with master `a71ee43`). Only `writer/` changed.
+Branch `track/writer-cal` (from master `d74dd3e`). Only `writer/` changed.
 
-Three things the user asked for:
-
-1. "after restart ... news about what we merged before last rerun" -> `git-news --since-commit <sha> --air-asap`.
-2. "When I manually write a jingle -- i would like to adjust my draft by claude" -> `polish`.
-3. "Add to jingle generation time (if less than 4 hour -- related)" -> every generated jingle says
-   WHEN its story happened: relative under 4 hours, the time of day or the day beyond.
+The user asked: "can we get events from the system calendar and generate reminder jingles?",
+"In settings we need to setup calendar. For the start it should be only working calendar from
+health-samurai".
 
 ## Try it
 
 ```
-cd writer && make demo-t3c             # real claude words + a real polish
-cd writer && make demo-t3c OFFLINE=1   # template words, a stub claude for polish
+cd writer && make demo-cal                    # FAKE work calendar: offline, silent, deterministic
+cd writer && make demo-cal REAL=1             # the REAL work calendar + one reminder, words by claude
+cd writer && make demo-cal REAL=1 OFFLINE=1   # same, template words
 ```
 
-The demo uses a throwaway repo and `RADIO_HOME` in `$TMPDIR`. It never touches `~/.samurai-radio`
-or the repo.
+Every run uses a throwaway `RADIO_HOME` in `$TMPDIR`. Nothing touches `~/.samurai-radio`.
 
 ## What was built
 
-### 1. `radio-writer git-news --since-commit <sha> [--air-asap]` (`src/merges.rs`)
+### Calendar source (`src/calendar/`)
 
-- Looks in every repo path of config.toml `[[writer.repos]]` plus `--repo` (default: the current
-  repo). A repo that does not know `<sha>` is skipped; clones of one repo count once.
-- Items: the merges on the first-parent line of the default branch after `<sha>`, plus tags on the
-  new commits.
-- Up to 3 items: one `news` script each, with the watch worker's id (`git-merge-<hex>`), so the
-  worker never announces the same merge again. More than 3: ONE roundup `git-merges-<hex of the
-  member ids>`, with `covers` (oldest..newest item, label "the 5 changes since the last restart")
-  and one `sources` entry per item.
-- `--air-asap`: `"air_asap": true` and priority 95 (only the intro, 100, airs first).
-- Re-running is idempotent: an item is skipped when it is in the ledger
-  `state/writer/merge-news.json`, or its script is already in `scripts/`, `segments/` or `aired/`.
-  "nothing new to announce: no script written" on stderr, exit 0.
-- Unknown `<sha>`: `error: unknown commit "...": not in <dirs>`, exit 2.
-- Words by Claude, template fallback (as before). `integration/station.sh` detects the flag with
-  `git-news --help | grep -q -- --since-commit` (a test keeps that true), so after this merge it
-  uses the real flag instead of `--since 1h`.
+- `CalendarSource` trait (`mod.rs`) with three implementations:
+  - `eventkit.rs`: macOS EventKit through objc2, read-only. Same crates as the spike (objc2 0.6.5,
+    block2 0.6.2, objc2-foundation 0.3.2, objc2-event-kit 0.3.2), with `default-features = false`
+    and only the needed features. A store is created for each call (about 60 ms), so no handle is
+    kept between polls.
+  - `fake.rs`: a JSON file (`RADIO_WRITER_FAKE_CALENDAR=<file>`, or the hidden `--fake` flag).
+    It is re-read on every call, so tests and the demo can move or cancel a meeting while the
+    worker runs.
+  - `Unavailable`: used on other OSes, with `--no-default-features`, or with
+    `RADIO_WRITER_FAKE_CALENDAR=off`, which keeps the other tests away from the real calendar.
+- Cargo feature `calendar`. It is on by default, and the deps sit under
+  `[target.'cfg(target_os = "macos")']`, so the code is compiled out elsewhere. The writer's CI
+  job runs on ubuntu-latest, where the feature compiles to the stub.
+- `build.rs` embeds `Info.plist` (the calendar usage text) into `__TEXT,__info_plist`.
+  `make build` then runs `codesign -s - -f`. `codesign -dv` shows
+  `Identifier=dev.samurai-radio.writer`, `Info.plist entries=5`.
+- Matching: only calendars whose **title** contains a `match` string (case-insensitive) are
+  queried. The other calendars' events are never read. If nothing matches, that is an error, not
+  an empty list, so an account that went away cannot look like "every meeting was cancelled".
+- Permission:
+  - It is asked once, after this line on stderr:
+    `calendar: asking macOS for read access to your calendars (one prompt; the permission belongs to <terminal>)...`
+  - `calendar` and `reminder` ask in the foreground. The watch worker asks on a side thread, so
+    git news keeps flowing.
+  - If access is denied, you get one line and the writer keeps working:
+    `calendar: no permission (System Settings > Privacy & Security > Calendars > <terminal>)`.
+    That line is the CLI's exit 3, or part of the worker's status line.
 
-### 2. `radio-writer polish` (`src/polish.rs`): for the player's jingle editor (P3e)
+### `[writer.calendar]` settings (`src/calendar/config.rs`)
+
+`enabled = true`, `match = ["health-samurai.io"]`, `lead_minutes = 5`, `lookahead_hours = 12`,
+`skip_all_day = true`, `skip_free = true`, `skip_declined = true`, `read_titles = true`,
+`deny_title_words = ["private", "personal", "doctor"]`, `poll_seconds = 60`.
+
+- Self-documenting: `settings --schema` lists them as `calendar.<name>` (group "Calendar").
+  - The player's settings form already writes dotted keys into a sub-table
+    (`player/src/settings.rs`, `dotted_keys_live_in_tables`), so the TUI can set them up with no
+    player change.
+  - The lists are `text` (comma separated) in the form. The parser accepts a TOML list or a
+    comma separated string.
+- A new or migrated config.toml gets the documented `[writer.calendar]` table, with every key
+  commented out at its default.
+- An existing config.toml is never rewritten. T3b promises that, and a test checks it.
+  `radio-writer calendar --print-config` prints the table for pasting. `radio-writer calendar`
+  shows a hint while the table is missing, and `radio-writer config` prints one "calendar
+  reminders on/off" line.
+- A bad type or range makes the file bad (the last good settings stay). An unknown key gives a
+  warning. Changes are live in the worker, like every other key.
+
+### Commands
+
+- `radio-writer calendar [--json] [--all] [--calendars] [--print-config] [--now T]`
+  - Lists the upcoming matched events.
+  - JSON for the desk inbox: `id` (the reminder id), `uid`, `title`, `title_on_air`,
+    `starts_at`, `ends_at`, `calendar`, `location`, `place`, `will_remind_at`, `writes_at`,
+    `skip`, and `state` (upcoming, written, voiced, aired or skipped).
+  - `--all` adds the skipped events with the reason (all-day, free, declined, cancelled, started).
+  - `--calendars` lists every calendar title, with the matched ones marked, so you can pick the
+    `match` text.
+  - Exit codes: 2 when no calendar matches, 3 when there is no permission.
+- `radio-writer reminder --uid U | --next [--offline] [--force] [--out-dir D] [--now T]`
+  - Writes one reminder now.
+  - A meeting that is already written, voiced or aired is not written twice: it prints "not
+    written again" and exits 0. `--force` rewrites it.
+  - A skipped event exits 2 unless `--force` is given.
+
+### The reminder script (`src/reminder.rs`), script v1 (fixture fx-009)
+
+- `kind: routine`, `routine: reminder`, `priority: 70`, `target_seconds: 12`.
+- `event {starts_at, ends_at, title?, location?, calendar, uid}`.
+- `air_hint {mode: "at", at: starts_at - lead_minutes}`.
+- `expires_at = starts_at`.
+- `title: "Reminder: ..."` and `origin: claude|template`.
+- Id: `reminder-<UTC start yyyymmddThhmmZ>-<8 hex of sha256(uid)>`. Each occurrence of a
+  recurring meeting gets its own id, and a moved meeting gets a new one.
+- Words:
+  - Claude, with the same template fallback as git-news. The clock time and the title, when it
+    may be read, must appear verbatim, or the template is used.
+  - The template reads: "Attention, Samurai Radio listeners! Daily stand-up begins in five
+    minutes, at twenty-five past four, in the Kyoto room. Wrap it up, ladies and gentlemen, the
+    bell is about to ring!"
+  - Place: "on the video line" (a link in the location, or a Meet/Zoom/Teams URL), "in the Kyoto
+    room", or "at <first part of an address>".
+  - A hidden title (`read_titles = false` or a deny word) becomes "Your next meeting" / "a
+    meeting", and its room or address is dropped too. Only "on the video line" stays.
+- All the arithmetic is on UTC instants, so midnight and DST do not shift anything. Only the
+  spoken clock uses the local wall clock (tests use a hand-made Madrid zone over the 2027-03-28
+  switch).
+
+### The watch worker (`src/calendar/poller.rs`, hook in `src/watch.rs`)
+
+- Every `poll_seconds` it reads `now .. now + lookahead_hours`.
+- It writes each due reminder once, at `starts_at - lead - 10 min` (time for claude and the
+  voice), or at once if that moment has already passed. Nothing is written after the start.
+- Once per event is guaranteed by `state/writer/calendar.json` plus the spool itself (`scripts/`,
+  `segments/`, `aired/`), across restarts and after a manual `reminder`.
+- Moved, cancelled, declined or vanished meetings are retracted:
+  - not voiced yet: the script is deleted;
+  - voiced but not aired: the script's `expires_at` is set to now;
+  - aired: nothing is done.
+  - If the calendar read fails, or no calendar matches, nothing is retracted.
+- Reminders do not count against `max_per_hour` (they are not news).
+- The status line gains `; calendar: N meeting(s) ahead, M reminder(s) written`, or the
+  permission line.
+- The worker never logs titles, only ids and times.
+
+### Privacy
+
+- Titles go to the local claude CLI only when `read_titles` is on and no deny word matches.
+- Attendees: only "am I an attendee who declined" is read. Notes are never read.
+- The URL is used only for its host (is it a video call), and it is never written into the
+  script.
+- No network besides claude. EventKit reads the local calendar store.
+
+## How it was tested
+
+- `make test`, green: 65 unit tests (1 ignored = the real calendar), plus the integration tests.
+  New ones:
+  - `plan.rs`: the match filter; all-day, free, declined, cancelled and started events skipped;
+    deny words and `read_titles`; places; lead, write and expiry math; across midnight; across
+    DST; stable ids; a moved meeting gets a new id.
+  - `reminder.rs`: the words; a hidden title is never in the text, the prompt or the JSON; the
+    script fields; clock words across midnight and DST.
+  - `poller.rs`: written once (also after a restart); a moved meeting deletes its old script; a
+    cancelled voiced one expires; no match or no permission is an error and retracts nothing.
+  - `config.rs`: defaults, overrides, errors, warnings; the documented table parses back to the
+    defaults.
+  - `tests/cal.rs`, end to end through the binary with the fake calendar:
+    - `calendar --json --all`: a non-matching calendar is never read, plus the skip reasons;
+    - `reminder --next` twice gives one file; the deny-word meeting has no "Doctor" or "Valencia"
+      anywhere; a declined meeting exits 2; denied access exits 3 with the hint line;
+    - `watch`, polling every second, writes 2 reminders once each, then the meeting moves and
+      the old script is deleted. The log has no titles.
+  - `validate.py` checks `target/test-cal/{reminder,watch}/scripts`: 0 errors.
+- `cargo test --lib real_calendar -- --ignored --nocapture` (the real calendar, from this
+  terminal):
+  ```
+  access: granted
+  10 calendars, 1 matched
+    2026-12-18 16:00:00 UTC .. 2026-12-18 18:00:00 UTC all_day=false Busy declined=false
+  ```
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and the same with
+  `--no-default-features`: clean. `cargo test --no-default-features`: green.
+
+### Real output: `make demo-cal REAL=1` (this terminal has the permission; e-mail shortened)
 
 ```
-radio-writer polish --kind K [--routine R] (--text T | --text-file F | --text-file - | --json-in SCRIPT)
-                    [--instruction "make it funnier"] [--target-seconds N] [--language ru,es]
-```
+== 1. radio-writer calendar --all (what is coming, and which meetings get a reminder)
+calendar: a…@health-samurai.io (1 calendar), next 12 h, reminders 5 min before
+  17:00-19:00      Xmas Hackathon, Demo  [reminder at 16:55, written at 16:45]
 
-- Prints ONE line of JSON on stdout: `{"text": "...", "notes": "...", "seconds": 10.8}`. It writes
-  no file.
-- Claude rewrites the draft with the house style (`llm::HOUSE_STYLE`, the same 1930s mid-Atlantic
-  announcer). The prompt lists the facts that must stay: links, numbers, names, Cyrillic phrases.
-  It asks for at most `target * 2.5` words; the default length comes from the kind (news 20 s,
-  breaking 18, routine 10, station id / time check 6, retro 30). Phrases in the team languages are
-  kept untranslated and spelled correctly.
-- A name or link that the reply lost is flagged in `notes` ("Check: the draft's "Anna Petrova" is
-  not in the text.").
-- `--json-in`: the script's `text`, `kind`, `routine` and `target_seconds` are the defaults; its
-  `created_at` tells Claude when the time words were true.
-- No template fallback. Exit 4 (one line on stderr) when there is no claude, it fails, times out
-  or is not signed in. Exit 5 when the reply is not the asked JSON.
-
-How the player should call it (P3e), for example from the "write a jingle" editor:
-
-```
-radio-writer --home "$RADIO_HOME" polish --kind news --text-file - --instruction "make it funnier"
-  (draft on stdin)
--> exit 0, stdout: {"text":"...","notes":"...","seconds":17.2}
--> exit 4, stderr: error: polish needs the Claude CLI: ...       (show it, keep the draft)
--> exit 5, stderr: error: claude's reply is malformed: ...       (offer "try again")
-```
-
-To edit an existing script: `radio-writer polish --json-in <scripts/x.script.json> [--instruction ...]`.
-The player then writes the new `text` into its own script copy. A call takes 5 to 30 s, so run it
-off the UI thread.
-
-### 3. Every jingle says when (`src/when.rs`, setting `relative_hours`, default 4)
-
-- Less than `relative_hours` before the moment of writing: relative words. "just a moment ago"
-  (< 2 min), "just a few minutes ago" (< 13 min), "twenty minutes ago", "half an hour ago",
-  "about an hour and a half ago", "about four hours ago" (half hours, rounded).
-- Older: the time of day or the day, in local time. "at half past nine this morning", "at two
-  o'clock in the small hours", "yesterday evening", "early yesterday morning", "on Tuesday
-  afternoon", "last week, on Friday", "on the eighteenth of November".
-- In the Claude prompt: each item carries its when-words, the event time and the writing time
-  ("It happened twenty minutes ago (event time Friday 18 December 2026, 13:40; this is written at
-  Friday 18 December 2026, 14:00).", or `[when: ...]` per roundup line), plus the rule ("if it
-  happened less than four hours before the time of writing, say it relative to now ...; if it is
-  older, give the time of day or the day ...; never read out digits, dates or time zones").
-- In the templates: the same words ("The voice track was merged into the main line about an hour
-  and a half ago, ..."; roundups give each item its own).
-- Covered: `git-news` (single and `--since-commit`), the watch worker's news and roundups, and
-  `polish`. Polish keeps every time mention pointing at the same moment, and restates it as of now.
-  Example: a script written at 12:10 that says "just landed", polished at 14:40, becomes "about
-  two and a half hours ago".
-- `relative_hours = 0` in `[writer]` = always the time of day. It is in the settings descriptor
-  (group "Words", 0 to 24 h, step 0.5); the parser accepts 0 to 168.
-- Not covered: the repo weather already says its window ("since half past eleven"), and retro and
-  routine jingles have no single event. No GitHub event is turned into a script yet (the GitHub
-  collectors only fill the store), so nothing changed there.
-
-## How it was tested (real output)
-
-`make test`: all 114 tests pass (lib 47; t3c 15; git_news 5; llm 2; offline 18; preview 9; t3 3;
-t3b 9; watch 6). contracts/validate.py finds 0 errors in every output dir, including
-`target/test-t3c/{singles,roundup,when}/out`. `cargo fmt --check` and
-`cargo clippy --all-targets -- -D warnings` are clean.
-
-New tests:
-
-- `src/when.rs` (unit): 10 min, 20 min, 90 min, 3 h 59 (relative, "about four hours ago"), 4 h 01
-  ("at ten o'clock this morning"), yesterday ("yesterday evening", "early yesterday morning"), 3
-  days ("on Tuesday afternoon"), last week ("last week, on Friday"), a month. The window as a
-  setting (1 h, 0, 24 h), and the prompt rule and line.
-- `tests/t3c.rs` (throwaway git repos, stub `claude` on PATH, never the real one):
-  - since-commit: singles with air_asap and watch ids; more than 3 = one roundup; a rerun writes
-    nothing; one more merge = one single; already voiced or aired = skipped; the config.toml
-    repos are searched; unknown sha = exit 2; the station's `--help` detection.
-  - when: merges dated 26 h ago, 90 min ago and now get "yesterday ...", "about an hour and a half
-    ago" and "just a moment ago". With `relative_hours = 0` in config.toml there is no " ago". The
-    roundup template has one when per item. The Claude prompt contains the event time, the writing
-    time and the rule.
-  - polish: the instruction, length, facts, languages, draft and house style are in the call; the
-    default length comes from the kind; lost facts are flagged; `--json-in`; exit 4 (missing, and
-    `is_error` "Not logged in"); exit 5 (prose, no `text`, non-JSON); time words are kept, and
-    the draft's `created_at` is passed.
-
-`make demo-t3c` with the real claude (abridged):
-
-```
-== 1. a station repo: base commit, then 4 merges (26 h, 90 min, 20 min ago, now) and a tag
---- git-merges-1ad83752a89e5c6e (news, ~37.0 s) ---
-Flash! Ladies and gentlemen, Samurai Radio is back on the air with a fresh build and a bundle of
-news! Yesterday afternoon, the player learned to seek, keep a playlist and resume where it left
-off. About an hour and a half ago, the announcer's voice moved onto the graphics chip. Twenty
-minutes ago, the writer learned to gather the news after a restart. Just a moment ago, the station
-learned to restart itself when new work is merged... and version zero point three point zero, the
-live station, has arrived! Back to the music!
+== 3. radio-writer reminder --next  (one script for the next meeting, written now)
+reminder for Xmas Hackathon, Demo at 17:00 (a…@health-samurai.io): airs from 16:55, expires 17:00 (words by claude)
+  --- reminder-20261218T1600Z-655d0d21.script.json
+    { "v": 1, "id": "reminder-20261218T1600Z-655d0d21", "kind": "routine", "routine": "reminder",
+      "priority": 70, "created_at": "2026-12-18T15:19:29Z", "expires_at": "2026-12-18T16:00:00Z",
+      "target_seconds": 12.0,
+      "text": "Ladies and gentlemen, a friendly word... Xmas Hackathon, Demo begins in five minutes, at five o'clock. So wrap up your work, straighten that tie, and get ready!",
+      "sources": [{"type": "calendar", "title": "Xmas Hackathon, Demo"}],
+      "event": {"starts_at": "2026-12-18T16:00:00Z", "ends_at": "2026-12-18T18:00:00Z",
+                "title": "Xmas Hackathon, Demo", "calendar": "a…@health-samurai.io", "uid": "61dt…@google.com"},
+      "air_hint": {"mode": "at", "at": "2026-12-18T15:55:00Z"},
+      "title": "Reminder: Xmas Hackathon, Demo", "origin": "claude" }
+== validate.py
 1 files checked, 0 errors
-
-== 2. the same range again: 5 item(s), 0 new, 5 already announced
-  nothing new to announce: no script written
-one more merge, then a restart: 6 item(s), 1 new, 5 already announced
---- git-merge-4a2f0f8a1b8fe954 (news, ~18.0 s) ---
-Flash! Ladies and gentlemen, Samurai Radio is back on the air with something new! Just a moment
-ago, the workshop's writers delivered a brand new about page, telling the story of who we are and
-how we came to be. And now... back to the music!
-
-¡Buen trabajo, amigos!
-an unknown commit:
-error: unknown commit "0123456789abcdef": not in .../repo
-exit code 2
-
-== 3. polish a hand-written draft
-draft: hey everyone, Anna shipped the new player today. 3 panels now and resume finally works.
-docs: https://github.com/ryukzak/samurai-radio . Отличная работа!
-$ radio-writer polish --kind news --text "$DRAFT" --instruction "make it funnier" --language ru,es
-{"text":"Flash! This just in, ladies and gentlemen! Earlier today, Anna shipped the new player...
-three panels now, and resume finally works. Yes, finally! Wander off mid-tune and it waits for you
-like a faithful old hound.\n\nThe documents are at https://github.com/ryukzak/samurai-radio.
-Отличная работа!","notes":"I rewrote it as a 1930s bulletin and added a 'faithful old hound' joke
-about resume. I kept 'today' as 'earlier today', and the link and Russian sign-off are exactly as
-written (42 words).","seconds":17.2}
-no claude at all:
-error: polish needs the Claude CLI: start /nonexistent/claude (is Claude Code installed and signed in?): No such file or directory (os error 2)
-exit code 4
 ```
 
-`polish --json-in fx-010` (created_at 12:10Z, "just landed") at about 14:40Z, real claude:
+### Real output: `make demo-cal` (fake calendar), abridged
 
 ```
-{"text":"Flash! ... About two and a half hours ago, the player landed on master: seek, playlist and
-resume, in one mighty merge! ... Back to the music!","notes":"I swapped the opener for a punchier
-'Flash!' and restated 'just landed' as 'about two and a half hours ago', since it happened at ten
-past one. ...","seconds":10.8}
+== 1. radio-writer calendar --all
+calendar: someone@health-samurai.io (1 calendar), next 12 h, reminders 5 min before
+  all day          Day off  [no reminder: all-day]
+  16:25-16:40      Daily stand-up in the Kyoto room  [reminder at 16:20, written at 16:18]
+  16:30-17:00      (title hidden: deny word)  [reminder at 16:25, written at 16:18]
+  16:55-17:25      Optional sync  [no reminder: declined]
+  17:15-17:45      Focus time  [no reminder: free]
+  17:45-19:45      Xmas Hackathon, Demo on the video line  [reminder at 17:40, written at 17:30]
+== 3. reminder --next --offline, twice
+  "text": "Attention, Samurai Radio listeners! Daily stand-up begins in five minutes, at twenty-five past four, in the Kyoto room. Wrap it up, ladies and gentlemen, the bell is about to ring!"
+reminder reminder-20261218T1525Z-06d258f7 is already written (same meeting, same time): not written again (--force rewrites)
+== 4. the watch worker
+  16:18:57 wrote reminder-20261218T1530Z-c5a7b19c (calendar reminder for 16:30, airs from 16:25, template words)
+  16:19:01 calendar: the meeting of reminder-20261218T1525Z-06d258f7 moved or was cancelled: reminder deleted (not voiced yet)
+== 5. the spool: scripts/ now
+  "text": "Attention, Samurai Radio listeners! Your next meeting begins in five minutes, at half past four. Straighten your tie, friends, and step right up!"
+== validate.py
+1 files checked, 0 errors
 ```
 
-A draft with a clock time ("voice track merged at 13:05 ... thanks Ivan!"):
+## How to grant the calendar permission
 
-```
-{"text":"This just in, ladies and gentlemen! About two and a half hours ago, the voice track was
-merged... and your announcer now renders on Metal, twice as fast as before! Our warmest thanks to
-Ivan!","notes":"... The merge at 13:05 was less than four hours ago, so the station's rule required
-'about two and a half hours ago' instead of reading the time aloud ...","seconds":14.0}
-```
+- macOS gives the permission to the **app the writer runs in** (the terminal), not to the binary.
+  This terminal (agterm) already has it.
+- Run `radio-writer calendar` once from the terminal you use for the station, and click Allow.
+- If it was denied: System Settings > Privacy & Security > Calendars > turn on your terminal app,
+  then restart the writer.
+- If the writer is started from another terminal or from launchd, that host needs its own grant.
+  For a launchd worker the reliable path is a tiny `.app` wrapper that owns the grant (not built).
 
-`make demo-t3c OFFLINE=1`, the template roundup:
+## How the player should treat `air_hint: {mode: "at"}` (desk P3)
 
-```
-Welcome back, ladies and gentlemen ... Samurai Radio returns on a fresh build, with five pieces of
-news from the workshop ... Merge of the player track yesterday afternoon, with seek, playlist and
-resume, merge of the voice track about an hour and a half ago, with the announcer renders on Metal,
-merge of the writer track twenty minutes ago, ..., and new milestone version 0 point 3 point 0 just
-a moment ago, with live station. ... That is the news. Now, back to the music!
-```
+- Air the reminder at the first break at or after `air_hint.at` (= start - lead), with high
+  priority (70). Never air it after `expires_at` (= the start).
+- Until the desk P3 milestone reads `air_hint`, the reminder is an ordinary voiced segment. In
+  manual mode it waits in the studio (manual-first) and the user airs it.
+- It does not set `air_asap`. That stays reserved for the merge news.
 
-## Follow-ups and decisions needed
+## Decisions needed
 
-- **Time words go stale on air (follow-up for the desk / player).** The words are fixed when the
-  script is written, and the voiced jingle may air much later ("twenty minutes ago" airing three
-  hours later). The writer does not re-render. Proposal for the desk's Send (P3e or later): before
-  sending a queued script that is older than ~15 min, run `radio-writer polish --json-in <script>`
-  (it gets `created_at` and restates the time as of now, as shown above), then re-voice. An
-  alternative is a contract change: an optional `event_at` field in script v1, so any track can
-  tell a script's time words are stale. Not done: `contracts/` is not mine.
-- Roundup ids hash the member ids, so a range already announced as a roundup stays de-duplicated.
-  But if some items of a roundup had aired as singles earlier (from the watch worker), only the
-  rest go into a new script. I think this is right; say if you want otherwise.
-- `relative_hours` default 4, as asked. Set it in `[writer]` in config.toml.
+1. **Retracting a voiced reminder (contract proposal).** When a meeting moves after its
+   reminder was voiced, the writer sets the script's `expires_at` to now. But the voice already
+   copied the old `expires_at` into the segment, and the player reads only `segments/`. So until
+   the old start time the stale segment could still air (in manual mode only if the user picks
+   it). Proposal, one of:
+   - (a) the voice re-copies `expires_at` when a script it already rendered changes;
+   - (b) a small `scripts/<id>.retract` marker (or the `replaces` field on the new reminder) that
+     the voice turns into an expired segment.
+   This needs your approval, since it changes the contract.
+2. **CI on macOS for the writer.** The writer's CI job runs on ubuntu-latest, so the EventKit
+   code is compiled but not tested there; it is tested only locally on macOS. Adding a
+   `macos-latest` writer job would need a CI change, which is outside `writer/`. The tests never
+   need a calendar permission: they use the fake source, and the real test is `#[ignore]`.
+3. **Late airing.** If the reminder airs later than `air_hint.at`, it still says "in five
+   minutes". Acceptable for now. A fix needs the player to skip reminders that are too late (for
+   example after `at + 3 min`).
+4. **`match` reads calendar titles only.** It does not read account names: the work calendar's
+   title is the work e-mail, and the account is just "Google". "Health Samurai Team" (shared
+   days off) is not matched.
+
+## Merge notes (W1 runs in parallel on `track/writer`)
+
+- New files: `src/calendar/*`, `src/reminder.rs`, `tests/cal.rs`, `demo_cal.sh`, `build.rs`,
+  `Info.plist`.
+- Small hooks:
+  - `lib.rs`: 2 modules.
+  - `main.rs`: 2 subcommands, and 1 line in `config`.
+  - `settings.rs`: `SUBTABLES` gains `calendar`; `descriptor()` appends the calendar entries.
+  - `cfgfile.rs`: a `calendar` field plus parse; `render_writer` skips dotted keys and appends
+    the table.
+  - `watch.rs`: the `cal_note` field, the poll in the loop, `Worker::calendar`, and the
+    status-line suffix.
+  - `Makefile`: a codesign step in `build`, `demo-cal`, and 1 validate line.
+  - `tests/watch.rs`: the fake calendar is off, and the descriptor key count.
+  - `tests/t3b.rs`: calendar keys are looked up in their table.
+- The reminder has its own serde struct, so W1's `news::Script` / `origin` changes do not touch
+  it. `Gen` is built with `..Default::default()`.
