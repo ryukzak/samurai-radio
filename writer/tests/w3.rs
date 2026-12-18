@@ -59,7 +59,9 @@ fn cmd(t: &Path, args: &[&str]) -> Command {
         .env("GH_DATA", t.join("gh"))
         .env("GH_LOG", t.join("gh.log"))
         .env("RADIO_WRITER_CLAUDE", t.join("bin/claude"))
-        .env_remove("RADIO_WRITER_GH");
+        // The stub, by path: never a real gh on this machine's PATH (a test that removes the
+        // stub then sees "gh not installed", whatever is installed here).
+        .env("RADIO_WRITER_GH", t.join("bin/gh"));
     c
 }
 
@@ -291,9 +293,7 @@ fn no_gh_means_git_only_with_a_feed_error() {
     assert_eq!(git["ok"], true);
     for f in feeds.iter().filter(|f| f["source"] != "git") {
         assert_eq!(f["ok"], false);
-        // CI machines have a real gh on PATH (not signed in there).
-        let e = f["error"].as_str().unwrap_or_default();
-        assert!(e == "gh not installed" || e == "gh not signed in", "{e}");
+        assert_eq!(f["error"], "gh not installed");
     }
     assert!(ids(&d).iter().all(|i| i.starts_with("git:")));
     // Unfolded: the PR merge and the tag are git items now.

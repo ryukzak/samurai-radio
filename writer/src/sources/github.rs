@@ -7,7 +7,8 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::process::Command;
 
-/// The `gh` binary: `$RADIO_WRITER_GH`, else `gh` on PATH (tests put a stub first on PATH).
+/// The `gh` binary, for every gh call of the writer: `$RADIO_WRITER_GH`, else `gh` on PATH.
+/// Tests set it to a stub (or to a missing path), so they never reach a real gh.
 pub fn gh_bin() -> String {
     std::env::var("RADIO_WRITER_GH").unwrap_or_else(|_| "gh".into())
 }

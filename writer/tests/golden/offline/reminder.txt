@@ -1,0 +1,31 @@
+{
+  "v": 1,
+  "id": "reminder-20261218T1442Z-fe69774c",
+  "kind": "routine",
+  "routine": "reminder",
+  "priority": 70,
+  "created_at": "<NOW>",
+  "expires_at": "2026-12-18T14:42:00Z",
+  "target_seconds": 12.0,
+  "text": "Attention, Samurai Radio listeners! Daily stand-up begins in five minutes, at twenty to three, in the Kyoto room. Grab your coffee, folks!",
+  "sources": [
+    {
+      "type": "calendar",
+      "title": "Daily stand-up"
+    }
+  ],
+  "event": {
+    "starts_at": "2026-12-18T14:42:00Z",
+    "ends_at": "2026-12-18T14:57:00Z",
+    "title": "Daily stand-up",
+    "location": "Kyoto room",
+    "calendar": "someone@health-samurai.io",
+    "uid": "standup@example.invalid"
+  },
+  "air_hint": {
+    "mode": "at",
+    "at": "2026-12-18T14:37:00Z"
+  },
+  "title": "Reminder: Daily stand-up",
+  "origin": "template"
+}

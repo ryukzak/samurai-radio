@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "id": "routine-weather-20261218-17",
+  "kind": "routine",
+  "priority": 20,
+  "created_at": "<NOW>",
+  "expires_at": "<NOW+>",
+  "target_seconds": 12.0,
+  "text": "And now the weather in the repos! A storm front over codegen: two red builds since eleven o'clock. A front is moving in: six pull requests open. That's the weather in the repos on Samurai Radio. Back to the music!",
+  "sources": [
+    {
+      "type": "github",
+      "title": "codegen weather: sky: storm, 1 green builds, 2 red builds, still failing: CI, 0 commits, 6 pull requests open, 0 opened"
+    },
+    {
+      "type": "station",
+      "title": "words: template (offline)"
+    }
+  ],
+  "routine": "weather",
+  "origin": "template",
+  "title": "Storm over codegen: 1 build still failing"
+}

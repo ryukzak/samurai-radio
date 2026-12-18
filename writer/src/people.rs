@@ -519,7 +519,10 @@ impl Namer {
     }
 
     fn gh_api(&self, path: &str, jq: &str) -> Option<String> {
-        let bin = self.gh_bin.clone().unwrap_or_else(|| PathBuf::from("gh"));
+        let bin = self
+            .gh_bin
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(crate::sources::github::gh_bin()));
         let mut child = Command::new(bin)
             .args(["api", path, "--jq", jq])
             .stdin(Stdio::null())

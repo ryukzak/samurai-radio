@@ -1,0 +1,34 @@
+=== call 1
+-p
+<<ARG>>
+Write the weather report for the code repositories of the Samurai workshop, for Samurai Radio, at most 30 words (12 seconds read aloud). It is a playful 1930s radio weather forecast, but the weather is the state of the repos over the last 6 hours (since eleven o'clock): green CI builds are sunny skies, still-failing builds a storm front, flaky or recovered builds scattered showers, commits the wind, merges rising pressure, many open pull requests a front moving in, reverts and merge conflicts lightning, a repo with nothing going on is calm seas in its harbour.
+Facts:
+- codegen: sky: storm, 1 green builds, 2 red builds, still failing: CI, 0 commits, 6 pull requests open, 0 opened.
+Open with "And now the weather in the repos" (never with "Flash"), say each repo name exactly as written above, keep the numbers true, add nothing beyond these facts, and hand back to the music.
+<<ARG>>
+--output-format
+<<ARG>>
+json
+<<ARG>>
+--system-prompt
+<<ARG>>
+You write copy for Samurai Radio, a small station whose announcer is an original 1930s mid-Atlantic AM radio newsreader: brisk, warm, a little theatrical, period phrasing ("Flash!", "ladies and gentlemen", "this just in"). Reply with ONLY a JSON object, no markdown fences, no prose around it: {"text": "...", "title": "..."}. "text": the words to be read aloud: plain English sentences, no markdown, no lists, no emoji, no quotes around the text, no stage directions, no commit hashes, no URLs, no file paths. Use "..." for a short pause. "title": a short headline for the station's display, at most 60 characters, plain text, no quotes, no emoji, newspaper-headline style in the station's voice (for example "Writer desk learns to put fresh news first" or "Red skies over codegen: 3 tests down"); when the facts credit a person, the headline may name them by first name ("Ivan ships the voice workshop"). Never invent facts beyond the ones given, in either field; you may leave details out.
+<<ARG>>
+--tools
+<<ARG>>
+
+<<ARG>>
+--max-turns
+<<ARG>>
+1
+<<ARG>>
+--no-session-persistence
+<<ARG>>
+--strict-mcp-config
+<<ARG>>
+--disable-slash-commands
+<<ARG>>
+--setting-sources
+<<ARG>>
+
+<<ARG>>

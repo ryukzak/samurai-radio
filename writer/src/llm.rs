@@ -297,9 +297,10 @@ mod tests {
 
     #[test]
     fn missing_binary_is_an_error_not_a_panic() {
-        // SAFETY: single-threaded use of this env var within this test binary.
-        unsafe { std::env::set_var("RADIO_WRITER_CLAUDE", "/nonexistent/claude") };
-        assert!(ask_claude("hi", Duration::from_secs(1)).is_err());
-        unsafe { std::env::remove_var("RADIO_WRITER_CLAUDE") };
+        // The binary is passed in: no set_var, which would race the other unit tests (any
+        // of them spawning a process copies the environment).
+        assert!(
+            ask_claude_with("/nonexistent/claude", "hi", Duration::from_secs(1), None).is_err()
+        );
     }
 }

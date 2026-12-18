@@ -6,7 +6,6 @@ use radio_writer::settings::WatchSettings;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{Duration, Instant};
 
 const BIN: &str = env!("CARGO_BIN_EXE_radio-writer");
 
@@ -266,18 +265,13 @@ fn a_fresh_home_gets_a_file_of_commented_defaults() {
 
 // ---------------------------------------------------------------- live reload
 
-fn poll_until(
-    cw: &mut ConfigWatch,
-    limit: Duration,
-) -> Option<(cfgfile::WriterConfig, String, Duration)> {
-    let t = Instant::now();
-    while t.elapsed() < limit {
-        if let Some((c, n)) = cw.poll() {
-            return Some((c, n, t.elapsed()));
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    None
+/// The first poll after the once-a-second throttle has passed must see an edit: that is
+/// "reloaded within a second", checked without timing the machine (a loaded machine only
+/// makes the wait longer, never the answer different). The wait is the throttle's own period,
+/// a lower bound, not a guess.
+fn next_poll(cw: &mut ConfigWatch) -> Option<(cfgfile::WriterConfig, String)> {
+    std::thread::sleep(cw.every);
+    cw.poll()
 }
 
 #[test]
@@ -293,9 +287,8 @@ fn reload_within_a_second_in_place_or_renamed_and_bad_edits_keep_the_last_good_v
 
     // An editor that writes in place (same size, even).
     std::fs::write(&p, "[player]\nhiss = 0.5\n\n[writer]\nmax_per_hour = 7\n").unwrap();
-    let (c, _, took) = poll_until(&mut cw, Duration::from_secs(3)).expect("in-place edit seen");
+    let (c, _) = next_poll(&mut cw).expect("in-place edit seen by the next poll");
     assert_eq!(c.settings.max_per_hour, 7);
-    assert!(took <= Duration::from_millis(1300), "{took:?}");
 
     // An editor that saves a temp file and renames it over.
     std::fs::write(
@@ -304,9 +297,8 @@ fn reload_within_a_second_in_place_or_renamed_and_bad_edits_keep_the_last_good_v
     )
     .unwrap();
     std::fs::rename(home.join("config.toml.swp"), &p).unwrap();
-    let (c, _, took) = poll_until(&mut cw, Duration::from_secs(3)).expect("rename seen");
+    let (c, _) = next_poll(&mut cw).expect("rename seen by the next poll");
     assert_eq!((c.settings.max_per_hour, c.settings.use_claude), (9, false));
-    assert!(took <= Duration::from_millis(1300), "{took:?}");
 
     // A bad edit: reported, the last good values stay.
     for bad in [
@@ -316,7 +308,7 @@ fn reload_within_a_second_in_place_or_renamed_and_bad_edits_keep_the_last_good_v
         "[writer]\n[[writer.repos]]\ngithub = \"not a repo\"\n",
     ] {
         std::fs::write(&p, bad).unwrap();
-        let (c, note, _) = poll_until(&mut cw, Duration::from_secs(3)).expect("bad edit seen");
+        let (c, note) = next_poll(&mut cw).expect("bad edit seen by the next poll");
         assert_eq!(
             (c.settings.max_per_hour, c.settings.use_claude),
             (9, false),
@@ -327,7 +319,7 @@ fn reload_within_a_second_in_place_or_renamed_and_bad_edits_keep_the_last_good_v
     }
     // Fixed again: applied, error gone; an unknown key is only a warning.
     std::fs::write(&p, "[writer]\nmax_per_hour = 2\nfuture_key = 1\n").unwrap();
-    let (c, note, _) = poll_until(&mut cw, Duration::from_secs(3)).unwrap();
+    let (c, note) = next_poll(&mut cw).expect("fix seen by the next poll");
     assert_eq!(c.settings.max_per_hour, 2);
     assert!(cw.error.is_none());
     assert!(

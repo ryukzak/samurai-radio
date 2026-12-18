@@ -38,7 +38,7 @@ pub trait CiSource {
 pub struct GhCi;
 
 fn gh_json(args: &[&str]) -> Result<Value> {
-    let out = Command::new("gh")
+    let out = Command::new(crate::sources::github::gh_bin())
         .args(args)
         .output()
         .context("run `gh` (is the GitHub CLI installed?)")?;
@@ -586,7 +586,7 @@ pub fn gather(
 
 /// Is the `gh` CLI there at all?
 pub fn gh_available() -> bool {
-    Command::new("gh")
+    Command::new(crate::sources::github::gh_bin())
         .arg("--version")
         .output()
         .is_ok_and(|o| o.status.success())

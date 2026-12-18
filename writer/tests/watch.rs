@@ -682,12 +682,24 @@ fn roundup_pacing_follows_the_settings() {
     );
 
     // roundup_max_wait_minutes = 0: a lone branch goes out at once (the file is reloaded live).
+    let reloads = log(&home).matches("config.toml: reloaded").count();
+    // Written aside and renamed, so the reload never sees a half-written file.
     std::fs::write(
-        home.join("config.toml"),
+        home.join("config.toml.tmp"),
         "[writer]\nintro_on_start = false\nroundup_min_events = 3\nroundup_max_wait_minutes = 0\n",
     )
     .unwrap();
-    std::thread::sleep(Duration::from_millis(500));
+    std::fs::rename(home.join("config.toml.tmp"), home.join("config.toml")).unwrap();
+    // Wait for the reload itself (logged), not for a fixed time.
+    let start = Instant::now();
+    while log(&home).matches("config.toml: reloaded").count() <= reloads {
+        assert!(
+            start.elapsed() < T,
+            "config.toml not reloaded\n{}",
+            log(&home)
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
     new_branch("track/gamma");
     let n = scans(&home);
     wait_scans(&home, n, 2, T);
