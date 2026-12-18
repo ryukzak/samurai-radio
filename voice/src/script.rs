@@ -5,24 +5,92 @@ use chrono::{DateTime, FixedOffset, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// What a jingle is (contracts/README.md "Jingle kinds"). The last three are the older v1 values:
+/// roundup and aside mean news, station_id means routine with routine=station_id. Any other value
+/// (a future kind) parses as `Unknown`: it renders like news and goes out as `news`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
+    Routine,
+    News,
     Breaking,
+    Retro,
     Roundup,
     Aside,
     StationId,
+    #[serde(other)]
+    Unknown,
+}
+
+/// The four kinds the station schedules and stings by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Family {
+    Routine,
+    News,
+    Breaking,
+    Retro,
 }
 
 impl Kind {
     pub fn as_str(self) -> &'static str {
         match self {
+            Kind::Routine => "routine",
+            Kind::News => "news",
             Kind::Breaking => "breaking",
+            Kind::Retro => "retro",
             Kind::Roundup => "roundup",
             Kind::Aside => "aside",
             Kind::StationId => "station_id",
+            Kind::Unknown => "unknown",
         }
     }
+
+    /// The kind written into a segment: the script's own, or `news` for an unknown one (the
+    /// segment schema only takes the seven contract values).
+    pub fn for_segment(self) -> Kind {
+        match self {
+            Kind::Unknown => Kind::News,
+            k => k,
+        }
+    }
+
+    pub fn family(self) -> Family {
+        match self {
+            Kind::Routine | Kind::StationId => Family::Routine,
+            Kind::News | Kind::Roundup | Kind::Aside | Kind::Unknown => Family::News,
+            Kind::Breaking => Family::Breaking,
+            Kind::Retro => Family::Retro,
+        }
+    }
+}
+
+impl Serialize for Kind {
+    fn serialize<S: serde::Serializer>(&self, ser: S) -> std::result::Result<S::Ok, S::Error> {
+        ser.serialize_str(self.for_segment().as_str())
+    }
+}
+
+/// For kind=routine: which piece of station furniture. A future value parses as `Unknown` and is
+/// not copied into the segment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Routine {
+    Intro,
+    Closing,
+    StationId,
+    Weather,
+    TimeCheck,
+    #[serde(other)]
+    Unknown,
+}
+
+/// For kind=retro: the period the jingle looks back on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Covers {
+    pub from: String,
+    pub to: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -36,6 +104,10 @@ pub struct Script {
     #[allow(dead_code)]
     pub target_seconds: f64,
     pub text: String,
+    #[serde(default)]
+    pub routine: Option<Routine>,
+    #[serde(default)]
+    pub covers: Option<Covers>,
 }
 
 /// Ids become file names, so they must match the contract pattern `^[A-Za-z0-9._-]{1,120}$`
@@ -71,6 +143,17 @@ impl Script {
         }
         parse_time(&s.created_at, "created_at")?;
         parse_time(&s.expires_at, "expires_at")?;
+        let mut s = s;
+        if s.routine == Some(Routine::Unknown) {
+            s.routine = None;
+        }
+        // A period that is not two date-times would make the segment invalid: drop it, keep the jingle.
+        if let Some(c) = &s.covers
+            && (parse_time(&c.from, "covers.from").is_err()
+                || parse_time(&c.to, "covers.to").is_err())
+        {
+            s.covers = None;
+        }
         Ok(s)
     }
 
@@ -111,6 +194,10 @@ pub struct Segment {
     pub transcript: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effect: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routine: Option<Routine>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub covers: Option<Covers>,
 }
 
 pub fn segment_path(dir: &Path, id: &str) -> PathBuf {
@@ -343,11 +430,62 @@ mod tests {
             loudness_lufs: -16.0,
             transcript: "hi".into(),
             effect: Some("am_1930s".into()),
+            routine: None,
+            covers: None,
         };
         let j = serde_json::to_value(&s).unwrap();
         assert_eq!(j["effect"], "am_1930s");
         assert_eq!(j["kind"], "station_id");
         s.effect = None;
         assert!(serde_json::to_value(&s).unwrap().get("effect").is_none());
+    }
+
+    #[test]
+    fn jingle_kinds_routine_and_covers_parse() {
+        let load = |n: &str| Script::load(&fixtures().join("scripts").join(n)).unwrap();
+        let intro = load("fx-006-routine-intro.script.json");
+        assert_eq!(
+            (intro.kind, intro.routine),
+            (Kind::Routine, Some(Routine::Intro))
+        );
+        assert_eq!(load("fx-007-news.script.json").kind, Kind::News);
+        let retro = load("fx-008-retro-day.script.json");
+        assert_eq!(retro.kind, Kind::Retro);
+        let c = retro.covers.unwrap();
+        assert_eq!(
+            (c.from.as_str(), c.label.as_deref()),
+            ("2026-12-18T08:00:00Z", Some("today"))
+        );
+        let fams = [
+            (Kind::Roundup, Family::News),
+            (Kind::Aside, Family::News),
+            (Kind::StationId, Family::Routine),
+            (Kind::Unknown, Family::News),
+            (Kind::Breaking, Family::Breaking),
+        ];
+        for (k, f) in fams {
+            assert_eq!(k.family(), f);
+        }
+    }
+
+    #[test]
+    fn unknown_kind_and_routine_do_not_crash() {
+        let news =
+            std::fs::read_to_string(fixtures().join("scripts/fx-007-news.script.json")).unwrap();
+        let s = Script::parse(&news.replace("\"news\"", "\"weather_alert\"")).unwrap();
+        assert_eq!(s.kind, Kind::Unknown);
+        assert_eq!(s.kind.for_segment(), Kind::News);
+        assert_eq!(serde_json::to_value(s.kind).unwrap(), "news");
+        assert_eq!(serde_json::to_value(Kind::StationId).unwrap(), "station_id");
+        let intro =
+            std::fs::read_to_string(fixtures().join("scripts/fx-006-routine-intro.script.json"))
+                .unwrap();
+        let s = Script::parse(&intro.replace("\"intro\"", "\"sunrise\"")).unwrap();
+        assert_eq!((s.kind, s.routine), (Kind::Routine, None));
+        let retro =
+            std::fs::read_to_string(fixtures().join("scripts/fx-008-retro-day.script.json"))
+                .unwrap();
+        let s = Script::parse(&retro.replace("2026-12-18T08:00:00Z", "this morning")).unwrap();
+        assert!(s.covers.is_none());
     }
 }

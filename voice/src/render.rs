@@ -172,11 +172,10 @@ fn finish_inner(
     let laid = stings::assemble(
         voice,
         rate,
-        s.kind,
-        cfg.stings,
+        stings::layout(cfg.sting_for(s.kind), cfg.stings),
         stings::sting_gain_db(cfg.bake_effect),
         cfg.intro_silence * cfg.speed,
-        cfg.outro_silence * cfg.speed,
+        cfg.outro_for(s) * cfg.speed,
     );
     let work = out_dir.join(format!("{}.work.wav.tmp", s.id));
     audio::write_wav_direct(&work, &laid, rate)?;
@@ -215,7 +214,7 @@ fn finish_inner(
         v: 1,
         id: s.id.clone(),
         script_id: s.id.clone(),
-        kind: s.kind,
+        kind: s.kind.for_segment(),
         priority: s.priority,
         expires_at: s.expires_at.clone(),
         audio: audio_name,
@@ -227,6 +226,8 @@ fn finish_inner(
         } else {
             Some("am_1930s".into())
         },
+        routine: s.routine,
+        covers: s.covers.clone(),
     };
     script::write_json_atomic(&script::segment_path(out_dir, &s.id), &seg)?;
     Ok(seg)
@@ -360,6 +361,148 @@ mod tests {
             left.iter().all(|n| !n.to_string_lossy().ends_with(".tmp")),
             "{left:?}"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn fixture(name: &str) -> String {
+        std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../contracts/fixtures/scripts")
+                .join(format!("{name}.script.json")),
+        )
+        .unwrap()
+    }
+
+    /// Run contracts/validate.py on `dir` when python3 + jsonschema are there.
+    fn validate(dir: &Path) {
+        let v = Command::new("python3")
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../contracts/validate.py"))
+            .arg(dir)
+            .output();
+        match v {
+            Ok(v) if String::from_utf8_lossy(&v.stderr).contains("No module named") => {
+                eprintln!("validate.py not run: no jsonschema")
+            }
+            Ok(v) => {
+                let text = String::from_utf8_lossy(&v.stdout);
+                eprintln!("validate.py: {}", text.trim());
+                assert!(v.status.success(), "validate.py failed:\n{text}");
+            }
+            Err(e) => eprintln!("validate.py not run: {e}"),
+        }
+    }
+
+    /// Every jingle kind through the post-model pipeline (synthetic voice, no model): the segment
+    /// carries kind/routine/covers, the sting follows the per-kind setting, closing lingers,
+    /// an unknown kind renders like news, and validate.py accepts every segment.
+    #[test]
+    fn every_kind_renders_a_valid_segment_with_its_sting() {
+        let dir = std::env::temp_dir().join(format!("rv-kinds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let rate = 24_000;
+        let voice: Vec<f32> = (0..rate)
+            .map(|i| 0.2 * (std::f32::consts::TAU * 140.0 * i as f32 / rate as f32).sin())
+            .collect();
+        let cfg = Config {
+            bake_effect: false,
+            intro_silence: 0.2,
+            outro_silence: 0.4,
+            closing_outro_silence: 1.5,
+            sting_news: crate::stings::Choice::None,
+            ..Config::default()
+        };
+        const CHIME: f64 = 1.74 + 0.35;
+        const FLASH: f64 = 1.6 + 0.35 + 0.35 + 1.74;
+        let fx006 = fixture("fx-006-routine-intro");
+        let fx007 = fixture("fx-007-news");
+        let with_id = |j: &str, from: &str, to: &str| j.replace(from, to);
+        // (script json, kind out, routine out, covers?, sting seconds, outro seconds)
+        type Case = (String, &'static str, Option<&'static str>, bool, f64, f64);
+        let cases: Vec<Case> = vec![
+            (fx006.clone(), "routine", Some("intro"), false, CHIME, 0.4),
+            (
+                with_id(&fx006, "\"intro\"", "\"closing\"")
+                    .replace("fx-006-routine-intro", "closing"),
+                "routine",
+                Some("closing"),
+                false,
+                CHIME,
+                1.5,
+            ),
+            (fx007.clone(), "news", None, false, 0.0, 0.4),
+            (fixture("fx-008-retro-day"), "retro", None, true, CHIME, 0.4),
+            (
+                fixture("fx-001-breaking"),
+                "breaking",
+                None,
+                false,
+                FLASH,
+                0.4,
+            ),
+            (fixture("fx-002-roundup"), "roundup", None, false, 0.0, 0.4),
+            (
+                fixture("fx-003-station-id"),
+                "station_id",
+                None,
+                false,
+                CHIME,
+                0.4,
+            ),
+            (
+                with_id(&fx007, "\"news\"", "\"aside\"").replace("fx-007-news", "aside"),
+                "aside",
+                None,
+                false,
+                0.0,
+                0.4,
+            ),
+            (
+                with_id(&fx007, "\"news\"", "\"obituary\"").replace("fx-007-news", "future"),
+                "news",
+                None,
+                false,
+                0.0,
+                0.4,
+            ),
+            (
+                with_id(&fx006, "\"intro\"", "\"sunrise\"")
+                    .replace("fx-006-routine-intro", "future-routine"),
+                "routine",
+                None,
+                false,
+                CHIME,
+                0.4,
+            ),
+        ];
+        for (json, kind, routine, covers, sting, outro) in cases {
+            let s = Script::parse(&json).unwrap();
+            let seg = finish(&s, &voice, rate, &cfg, &dir).unwrap();
+            let j = serde_json::to_value(&seg).unwrap();
+            assert_eq!(j["kind"], kind, "{}", s.id);
+            assert_eq!(
+                j.get("routine").and_then(|r| r.as_str()),
+                routine,
+                "{}",
+                s.id
+            );
+            assert_eq!(j.get("covers").is_some(), covers, "{}", s.id);
+            let expect = 0.2 + (sting + 1.0) / 1.05 + outro;
+            assert!(
+                (seg.duration_seconds - expect).abs() < 0.1,
+                "{}: {} vs {expect}",
+                s.id,
+                seg.duration_seconds
+            );
+        }
+        let retro: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(script::segment_path(&dir, "fx-008-retro-day")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            retro["covers"],
+            serde_json::json!({"from": "2026-12-18T08:00:00Z", "to": "2026-12-18T17:00:00Z", "label": "today"})
+        );
+        validate(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

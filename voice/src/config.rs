@@ -1,6 +1,8 @@
 //! Voice settings: the settings v1 descriptor (`radio-voice settings --schema`) and
 //! `$RADIO_HOME/config/voice.toml` (written by the TUI, read here, reloaded on change).
 
+use crate::script::{Family, Kind, Routine, Script};
+use crate::stings::Choice;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -18,8 +20,15 @@ pub struct Config {
     pub speed: f64,
     pub intro_silence: f64,
     pub outro_silence: f64,
+    /// Outro silence for routine=closing (the end of the broadcast day lingers a little).
+    pub closing_outro_silence: f64,
     pub sentence_pause: f64,
+    /// Master switch for every sting.
     pub stings: bool,
+    pub sting_routine: Choice,
+    pub sting_news: Choice,
+    pub sting_breaking: Choice,
+    pub sting_retro: Choice,
     pub loudness_lufs: f64,
     pub bake_effect: bool,
 }
@@ -33,8 +42,13 @@ impl Default for Config {
             speed: 1.05,
             intro_silence: 0.2,
             outro_silence: 0.4,
+            closing_outro_silence: 1.0,
             sentence_pause: 0.0,
             stings: true,
+            sting_routine: Choice::Chime,
+            sting_news: Choice::Chime,
+            sting_breaking: Choice::Flash,
+            sting_retro: Choice::Chime,
             loudness_lufs: -16.0,
             bake_effect: true,
         }
@@ -84,6 +98,16 @@ const NUMBERS: &[NumSpec] = &[
         help: "Gap before the music comes back.",
     },
     NumSpec {
+        key: "closing_outro_silence",
+        label: "Silence after closing",
+        group: "Timing",
+        min: 0.0,
+        max: 5.0,
+        step: 0.1,
+        unit: "s",
+        help: "Used instead of 'Silence after outro' for the closing jingle at the end of the day.",
+    },
+    NumSpec {
         key: "sentence_pause",
         label: "Pause between sentences",
         group: "Timing",
@@ -105,7 +129,66 @@ const NUMBERS: &[NumSpec] = &[
     },
 ];
 
+/// Per-kind sting settings: key, label, help.
+const STINGS: &[(&str, &str, &str)] = &[
+    (
+        "sting_routine",
+        "Sting: routine",
+        "Intro, closing, station ID, weather, time check (and the older station_id).",
+    ),
+    (
+        "sting_news",
+        "Sting: news",
+        "Fresh news items (and the older roundup and aside, and any kind this voice does not know yet).",
+    ),
+    ("sting_breaking", "Sting: breaking", "Urgent news."),
+    (
+        "sting_retro",
+        "Sting: retro",
+        "A look back at the day or the week.",
+    ),
+];
+
 impl Config {
+    fn sting(&self, key: &str) -> Choice {
+        match key {
+            "sting_routine" => self.sting_routine,
+            "sting_news" => self.sting_news,
+            "sting_breaking" => self.sting_breaking,
+            "sting_retro" => self.sting_retro,
+            _ => unreachable!("unknown sting key {key}"),
+        }
+    }
+
+    fn sting_slot(&mut self, key: &str) -> &mut Choice {
+        match key {
+            "sting_routine" => &mut self.sting_routine,
+            "sting_news" => &mut self.sting_news,
+            "sting_breaking" => &mut self.sting_breaking,
+            "sting_retro" => &mut self.sting_retro,
+            _ => unreachable!("unknown sting key {key}"),
+        }
+    }
+
+    /// The sting setting for a script kind (older and unknown kinds follow their family).
+    pub fn sting_for(&self, kind: Kind) -> Choice {
+        match kind.family() {
+            Family::Routine => self.sting_routine,
+            Family::News => self.sting_news,
+            Family::Breaking => self.sting_breaking,
+            Family::Retro => self.sting_retro,
+        }
+    }
+
+    /// Outro silence for this script: longer for the closing routine.
+    pub fn outro_for(&self, s: &Script) -> f64 {
+        if s.routine == Some(Routine::Closing) {
+            self.closing_outro_silence
+        } else {
+            self.outro_silence
+        }
+    }
+
     pub fn language_mode(&self) -> crate::lang::Mode {
         crate::lang::Mode::parse(&self.language).unwrap_or(crate::lang::Mode::Auto)
     }
@@ -115,6 +198,7 @@ impl Config {
             "speed" => self.speed,
             "intro_silence" => self.intro_silence,
             "outro_silence" => self.outro_silence,
+            "closing_outro_silence" => self.closing_outro_silence,
             "sentence_pause" => self.sentence_pause,
             "loudness_lufs" => self.loudness_lufs,
             _ => unreachable!("unknown number key {key}"),
@@ -126,6 +210,7 @@ impl Config {
             "speed" => &mut self.speed,
             "intro_silence" => &mut self.intro_silence,
             "outro_silence" => &mut self.outro_silence,
+            "closing_outro_silence" => &mut self.closing_outro_silence,
             "sentence_pause" => &mut self.sentence_pause,
             "loudness_lufs" => &mut self.loudness_lufs,
             _ => unreachable!("unknown number key {key}"),
@@ -201,6 +286,19 @@ impl Config {
                 }
             }
         }
+        for (key, _, _) in STINGS {
+            let Some(v) = table.get(*key) else { continue };
+            match v.as_str().and_then(Choice::parse) {
+                Some(ch) => *c.sting_slot(key) = ch,
+                None => {
+                    let cur = c.sting(key).as_str();
+                    warn.push(format!(
+                        "{key} = {v} is not one of {:?}; using {cur}",
+                        Choice::ALL
+                    ))
+                }
+            }
+        }
         (c, warn)
     }
 
@@ -225,10 +323,18 @@ impl Config {
             }));
         }
         settings.push(json!({
-            "key": "stings", "label": "Intro and outro stings", "group": "Timing", "type": "bool",
+            "key": "stings", "label": "Stings", "group": "Stings", "type": "bool",
             "default": d.stings, "live": false,
-            "help": "Chime before station IDs and round-ups; telegraph flash before breaking news and a chime after it."
+            "help": "Master switch. Off: no sting on any jingle, whatever the per-kind settings say."
         }));
+        for (key, label, help) in STINGS {
+            let default = d.sting(key).as_str();
+            settings.push(json!({
+                "key": key, "label": label, "group": "Stings", "type": "choice",
+                "default": default, "choices": Choice::ALL, "live": false,
+                "help": format!("{help} chime: a chime before. flash: a telegraph flash before and a chime after. none: no sting.")
+            }));
+        }
         settings.push(json!({
             "key": "bake_effect", "label": "Bake radio sound into audio", "group": "Sound", "type": "bool",
             "default": d.bake_effect, "live": false,
@@ -386,9 +492,14 @@ mod tests {
                 "speed",
                 "intro_silence",
                 "outro_silence",
+                "closing_outro_silence",
                 "sentence_pause",
                 "loudness_lufs",
                 "stings",
+                "sting_routine",
+                "sting_news",
+                "sting_breaking",
+                "sting_retro",
                 "bake_effect"
             ]
         );
@@ -407,6 +518,50 @@ mod tests {
             d["settings"][1]["choices"],
             json!(["auto", "en", "ru", "es"])
         );
+    }
+
+    #[test]
+    fn sting_per_kind_defaults_legacy_and_unknown() {
+        let c = Config::default();
+        let want = [
+            (Kind::Routine, Choice::Chime),
+            (Kind::News, Choice::Chime),
+            (Kind::Breaking, Choice::Flash),
+            (Kind::Retro, Choice::Chime),
+            (Kind::StationId, Choice::Chime),
+            (Kind::Roundup, Choice::Chime),
+            (Kind::Aside, Choice::Chime),
+            (Kind::Unknown, Choice::Chime),
+        ];
+        for (k, ch) in want {
+            assert_eq!(c.sting_for(k), ch, "{k:?}");
+        }
+        let (c, w) = Config::parse(
+            "sting_routine = \"none\"\nsting_news = \"flash\"\nsting_breaking = \"chime\"\nsting_retro = \"gong\"\n",
+        );
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert_eq!(c.sting_for(Kind::StationId), Choice::None);
+        assert_eq!(c.sting_for(Kind::Routine), Choice::None);
+        assert_eq!(c.sting_for(Kind::Aside), Choice::Flash);
+        assert_eq!(c.sting_for(Kind::Unknown), Choice::Flash);
+        assert_eq!(c.sting_for(Kind::Breaking), Choice::Chime);
+        assert_eq!(c.sting_for(Kind::Retro), Choice::Chime);
+    }
+
+    #[test]
+    fn closing_gets_its_own_outro() {
+        let base = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../contracts/fixtures/scripts/fx-006-routine-intro.script.json"),
+        )
+        .unwrap();
+        let c = Config::default();
+        let intro = Script::parse(&base).unwrap();
+        assert_eq!(c.outro_for(&intro), 0.4);
+        let closing = Script::parse(&base.replace("\"intro\"", "\"closing\"")).unwrap();
+        assert_eq!(c.outro_for(&closing), 1.0);
+        let (c, _) = Config::parse("closing_outro_silence = 2.5");
+        assert_eq!(c.outro_for(&closing), 2.5);
     }
 
     #[test]

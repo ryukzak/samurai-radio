@@ -353,6 +353,8 @@ fn cmd_preview(text: &str, device: &str) -> Result<()> {
         expires_at: "2099-01-01T00:00:00Z".into(),
         target_seconds: 5.0,
         text: text.to_string(),
+        routine: None,
+        covers: None,
     };
     if s.text.trim().is_empty() {
         bail!("nothing to say: text is empty");

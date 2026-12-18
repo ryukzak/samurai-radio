@@ -137,9 +137,14 @@ pub fn run(home: &Path, opts: Opts) -> Result<()> {
         });
         let c = cfg.config.clone();
         crate::log(&format!(
-            "render {} (kind {}, priority {}, voice {}, {} queued after it)",
+            "render {} (kind {}, sting {}, priority {}, voice {}, {} queued after it)",
             next.id,
             next.kind.as_str(),
+            if c.stings {
+                c.sting_for(next.kind).as_str()
+            } else {
+                "off"
+            },
             next.priority,
             c.voice,
             waiting
