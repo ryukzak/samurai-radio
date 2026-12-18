@@ -4,12 +4,13 @@ BIN := ./target/release/radio-voice
 LINE ?= Good evening, ladies and gentlemen! This is Samurai Radio, and the news is hot off the wire.
 
 .PHONY: build test models-design models-base spike spike-design spike-s5 spike-blind \
-        demo-v1 demo-v1-radio pick-ref clean-spike
+        demo-v1 demo-v1-radio demo-v2 preview pick-ref clean-spike
 
 build:
 	cargo build --release
 
-# Unit tests (text splitting, ffmpeg args, audio helpers). Release profile shares the build.
+# Unit tests (no model) + one real-model render of fx-003 (marked ignored when the weights are
+# absent). Release profile shares the build. Silent: nothing is played.
 test:
 	cargo test --release
 
@@ -52,6 +53,14 @@ demo-v1-radio: build
 	$(BIN) radio spike/demo/line.wav spike/demo/line_radio.wav
 	@echo "dry:   spike/demo/line.wav"; scripts/play.sh spike/demo/line.wav
 	@echo "radio: spike/demo/line_radio.wav"; scripts/play.sh spike/demo/line_radio.wav
+
+# V2: the voice worker on a temp RADIO_HOME (fx-001/002/005 rendered, fx-004 expired and skipped).
+demo-v2: build
+	scripts/demo_v2.sh
+
+# One short line with the settings in $$RADIO_HOME/config/voice.toml; prints the audio path.
+preview: build
+	@f=$$($(BIN) preview) && echo "$$f" && scripts/play.sh "$$f"
 
 pick-ref:
 	scripts/pick_ref.sh $(TAKE)

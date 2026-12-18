@@ -125,8 +125,8 @@ pub fn run(home: &Path, opts: Opts) -> Result<()> {
         });
         let c = cfg.config.clone();
         crate::log(&format!(
-            "render {} (kind {:?}, priority {}, voice {}, {} queued after it)",
-            next.id, next.kind, next.priority, c.voice, waiting
+            "render {} (kind {}, priority {}, voice {}, {} queued after it)",
+            next.id, next.kind.as_str(), next.priority, c.voice, waiting
         ));
         let t = Instant::now();
         let result = render::render_script(&mut engine, &next, &c, &segments);

@@ -14,6 +14,17 @@ pub enum Kind {
     StationId,
 }
 
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Breaking => "breaking",
+            Kind::Roundup => "roundup",
+            Kind::Aside => "aside",
+            Kind::StationId => "station_id",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Script {
     pub v: u32,
