@@ -30,6 +30,10 @@ pub struct Segment {
     pub transcript: String,
     #[serde(default)]
     pub effect: Option<String>,
+    /// A short title from the writer (never read on air): the NOW line's
+    /// rolling headline.
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
 impl Segment {

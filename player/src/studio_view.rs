@@ -1,5 +1,5 @@
 //! The wide screen (from 120 columns; drawn for 170 × 60): a full-width
-//! header, NOW and the TIMELINE on the left, the JINGLE STUDIO, STATION
+//! header (no position bar: that is NOW's, [`crate::nowline`]), NOW and the TIMELINE on the left, the JINGLE STUDIO, STATION
 //! and LOG on the right, a key bar at the bottom. Settings, write,
 //! schedule and the playlist open as centered dialogs. Below 120 columns
 //! the compact screen ([`crate::tui::draw`]) is used, with the studio as
@@ -17,7 +17,7 @@ use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Gauge, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::State;
@@ -169,7 +169,7 @@ pub fn plan_of(station: &Station, studio: &Studio, view: &View) -> Plan {
 /// is closed), for paging.
 pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view: &View) -> usize {
     let [header, body, keys] = Layout::vertical([
-        Constraint::Length(4),
+        Constraint::Length(3),
         Constraint::Min(0),
         Constraint::Length(1),
     ])
@@ -530,7 +530,7 @@ fn draw_header(frame: &mut Frame, station: &Station, view: &View, area: Rect) {
         .border_style(red());
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let [top, bar] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)])
+    let [top] = Layout::vertical([Constraint::Length(1)])
         .horizontal_margin(1)
         .areas(inner);
     let app = &station.app;
@@ -620,21 +620,6 @@ fn draw_header(frame: &mut Frame, station: &Station, view: &View, area: Rect) {
         ],
     );
     frame.render_widget(Paragraph::new(right), right_area);
-    mouse::add(
-        bar,
-        Target::Progress {
-            x: bar.x,
-            width: bar.width,
-        },
-    );
-    let total = app.duration.map(clock).unwrap_or_else(|| "--:--".into());
-    frame.render_widget(
-        Gauge::default()
-            .gauge_style(Style::default().fg(Color::Red).bg(Color::Black))
-            .ratio(app.ratio())
-            .label(format!("{} / {}", clock(app.position), total)),
-        bar,
-    );
 }
 
 fn draw_now(frame: &mut Frame, station: &Station, plan: &Plan, view: &View, area: Rect) {
@@ -642,7 +627,7 @@ fn draw_now(frame: &mut Frame, station: &Station, plan: &Plan, view: &View, area
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let app = &station.app;
-    let [state, title, bar, next, air, _] = Layout::vertical([
+    let [state, position, headline, next, air, _] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(1),
@@ -694,28 +679,8 @@ fn draw_now(frame: &mut Frame, station: &Station, plan: &Plan, view: &View, area
         ));
     }
     frame.render_widget(Paragraph::new(hot_line(state, spans)), state);
-    mouse::add(
-        bar,
-        Target::Progress {
-            x: bar.x,
-            width: bar.width,
-        },
-    );
-    frame.render_widget(
-        Paragraph::new(Span::styled(
-            app.now_playing(),
-            Style::default().add_modifier(BOLD),
-        )),
-        title,
-    );
-    let total = app.duration.map(clock).unwrap_or_else(|| "--:--".into());
-    frame.render_widget(
-        Gauge::default()
-            .gauge_style(Style::default().fg(Color::Red).bg(Color::Black))
-            .ratio(app.ratio())
-            .label(format!("{} / {}", clock(app.position), total)),
-        bar,
-    );
+    crate::nowline::draw_position(frame, station, position);
+    crate::nowline::draw_headline(frame, station, headline, view.now);
     let next_line = match &plan.next_jingle {
         Some((at, title)) => {
             let secs = (*at - view.local).num_seconds().max(0);
@@ -1420,6 +1385,148 @@ pub(crate) mod tests {
             assert_eq!(line.width(), 170, "{line}");
         }
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// Puts a voiced jingle on air at `position` of `duration` seconds.
+    /// It "started" in the future so the headline sits at its start
+    /// (elapsed 0) however slow the test runs.
+    pub(crate) fn put_on_air(
+        station: &mut Station,
+        kind: &str,
+        title: Option<&str>,
+        transcript: &str,
+        position: f64,
+        duration: f64,
+    ) {
+        use crate::segments::{Ready, Segment};
+        use crate::station::{Air, OnAir};
+        let segment = Segment {
+            v: 1,
+            id: "seg-roll".into(),
+            script_id: "seg-roll".into(),
+            kind: kind.into(),
+            priority: 50,
+            expires_at: "2099-01-01T00:00:00Z".into(),
+            audio: "seg-roll.wav".into(),
+            duration_seconds: duration,
+            loudness_lufs: -16.,
+            transcript: transcript.into(),
+            effect: None,
+            title: title.map(str::to_string),
+        };
+        station.air = Air::Airing {
+            item: OnAir {
+                id: "seg-roll".into(),
+                kind: kind.into(),
+                transcript: transcript.into(),
+                audio: "seg-roll.wav".into(),
+                effect: true,
+                ready: Some(Ready {
+                    segment,
+                    audio_path: "seg-roll.wav".into(),
+                    expires: Utc::now() + chrono::TimeDelta::hours(1),
+                }),
+                title: "seg-roll".into(),
+                entry: None,
+                between: false,
+            },
+            aired_at: Utc::now(),
+            played: position,
+            position,
+            length: None,
+            started: Instant::now() + std::time::Duration::from_secs(3600),
+            sound: None,
+        };
+    }
+
+    /// The rows of NOW's position line and headline: the row holding
+    /// `marker`, and the one under it.
+    fn now_rows<'a>(s: &'a str, marker: &str) -> (&'a str, &'a str) {
+        let lines: Vec<&str> = s.lines().collect();
+        let i = lines
+            .iter()
+            .position(|l| l.contains(marker))
+            .unwrap_or_else(|| panic!("no {marker:?} in\n{s}"));
+        (lines[i], lines[i + 1])
+    }
+
+    #[test]
+    fn the_position_line_lives_in_now_and_rolls_the_jingle_headline() {
+        let headline =
+            "Merged: the timeline shows asap news five seconds after voicing, oldest first";
+        for (w, h) in [(170u16, 60u16), (80, 30)] {
+            let (home, mut station, studio) = rig(&format!("roll-{w}"));
+            station.app.position = 600.;
+            station.app.duration = Some(1200.);
+            let s = render(&mut station, &studio, &home, w, h);
+            println!("music mode at {w}x{h}:\n{s}");
+            // No bar in the header (its first rows).
+            let header: Vec<&str> = s.lines().take(3).collect();
+            for l in &header {
+                assert!(!l.contains('█') && !l.contains('░'), "{l}");
+                assert!(!l.contains("10:00 / 20:00"), "{l}");
+            }
+            // The NOW line: ▶, the title, a half-full bar, the time.
+            let (line, _) = now_rows(&s, "10:00 / 20:00");
+            assert!(line.contains("▶ "), "{line}");
+            assert!(
+                line.contains("Episode 78") || line.contains("#78"),
+                "{line}"
+            );
+            let full = line.matches('█').count();
+            let empty = line.matches('░').count();
+            assert!(full >= 4 && full.abs_diff(empty) <= 1, "{line}");
+            // One bar on the whole screen (the timeline's "now" row shows
+            // the time too, without a bar).
+            assert_eq!(s.lines().filter(|l| l.contains('█')).count(), 1, "one bar");
+            assert!(!s.contains("JINGLE ·"), "{s}");
+
+            // A jingle airs: the line is the jingle's.
+            put_on_air(
+                &mut station,
+                "news",
+                Some(headline),
+                "Text read on air.",
+                7.,
+                18.,
+            );
+            let s = render(&mut station, &studio, &home, w, h);
+            println!("jingle mode at {w}x{h}:\n{s}");
+            let (line, under) = now_rows(&s, "JINGLE · NEWS · 0:07 / 0:18");
+            assert!(line.contains('█') && line.contains('░'), "{line}");
+            assert!(!line.contains("10:00 / 20:00"), "the music line is gone");
+            assert_eq!(s.lines().filter(|l| l.contains('█')).count(), 1, "one bar");
+            // The headline window: its start, cut to the row.
+            assert!(under.contains("Merged: the timeline"), "{under}");
+            assert!(!under.contains("oldest first"), "too long to fit: {under}");
+            for l in s.lines() {
+                assert_eq!(l.width(), w as usize, "{l}");
+            }
+            // No segment title: the first words of the text; a short one
+            // does not scroll.
+            put_on_air(
+                &mut station,
+                "breaking",
+                None,
+                "Экстренный выпуск 📻 today",
+                0.,
+                9.,
+            );
+            let s = render(&mut station, &studio, &home, w, h);
+            let (_, under) = now_rows(&s, "JINGLE · BREAKING · 0:00 / 0:09");
+            assert!(under.contains("Экстренный выпуск 📻 today"), "{under}");
+            for l in s.lines() {
+                assert_eq!(l.width(), w as usize, "{l}");
+            }
+            // It ends: back to the music line.
+            station.air = crate::station::Air::Idle;
+            let s = render(&mut station, &studio, &home, w, h);
+            assert!(
+                s.contains("10:00 / 20:00") && !s.contains("JINGLE ·"),
+                "{s}"
+            );
+            std::fs::remove_dir_all(home).unwrap();
+        }
     }
 
     #[test]

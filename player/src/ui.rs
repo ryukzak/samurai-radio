@@ -367,6 +367,15 @@ impl Ui {
     }
 
     fn seek_at(&mut self, column: u16, x: u16, width: u16, time_pos: Option<f64>) -> Vec<Out> {
+        // While a jingle airs the bar is the jingle's.
+        if let Some(j) = self.station.jingle_now() {
+            if j.duration <= 0. {
+                return vec![];
+            }
+            return self
+                .station
+                .segment_seek(fraction(column, x, width) * j.duration);
+        }
         let Some(d) = self.station.app.duration.filter(|d| *d > 0.) else {
             return vec![];
         };
@@ -752,9 +761,15 @@ mod tests {
                 _ => assert_eq!(got.as_ref(), Some(&want), "{text}"),
             }
         }
-        // The progress bar spans the header's second line.
+        // The one progress bar is NOW's position line (the header has
+        // none): the row under NOW's state line, inside the left column.
         let (bar, _) = r.find(|t| matches!(t, Target::Progress { .. }));
-        assert_eq!((bar.y, bar.width), (2, 166));
+        assert_eq!(bar.y, 5);
+        assert!(
+            bar.x > 2 && bar.x + bar.width < crate::studio_view::LEFT_COLUMNS,
+            "{bar:?}"
+        );
+        assert!(bar.width >= 16, "{bar:?}");
         // ←/→ in the key bar are two targets.
         let (x, y) = r.locate("←/→");
         assert_eq!(r.ui.hits.at(x, y), Some(&Target::Key(KeyCode::Left)));
@@ -852,8 +867,8 @@ mod tests {
     }
 
     #[test]
-    fn the_header_seeks_scrubs_pauses_and_sets_the_volume() {
-        println!("header: seek, scrub, play/pause, volume:");
+    fn the_now_line_seeks_scrubs_and_the_header_pauses_and_sets_the_volume() {
+        println!("NOW line: seek, scrub; header: play/pause, volume:");
         let mut r = rig("header");
         let (bar, _) = r.find(|t| matches!(t, Target::Progress { .. }));
         let seek = |outs: &[Out]| {
@@ -865,7 +880,9 @@ mod tests {
         let (x, y) = mid(bar);
         let at = seek(&r.click(x, y)).expect("a seek");
         let d = r.ui.station.app.duration.unwrap();
-        assert!((at / d - 0.5).abs() < 0.01, "{at} of {d}");
+        // Within a column of the middle.
+        let col = 1. / f64::from(bar.width);
+        assert!((at / d - 0.5).abs() <= col, "{at} of {d}");
         println!(
             "  -> seek to {} of {}",
             crate::tui::clock(at),
@@ -881,7 +898,7 @@ mod tests {
                 .is_empty(),
             "the same column: no second seek"
         );
-        assert!((at / d - 0.25).abs() < 0.01, "{at}");
+        assert!((at / d - 0.25).abs() <= col, "{at}");
         println!("  -> scrub to {}", crate::tui::clock(at));
         r.event(MouseEventKind::Up(MouseButton::Left), quarter, y);
         assert!(
@@ -907,6 +924,82 @@ mod tests {
         r.wheel(x, y, false);
         assert_eq!(r.ui.station.app.volume, 65);
         println!("  -> volume 70 -> 75 -> 65");
+    }
+
+    #[test]
+    fn the_now_bar_seeks_the_jingle_while_one_airs() {
+        println!("NOW bar while a jingle airs:");
+        for (w, h) in [(170u16, 60u16), (80, 30)] {
+            let mut r = rig(&format!("jingle-seek-{w}"));
+            r.ui.size = (w, h);
+            crate::studio_view::tests::put_on_air(
+                &mut r.ui.station,
+                "news",
+                Some("Merged: a headline"),
+                "Text.",
+                2.,
+                20.,
+            );
+            let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+            let home = r.home.clone();
+            terminal.draw(|f| r.ui.draw(f, &home)).unwrap();
+            let (bar, _) = r.find(|t| matches!(t, Target::Progress { .. }));
+            let col = 1. / f64::from(bar.width);
+            let at = |outs: &[Out]| {
+                assert!(
+                    !outs.iter().any(|o| matches!(o, Out::Music(_))),
+                    "the music stays: {outs:?}"
+                );
+                outs.iter().find_map(|o| match o {
+                    Out::SegmentSeek(t) => Some(*t),
+                    _ => None,
+                })
+            };
+            let (x, y) = mid(bar);
+            let t = at(&r.ui.mouse(
+                MouseEvent {
+                    kind: MouseEventKind::Down(MouseButton::Left),
+                    column: x,
+                    row: y,
+                    modifiers: KeyModifiers::NONE,
+                },
+                None,
+                Instant::now(),
+            ))
+            .expect("a jingle seek");
+            assert!((t / 20. - 0.5).abs() <= col, "{t}");
+            println!("  {w}x{h}: click ({x},{y}) -> jingle at {t:.1} s of 20");
+            // Drag to the end: the rest is skipped (mpv ends the segment).
+            let end = bar.x + bar.width - 1;
+            let t = at(&r.ui.mouse(
+                MouseEvent {
+                    kind: MouseEventKind::Drag(MouseButton::Left),
+                    column: end,
+                    row: y,
+                    modifiers: KeyModifiers::NONE,
+                },
+                None,
+                Instant::now(),
+            ))
+            .expect("a jingle scrub");
+            assert!(t >= 20. * (1. - 2. * col) && t <= 20., "{t}");
+            println!("  {w}x{h}: drag to ({end},{y}) -> jingle at {t:.1} s of 20");
+            // Once it ended the same bar seeks the music again.
+            r.ui.station.air = crate::station::Air::Idle;
+            terminal.draw(|f| r.ui.draw(f, &home)).unwrap();
+            let (bar, _) = r.find(|t| matches!(t, Target::Progress { .. }));
+            let outs = r.ui.mouse(
+                MouseEvent {
+                    kind: MouseEventKind::Down(MouseButton::Left),
+                    column: bar.x,
+                    row: bar.y,
+                    modifiers: KeyModifiers::NONE,
+                },
+                None,
+                Instant::now(),
+            );
+            assert!(outs.contains(&Out::Music(Command::SeekTo(0.))), "{outs:?}");
+        }
     }
 
     #[test]

@@ -69,8 +69,9 @@ MOUSE: click a pane to focus it; the wheel scrolls the timeline, studio,
       playlist, log and settings. Timeline: click picks a row (the studio
       shows its text), double-click airs a jingle, right-click opens a menu
       (play now, voice, edit, reschedule, remove). Studio: click selects,
-      double-click airs, the [g news] .. [x delete] buttons. Header: click
-      or drag the bar to seek, ▶/⏸ toggles, the wheel on vol changes the
+      double-click airs, the [g news] .. [x delete] buttons. NOW: click
+      or drag the bar to seek (the jingle's own while one airs; to the end
+      skips it); header and NOW: ▶/⏸ toggles, the wheel on vol changes the
       volume. Settings: tabs, sliders (click or drag), toggles, [Preview].
       Dialogs: fields and buttons; a click outside cancels. Every key in
       the bottom bar is clickable. Settings > Screen > Mouse turns it off.

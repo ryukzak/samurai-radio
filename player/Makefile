@@ -1,7 +1,7 @@
 # Samurai Radio, track 1: the player.
 CARGO ?= cargo
 
-.PHONY: build test demo-pfx demo-pfx-headless demo-p1 demo-p1-headless demo-p2 demo-p2-headless demo-p3 demo-p3-headless demo-p3b demo-p3b-headless demo-p3c demo-p3c-headless
+.PHONY: build test demo-roll demo-pfx demo-pfx-headless demo-p1 demo-p1-headless demo-p2 demo-p2-headless demo-p3 demo-p3-headless demo-p3b demo-p3b-headless demo-p3c demo-p3c-headless
 
 build:
 	$(CARGO) build --release
@@ -169,3 +169,17 @@ demo-pfx:
 demo-pfx-headless:
 	@$(CARGO) test --quiet --test pfx -- --test-threads=1 --nocapture 2>&1 | grep -v '^$$'
 	@$(CARGO) test --lib -- transition:: station::tests::the_break station::tests::a_pause_during station::tests::pause_and_seek station::tests::between_episodes station::tests::the_break_in_off render:: 2>&1 | grep '^test \|test result'
+
+# ROLL: the one position line lives in NOW (the header has no bar). While
+# a jingle airs it turns into "JINGLE · KIND · 0:07 / 0:18" with the
+# jingle's bar, and the headline (the segment's title, else its first
+# words) rolls right to left under it. Throwaway RADIO_HOME (demo/roll-home.sh),
+# air mode auto: fx-001 (short title, still), fx-002 (long title, rolls),
+# fx-003 (no title: its first words) air about a minute apart. Click or
+# drag the NOW bar: the music, or the jingle while one airs (to the end
+# skips it). q quits. SILENT=1 plays nothing (mpv --ao=null).
+demo-roll:
+	@$(CARGO) build --release --quiet
+	@H=$$(sh demo/roll-home.sh); \
+	RADIO_HOME=$$H RADIO_VOICE_BIN=$$H/bin/radio-voice ./target/release/radio-player $${SILENT:+--ao null}; \
+	echo "RADIO_HOME was $$H"; echo "aired/:"; ls $$H/aired 2>/dev/null; echo "(rm -rf $$H when done)"

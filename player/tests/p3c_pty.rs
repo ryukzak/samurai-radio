@@ -166,8 +166,10 @@ fn clicks_in_a_real_pty_open_settings_close_them_and_quit() {
     );
     let mark = tui.len();
     tui.click(1, 1);
+    // The studio list's first row sits under the dialog: redrawn once it
+    // closes (ratatui only sends cells that changed).
     assert!(
-        tui.wait_for(mark, b"JINGLES (", 5),
+        tui.wait_for(mark, b"no jingles yet", 5),
         "a click outside closes them"
     );
     println!("click (1,1) outside the dialog: closed, the studio list drawn again");
