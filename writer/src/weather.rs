@@ -446,7 +446,7 @@ pub fn sentence(w: &RepoWeather, since: &str) -> String {
     if w.merges > 0 {
         extra.push(format!(
             "pressure is rising with {}",
-            plural(w.merges, "merged pull request", "merged pull requests")
+            plural(w.merges, "merge", "merges")
         ));
     }
     if let Some(p) = &w.prs
@@ -521,7 +521,7 @@ pub fn prompt(ws: &[RepoWeather], hours: u32, since: &str, target: f64) -> Strin
          Radio, at most {words} words ({target} seconds read aloud). It is a playful 1930s radio \
          weather forecast, but the weather is the state of the repos over the last {hours} hours \
          ({since}): green CI builds are sunny skies, still-failing builds a storm front, flaky or \
-         recovered builds scattered showers, commits the wind, merged pull requests rising \
+         recovered builds scattered showers, commits the wind, merges rising \
          pressure, many open pull requests a front moving in, reverts and merge conflicts \
          lightning, a repo with nothing going on is calm seas in its harbour.\n\
          Facts:\n{}\n\
@@ -742,7 +742,7 @@ mod tests {
         w.merges = 3;
         assert_eq!(
             sentence(&w, "since noon"),
-            "A storm front over sansara: two red builds since noon. Pressure is rising with three merged pull requests. Lightning on the horizon: one revert!"
+            "A storm front over sansara: two red builds since noon. Pressure is rising with three merges. Lightning on the horizon: one revert!"
         );
         let calm = RepoWeather {
             name: "wtf".into(),

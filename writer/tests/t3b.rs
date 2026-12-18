@@ -525,8 +525,8 @@ fn repo_weather_from_ci_fixtures_and_a_git_repo() {
         v["text"],
         "And now the weather in the repos! A storm front over codegen: two red builds since eleven \
          o'clock. A front is moving in: six pull requests open. Sunny skies over sansara, eleven \
-         green builds and a gentle breeze of commits. Pressure is rising with two merged pull \
-         requests. Lightning on the horizon: one revert! Calm seas at the wtf harbour. That's the \
+         green builds and a gentle breeze of commits. Pressure is rising with two merges. \
+         Lightning on the horizon: one revert! Calm seas at the wtf harbour. That's the \
          weather in the repos on Samurai Radio. Back to the music!"
     );
     let src_titles: Vec<&str> = v["sources"]
@@ -570,7 +570,7 @@ fn repo_weather_from_ci_fixtures_and_a_git_repo() {
         t.contains("Sunny skies over sansara, three green builds."),
         "{t}"
     );
-    assert!(t.contains("one merged pull request"), "{t}");
+    assert!(t.contains("rising with one merge"), "{t}"); // W-6: merges, not pull requests
     assert!(
         t.contains("Calm seas at the codegen and wtf harbours"),
         "{t}"
