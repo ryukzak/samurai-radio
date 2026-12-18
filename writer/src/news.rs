@@ -8,6 +8,8 @@ use anyhow::Result;
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Source {
@@ -36,17 +38,25 @@ pub enum Origin {
     Template,
 }
 
+#[derive(Default)]
 pub struct Gen {
     pub offline: bool,
+    /// Transcripts that aired lately: shown to claude so it does not repeat their phrasing.
+    pub recent: Vec<String>,
+    /// Set on SIGTERM/SIGINT: a running claude call is abandoned.
+    pub cancel: Option<Arc<AtomicBool>>,
+    /// Length of a single news script in seconds (default: 18 breaking, 20 roundup).
+    pub target_seconds: Option<f64>,
 }
 
 impl Gen {
     /// Claude text, or the template when offline / on any failure (reason goes to stderr).
-    fn text(&self, prompt: &str, target_seconds: f64, fallback: String) -> (String, Origin) {
+    pub(crate) fn text(&self, prompt: &str, target_seconds: f64, fallback: String) -> (String, Origin) {
         if self.offline {
             return (fallback, Origin::Template);
         }
-        match llm::ask_claude(prompt, llm::TIMEOUT) {
+        let prompt = with_recent(prompt, &self.recent);
+        match llm::ask_claude_cancellable(&prompt, llm::TIMEOUT, self.cancel.as_deref()) {
             Ok(raw) => match speak::sanitize(&raw, target_seconds) {
                 Some(t) => (t, Origin::Claude),
                 None => {
@@ -62,11 +72,26 @@ impl Gen {
     }
 }
 
-fn ts(t: DateTime<Utc>) -> String {
+/// Append the lately aired transcripts, so the new copy reads fresh.
+fn with_recent(prompt: &str, recent: &[String]) -> String {
+    if recent.is_empty() {
+        return prompt.to_string();
+    }
+    let mut p = format!(
+        "{prompt}\n\nThese bulletins aired just before; do NOT reuse their openings, sign-offs or \
+         turns of phrase (vary the greeting, the hook and the hand-back to the music):"
+    );
+    for r in recent {
+        p.push_str(&format!("\n- \"{}\"", crate::util::truncate(&crate::util::one_line(r), 400)));
+    }
+    p
+}
+
+pub(crate) fn ts(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-fn words_for(seconds: f64) -> usize {
+pub(crate) fn words_for(seconds: f64) -> usize {
     (seconds * WORDS_PER_SECOND).round() as usize
 }
 
@@ -129,7 +154,7 @@ pub fn news_prompt(e: &GitEvent, target: f64, now: DateTime<Utc>) -> String {
     )
 }
 
-fn kind_for(e: &GitEvent) -> &'static str {
+pub(crate) fn kind_for(e: &GitEvent) -> &'static str {
     match e.kind {
         GitKind::Merge | GitKind::Tag => "breaking",
         _ => "roundup",
@@ -138,7 +163,7 @@ fn kind_for(e: &GitEvent) -> &'static str {
 
 pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Origin) {
     let breaking = kind_for(e) == "breaking";
-    let target = if breaking { 18.0 } else { 20.0 };
+    let target = g.target_seconds.unwrap_or(if breaking { 18.0 } else { 20.0 });
     let (text, origin) = g.text(&news_prompt(e, target, now), target, speak::template_news(e));
     let s = Script {
         v: 1,
@@ -167,4 +192,43 @@ pub fn git_news(g: &Gen, repo: &Path, since: DateTime<Utc>, max: usize, out_dir:
         written.push((write_script(out_dir, &s)?, origin));
     }
     Ok((events, written))
+}
+
+/// One script for several small events (new branches, worktrees, commit batches): a `roundup`
+/// whose id is derived from the member ids, so the same batch always gets the same id.
+pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Origin) {
+    use sha2::{Digest, Sha256};
+    if events.len() == 1 {
+        return news(g, &events[0], now);
+    }
+    let base = g.target_seconds.unwrap_or(18.0);
+    let subjects = speak::by_subject(events).len();
+    let target = (base + 5.0 * (subjects as f64 - 1.0)).min(45.0);
+    let mut ids: Vec<&str> = events.iter().map(|e| e.id.as_str()).collect();
+    ids.sort();
+    let mut h = Sha256::new();
+    h.update(ids.join("\0").as_bytes());
+    let hex: String = h.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let facts = speak::roundup_facts(events);
+    let prompt = format!(
+        "Write a short radio news roundup of at most {words} words ({target} seconds read aloud) \
+         covering these smaller happenings in the Samurai workshop's code repository (the workshop \
+         is where Samurai Radio itself is being built by its player, voice and writer tracks):{facts}\n\
+         Open like a 1930s newsreader doing the roundup, give each line one brisk sentence in plain \
+         words a listener understands, and close by handing back to the music.",
+        words = words_for(target),
+    );
+    let (text, origin) = g.text(&prompt, target, speak::template_roundup(events));
+    let s = Script {
+        v: 1,
+        id: format!("git-roundup-{hex}"),
+        kind: "roundup".into(),
+        priority: events.iter().map(|e| e.score).max().unwrap_or(0).min(100),
+        created_at: ts(now),
+        expires_at: ts(now + Duration::days(3)),
+        target_seconds: target,
+        text,
+        sources: events.iter().map(|e| Source { kind: "git".into(), title: e.title.clone() }).collect(),
+    };
+    (s, origin)
 }

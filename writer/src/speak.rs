@@ -77,15 +77,16 @@ fn decap(s: &str) -> String {
 }
 
 /// "a, b and c".
-fn join_and(items: &[String]) -> String {
+pub fn join_and(items: &[String]) -> String {
     match items.len() {
         0 => String::new(),
         1 => items[0].clone(),
+        2 => format!("{} and {}", items[0], items[1]),
         n => format!("{}, and {}", items[..n - 1].join(", "), items[n - 1]),
     }
 }
 
-fn number(n: usize) -> String {
+pub fn number(n: usize) -> String {
     const W: [&str; 13] = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
     W.get(n).map(|s| s.to_string()).unwrap_or_else(|| n.to_string())
 }
@@ -142,9 +143,90 @@ pub fn template_news(e: &GitEvent) -> String {
 pub const INTRO_TEMPLATE: &str =
     "Good evening, ladies and gentlemen ... this is Samurai Radio, bringing you the latest from the workshop. ... Stay tuned!";
 
-fn capital(s: &str) -> String {
+pub fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// Short spoken phrase for one event, used in roundups and status lines:
+/// "merge of the voice track", "work begun on the writer track", "three commits on the player track".
+pub fn headline(e: &GitEvent) -> String {
+    let who = speak_subject(e);
+    match e.kind {
+        GitKind::Merge => format!("merge of {who}"),
+        GitKind::Tag => format!("new milestone {who}"),
+        GitKind::NewBranch => format!("work begun on {who}"),
+        GitKind::Worktree => format!("a new workbench for {who}"),
+        GitKind::Commits if e.count == 1 => format!("one commit on {who}"),
+        GitKind::Commits => format!("{} commits on {who}", number(e.count)),
+    }
+}
+
+/// Events grouped by what they are about (branch or tag), in first-seen order: a roundup says
+/// one thing per branch, not "work began on the writer track" and "five commits on the writer track".
+pub fn by_subject(events: &[GitEvent]) -> Vec<Vec<&GitEvent>> {
+    let mut groups: Vec<Vec<&GitEvent>> = Vec::new();
+    for e in events {
+        match groups.iter_mut().find(|g| g[0].subject == e.subject) {
+            Some(g) => g.push(e),
+            None => groups.push(vec![e]),
+        }
+    }
+    groups
+}
+
+/// What happened to one subject, as short clauses: "work has begun", "five new commits landed, among them x".
+fn group_clauses(g: &[&GitEvent]) -> Vec<String> {
+    let mut v = Vec::new();
+    for e in g {
+        let hl = highlights(e, 1);
+        v.push(match e.kind {
+            GitKind::NewBranch => "work has begun".to_string(),
+            GitKind::Worktree => "a fresh workbench has been set up".to_string(),
+            GitKind::Commits => match (e.count, hl.first()) {
+                (1, Some(h)) => format!("one new commit landed: {h}"),
+                (1, None) => "one new commit landed".to_string(),
+                (n, Some(h)) => format!("{} new commits landed, among them {h}", number(n)),
+                (n, None) => format!("{} new commits landed", number(n)),
+            },
+            GitKind::Merge => "it was merged into the main line".to_string(),
+            GitKind::Tag => "a new milestone was marked".to_string(),
+        });
+    }
+    v
+}
+
+/// Prompt facts for a roundup: one line per subject.
+pub fn roundup_facts(events: &[GitEvent]) -> String {
+    let mut facts = String::new();
+    for g in by_subject(events) {
+        let mut hl: Vec<String> = Vec::new();
+        for e in &g {
+            for h in highlights(e, 3) {
+                if !hl.contains(&h) && hl.len() < 3 {
+                    hl.push(h);
+                }
+            }
+        }
+        let what: Vec<String> = g.iter().map(|e| headline(e)).collect();
+        facts.push_str(&format!("\n- {}: {}", speak_subject(g[0]), what.join("; ")));
+        if !hl.is_empty() {
+            facts.push_str(&format!(" (changes: {})", hl.join("; ")));
+        }
+    }
+    facts
+}
+
+/// Deterministic roundup of several small events (the offline / fallback path), one sentence per subject.
+pub fn template_roundup(events: &[GitEvent]) -> String {
+    let parts: Vec<String> = by_subject(events)
+        .iter()
+        .map(|g| format!("on {}, {}", speak_subject(g[0]), join_and(&group_clauses(g))))
+        .collect();
+    format!(
+        "And now, the workshop roundup ... {}. ... That is the roundup. Now, back to the music!",
+        capital(&parts.join(" ... "))
+    )
 }
 
 /// Clean LLM output into plain spoken text, or `None` if it is unusable.

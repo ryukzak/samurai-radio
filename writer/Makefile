@@ -11,7 +11,7 @@ FIXTURE_REPOS := HealthSamurai/hyper-fhir-studio,HealthSamurai/aidbox-docs,Healt
 NEWS_REPO ?= $(abspath $(shell git rev-parse --path-format=absolute --git-common-dir)/..)
 NEWS_OUT  ?= target/demo-news-text
 
-.PHONY: build test demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline fixtures clean
+.PHONY: build test demo-t2b demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline fixtures clean
 build:
 	cargo build --release --quiet
 
@@ -23,6 +23,13 @@ test: build
 	$(BIN) intro --out-dir target/test-news --offline >/dev/null
 	$(BIN) git-news --repo .. --since 30d --max 3 --out-dir target/test-news --offline >/dev/null
 	python3 ../contracts/validate.py target/test-news
+	python3 ../contracts/validate.py target/test-watch
+
+# T2b: the watch worker on the main repo for ~2 min (DEMO_SECONDS), throwaway RADIO_HOME, real
+# claude. Prints status lines while it runs, then the scripts it wrote. Never touches the repo.
+DEMO_SECONDS ?= 120
+demo-t2b: build
+	./demo_t2b.sh $(abspath $(BIN)) $(NEWS_REPO) $(DEMO_SECONDS)
 
 # T2a: intro jingle + the top news story from the main repo's last 7 days, words by the
 # signed-in Claude CLI (falls back to templates if claude fails). Prints both scripts' text.

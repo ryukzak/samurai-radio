@@ -3,6 +3,9 @@
 //! T2a (simplest path): local git history -> [`gitlog`] events -> [`news`] scripts, words by the
 //! Claude CLI ([`llm`]) or deterministic templates ([`speak`]).
 //!
+//! T2b: [`watch`] worker (seen state, rate limit, roundups), [`settings`] descriptor and
+//! `config/writer.toml` reload, [`status`] file.
+//!
 //! T1: setup wizard + GitHub/blog collectors (kept, not used by T2a).
 //!
 //! Pipeline: collectors (GitHub via the `gh` CLI, blog RSS/Atom) -> [`event::Event`]
@@ -22,7 +25,10 @@ pub mod news;
 pub mod paths;
 pub mod preview;
 pub mod score;
+pub mod settings;
 pub mod setup;
 pub mod speak;
+pub mod status;
 pub mod store;
 pub mod util;
+pub mod watch;

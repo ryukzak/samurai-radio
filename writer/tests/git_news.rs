@@ -94,7 +94,7 @@ fn offline_scripts_are_speakable_and_valid() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = workshop(tmp.path());
     let out = tmp.path().join("scripts");
-    let g = Gen { offline: true };
+    let g = Gen { offline: true, ..Default::default() };
     let now = Utc::now() + Duration::minutes(1);
 
     let (intro, o) = news::intro(&g, now);
