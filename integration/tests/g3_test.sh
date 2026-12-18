@@ -1,0 +1,169 @@
+#!/bin/sh
+# G3 test (`make demo-g3`): the live station supervisor (integration/station.sh) against a throwaway git repo
+# with fake player/writer/voice binaries and a stub cargo. No audio, no real build, no Claude: runs unattended.
+#   master moves -> build -> control/restart.json -> player exits 75 -> relaunched -> merge news --since-commit;
+#   build failure -> no restart, status error; first start -> no news; player ignores the request -> SIGTERM
+#   fallback; RESTART_MODE=kill; old writer -> --since fallback; quit -> no leftover processes.
+set -eu
+HERE=$(cd "$(dirname "$0")" && pwd); REPO=$(dirname "$(dirname "$HERE")")
+ST=$REPO/integration/station.sh
+T=$(mktemp -d "${TMPDIR:-/tmp}/g3tag.XXXXXX"); TAG=$(basename "$T")
+FAKE=$T/fake; CALLS=$T/calls.log; H=$T/home; R=$T/root
+mkdir -p "$FAKE" "$T/bin" "$H"; : >"$CALLS"
+PASS=0
+ok() { PASS=$((PASS + 1)); echo "ok $PASS - $*"; }
+dump() {
+  for f in "$CALLS" "$H/logs/station.log" "$T/station.out"; do [ -f "$f" ] && { echo "--- $f"; cat "$f"; }; done
+}
+fail() { echo "FAIL - $*"; dump; finish 1; }
+finish() {
+  [ -n "${SPID:-}" ] && kill "$SPID" 2>/dev/null
+  pkill -f "$TAG" 2>/dev/null || true
+  [ "$1" = 0 ] && rm -rf "$T"
+  exit "$1"
+}
+# wait_for DESC CMD...: poll CMD for up to 20 s.
+wait_for() {
+  _d=$1; shift; _i=0
+  until "$@"; do _i=$((_i + 1)); [ "$_i" -lt 100 ] || fail "timed out: $_d"; sleep 0.2; done
+}
+count() { grep -c -- "$1" "$CALLS" || true; }
+has() { grep -q -- "$1" "$2" 2>/dev/null; }
+# shellcheck disable=SC2329 # invoked through wait_for
+is_count() { [ "$(count "$1")" = "$2" ]; }
+field() { sed -n "s/.*\"$1\" *: *\"\([^\"]*\)\".*/\1/p" "$2"; }
+g() { git -C "$R" -c user.name=g3 -c user.email=g3@example.invalid -c commit.gpgsign=false "$@"; }
+merge() { echo "$1" >>"$R/CHANGES"; g commit -q -am "Merge $1"; g rev-parse HEAD; }
+
+# --- a throwaway repo with three fake crates ------------------------------------------------------------------
+mkdir -p "$R"; g init -q -b master
+echo "target/" >"$R/.gitignore"; echo start >"$R/CHANGES"
+for c in player writer voice; do mkdir -p "$R/$c/target/release"; echo "[package]" >"$R/$c/Cargo.toml"; done
+cat >"$R/player/target/release/radio-player" <<EOF
+#!/bin/sh
+echo "player start \$*" >>"$CALLS"
+while :; do
+  if [ -f "\$RADIO_HOME/control/restart.json" ] && [ ! -f "$FAKE/player_ignores_restart" ]; then
+    echo "player restart \$(cat "\$RADIO_HOME/control/restart.json")" >>"$CALLS"
+    rm -f "\$RADIO_HOME/control/restart.json"; exit 75
+  fi
+  if [ -f "$FAKE/player_quit" ]; then rm -f "$FAKE/player_quit"; echo "player quit" >>"$CALLS"; exit 0; fi
+  sleep 0.2
+done
+EOF
+cat >"$R/writer/target/release/radio-writer" <<EOF
+#!/bin/sh
+if [ "\$1 \${2:-}" = "git-news --help" ]; then
+  echo "Usage: radio-writer git-news [--repo R] [--since S] --out-dir D"
+  [ -f "$FAKE/writer_old" ] || echo "      --since-commit <SHA>   --air-asap"
+  exit 0
+fi
+echo "writer \$*" >>"$CALLS"
+EOF
+cat >"$R/voice/target/release/radio-voice" <<EOF
+#!/bin/sh
+echo "voice \$*" >>"$CALLS"
+while :; do sleep 1; done
+EOF
+chmod +x "$R"/*/target/release/radio-*
+cat >"$T/bin/cargo" <<EOF
+#!/bin/sh
+echo "cargo \$* in \$(basename "\$PWD")" >>"$CALLS"
+if [ -f "$FAKE/cargo_fail" ]; then echo "error[E0425]: cannot find value \\\`x\\\` in this scope" >&2; exit 101; fi
+touch "target/release/radio-\$(basename "\$PWD")"
+EOF
+chmod +x "$T/bin/cargo"
+g add -A; g commit -q -m "initial"; C1=$(g rev-parse HEAD)
+
+start_station() {
+  env PATH="$T/bin:$PATH" STATION_ROOT="$R" RADIO_HOME="$H" STATION_POLL=1 RESTART_WAIT=2 NO_RENDER=1 \
+    OFFLINE=0 "$@" "$ST" --headless-g3-test </dev/null >>"$T/station.out" 2>&1 &
+  SPID=$!
+}
+stop_station() {
+  : >"$FAKE/player_quit"
+  _i=0; while kill -0 "$SPID" 2>/dev/null; do _i=$((_i + 1)); [ "$_i" -lt 100 ] || fail "station did not stop"; sleep 0.2; done
+  code=0; wait "$SPID" || code=$?; SPID=""
+  [ "$code" = 0 ] || fail "station exit code $code"
+  _i=0; while pgrep -f "$TAG" >/dev/null; do
+    _i=$((_i + 1)); [ "$_i" -lt 15 ] || { pgrep -fl "$TAG"; fail "leftover processes"; }; sleep 0.2
+  done
+}
+
+echo "# G3 live station test (repo $R, RADIO_HOME $H)"
+# 1. first start: build at start, player + voice worker up, state recorded, no news.
+start_station
+wait_for "player started" is_count "player start" 1
+wait_for "voice worker" is_count "voice watch" 1
+wait_for "state file" has "$C1" "$H/state/station.json"
+[ "$(count 'cargo build --release --locked -q in')" = 3 ] || fail "startup build"
+ok "first start: built 3 crates, player and radio-voice watch running, state last_commit=$(printf '%.9s' "$C1")"
+sleep 1.5
+[ "$(count 'writer git-news')" = 0 ] || fail "news on first start"
+[ "$(count 'writer watch')" = 0 ] || fail "writer watch started"
+ok "first start: no merge news, no writer watch"
+
+# 2. a merge: background build -> restart.json -> player exits 75 -> relaunched -> news --since-commit C1.
+C2=$(merge "track/player")
+wait_for "restart request obeyed" is_count "player restart" 1
+has "\"commit\":\"$C2\"" "$CALLS" || fail "restart.json commit"
+has '"reason":"merge"' "$CALLS" || fail "restart.json reason"
+[ "$(count 'cargo build --release --locked in')" = 3 ] || fail "background build"
+ok "master moved: built (nice, --locked), control/restart.json {reason merge, commit $(printf '%.9s' "$C2")}, player exited 75"
+wait_for "player relaunched" is_count "player start" 2
+wait_for "merge news" has "writer git-news" "$CALLS"
+has "writer git-news --repo $R --since-commit $C1 --air-asap --out-dir $H/scripts" "$CALLS" || fail "news args"
+ok "relaunched; merge news: git-news --since-commit $(printf '%.9s' "$C1") --air-asap"
+wait_for "state moved" has "$C2" "$H/state/station.json"
+wait_for "voice restarted on a new voice binary" is_count "voice watch" 2
+ok "state last_commit=$(printf '%.9s' "$C2"); voice worker restarted on the new voice binary"
+
+# 3. a broken merge: build fails -> no restart, status error, old build keeps playing.
+: >"$FAKE/cargo_fail"
+C3=$(merge "track/broken")
+wait_for "status error" has '"state":"error"' "$H/status/station.status.json"
+has 'E0425' "$H/status/station.status.json" || fail "error text in status"
+sleep 3
+[ "$(count 'player start')" = 2 ] && [ ! -f "$H/control/restart.json" ] || fail "restarted on a failed build"
+ok "build of $(printf '%.9s' "$C3") failed: no restart; status: $(field message "$H/status/station.status.json" | cut -c1-90)..."
+if command -v python3 >/dev/null; then
+  python3 "$REPO/contracts/validate.py" "$H/status" >/dev/null || fail "status file invalid"
+  ok "status/station.status.json validates (status v1)"
+fi
+
+# 4. the fix lands, but this player ignores control/restart.json: SIGTERM fallback after RESTART_WAIT.
+rm -f "$FAKE/cargo_fail"; : >"$FAKE/player_ignores_restart"
+C4=$(merge "track/fix")
+wait_for "fallback relaunch" is_count "player start" 3
+has "fallback, SIGTERM" "$H/logs/station.log" || fail "fallback not logged"
+[ ! -f "$H/control/restart.json" ] || fail "restart.json left behind"
+ok "player ignored control/restart.json for 2 s: SIGTERM fallback, relaunched on $(printf '%.9s' "$C4")"
+rm -f "$FAKE/player_ignores_restart"
+wait_for "news since C2" has "writer git-news --repo $R --since-commit $C2 --air-asap" "$CALLS"
+ok "merge news covers the failed and the fixed merge: --since-commit $(printf '%.9s' "$C2")"
+
+# 5. quit: the station stops with the player, takes its workers along.
+stop_station
+has '"state":"stopped"' "$H/status/station.status.json" || fail "status stopped"
+ok "player quit (exit 0): station stopped, no leftover processes (pgrep -f $TAG), status stopped"
+
+# 6. merged while off the air + an old writer (no --since-commit) + RESTART_MODE=kill.
+: >"$FAKE/writer_old"
+C5=$(merge "track/writer")
+start_station RESTART_MODE=kill
+wait_for "fallback news" has "writer git-news --repo $R --since 1h --out-dir $H/scripts" "$CALLS"
+has "air_asap not available yet" "$H/logs/station.log" || fail "air_asap fallback not logged"
+ok "merged while off ($(printf '%.9s' "$C5")): old writer -> git-news --since 1h, logged 'air_asap not available yet'"
+n=$(count "player start")
+C6=$(merge "track/voice")
+wait_for "kill-mode relaunch" is_count "player start" $((n + 1))
+has "restart: SIGTERM player" "$H/logs/station.log" || fail "kill mode"
+[ "$(count 'player restart')" = 1 ] || fail "kill mode used restart.json"
+ok "RESTART_MODE=kill: SIGTERM at once, relaunched on $(printf '%.9s' "$C6")"
+stop_station
+ok "second run stopped, no leftover processes"
+
+echo "--- station.log (real output)"; cat "$H/logs/station.log"
+echo "--- fake binaries were called with"; cat "$CALLS"
+echo "PASS: $PASS checks"
+finish 0
