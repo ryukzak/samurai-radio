@@ -27,6 +27,7 @@ test: build
 	python3 ../contracts/validate.py target/test-t3/routine target/test-t3/retro target/test-t3b/weather-out
 	python3 ../contracts/validate.py target/test-t3c/singles/out target/test-t3c/roundup/out target/test-t3c/when/out
 	python3 ../contracts/validate.py target/test-t3d/config/scripts target/test-t3d/templates/singles target/test-t3d/templates/merged target/test-t3d/prompt/merged
+	python3 ../contracts/validate.py target/test-t3e/every/scripts target/test-t3e/every/merged target/test-t3e/claude/with-title/scripts target/test-t3e/claude/messy-title/scripts target/test-t3e/claude/no-title/scripts target/test-t3e/claude/plain-text/scripts
 	python3 ../contracts/validate.py target/test-w1/twice/scripts target/test-w1/fresh/scripts target/test-w1/fallback/scripts target/test-w1/settings/scripts
 	$(BIN) --home target/test-home retro --period week --repo .. --out-dir target/test-news --offline >/dev/null
 	python3 ../contracts/validate.py target/test-news

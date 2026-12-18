@@ -46,6 +46,10 @@ pub struct Script {
     /// [`label`] when the script is written.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// T3e: the headline the player rolls along the position line while the jingle airs
+    /// (at most [`crate::headline::MAX_CHARS`] characters; never read on air).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -102,6 +106,9 @@ pub struct Gen {
     /// T3d: who did it, as speakable names (`[writer.people]` applied; `gh` for PR authors only
     /// when online).
     pub people: crate::people::Namer,
+    /// T3e: the headline claude wrote with the last [`Gen::text`] words (`None`: template words,
+    /// or claude's reply had none). Read it with [`Gen::headline`] right after each text.
+    pub title: std::sync::Mutex<Option<String>>,
 }
 
 impl Default for Gen {
@@ -118,6 +125,7 @@ impl Default for Gen {
             fallback: Default::default(),
             offline_reason: None,
             people: Default::default(),
+            title: Default::default(),
         }
     }
 }
@@ -144,7 +152,9 @@ impl Gen {
             Some(p) => lang::with_phrase(&t, p.phrase),
             None => t,
         };
+        self.set_title(None);
         let template = |why: String| {
+            self.set_title(None);
             crate::progress::stage("check", &format!("template words: {why}"));
             *self.fallback.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
             (vetted(fallback.clone()), Origin::Template)
@@ -177,10 +187,12 @@ impl Gen {
         match reply {
             Ok(raw) => {
                 crate::progress::stage("check", "checking claude's words");
-                let (body, said) = lang::split_phrase(&raw);
+                let (words, title) = llm::split_reply(&raw);
+                let (body, said) = lang::split_phrase(&words);
                 match speak::sanitize(&body, target_seconds) {
                     Some(t) if required.iter().all(|r| t.contains(r)) => {
                         *self.fallback.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                        self.set_title(title.as_deref().and_then(crate::headline::clean));
                         match phrase {
                             Some(p) => {
                                 match said.as_deref().and_then(|x| lang::clean_phrase(p.lang, x)) {
@@ -215,6 +227,20 @@ impl Gen {
                 template(crate::util::one_line(&format!("{e:#}")))
             }
         }
+    }
+
+    fn set_title(&self, t: Option<String>) {
+        *self.title.lock().unwrap_or_else(|e| e.into_inner()) = t;
+    }
+
+    /// T3e: the script's `title`: claude's headline from the last [`Gen::text`] (cleaned, at
+    /// most 60 characters), else `fallback` (the template headline from the facts), cleaned.
+    pub fn headline(&self, fallback: &str) -> Option<String> {
+        self.title
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .or_else(|| crate::headline::clean(fallback))
     }
 
     /// Why the last script's words are a template (`None`: claude wrote them). Clears it.
@@ -383,6 +409,9 @@ pub struct Made {
     pub words: usize,
     pub seconds: f64,
     pub target_seconds: f64,
+    /// T3e: the headline (script `title`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// W1: write `s` under a fresh id ([`fresh_id`]) with its words note ([`label`]); never
@@ -415,6 +444,7 @@ pub fn write_fresh(
         words,
         seconds: ((words as f64 / WORDS_PER_SECOND) * 10.0).round() / 10.0,
         target_seconds: s.target_seconds,
+        title: s.title.clone(),
     })
 }
 
@@ -483,6 +513,11 @@ pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Origin) 
         covers: None,
         air_asap: false,
         origin: None,
+        title: g.headline(match part {
+            DayPart::Morning => "Good morning from Samurai Radio",
+            DayPart::Afternoon => "Good afternoon from Samurai Radio",
+            DayPart::Evening => "Good evening from Samurai Radio",
+        }),
     };
     (s, origin)
 }
@@ -608,6 +643,7 @@ pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Origin) {
         covers: None,
         air_asap: false,
         origin: None,
+        title: g.headline(&crate::headline::for_event(e, &who)),
     };
     (s, origin)
 }
@@ -705,6 +741,11 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Ori
         covers: None,
         air_asap: false,
         origin: None,
+        title: g.headline(&crate::headline::for_roundup(
+            "Workshop roundup",
+            events,
+            &crew,
+        )),
     };
     (s, origin)
 }

@@ -224,6 +224,34 @@ pub fn prompt(s: &Summary, target: f64, label: &str) -> String {
     )
 }
 
+/// T3e: the template headline: "This week in review: 3 merges, 1 release, 14 commits".
+pub fn headline(covers_label: &str, s: &Summary) -> String {
+    let label = speak::capital(covers_label.strip_prefix("on ").unwrap_or(covers_label));
+    if s.is_quiet() {
+        return format!("{label}: a quiet spell in the workshop");
+    }
+    let n = |k: usize, one: &str, many: &str| match k {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        k => Some(format!("{k} {many}")),
+    };
+    let parts: Vec<String> = [
+        n(s.merges, "merge", "merges"),
+        n(s.tags, "release", "releases"),
+        n(s.commits, "commit", "commits"),
+        n(s.new_branches, "new branch", "new branches"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    // As many counts as fit whole: never "4 commits, 2 new".
+    let c: Vec<String> = (1..=parts.len())
+        .rev()
+        .map(|k| format!("{label} in review: {}", parts[..k].join(", ")))
+        .collect();
+    crate::headline::first_fit(&c)
+}
+
 /// The retro script for `from..to`, from already summarised facts.
 pub fn retro_script(
     g: &Gen,
@@ -275,10 +303,11 @@ pub fn retro_script(
         covers: Some(Covers {
             from: ts(from),
             to: ts(to),
-            label: covers_label,
+            label: covers_label.clone(),
         }),
         air_asap: false,
         origin: None,
+        title: g.headline(&headline(&covers_label, s)),
     };
     (script, origin)
 }
