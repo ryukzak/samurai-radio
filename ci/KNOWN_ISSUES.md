@@ -2,7 +2,7 @@
 
 **Master is green.** GitHub CI passed on `f4f321a`; `make ci` passes locally (fmt, clippy
 `-D warnings`, build, test and cargo-deny per crate; contracts; shellcheck; actionlint; hygiene;
-gitleaks). Tests: player 220, writer 183 (1 ignored), voice 72 + 2 real-model tests ignored without
+gitleaks). Tests: player 220, writer 182 + 1 ignored, voice 72 + 2 real-model tests ignored without
 weights. Nothing is `continue-on-error`.
 
 **Timing flakes (to be made deterministic in R1).** CI was red in 7 of the 10 runs before
@@ -31,7 +31,7 @@ on the host (macOS). A shell fixture that uses BSD-only or GNU-only flags (`date
 | `cargo fmt --check` | pass | pass | pass |
 | `cargo clippy --all-targets -- -D warnings` | pass | pass | pass |
 | build (release) | pass | pass | pass |
-| test | pass (220, mpv silent) | pass (183 + offline runs validated) | pass (72; 2 real-model tests ignored without weights) |
+| test | pass (220, mpv silent) | pass (182 + 1 ignored; offline runs validated) | pass (72; 2 real-model tests ignored without weights) |
 | `cargo deny` advisories | pass | pass | pass (with documented ignores) |
 | `cargo deny` bans/licenses/sources | pass | pass | pass |
 | shellcheck (tracked `*.sh`), actionlint, hygiene, gitleaks, contracts | pass | | |
