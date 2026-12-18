@@ -11,7 +11,7 @@ FIXTURE_REPOS := HealthSamurai/hyper-fhir-studio,HealthSamurai/aidbox-docs,Healt
 NEWS_REPO ?= $(abspath $(shell git rev-parse --path-format=absolute --git-common-dir)/..)
 NEWS_OUT  ?= target/demo-news-text
 
-.PHONY: build test demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline demo-t1-offline-all fixtures clean
+.PHONY: build test demo-t3e demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline demo-t1-offline-all fixtures clean
 build:
 	cargo build --release --quiet
 
@@ -31,6 +31,14 @@ test: build
 	python3 ../contracts/validate.py target/test-w1/twice/scripts target/test-w1/fresh/scripts target/test-w1/fallback/scripts target/test-w1/settings/scripts
 	$(BIN) --home target/test-home retro --period week --repo .. --out-dir target/test-news --offline >/dev/null
 	python3 ../contracts/validate.py target/test-news
+
+# T3e: a headline (script `title`, at most 60 characters) on every jingle, for the player's
+# rolling title line: template headlines from every command on a throwaway repo, a stub claude's
+# {text, title} reply (and the older replies without one), polish's title. Prints id + title +
+# the first 60 characters of text per script. ONLINE=1: the real claude on this repo's last 3
+# merges. Never touches ~/.samurai-radio or the repo.
+demo-t3e: build
+	./demo_t3e.sh $(abspath $(BIN)) $(NEWS_REPO) $(ONLINE)
 
 # T3d: names in the news. A throwaway repo with real-name, email-only and handle-only authors,
 # a Co-authored-by trailer (a person and an AI), a bot and a .mailmap entry: who each story
