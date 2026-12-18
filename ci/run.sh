@@ -62,7 +62,7 @@ crate_test() {
 
 crate() {
   c=$1
-  run "fmt:$c" sh -c "cd $c && cargo fmt --check"
+  run "fmt:$c" sh -c "cd $c && cargo fmt --check -- --color=never"
   run "clippy:$c" sh -c "cd $c && cargo clippy --locked --all-targets -- -D warnings"
   run "build:$c" sh -c "cd $c && cargo build --locked --release"
   if [ "$c" = player ] && ! have mpv; then skip "test:$c" "mpv missing"; else run "test:$c" crate_test "$c"; fi
