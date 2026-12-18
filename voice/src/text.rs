@@ -154,6 +154,16 @@ fn pause_after(text: &str) -> u32 {
     }
 }
 
+/// Re-base a chunk pause on a configured sentence pause, keeping the extra length that
+/// `...` and blank lines get: 220 -> sp, 450 -> sp + 230, 700 -> sp + 480, 0 stays 0.
+pub fn scale_pause(pause_ms: u32, sentence_pause_ms: u32) -> u32 {
+    if pause_ms == 0 {
+        0
+    } else {
+        sentence_pause_ms + pause_ms.saturating_sub(SENTENCE_PAUSE_MS)
+    }
+}
+
 /// Cut `text` into render chunks with the pause that follows each one.
 pub fn chunks(text: &str, split: Split) -> Vec<Chunk> {
     let paras = paragraphs(text);
@@ -201,6 +211,15 @@ pub fn max_frames_for(text: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scale_pause_keeps_extra_length() {
+        assert_eq!(scale_pause(SENTENCE_PAUSE_MS, 300), 300);
+        assert_eq!(scale_pause(ELLIPSIS_PAUSE_MS, 300), 530);
+        assert_eq!(scale_pause(PARAGRAPH_PAUSE_MS, 0), 480);
+        assert_eq!(scale_pause(0, 300), 0);
+        assert_eq!(scale_pause(SENTENCE_PAUSE_MS, SENTENCE_PAUSE_MS), SENTENCE_PAUSE_MS);
+    }
 
     const S1: &str = "Good evening, ladies and gentlemen, and welcome \u{2014} welcome! \u{2014} to Samurai Radio, broadcasting live from the engine room of your very own code. Stay tuned, folks!";
 
