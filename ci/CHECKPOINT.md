@@ -21,10 +21,10 @@ for tools that are not installed on this Mac.
   (a comment explains SHA pinning). Jobs:
   - `fmt (crate)`: `cargo fmt --check`, ubuntu, matrix player/writer/voice.
   - `clippy (crate)`: `cargo clippy --locked --all-targets -- -D warnings`; player and voice on
-    macos-14, writer on ubuntu; Swatinem/rust-cache per crate.
-  - `build + test (crate)`: `cargo build --locked --release`, then: player `cargo test` on macos-14
+    macos-latest, writer on ubuntu; Swatinem/rust-cache per crate.
+  - `build + test (crate)`: `cargo build --locked --release`, then: player `cargo test` on macos-latest
     after `brew install mpv` (silent, `--ao null`); writer `make test` on ubuntu with setup-python +
-    `pip install jsonschema` and `fetch-depth: 0`; voice `cargo test --release` on macos-14 after
+    `pip install jsonschema` and `fetch-depth: 0`; voice `cargo test --release` on macos-latest after
     `brew install ffmpeg` (Metal build; the real-model test is `#[ignore]` without weights).
   - `cargo-deny (crate)`: EmbarkStudios/cargo-deny-action, matrix crate x {advisories,
     "bans licenses sources"}, root `deny.toml`.

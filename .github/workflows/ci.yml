@@ -2,7 +2,7 @@
 #
 # Three standalone crates (no Cargo workspace), so most jobs are a matrix over the crate folder.
 # player and voice are macOS programs (mpv; Candle with Metal), so their clippy/build/test jobs
-# run on macos-14 (Apple Silicon); everything else runs on ubuntu-latest.
+# run on macos-latest (Apple Silicon); everything else runs on ubuntu-latest.
 #
 # Action versions are pinned to major tags. For stricter supply-chain hygiene, pin each `uses:`
 # to a full commit SHA (keep the tag in a trailing comment) and let Dependabot bump them.
@@ -56,9 +56,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { crate: player, os: macos-14 }
+          - { crate: player, os: macos-latest }
           - { crate: writer, os: ubuntu-latest }
-          - { crate: voice, os: macos-14 }
+          - { crate: voice, os: macos-latest }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -83,13 +83,13 @@ jobs:
       matrix:
         include:
           # Integration tests drive a real mpv, always silent (--ao null).
-          - { crate: player, os: macos-14, test: cargo test --locked }
+          - { crate: player, os: macos-latest, test: cargo test --locked }
           # Offline: recorded fixtures + throwaway git repos, then the binary's own output is
           # checked by contracts/validate.py. Never calls claude, gh or the network.
           - { crate: writer, os: ubuntu-latest, test: make test }
           # Metal build. Model weights are never present in CI: build.rs then marks the
           # real-model test (tests/render_fixture.rs) #[ignore]. Needs ffmpeg.
-          - { crate: voice, os: macos-14, test: cargo test --locked --release }
+          - { crate: voice, os: macos-latest, test: cargo test --locked --release }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -145,8 +145,9 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           manifest-path: ${{ matrix.crate }}/Cargo.toml
+          # cargo-deny 0.22+: --config is a global flag, before the subcommand.
+          arguments: --all-features --config deny.toml
           command: check ${{ matrix.checks }}
-          command-arguments: --config deny.toml
 
   contracts:
     name: contracts

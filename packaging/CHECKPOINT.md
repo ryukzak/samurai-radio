@@ -12,7 +12,7 @@ advisories); you said that is OK. Nothing was pushed, tagged or sent to GitHub. 
 | `scripts/release.sh` (new) | A copy of wtf's `scripts/release.sh`: same structure, messages, guards and `[y/N]` prompt. Adapted for three crates (see below). |
 | `scripts/bump-formula.sh` (new; replaces `packaging/bump-formula.sh`) | A copy of wtf's `scripts/bump-cask.sh`, adapted to a formula (see below). |
 | `packaging/homebrew/samurai-radio.rb` | Removed. `packaging/tap/Formula/samurai-radio.rb` is now the only copy, like wtf's cask that lives only in the tap. Its url points at `v0.0.1`. |
-| `.github/workflows/release.yml` | Same shape as wtf's: check version (all three crates), build + install + test, `gh release create --generate-notes` (no assets), bump the formula with `HOMEBREW_TAP_TOKEN` and push to the tap. Calls `scripts/bump-formula.sh`. Keeps our `shell: bash` (pipefail) on the bump step and macos-14 (Apple Silicon). |
+| `.github/workflows/release.yml` | Same shape as wtf's: check version (all three crates), build + install + test, `gh release create --generate-notes` (no assets), bump the formula with `HOMEBREW_TAP_TOKEN` and push to the tap. Calls `scripts/bump-formula.sh`. Keeps our `shell: bash` (pipefail) on the bump step and macos-latest (Apple Silicon). |
 | `README.md` | New "Release" section. |
 | `packaging/tap/PR.md`, `packaging/tap/README.md` | 0.0.1; `scripts/bump-formula.sh`; a `samurai-radio@<line>` row. |
 
@@ -134,7 +134,7 @@ licenses and sources are ok). It is red from the start, which you said is OK.
    - Without it, the release still happens, and the last step prints the bump command.
 3. Run `scripts/release.sh 0.0.1`. It runs the checks, then asks "Release 0.0.1 as it is: commit, tag v0.0.1 and push, starting the release? [y/N]". Answer `y`. It tags `v0.0.1` and pushes master and the tag. Then run `gh run watch`.
    - The Release workflow checks that the tag matches all three crates.
-   - It runs `make install`, the formula's tests, `doctor` and `jingle` on macos-14.
+   - It runs `make install`, the formula's tests, `doctor` and `jingle` on macos-latest.
    - It creates the GitHub release with generated notes, and prints the tarball sha256.
 4. Put the formula into the tap. For this first release, the tap has no `Formula/samurai-radio.rb` yet, so add it through the PR:
    ```sh
@@ -155,7 +155,7 @@ licenses and sources are ok). It is red from the start, which you said is OK.
 2. **The kept old-line formula drops `head`** (Homebrew audit rule for versioned formulae) and is `keg_only :versioned_formula` instead of `conflicts_with`. wtf's casks use `conflicts_with`; formulae use keg-only.
 3. **The all-zero placeholder sha256 does not count as released**, so the first bump never creates `samurai-radio@0.0` from the never-released template.
 4. **The bump step clones the tap into `./tap`**, as wtf does. Before, it cloned into `$RUNNER_TEMP/tap`. It also lost its "already at version" early exit. A re-run on the same tag fails at `git commit` with nothing to commit, as wtf's does.
-5. **Kept from ours, not in wtf:** `runs-on: macos-14`, `persist-credentials: false`, the install and test steps, and `--verify-tag`.
+5. **Kept from ours, not in wtf:** `runs-on: macos-latest`, `persist-credentials: false`, the install and test steps, and `--verify-tag`.
 
 ### Needed from you
 
