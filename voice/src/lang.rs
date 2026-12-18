@@ -1,9 +1,14 @@
 //! Per-sentence language for the announcer: English most of the time, a few words of Russian
 //! and Spanish for the team. Detection is deliberately simple and rule based:
 //! - any Cyrillic letter -> Russian;
-//! - `¡`, `¿` or `ñ` -> Spanish; an accented vowel (á é í ó ú) plus one common Spanish word, or
-//!   two common Spanish words, -> Spanish;
+//! - `¡` or `¿` -> Spanish;
+//! - a Spanish letter (ñ á é í ó ú) plus one distinctive Spanish word, or two distinctive
+//!   Spanish words, -> Spanish;
 //! - anything else -> English.
+//!
+//! Short function words (el, y, es, con, una, que, para, los, ...) never count: they show up in
+//! English names ("Con Edison", "Y combinator"). Capitalised words after the first word of the
+//! sentence are treated as proper nouns and ignored, letters included ("El Niño", "Una Corp").
 //!
 //! The `language` setting (auto | en | ru | es) can force one language for the whole text.
 
@@ -55,7 +60,7 @@ impl Mode {
     }
 }
 
-/// Common Spanish words that are not also everyday English words.
+/// Distinctive Spanish words: not English words and not short function words.
 const SPANISH_WORDS: &[&str] = &[
     "hola",
     "amigos",
@@ -66,13 +71,18 @@ const SPANISH_WORDS: &[&str] = &[
     "buenos",
     "buenas",
     "buen",
+    "buena",
+    "día",
     "días",
     "dias",
     "noches",
+    "noche",
     "tardes",
     "gracias",
     "muchas",
     "muchos",
+    "mucha",
+    "suerte",
     "todos",
     "todas",
     "bienvenidos",
@@ -83,27 +93,28 @@ const SPANISH_WORDS: &[&str] = &[
     "queridos",
     "queridas",
     "compañeros",
+    "compañeras",
     "nuestro",
     "nuestra",
-    "para",
-    "el",
-    "los",
-    "las",
-    "del",
-    "y",
-    "es",
-    "está",
-    "muy",
-    "que",
-    "qué",
-    "una",
-    "con",
-    "esta",
-    "noche",
+    "ánimo",
+    "animo",
+    "trabajo",
+    "vamos",
+    "adelante",
+    "sigan",
+    "tengan",
+    "hasta",
+    "pronto",
+    "mañana",
+    "noticias",
 ];
 
 fn is_cyrillic(c: char) -> bool {
     matches!(c, '\u{0400}'..='\u{04FF}' | '\u{0500}'..='\u{052F}')
+}
+
+fn is_spanish_letter(c: char) -> bool {
+    matches!(c, 'ñ' | 'á' | 'é' | 'í' | 'ó' | 'ú')
 }
 
 /// Language of one sentence.
@@ -111,18 +122,23 @@ pub fn detect(s: &str) -> Lang {
     if s.chars().any(is_cyrillic) {
         return Lang::Ru;
     }
-    if s.chars().any(|c| matches!(c, '¡' | '¿' | 'ñ' | 'Ñ')) {
+    if s.chars().any(|c| matches!(c, '¡' | '¿')) {
         return Lang::Es;
     }
-    let lower = s.to_lowercase();
-    let accent = lower
-        .chars()
-        .any(|c| matches!(c, 'á' | 'é' | 'í' | 'ó' | 'ú'));
-    let hits = lower
+    // Words that decide: the first word, plus every later word that is not capitalised (a
+    // capitalised word mid-sentence is taken as a proper noun: "El Niño", "Los Angeles").
+    let words = s
         .split(|c: char| !c.is_alphabetic())
-        .filter(|w| !w.is_empty() && SPANISH_WORDS.contains(w))
-        .count();
-    if hits >= 2 || (accent && hits >= 1) {
+        .filter(|w| !w.is_empty())
+        .enumerate()
+        .filter(|(i, w)| *i == 0 || !w.starts_with(char::is_uppercase))
+        .map(|(_, w)| w.to_lowercase());
+    let (mut letter, mut hits) = (false, 0);
+    for w in words {
+        letter |= w.chars().any(is_spanish_letter);
+        hits += usize::from(SPANISH_WORDS.contains(&w.as_str()));
+    }
+    if hits >= 2 || (letter && hits >= 1) {
         Lang::Es
     } else {
         Lang::En
@@ -223,6 +239,83 @@ mod tests {
         }
         // One Spanish-looking word in English is still English.
         assert_eq!(detect("Gracias to the whole crew tonight."), Lang::En);
+    }
+
+    #[test]
+    fn english_with_spanish_looking_names_stays_english() {
+        for s in [
+            "Con Edison and Una Corp report earnings today.",
+            "The ES module loader and Y combinator met.",
+            "El Niño returns this winter.",
+            "Los Angeles traffic is heavy.",
+            "Señor Frog's opens a new café in Buenos Aires.",
+            "Shares of Banco Santander rose y-o-y, para analysts.",
+            "The team said que sera, sera.",
+        ] {
+            assert_eq!(detect(s), Lang::En, "{s}");
+        }
+    }
+
+    #[test]
+    fn writer_phrases_keep_their_language() {
+        for s in [
+            "¡Ánimo, equipo!",
+            "¡Buen trabajo, amigos!",
+            "¡Adelante, equipo!",
+            "¡Mucha suerte, amigos!",
+            "¡Hasta pronto, amigos!",
+            "¡Sigan así, equipo!",
+            "¡Que tengan un buen día!",
+            "¡Buenos días, amigos!",
+            "¡Buenas tardes, amigos!",
+            "¡Buenas noches, amigos!",
+            // The same lines without ¡ still read as Spanish.
+            "Ánimo, equipo.",
+            "Buen trabajo, amigos.",
+            "Sigan así, equipo.",
+            "Que tengan un buen día, amigos.",
+            "Buenas noches, amigos.",
+        ] {
+            assert_eq!(detect(s), Lang::Es, "{s}");
+        }
+        for s in [
+            "Хорошего дня, команда!",
+            "Удачи, друзья!",
+            "Так держать, команда!",
+            "Отличная работа, друзья!",
+            "Вперёд, команда!",
+            "До встречи в эфире!",
+            "Берегите себя, друзья!",
+            "Доброе утро, друзья!",
+            "Добрый день, друзья!",
+            "Добрый вечер, друзья!",
+        ] {
+            assert_eq!(detect(s), Lang::Ru, "{s}");
+        }
+    }
+
+    #[test]
+    fn mixed_line_with_names_splits_right() {
+        let t = "Con Edison and Una Corp report earnings today. ¡Ánimo, equipo! \
+                 El Niño returns this winter. Вперёд, команда! Sigan así, equipo.";
+        let c = chunks(t, Split::Sentence, Mode::Auto);
+        let got: Vec<(&str, Lang)> = c.iter().map(|(c, l)| (c.text.as_str(), *l)).collect();
+        assert_eq!(
+            got,
+            [
+                ("Con Edison and Una Corp report earnings today.", Lang::En),
+                ("¡Ánimo, equipo!", Lang::Es),
+                ("El Niño returns this winter.", Lang::En),
+                ("Вперёд, команда!", Lang::Ru),
+                ("Sigan así, equipo.", Lang::Es),
+            ]
+        );
+        // Forced still wins over the names.
+        assert!(
+            chunks(t, Split::Sentence, Mode::Force(Lang::Es))
+                .iter()
+                .all(|(_, l)| *l == Lang::Es)
+        );
     }
 
     #[test]
