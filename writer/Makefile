@@ -1,3 +1,61 @@
-.PHONY: test
-test:
+# Samurai Radio writer (track 2). All targets run from writer/.
+RADIO_HOME ?= $(HOME)/.samurai-radio
+BIN := target/release/radio-writer
+RW  := $(BIN) --home "$(RADIO_HOME)"
+# Public repos recorded into tests/data by `make fixtures` (5 most recently pushed at dump
+# time + two repos that carry real bot/chore PRs for the filter tests).
+FIXTURE_REPOS := HealthSamurai/hyper-fhir-studio,HealthSamurai/aidbox-docs,HealthSamurai/hyper-fhirchat,HealthSamurai/hyper-specgraph,HealthSamurai/fhirtone,HealthSamurai/fhir-server-performance-benchmark,HealthSamurai/formbox-renderer
+
+# T2a: local git history -> radio news. Repo to report on, and where the scripts go.
+# Default: the main checkout of this repo (works from a worktree too).
+NEWS_REPO ?= $(abspath $(shell git rev-parse --path-format=absolute --git-common-dir)/..)
+NEWS_OUT  ?= target/demo-news-text
+
+.PHONY: build test demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline fixtures clean
+build:
+	cargo build --release --quiet
+
+# Offline: replays tests/data and builds throwaway git repos; never calls gh, claude or the network.
+# Then an offline intro + git-news run on this repo, checked by contracts/validate.py.
+test: build
 	cargo test
+	rm -rf target/test-news && mkdir -p target/test-news
+	$(BIN) intro --out-dir target/test-news --offline >/dev/null
+	$(BIN) git-news --repo .. --since 30d --max 3 --out-dir target/test-news --offline >/dev/null
+	python3 ../contracts/validate.py target/test-news
+
+# T2a: intro jingle + the top news story from the main repo's last 7 days, words by the
+# signed-in Claude CLI (falls back to templates if claude fails). Prints both scripts' text.
+demo-news-text: build
+	rm -rf $(NEWS_OUT) && mkdir -p $(NEWS_OUT)
+	$(BIN) intro --out-dir $(NEWS_OUT) > $(NEWS_OUT)/files.txt
+	$(BIN) git-news --repo $(NEWS_REPO) --since 7d --max 1 --out-dir $(NEWS_OUT) >> $(NEWS_OUT)/files.txt
+	@python3 ../contracts/validate.py $(NEWS_OUT)
+	@echo; $(BIN) show $$(cat $(NEWS_OUT)/files.txt)
+
+# Interactive wizard (6 steps), then what would be announced from the last 7 days.
+demo-t1: build
+	$(RW) setup --no-preview
+	$(RW) preview --days 7
+
+# Non-interactive: org HealthSamurai, 5 most recently pushed public repos, then preview.
+demo-t1-auto: build
+	$(RW) setup --org HealthSamurai --top-repos 5 --yes --no-preview
+	$(RW) preview --days 7 --show-dropped
+
+# Store into $(RADIO_HOME)/writer.db twice: the second pass shows dedupe.
+demo-t1-collect: build
+	$(RW) collect --once --days 7
+	$(RW) collect --once --days 7
+	$(RW) preview --days 7 --from-db
+
+# Same preview, fully offline, from the committed real sample.
+demo-t1-offline: build
+	$(BIN) preview --fixtures tests/data --days 30 --show-dropped
+
+# Re-record the sanitized real sample (public repos only; needs `gh auth login`).
+fixtures: build
+	$(RW) dump-fixtures --days 30 --repo $(FIXTURE_REPOS) --org HealthSamurai
+
+clean:
+	cargo clean
