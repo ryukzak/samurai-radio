@@ -1,0 +1,285 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://samurai-radio.local/contracts/inbox.v1.schema.json",
+  "title": "Inbox v1 (writer-owned): inbox/items.json (cache of `radio-writer sources --json`) and inbox/state.json (seen/archived)",
+  "description": "A file with `feeds` is items.json, otherwise state.json; validate.py picks $defs/items_file or $defs/state_file by file name. $defs/item is one item of `sources --json`.",
+  "if": {
+    "required": [
+      "feeds"
+    ]
+  },
+  "then": {
+    "$ref": "#/$defs/items_file"
+  },
+  "else": {
+    "$ref": "#/$defs/state_file"
+  },
+  "$defs": {
+    "items_file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "fetched_at",
+        "feeds",
+        "items"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "fetched_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "feeds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/feed"
+          }
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/item"
+          }
+        }
+      }
+    },
+    "state_file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "updated_at",
+        "items"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "items": {
+          "type": "object",
+          "description": "item id -> its user state (items absent here are new)",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "state",
+              "changed_at"
+            ],
+            "properties": {
+              "state": {
+                "$ref": "#/$defs/state"
+              },
+              "changed_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        }
+      }
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "source",
+        "title",
+        "at",
+        "score",
+        "state"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "Stable across scans, e.g. ci:OWNER/NAME:run:8812, gh:OWNER/NAME:pr:233, git:<repo>:sha:7c1e9a2"
+        },
+        "source": {
+          "enum": [
+            "git",
+            "github",
+            "ci",
+            "calendar",
+            "blog",
+            "discord",
+            "station"
+          ]
+        },
+        "repo": {
+          "type": "string",
+          "minLength": 1,
+          "description": "OWNER/NAME or a local path"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "summary": {
+          "type": "string"
+        },
+        "facts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "Text that goes into the prompt (<= 4 KB)"
+        },
+        "url": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the thing happened"
+        },
+        "score": {
+          "type": "number"
+        },
+        "score_parts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          },
+          "description": "base, fresh, repo_weight, age, used, ..."
+        },
+        "kind_hint": {
+          "enum": [
+            "routine",
+            "news",
+            "breaking",
+            "retro"
+          ]
+        },
+        "seconds_hint": {
+          "type": "number",
+          "minimum": 3,
+          "maximum": 180
+        },
+        "dedupe_key": {
+          "type": "string"
+        },
+        "folded": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Ids of items folded into this one"
+        },
+        "state": {
+          "$ref": "#/$defs/state"
+        },
+        "used_in": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "draft"
+            ],
+            "properties": {
+              "draft": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,120}$"
+              },
+              "script": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._-]{1,120}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "aired_at": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "feed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "name",
+        "ok"
+      ],
+      "properties": {
+        "source": {
+          "enum": [
+            "git",
+            "github",
+            "ci",
+            "calendar",
+            "blog",
+            "discord",
+            "station"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "fetched_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "new": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "state": {
+      "enum": [
+        "new",
+        "seen",
+        "archived"
+      ]
+    }
+  }
+}
