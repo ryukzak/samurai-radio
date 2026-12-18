@@ -207,6 +207,7 @@ impl Rig {
                             "seconds",
                             "volume",
                             "direction",
+                            "on",
                         ]
                         .contains(&k.as_str())
                     });

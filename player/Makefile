@@ -1,7 +1,7 @@
 # Samurai Radio, track 1: the player.
 CARGO ?= cargo
 
-.PHONY: build test demo-p1 demo-p1-headless demo-p2 demo-p2-headless demo-p3 demo-p3-headless demo-p3b demo-p3b-headless demo-p3c demo-p3c-headless
+.PHONY: build test demo-pfx demo-pfx-headless demo-p1 demo-p1-headless demo-p2 demo-p2-headless demo-p3 demo-p3-headless demo-p3b demo-p3b-headless demo-p3c demo-p3c-headless
 
 build:
 	$(CARGO) build --release
@@ -139,3 +139,33 @@ demo-p3c-headless:
 	@$(CARGO) test --quiet --test p3c_pty -- --test-threads=1 --nocapture 2>&1 | grep -v '^$$'
 	@echo "--- quieter noise (hiss, crackle 0.35) and Breaking news skips the minimum gap:"
 	@$(CARGO) test --lib -- breaking defaults_and_file_values the_player_tab 2>&1 | grep '^test \|test result'
+
+# PFX "Radio break-in": music -> static rises under it -> the music ducks
+# -> the jingle (fx-001, 10.7 s) -> a static tail -> the music returns.
+# Renders 20 s WAVs (default settings, a throwaway RADIO_HOME) with the
+# player's own static graphs and break-in curves (ffmpeg makes the
+# sources, the same Timeline the station follows sets the levels):
+#   out/pfx-demo.wav          the break over the music
+#   out/pfx-demo-sweep.wav    the same with the tuning whistle on
+#   out/pfx-demo-between.wav  after this track: no music to duck, the next
+#                             episode starts after the static tail
+# prints each phase (times, levels, loudness), then plays out/pfx-demo.wav
+# out loud. make demo-pfx AO=null renders and checks without sound.
+# Live: make demo-p3b, pick a jingle, enter (Settings > Player >
+# Transition has the timings; "Radio break-in" off is the old duck).
+demo-pfx:
+	@$(CARGO) build --release --quiet
+	@H=$$(mktemp -d -t radio-pfx); \
+	for v in ":pfx-demo" "--sweep:pfx-demo-sweep" "--between:pfx-demo-between"; do \
+	  flag=$${v%%:*}; name=$${v##*:}; echo "--- out/$$name.wav $$flag"; \
+	  RADIO_HOME=$$H ./target/release/radio-player render-break --out out/$$name.wav $$flag || exit 1; \
+	done; rm -rf $$H; \
+	ls -l out/*.wav; \
+	if [ "$(AO)" != "null" ]; then echo "playing out/pfx-demo.wav (20 s)"; mpv --no-config --really-quiet --no-video out/pfx-demo.wav; fi
+
+# Silent and offline: three live break-ins through real mpvs (--ao null),
+# with the transcript of every command (volume ramps, static on/off, the
+# jingle's load time), then the pure-curve unit tests.
+demo-pfx-headless:
+	@$(CARGO) test --quiet --test pfx -- --test-threads=1 --nocapture 2>&1 | grep -v '^$$'
+	@$(CARGO) test --lib -- transition:: station::tests::the_break station::tests::a_pause_during station::tests::pause_and_seek station::tests::between_episodes station::tests::the_break_in_off render:: 2>&1 | grep '^test \|test result'

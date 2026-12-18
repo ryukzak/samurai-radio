@@ -206,6 +206,9 @@ pub fn render(r: &Render) -> Result<Vec<Value>> {
         (Phase::MusicReturn, b + line.back_at, b + line.done_at),
         (Phase::Done, b + line.done_at, total),
     ] {
+        if to <= from {
+            continue; // no cross between episodes
+        }
         let mid = (from + to) / 2. - b;
         let m = line.at(mid);
         lines.push(json!({

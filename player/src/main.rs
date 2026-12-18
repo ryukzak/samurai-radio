@@ -404,6 +404,7 @@ fn render_break(argv: &[String]) -> Result<()> {
             other => bail!("render-break: unknown argument `{other}`"),
         }
     }
+    r.jingle = r.jingle.canonicalize().unwrap_or(r.jingle);
     for line in render::render(&r)? {
         println!("{line}");
     }
