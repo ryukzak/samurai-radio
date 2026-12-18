@@ -1,4 +1,212 @@
-# Player: checkpoint P3b, "Jingle studio" (manual first)
+# Player: checkpoint P3c, "Mouse" (plus quieter noise and the breaking-news gap setting)
+
+Branch `track/player`, crate `player/` (binary `radio-player`). Master is merged in (P3b plus the
+`tests/p3_tabs.rs` fix, fast-forward to `d2b17c2`), and P3c sits on top of it in 7 small commits. Only `player/` changed.
+
+## Try it
+
+```
+cd player                 # or from the repo root: make demo-p3c / make demo-p3c-headless
+make demo-p3c             # the station TUI (same throwaway home as demo-p3b); AO=null is silent
+make demo-p3c-headless    # silent, offline: the mouse tests with their transcript (below)
+make test                 # everything (125 tests), silent and offline
+```
+Open a **170 x 60** iTerm2 or Terminal.app window, run `make demo-p3c` and click around:
+- **Panes:** click to focus (TIMELINE, JINGLE STUDIO, LOG). The wheel scrolls the timeline, the studio list, the
+  playlist, the log and the settings.
+- **Timeline:** a click picks a row (it is marked `▸`, and the studio shows its text). A double-click on a jingle airs it
+  now. A right-click opens a small menu: `▶ play now`, `v voice`, `e edit`, `t reschedule`, `x remove from the schedule`.
+  "Reschedule" opens the schedule dialog, and the new time replaces the old entry.
+- **Studio:** a click selects a row, a double-click airs it, and a right-click opens the same menu (with schedule/delete).
+  The key hints are now buttons: `[g news] [i intro] [w write] [e edit] [v voice] [▶ play] [t schedule] [x delete]`.
+- **Header:** click the progress bar to seek there, or drag to scrub. Click `▶`/`⏸` to play/pause with the fade. Use the
+  wheel on `vol 70` (header, or NOW) to change the volume.
+- **Settings:** click a tab. Click or drag a slider (the change is heard at once on a jingle). Click a toggle or choice to
+  change it. Click a text control to edit it. `[Preview]` works, and so does every key label in the footer.
+- **Dialogs (Write, Schedule, Playlist, Settings, menu):** click the fields, the options, `‹ ›` around the minutes, and
+  `[Save]` / `[Schedule]` / `[Cancel]`. A click outside the dialog cancels it. In the playlist, a click selects and a
+  double-click plays.
+- **Bottom key bar:** every key label is clickable (`←/→`, `n/b`, `+/-` and `↑/↓` are two targets each).
+- **Settings > Screen > Mouse** (default on, applied at once) turns mouse capture off, so the terminal's own text
+  selection works again. Every key still works either way.
+
+The noise is lower: Hiss and Crackle now default to **0.35** (they were 0.50). Your own `config/player.toml` values
+still win. **Settings > On air > "Breaking news skips the minimum gap"** (default on, live): a `breaking` segment airs
+inside the min gap, but it still counts toward Max jingles per hour. Music under a jingle stays at 15 %.
+
+## What was built
+
+- `src/mouse.rs`: hit-testing. While a screen draws, every clickable thing records `(Rect, Target)`. Dialogs draw
+  last, so they sit on top. `Hits::at(x, y)` and `Hits::wheel_at(x, y)` are pure functions of the drawn layout. Under an
+  open dialog, the whole screen is a `Cancel` target, and the wheel stops there. `hot_line` builds a line from parts and
+  records each part's columns (display width, so ▶ ‹ › and Cyrillic line up). `key_parts` splits `←/→` into two keys.
+- `src/ui.rs`: the TUI's state and input, taken out of `tui::run`, so tests can drive it with no terminal and no mpv:
+  - `Ui::key` is the old key routing, unchanged in behaviour.
+  - `Ui::mouse` turns a click into the same changes the keys make. A click on a key label is that key, and a studio
+    button focuses the studio and then presses its key.
+  - Direct changes (all pure model calls): seek to a point on the bar, select a row or tab, set a slider to the point
+    clicked, the menu, the wheel.
+  - Double-click: the same target twice within 400 ms. A drag acts once per column, not once per motion report.
+- `tui::run` now draws `Ui` and runs its outs on mpv. Mouse capture uses crossterm `EnableMouseCapture` (SGR 1006,
+  which iTerm2 and Terminal.app both send). It is released on exit (`DisableMouseCapture` before `ratatui::restore`)
+  and on panic (a hook releases it before ratatui's own restore hook runs). It is toggled live by the `mouse` setting.
+- `App::seek_abs` / `Station::seek_to`: absolute seeks. They are clamped like the arrow keys, and they close the
+  timeline stretch the same way.
+- The timeline rows now carry their schedule entry and jingle key, so a click knows what it is on.
+  `Focus::Log` was added: `tab` cycles timeline, studio, log, and `↑/↓` scrolls the log when it has focus. The LOG
+  title shows "N newer below" while it is scrolled back.
+- Settings: the label column widens to fit the longest label (the new 35-character label broke the alignment).
+  `Form::select_tab`, `select_row` and `set_fraction` were added.
+- `segments::Policy` gained `breaking_skips_gap`. `check(log, now, breaking)` skips only the gap test for a breaking
+  segment, and the hourly cap still holds. The station passes `kind == "breaking"`.
+
+## Test output (real)
+
+`make demo-p3c-headless` (silent and offline). The ui tests inject events on a 170 x 60 TestBackend buffer at
+coordinates found in the drawn screen. The pty test runs the real binary in a 170 x 60 pseudo-terminal and writes SGR
+mouse bytes into it:
+```
+running 19 tests
+..........focus and select:
+  click   ( 84,51) on Some(Pane(Log))
+  click   ( 84, 5) on Some(Pane(Studio))
+  click   ( 97,11) on Some(StudioRow(Jingle("lib:lib-station-id-B")))
+  click   ( 19,14) on Some(TimelineRow { index: 1, entry: Some(2), jingle: Some("script:hand-20261218-133834") })
+  -> timeline row picked; the studio shows its text
+.double-click and the right-click menu:
+  double  (  9,17) on Some(TimelineRow { index: 3, entry: Some(1), jingle: Some("lib:lib-station-id-B") })
+  -> 2 outs, log: air now: station-id
+  right   ( 23,14) on Some(TimelineRow { index: 1, entry: Some(2), jingle: Some("script:hand-20261218-133834") })
+  click   ( 25,18) on Some(MenuItem(3))
+  click   ( 56,28) on Some(Key(Enter))
+  -> rescheduled: in 12 min -> after this track
+  right   (  9,16) on Some(TimelineRow { index: 2, entry: Some(3), jingle: Some("script:hand-20261218-133834") })
+  click   ( 11,21) on Some(MenuItem(4))
+  -> removed from the schedule
+  right   ( 97,10) on Some(StudioRow(Jingle("lib:lib-station-id-B")))
+  click   (  1,58) on Some(Cancel)
+.hit-testing the drawn 170x60 layout:
+  SAMURAI RADIO                  at (  2, 1) -> Some(Pane(Header))
+  vol 70                         at (151, 1) -> Some(Volume)
+  written by hand · in 12 min    at ( 19,14) -> Some(TimelineRow { index: 1, entry: Some(2), jingle: Some("script:hand-20261218-133834") })
+  [g news]                       at ( 84,41) -> Some(StudioKey(Char('g')))
+  [▶ play]                       at (132,41) -> Some(StudioKey(Enter))
+  [x delete]                     at (154,41) -> Some(StudioKey(Char('x')))
+  station-id (library)           at ( 97,11) -> Some(StudioRow(Jingle("lib:lib-station-id-B")))
+  p playlist                     at ( 68,59) -> Some(Key(Char('p')))
+  q quit                         at (132,59) -> Some(Key(Char('q')))
+.settings: tabs, sliders, toggles:
+  click   (120,59) on Some(Key(Char('s')))
+  click   ( 84,15) on Some(Slider { row: 0, x: 64, width: 21 })
+  -> hiss 1.00 (heard at once)
+  drag    ( 64,15)
+  -> hiss 0.00
+  click   ( 65,28) on Some(SettingToggle(11))
+  -> breaking_skips_gap = false (saved)
+  wheel down x30 ( 26,15) over the settings
+  click   ( 65,38) on Some(SettingToggle(15))
+  -> mouse = off
+  click   ( 63,12) on Some(Tab(2))
+  click   (  0, 0) on Some(Cancel)
+  -> Voice tab; closed by a click outside
+.studio buttons, the write and schedule dialogs:
+  click   (104,41) on Some(StudioKey(Char('w')))
+  click   ( 61,20) on Some(WriteKind(1))
+  click   (  2,58) on Some(Cancel)
+  -> write dialog: kind roundup by click, closed by a click outside
+  click   ( 97,11) on Some(StudioRow(Jingle("lib:lib-station-id-B")))
+  click   (142,41) on Some(StudioKey(Char('t')))
+  click   ( 66,26) on Some(PickerChoice(1))
+  click   ( 64,26) on Some(PickerMinutes(true))
+  click   ( 56,28) on Some(Key(Enter))
+  -> scheduled station-id in 6 min
+  click   (155,41) on Some(StudioKey(Char('x')))
+..header: seek, scrub, play/pause, volume:
+  click   ( 85, 2) on Some(Progress { x: 2, width: 166 })
+  -> seek to 32:15 of 1:04:07
+  drag    ( 43, 2)
+  -> scrub to 15:55
+  click   ( 18, 1) on Some(PlayPause)
+  -> fade out (pause)
+  wheel up   (151, 1) over Some(Volume)
+  wheel down (151, 1) over Some(Volume)
+  wheel down (151, 1) over Some(Volume)
+  -> volume 70 -> 75 -> 65
+.the key bar and the playlist:
+  click   ( 68,59) on Some(Key(Char('p')))
+  click   ( 35,17) on Some(PlaylistRow(5))
+  wheel down ( 35,17) over Some(Pane(Playlist))
+  double  ( 35,18) on Some(PlaylistRow(6))
+  -> episode 74 plays
+  click   (132,59) on Some(Key(Char('q')))
+  -> quit
+.the wheel:
+  wheel up   (  2,15) over Some(Pane(Timeline))
+  wheel up   ( 84,51) over Some(Pane(Log))
+  wheel down ( 84, 9) over Some(Pane(Studio))
+  -> timeline +2, log 2 back, studio selection one down
+.
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 84 filtered out; finished in 0.87s
+running 2 tests
+capture on: ESC[?1000h ESC[?1002h ESC[?1003h ESC[?1015h ESC[?1006h
+click 's settings' (col 121, row 60): SETTINGS drawn
+click (1,1) outside the dialog: closed, the studio list drawn again
+click 'q quit' (col 133, row 60): exited, exit status: 0
+capture released on exit: ESC[?1006l ESC[?1000l
+.mouse = false: no capture, a click is ignored, the q key quits (exit status: 0)
+.
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.98s
+--- quieter noise (hiss, crackle 0.35) and Breaking news skips the minimum gap:
+test player_settings::tests::defaults_and_file_values ... ok
+test form::tests::breaking_skips_gap_is_a_toggle_on_the_player_tab ... ok
+test station::tests::breaking_news_skips_the_min_gap_when_the_setting_says_so ... ok
+test settings_view::tests::the_player_tab_shows_groups_sliders_and_help ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 99 filtered out; finished in 0.01s
+```
+`make test` (everything, silent and offline):
+```
+     Running unittests src/lib.rs
+test result: ok. 103 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.04s
+     Running unittests src/main.rs
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/p2.rs
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.46s
+     Running tests/p3.rs
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.45s
+     Running tests/p3_tabs.rs
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+     Running tests/p3b.rs
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.23s
+     Running tests/p3c_pty.rs
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.27s
+     Running tests/play_fixture.rs
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.99s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+`radio-player settings --schema` validates with `python3 contracts/validate.py` (1 file checked, 0 errors). `cargo clippy
+--all-targets` is clean.
+
+## Known limitations
+
+- I could not click in a real iTerm2 or Terminal.app window from here. The pty test sends the exact SGR byte sequences
+  those terminals send, through the real crossterm parser and binary. Please confirm by hand: `make demo-p3c` in a
+  170 x 60 window.
+- The panic path is not exercised by a test. The hook wraps ratatui's, and the exit path is tested.
+- Clicking inside the write dialog's text focuses the text field but does not move the cursor to the click (the
+  arrows/home/end still do).
+- "Breaking" means `kind == "breaking"` (the contract has no priority-0 rule; the breaking fixture has priority 90).
+- With capture on, the terminal's own text selection needs Option-drag (iTerm2: Option; Terminal.app: fn or Option).
+  The Mouse setting turns capture off.
+
+## Decisions needed
+
+1. Should the right-click menu also exist on episodes in the timeline (for example "play this episode next")? Right now
+   it appears only on jingle rows.
+2. Should "breaking" also cover high priority (say >= 80), not only `kind: breaking`?
+
+---
+
+# Previous milestone: P3b, "Jingle studio" (manual first)
 
 Branch `track/player`, crate `player/` (binary `radio-player`). Latest master (voice V2b/V2c with `render`, writer T2c,
 the status schema reformat) is merged in (`fdca649`), and the fix round below sits on top of it.
