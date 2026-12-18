@@ -63,6 +63,11 @@ kill_tree() {
   kill "$1" 2>/dev/null || true
   for _kid in $_kids; do kill_tree "$_kid"; done
 }
+# The first error of the last build in the build log (not an older build's).
+last_build_error() {
+  awk '/^=== /{n=0} {l[n++]=$0} END{for(i=0;i<n;i++) print l[i]}' "$BUILD_LOG" 2>/dev/null \
+    | grep -m 1 -E '^(error|fatal)' || tail -n 1 "$BUILD_LOG"
+}
 epoch_of() { date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$1" +%s 2>/dev/null || date -u -d "$1" +%s 2>/dev/null; }
 
 # --- the watcher: master moved -> build in the background -> ask the player to restart ----------------------
@@ -107,7 +112,7 @@ watcher() {
       request_restart "$cur"
       msg="on air, watching $BRANCH at $(short "$cur")"
     else
-      err=$(grep -m 1 -E '^(error|fatal)' "$BUILD_LOG" 2>/dev/null || tail -n 1 "$BUILD_LOG")
+      err=$(last_build_error)
       st=error; msg="build of $(short "$cur") failed: $err (old build keeps playing; log: $BUILD_LOG)"
       status "$st" "$msg"; log "$msg"
     fi
@@ -229,7 +234,7 @@ status starting "building"
 # A failed build at start (ST-6): go on air with the previous build if there is one, and say so.
 [ "${NO_BUILD:-0}" = 1 ] || echo "=== $(now) build at start" >>"$BUILD_LOG"
 if [ "${NO_BUILD:-0}" != 1 ] && ! build_crates "$ROOT" --locked -q 2>>"$BUILD_LOG"; then
-  err=$(grep -m 1 -E '^(error|fatal)' "$BUILD_LOG" 2>/dev/null || tail -n 1 "$BUILD_LOG")
+  err=$(last_build_error)
   if [ -x "$RADIO_PLAYER_BIN" ] && [ -x "$RADIO_WRITER_BIN" ] && [ -x "$RADIO_VOICE_BIN" ]; then
     START_ERR="build at start failed: $err (on air with the previous build; log: $BUILD_LOG)"
     log "$START_ERR"; status error "$START_ERR"
