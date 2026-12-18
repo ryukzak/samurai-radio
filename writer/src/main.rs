@@ -193,7 +193,12 @@ enum Cmd {
         schema: bool,
     },
     /// Print the spoken text of script files.
-    Show { files: Vec<PathBuf> },
+    Show {
+        files: Vec<PathBuf>,
+        /// T3e: one line per script: id, title (the headline) and the first 60 characters of text.
+        #[arg(long)]
+        brief: bool,
+    },
     /// Six-step wizard that writes [writer.sources] and [[writer.repos]] of $RADIO_HOME/config.toml
     /// (interactive, or --yes with flags); offers the local clones under ~/src of the chosen repos.
     Setup(SetupFlags),
@@ -486,6 +491,9 @@ impl Cmd {
 fn report(made: &[news::Made], mut extra: serde_json::Value) {
     for m in made {
         eprintln!("written ({}): {}", words_label(m), m.path.display());
+        if let Some(t) = &m.title {
+            eprintln!("  title: {t}");
+        }
         if !progress::json() {
             println!("{}", m.path.display());
         }
@@ -494,6 +502,7 @@ fn report(made: &[news::Made], mut extra: serde_json::Value) {
     let mut v = serde_json::json!({
         "script": first.map(|m| m.path.display().to_string()),
         "id": first.map(|m| m.id.clone()),
+        "title": first.and_then(|m| m.title.clone()),
         "origin": first.map(|m| m.origin),
         "fallback_reason": first.and_then(|m| m.fallback_reason.clone()),
         "scripts": made,
@@ -919,14 +928,28 @@ fn run(cli: Cli) -> Result<()> {
                 serde_json::to_string_pretty(&radio_writer::settings::descriptor())?
             );
         }
-        Cmd::Show { files } => {
+        Cmd::Show { files, brief } => {
             for f in files {
                 let v: serde_json::Value = serde_json::from_str(
                     &std::fs::read_to_string(&f)
                         .with_context(|| format!("read {}", f.display()))?,
                 )?;
+                if brief {
+                    let text = radio_writer::util::one_line(v["text"].as_str().unwrap_or(""));
+                    println!(
+                        "{}\n    title: {}\n    text:  {}",
+                        v["id"].as_str().unwrap_or("?"),
+                        v["title"].as_str().unwrap_or("(none)"),
+                        text.chars().take(60).collect::<String>()
+                    );
+                    continue;
+                }
+                let title = v["title"]
+                    .as_str()
+                    .map(|t| format!("title: {t}\n"))
+                    .unwrap_or_default();
                 println!(
-                    "--- {} ({}, ~{} s) ---\n{}\n",
+                    "--- {} ({}, ~{} s) ---\n{title}{}\n",
                     v["id"].as_str().unwrap_or("?"),
                     v["kind"].as_str().unwrap_or("?"),
                     v["target_seconds"],
@@ -1103,6 +1126,7 @@ fn made_from_file(p: &std::path::Path, origin: news::Origin, why: Option<String>
         words,
         seconds: radio_writer::polish::estimate_seconds(v["text"].as_str().unwrap_or("")),
         target_seconds: v["target_seconds"].as_f64().unwrap_or(0.0),
+        title: v["title"].as_str().map(String::from),
     }
 }
 

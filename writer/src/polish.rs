@@ -61,6 +61,9 @@ pub struct Request {
 pub struct Polished {
     pub text: String,
     pub notes: String,
+    /// T3e: the headline for the player's title line (at most 60 characters): claude's, else
+    /// the polished text's first sentence.
+    pub title: String,
     /// Estimated read-aloud length of `text` (at [`WORDS_PER_SECOND`]).
     pub seconds: f64,
 }
@@ -252,15 +255,19 @@ pub fn prompt(r: &Request) -> String {
         "\n\nThe draft:\n<<<\n{}\n>>>\n\n\
          Reply with ONLY this JSON object: {{\"text\": \"<the polished words to read aloud: plain \
          sentences, no markdown, no emoji, no stage directions, '...' for a short pause, a blank \
-         line for a longer one>\", \"notes\": \"<one or two short sentences for the person: what \
-         you changed, and anything you had to drop or could not do>\"}}",
+         line for a longer one>\", \"title\": \"<a short headline for the station's display: at most \
+         60 characters, plain text, no quotes, no emoji, newspaper-headline style in the station's \
+         voice, e.g. Writer desk learns to put fresh news first; it may name a person the draft \
+         credits>\", \"notes\": \"<one or two short sentences for the person: what you changed, and \
+         anything you had to drop or could not do>\"}}",
         r.draft.trim()
     ));
     p
 }
 
-/// `{"text", "notes"}` from Claude's reply (tolerates ```json fences and prose around it).
-pub fn parse_reply(raw: &str) -> Result<(String, String), PolishError> {
+/// `{"text", "notes", "title"}` from Claude's reply (tolerates ```json fences and prose around
+/// it). The title is optional (a reply without one still parses; see [`Polished::title`]).
+pub fn parse_reply(raw: &str) -> Result<(String, String, Option<String>), PolishError> {
     let t = raw.trim();
     let (Some(a), Some(b)) = (t.find('{'), t.rfind('}')) else {
         return Err(PolishError::Malformed(format!(
@@ -279,7 +286,8 @@ pub fn parse_reply(raw: &str) -> Result<(String, String), PolishError> {
         .filter(|s| !s.is_empty())
         .ok_or_else(|| PolishError::Malformed("no \"text\" in the reply".into()))?;
     let notes = v["notes"].as_str().unwrap_or("").trim().to_string();
-    Ok((text, notes))
+    let title = v["title"].as_str().and_then(crate::headline::clean);
+    Ok((text, notes, title))
 }
 
 /// The draft's names and links that the polished text lost (numbers may be spelled out).
@@ -323,7 +331,10 @@ pub fn polish_with(
     let result = v["result"]
         .as_str()
         .ok_or_else(|| PolishError::Malformed("claude output has no .result".into()))?;
-    let (text, mut notes) = parse_reply(result)?;
+    let (text, mut notes, title) = parse_reply(result)?;
+    let title = title
+        .or_else(|| crate::headline::from_text(&text))
+        .unwrap_or_else(|| "Samurai Radio".into());
     let gone = lost(&r.draft, &text);
     if !gone.is_empty() {
         if !notes.is_empty() {
@@ -342,6 +353,7 @@ pub fn polish_with(
         seconds: estimate_seconds(&text),
         text,
         notes,
+        title,
     })
 }
 
@@ -379,7 +391,13 @@ mod tests {
         assert_eq!(
             parse_reply("```json\n{\"text\": \"Flash! Hello.\", \"notes\": \"shorter\"}\n```")
                 .unwrap(),
-            ("Flash! Hello.".into(), "shorter".into())
+            ("Flash! Hello.".into(), "shorter".into(), None)
+        );
+        assert_eq!(
+            parse_reply("{\"text\": \"Hi.\", \"title\": \"\\\"Hi\\\" wins 🎉\"}")
+                .unwrap()
+                .2,
+            Some("Hi wins".into())
         );
         assert_eq!(
             parse_reply("{\"text\": \"Hi there.\"}").unwrap().1,

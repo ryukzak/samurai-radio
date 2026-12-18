@@ -222,12 +222,19 @@ fn check_script_v1(v: &serde_json::Value) {
         "routine",
         "covers",
         "origin",
+        "title",
     ];
     assert!(
         o.keys().all(|k| allowed.contains(&k.as_str())),
         "extra keys: {o:?}"
     );
     assert_eq!(v["v"], 1);
+    // T3e: every generated script has a headline of at most 60 characters.
+    let title = v["title"].as_str().expect("T3e: a title");
+    assert!(
+        !title.trim().is_empty() && title.chars().count() <= 60,
+        "title {title:?}"
+    );
     let id = v["id"].as_str().unwrap();
     assert!(
         id.len() <= 120

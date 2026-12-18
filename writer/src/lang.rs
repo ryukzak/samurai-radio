@@ -228,7 +228,7 @@ pub fn clean_phrase(lang: Lang, raw: &str) -> Option<String> {
 /// The prompt lines that ask claude for the phrase on its own last line.
 pub fn phrase_request(p: &Pick) -> String {
     format!(
-        "\nThe team includes {name} speakers. After the bulletin, on its own last line, write \
+        "\nThe team includes {name} speakers. At the end of \"text\", after the bulletin, on its own last line, write \
          \"PHRASE: \" followed by one short friendly phrase in {name} for them: at most 5 words, \
          correct {name} grammar, spelling and punctuation, a cheer or a good wish only (never news \
          content, never a translation of the bulletin). For example: {ex}",

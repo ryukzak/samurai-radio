@@ -592,6 +592,44 @@ pub fn gh_available() -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
+/// T3e: the template headline, from the stormiest repo (`ws` is sorted storms first):
+/// "Storm over codegen: 2 builds still failing", "Sunny skies over radio: 12 green builds".
+pub fn headline(ws: &[RepoWeather]) -> String {
+    let Some(w) = ws.first() else {
+        return "Repo weather: no repos on the map".into();
+    };
+    let ci = w.ci.clone().unwrap_or_default();
+    let n = |k: usize, one: &str, many: &str| format!("{k} {}", if k == 1 { one } else { many });
+    let mut h = match w.sky() {
+        Sky::Storm => format!(
+            "Storm over {}: {} still failing",
+            w.name,
+            n(ci.failing, "build", "builds")
+        ),
+        Sky::Showers => format!(
+            "Scattered showers over {}: {} red",
+            w.name,
+            n(ci.red + ci.flaky, "build", "builds")
+        ),
+        Sky::Sunny => format!(
+            "Sunny skies over {}: {} green",
+            w.name,
+            n(ci.green, "build", "builds")
+        ),
+        Sky::Fair => format!(
+            "Fair weather over {}: {} in",
+            w.name,
+            n(w.local.commits + w.merges, "change", "changes")
+        ),
+        Sky::Calm => return "Calm seas across the workshop".into(),
+    };
+    let others = ws.len() - 1;
+    if others > 0 {
+        h.push_str(&format!(", {others} more on the map"));
+    }
+    h
+}
+
 /// The weather script.
 pub fn script(
     g: &Gen,
@@ -646,6 +684,7 @@ pub fn script(
         covers: None,
         air_asap: false,
         origin: None,
+        title: g.headline(&headline(ws)),
     };
     (s, origin)
 }

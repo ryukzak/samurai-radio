@@ -26,6 +26,7 @@ pub mod fixtures;
 pub mod gh;
 pub mod github;
 pub mod gitlog;
+pub mod headline;
 pub mod lang;
 pub mod llm;
 pub mod merges;
