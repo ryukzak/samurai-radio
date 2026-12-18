@@ -7,3 +7,6 @@ __pycache__/
 /voice/.cache/
 *.tmp
 /integration/out/
+# CI tooling (make ci): local tool binaries and logs
+/.tools/
+/.ci-logs/

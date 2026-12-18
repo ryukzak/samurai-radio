@@ -1,0 +1,10 @@
+# gitleaks config: the built-in rules, plus a narrow allowlist for deliberate fakes in tests.
+# Used by `make ci` (if gitleaks is installed) and the CI job "secrets".
+title = "samurai-radio"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "The fake GitHub token in the writer's redaction test (writer/tests/offline.rs)"
+regexes = ['''ghp_abcdefghijklmnopqrstuvwxyz0123''']

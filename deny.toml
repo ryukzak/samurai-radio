@@ -1,0 +1,57 @@
+# cargo-deny policy shared by the three standalone crates (player/, writer/, voice/).
+# Run per crate:  cargo deny --manifest-path <crate>/Cargo.toml check --config deny.toml
+# (`make ci` and the CI job "deny" do exactly that.)
+
+[graph]
+# Audit every platform the lockfiles cover, not just the host.
+all-features = false
+
+[advisories]
+# Vulnerabilities and yanked crates always fail.
+yanked = "deny"
+# Unmaintained notices fail only for crates we depend on directly. Transitive ones (e.g. `paste`
+# under candle in voice/, `fxhash` under inquire in writer/) are out of the tracks' hands;
+# they show up in ci/KNOWN_ISSUES.md instead of failing every build.
+unmaintained = "workspace"
+# Every ignored advisory needs an id, a reason and a link to ci/KNOWN_ISSUES.md.
+ignore = []
+
+[licenses]
+# Only licenses that the resolved dependency graphs actually need (checked 2026-12-18 with
+# `cargo tree --target all` on each crate); everything else in the trees is MIT and/or Apache-2.0.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",        # subtle, encoding_rs (writer, via ureq/rustls)
+    "ISC",                 # ring, rustls-webpki, untrusted (writer)
+    "Zlib",                # foldhash (player, voice)
+    "Unicode-3.0",         # unicode-ident (all), icu_*/zerovec/yoke (writer, voice)
+    "CDLA-Permissive-2.0", # webpki-roots / webpki-root-certs: Mozilla CA list data (player, writer)
+]
+confidence-threshold = 0.9
+# A shared config sees licenses that one crate uses and another does not: not an error.
+unused-allowed-license = "allow"
+
+[licenses.private]
+# Our own crates are `publish = false`; their license is the repo's (see ci/PUBLISHING.md).
+# A crate WITHOUT `publish = false` and without a `license` field (writer/, today) still fails:
+# see ci/KNOWN_ISSUES.md.
+ignore = true
+
+[bans]
+# Duplicate versions are common in this graph (yoke 0.7/0.8, webpki-roots 0.26/1.0); report only.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# DOCUMENTED EXCEPTION, not a blanket allow: voice/ depends on TrevorS/qwen3-tts-rs, pinned to
+# rev 711ceee07cad92673f86de8997bdf54c30caa49f in voice/Cargo.toml. Its Cargo.toml declares
+# `license = "MIT"`, but the repository ships no LICENSE file at that rev, so the MIT grant is
+# only a manifest field. Before the repo goes public, see ci/PUBLISHING.md ("qwen3-tts-rs
+# license gap"): ask upstream for a LICENSE file, or vendor/replace it. Remove this line only
+# together with that dependency.
+allow-git = ["https://github.com/TrevorS/qwen3-tts-rs"]
