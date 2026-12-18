@@ -167,8 +167,9 @@ step "segment" "segments/$ID.segment.json (+ audio), voiced"
 wait_for 10 "scheduled" has_event scheduled "\"id\":\"$ID\""
 AT=$(event scheduled "\"id\":\"$ID\"" | field at)
 DELAY=$(( $(epoch "$AT") - SEG_AT ))
-[ "$DELAY" -ge 2 ] && [ "$DELAY" -le 5 ] || fail "scheduled $DELAY s after the segment appeared (want ~3)"
-step "scheduled" "timeline row 'news from the update' at $AT (~+${DELAY} s; delay setting 3 s), manual mode"
+WANT=${ASAP_DELAY:-5}   # player setting asap_delay_seconds (default 5); the player polls once a second
+[ "$DELAY" -ge $((WANT - 1)) ] && [ "$DELAY" -le $((WANT + 2)) ] || fail "scheduled $DELAY s after the segment appeared (want ~$WANT)"
+step "scheduled" "timeline row 'news from the update' at $AT (~+${DELAY} s; delay setting ${WANT} s), manual mode"
 
 wait_for 20 "on air" has_event on_air "\"id\":\"$ID\""
 STYLE=$(event duck "\"id\":\"$ID\"" | field style)
