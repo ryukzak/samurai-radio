@@ -92,6 +92,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for how the tracks and contracts work, an
 
 ## License
 
-Not chosen yet; see [ci/PUBLISHING.md](ci/PUBLISHING.md). Music is streamed from its publisher
+BSD 3-Clause, see [LICENSE](LICENSE). Music is streamed from its publisher
 and never redistributed by this project. Model weights are downloaded by each user from Hugging
 Face under their own license (Apache-2.0).

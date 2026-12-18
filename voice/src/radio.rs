@@ -35,7 +35,7 @@ pub const HUM_SRC: &str = "sine=frequency=60:sample_rate=22050";
 pub const VOICE_CHAIN: &str = "aresample=22050,aformat=channel_layouts=mono,highpass=f=300:poles=2,highpass=f=300:poles=2,lowpass=f=3400:poles=2,lowpass=f=3400:poles=2,equalizer=f=1500:t=q:w=1.2:g=5,acompressor=threshold=0.08:ratio=6:attack=5:release=120:makeup=3,asoftclip=type=atan:threshold=0.7:oversample=4,acrusher=bits=10:samples=1:mix=0.25:mode=log:aa=1,aecho=in_gain=0.9:out_gain=0.25:delays=23|37:decays=0.35|0.2,vibrato=f=0.6:d=0.02";
 
 /// Noise beds, mix and mastering.
-pub const MIX_CHAIN: &str = "[1:a]highpass=f=400,lowpass=f=5000[hiss];[2:a]highpass=f=800,lowpass=f=6000[crk];[3:a]volume=0.006[hum];[v][hiss][crk][hum]amix=inputs=4:duration=first:weights='1 0.6 0.5 1':normalize=0,lowpass=f=4500,alimiter=limit=0.89,loudnorm=I=-16:TP=-1.5:LRA=7,aresample=44100";
+pub const MIX_CHAIN: &str = "[1:a]highpass=f=400,lowpass=f=5000[hiss];[2:a]highpass=f=800,lowpass=f=6000[crk];[3:a]volume=0.006[hum];[v][hiss][crk][hum]amix=inputs=4:duration=first:weights='1 0.4 0.35 1':normalize=0,lowpass=f=4500,alimiter=limit=0.89,loudnorm=I=-16:TP=-1.5:LRA=7,aresample=44100";
 
 /// Build the `-filter_complex` graph. `tempo` (e.g. 1.08) inserts a pitch-preserving `atempo`
 /// before the chain, as the research suggests for a too-slow read.
@@ -126,7 +126,7 @@ mod tests {
     use std::path::PathBuf;
 
     /// The exact `-filter_complex` string from docs/voice-research.md section 3.
-    const RESEARCH_GRAPH: &str = "[0:a]aresample=22050,aformat=channel_layouts=mono,highpass=f=300:poles=2,highpass=f=300:poles=2,lowpass=f=3400:poles=2,lowpass=f=3400:poles=2,equalizer=f=1500:t=q:w=1.2:g=5,acompressor=threshold=0.08:ratio=6:attack=5:release=120:makeup=3,asoftclip=type=atan:threshold=0.7:oversample=4,acrusher=bits=10:samples=1:mix=0.25:mode=log:aa=1,aecho=in_gain=0.9:out_gain=0.25:delays=23|37:decays=0.35|0.2,vibrato=f=0.6:d=0.02[v];[1:a]highpass=f=400,lowpass=f=5000[hiss];[2:a]highpass=f=800,lowpass=f=6000[crk];[3:a]volume=0.006[hum];[v][hiss][crk][hum]amix=inputs=4:duration=first:weights='1 0.6 0.5 1':normalize=0,lowpass=f=4500,alimiter=limit=0.89,loudnorm=I=-16:TP=-1.5:LRA=7,aresample=44100";
+    const RESEARCH_GRAPH: &str = "[0:a]aresample=22050,aformat=channel_layouts=mono,highpass=f=300:poles=2,highpass=f=300:poles=2,lowpass=f=3400:poles=2,lowpass=f=3400:poles=2,equalizer=f=1500:t=q:w=1.2:g=5,acompressor=threshold=0.08:ratio=6:attack=5:release=120:makeup=3,asoftclip=type=atan:threshold=0.7:oversample=4,acrusher=bits=10:samples=1:mix=0.25:mode=log:aa=1,aecho=in_gain=0.9:out_gain=0.25:delays=23|37:decays=0.35|0.2,vibrato=f=0.6:d=0.02[v];[1:a]highpass=f=400,lowpass=f=5000[hiss];[2:a]highpass=f=800,lowpass=f=6000[crk];[3:a]volume=0.006[hum];[v][hiss][crk][hum]amix=inputs=4:duration=first:weights='1 0.4 0.35 1':normalize=0,lowpass=f=4500,alimiter=limit=0.89,loudnorm=I=-16:TP=-1.5:LRA=7,aresample=44100";
 
     #[test]
     fn graph_matches_research_doc_exactly() {

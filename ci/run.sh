@@ -70,7 +70,7 @@ crate() {
   elif [ "$c" = voice ] && ! have ffmpeg; then skip "test:$c" "ffmpeg missing"
   else run "test:$c" crate_test "$c"; fi
   if have cargo-deny; then
-    run "deny:$c" cargo deny --manifest-path "$c/Cargo.toml" check --config deny.toml
+    run "deny:$c" cargo deny --config deny.toml --manifest-path "$c/Cargo.toml" check
   else
     skip "deny:$c" "cargo-deny missing"
   fi

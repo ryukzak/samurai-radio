@@ -73,8 +73,8 @@ impl Engine {
         };
         let knobs = tts::Knobs {
             seed: SEED,
-            temperature: 0.9,
-            top_p: 0.9,
+            temperature: 1.0,
+            top_p: 0.95,
         };
         let mut stats = tts::Stats {
             model: tts::CLONE_MODEL.into(),
