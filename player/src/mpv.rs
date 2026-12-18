@@ -1,0 +1,506 @@
+//! `mpv` as the station's player: one process, audio only, idle between
+//! tracks, driven over its JSON IPC.
+//!
+//! The connection is a socket pair whose other end is mpv's stdin
+//! (`--input-ipc-client=fd://0`): no socket file, and mpv quits when the
+//! connection closes — when the [`Player`] is dropped, or when this process
+//! exits or crashes (the kernel closes our end).
+//!
+//! Adapted from SuperGIT's `sg_radio` player (MIT licence, SuperGIT
+//! authors): the socket-pair launch, the observed properties and the event
+//! decoder follow it; this version uses std channels and plays plain URLs
+//! and files (no yt-dlp).
+
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::net::Shutdown;
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{Context as _, Result};
+use serde_json::{Value, json};
+
+/// What the player reports.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// mpv started opening a track.
+    Loading,
+    /// Audio is coming: the track opened, or a seek landed.
+    Playing,
+    Paused(bool),
+    /// Waiting for the network in the middle of a track.
+    Buffering(bool),
+    /// The position in the track, in seconds: at most one a second.
+    Position(f64),
+    /// The track's length, in seconds, once mpv knows it.
+    Duration(f64),
+    Ended(End),
+    /// An error mpv logged.
+    Error(String),
+    /// mpv is gone; its last words, if it said any.
+    Exited(Option<String>),
+}
+
+/// Why a track stopped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum End {
+    /// It played to the end.
+    Finished,
+    /// Another track replaced it, or playback stopped.
+    Stopped,
+    /// It could not be opened or played; mpv's reason.
+    Failed(String),
+}
+
+impl Event {
+    /// One JSON object, `{"event": "<name>", ...}`.
+    pub fn to_json(&self) -> Value {
+        match self {
+            Event::Loading => json!({"event": "loading"}),
+            Event::Playing => json!({"event": "playing"}),
+            Event::Paused(p) => json!({"event": "paused", "paused": p}),
+            Event::Buffering(b) => json!({"event": "buffering", "buffering": b}),
+            Event::Position(s) => json!({"event": "position", "seconds": round3(*s)}),
+            Event::Duration(s) => json!({"event": "duration", "seconds": round3(*s)}),
+            Event::Ended(End::Finished) => json!({"event": "ended", "reason": "eof"}),
+            Event::Ended(End::Stopped) => json!({"event": "ended", "reason": "stop"}),
+            Event::Ended(End::Failed(why)) => {
+                json!({"event": "ended", "reason": "error", "error": why})
+            }
+            Event::Error(message) => json!({"event": "error", "message": message}),
+            Event::Exited(words) => json!({"event": "exited", "last_words": words}),
+        }
+    }
+}
+
+fn round3(x: f64) -> f64 {
+    (x * 1000.).round() / 1000.
+}
+
+pub struct Options {
+    pub mpv: PathBuf,
+    /// mpv's `--ao`: `null` for silence. None: mpv's default output.
+    pub ao: Option<String>,
+}
+
+/// A running mpv. Dropping it quits mpv.
+pub struct Player {
+    socket: Mutex<UnixStream>,
+    /// mpv's latest `time-pos`, unthrottled (positions in events come once
+    /// a second); None while nothing plays.
+    time_pos: Arc<Mutex<Option<f64>>>,
+    child: Mutex<Option<Child>>,
+    pid: u32,
+    next_request: AtomicU64,
+}
+
+/// The properties the player follows.
+const OBSERVED: [&str; 4] = ["pause", "time-pos", "duration", "paused-for-cache"];
+
+impl Player {
+    /// Starts mpv, idle; events arrive on the receiver until it exits
+    /// (the last one is [`Event::Exited`]).
+    pub fn start(options: &Options) -> Result<(Self, Receiver<Event>)> {
+        let (ours, theirs) = UnixStream::pair().context("cannot open a socket pair")?;
+        let mut args = vec![
+            "--idle=yes".to_string(),
+            "--no-video".to_string(),
+            "--force-window=no".to_string(),
+            // Not the user's mpv.conf, input.conf or scripts.
+            "--no-config".to_string(),
+            "--input-terminal=no".to_string(),
+            "--really-quiet".to_string(),
+            "--ytdl=no".to_string(),
+            "--input-ipc-client=fd://0".to_string(),
+            // Episodes are 100–450 MB mp3s: cache a few minutes ahead, not
+            // the whole file.
+            "--demuxer-max-bytes=32MiB".to_string(),
+            "--demuxer-max-back-bytes=8MiB".to_string(),
+        ];
+        if let Some(ao) = &options.ao {
+            args.push(format!("--ao={ao}"));
+        }
+        let mut child = {
+            let mut command = Command::new(&options.mpv);
+            command
+                .args(&args)
+                .stdin(Stdio::from(OwnedFd::from(theirs)))
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped());
+            // `command` (and with it our copy of mpv's end) is dropped here,
+            // so the reader sees the connection close when mpv exits.
+            command
+                .spawn()
+                .with_context(|| format!("cannot start `{}`", options.mpv.display()))?
+        };
+        let pid = child.id();
+        let last_words = Arc::new(Mutex::new(None));
+        if let Some(stderr) = child.stderr.take() {
+            let last_words = last_words.clone();
+            std::thread::Builder::new()
+                .name("radio-mpv-err".into())
+                .spawn(move || keep_last_line(stderr, &last_words))?;
+        }
+        let (events, rx) = channel();
+        let reader = ours.try_clone().context("cannot share the socket")?;
+        let time_pos = Arc::new(Mutex::new(None));
+        {
+            let time_pos = time_pos.clone();
+            std::thread::Builder::new()
+                .name("radio-mpv".into())
+                .spawn(move || read_events(reader, &events, &last_words, &time_pos))?;
+        }
+        let player = Self {
+            socket: Mutex::new(ours),
+            time_pos,
+            child: Mutex::new(Some(child)),
+            pid,
+            next_request: AtomicU64::new(1),
+        };
+        for name in OBSERVED {
+            player.command(json!(["observe_property", 1, name]))?;
+        }
+        player.command(json!(["request_log_messages", "error"]))?;
+        Ok((player, rx))
+    }
+
+    /// mpv's process id.
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    /// Plays `url` (or a file path) from its start, unpaused, replacing the
+    /// current track.
+    pub fn play(&self, url: &str) -> Result<()> {
+        self.play_from(url, 0.)
+    }
+
+    /// Plays `url` from `start` seconds, unpaused, replacing the current
+    /// track.
+    pub fn play_from(&self, url: &str, start: f64) -> Result<()> {
+        self.command(json!(["set_property", "pause", false]))?;
+        if start > 0. {
+            // mpv ≥ 0.38: loadfile <url> <flags> <index> <options>.
+            let options = format!("start={start:.3}");
+            self.command(json!(["loadfile", url, "replace", -1, options]))
+        } else {
+            self.command(json!(["loadfile", url, "replace"]))
+        }
+    }
+
+    /// Jumps to `seconds` in the current track. The caller clamps it: a
+    /// seek past the end ends the track.
+    pub fn seek_to(&self, seconds: f64) -> Result<()> {
+        self.command(json!(["seek", seconds.max(0.), "absolute"]))
+    }
+
+    /// mpv's volume, 0–100.
+    pub fn set_volume(&self, volume: u32) -> Result<()> {
+        self.command(json!(["set_property", "volume", volume.min(100)]))
+    }
+
+    /// The position right now, to the millisecond (not throttled like
+    /// [`Event::Position`]). None while nothing plays.
+    pub fn time_pos(&self) -> Option<f64> {
+        *self.time_pos.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn set_paused(&self, paused: bool) -> Result<()> {
+        self.command(json!(["set_property", "pause", paused]))
+    }
+
+    /// Stops the track; mpv stays, idle.
+    pub fn stop(&self) -> Result<()> {
+        self.command(json!(["stop"]))
+    }
+
+    fn command(&self, command: Value) -> Result<()> {
+        let id = self.next_request.fetch_add(1, Ordering::Relaxed);
+        let mut line = json!({ "command": command, "request_id": id }).to_string();
+        line.push('\n');
+        let mut socket = self.socket.lock().unwrap_or_else(|e| e.into_inner());
+        socket
+            .write_all(line.as_bytes())
+            .context("mpv is not running")
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        let _ = self.command(json!(["quit"]));
+        let _ = self
+            .socket
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .shutdown(Shutdown::Both);
+        let child = self.child.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(mut child) = child {
+            // mpv quits on its own once the connection closes; reap it, or
+            // end it if it hangs. Waits here (at most 2 s) so mpv never
+            // outlives a clean exit.
+            for _ in 0..40 {
+                if !matches!(child.try_wait(), Ok(None)) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn read_events(
+    socket: UnixStream,
+    events: &Sender<Event>,
+    last_words: &Mutex<Option<String>>,
+    time_pos: &Mutex<Option<f64>>,
+) {
+    let mut decoder = Decoder::default();
+    for line in BufReader::new(socket).lines() {
+        let Ok(line) = line else { break };
+        let event = decoder.decode(&line);
+        *time_pos.lock().unwrap_or_else(|e| e.into_inner()) = decoder.time_pos;
+        if let Some(event) = event
+            && events.send(event).is_err()
+        {
+            return;
+        }
+    }
+    // Let stderr's last line arrive.
+    std::thread::sleep(Duration::from_millis(100));
+    let words = last_words.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let _ = events.send(Event::Exited(words));
+}
+
+fn keep_last_line(stderr: impl std::io::Read, last: &Mutex<Option<String>>) {
+    let mut reader = BufReader::new(stderr);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.by_ref().take(64 * 1024).read_line(&mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                let text = line.trim();
+                if !text.is_empty() {
+                    *last.lock().unwrap_or_else(|e| e.into_inner()) = Some(text.to_string());
+                }
+            }
+        }
+    }
+}
+
+/// mpv's JSON lines → events.
+#[derive(Default)]
+pub struct Decoder {
+    /// The whole second last reported: positions come once a second.
+    second: Option<i64>,
+    /// The latest `time-pos`, every update; None when mpv says null or a
+    /// new track starts.
+    pub time_pos: Option<f64>,
+}
+
+impl Decoder {
+    pub fn decode(&mut self, line: &str) -> Option<Event> {
+        let value: Value = serde_json::from_str(line).ok()?;
+        match value.get("event").and_then(Value::as_str)? {
+            "property-change" => {
+                let data = value.get("data");
+                match value.get("name").and_then(Value::as_str)? {
+                    "pause" => Some(Event::Paused(data?.as_bool()?)),
+                    "paused-for-cache" => Some(Event::Buffering(data?.as_bool()?)),
+                    "time-pos" => {
+                        self.time_pos = data.and_then(Value::as_f64);
+                        let seconds = self.time_pos?;
+                        let second = seconds.floor() as i64;
+                        if self.second == Some(second) {
+                            return None;
+                        }
+                        self.second = Some(second);
+                        Some(Event::Position(seconds))
+                    }
+                    "duration" => Some(Event::Duration(data?.as_f64()?)),
+                    _ => None,
+                }
+            }
+            "start-file" => {
+                self.second = None;
+                self.time_pos = None;
+                Some(Event::Loading)
+            }
+            "playback-restart" => Some(Event::Playing),
+            "seek" => {
+                // Report the first position after a seek even if it falls
+                // in the second last reported.
+                self.second = None;
+                None
+            }
+            "end-file" => Some(Event::Ended(
+                match value.get("reason").and_then(Value::as_str) {
+                    Some("eof") => End::Finished,
+                    Some("error") => End::Failed(
+                        value
+                            .get("file_error")
+                            .and_then(Value::as_str)
+                            .unwrap_or("it could not be played")
+                            .to_string(),
+                    ),
+                    _ => End::Stopped,
+                },
+            )),
+            "log-message" => {
+                if value.get("level").and_then(Value::as_str) != Some("error") {
+                    return None;
+                }
+                let text = value.get("text").and_then(Value::as_str)?.trim();
+                (!text.is_empty()).then(|| Event::Error(text.to_string()))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The mpv to run: `$RADIO_MPV`, else `mpv` on PATH, else Homebrew's.
+pub fn find_mpv() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("RADIO_MPV").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(path));
+    }
+    let on_path = std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+        .map(|dir| dir.join("mpv"));
+    let known = ["/opt/homebrew/bin/mpv", "/usr/local/bin/mpv"]
+        .into_iter()
+        .map(PathBuf::from);
+    on_path.chain(known).find(|p| is_executable(p))
+}
+
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::metadata(path)
+        .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decode_all(lines: &[&str]) -> Vec<Event> {
+        let mut decoder = Decoder::default();
+        lines.iter().filter_map(|l| decoder.decode(l)).collect()
+    }
+
+    #[test]
+    fn decodes_a_track_from_start_to_end() {
+        let events = decode_all(&[
+            r#"{"request_id":1,"error":"success"}"#,
+            r#"{"event":"start-file","playlist_entry_id":1}"#,
+            r#"{"event":"property-change","id":1,"name":"pause","data":false}"#,
+            r#"{"event":"property-change","id":1,"name":"duration","data":245.3}"#,
+            r#"{"event":"file-loaded"}"#,
+            r#"{"event":"playback-restart"}"#,
+            r#"{"event":"property-change","id":1,"name":"time-pos","data":0.02}"#,
+            r#"{"event":"property-change","id":1,"name":"time-pos","data":0.5}"#,
+            r#"{"event":"property-change","id":1,"name":"time-pos","data":1.01}"#,
+            r#"{"event":"property-change","id":1,"name":"time-pos","data":null}"#,
+            r#"{"event":"property-change","id":1,"name":"paused-for-cache","data":true}"#,
+            r#"{"event":"end-file","reason":"eof","playlist_entry_id":1}"#,
+            r#"{"event":"idle"}"#,
+        ]);
+        assert_eq!(
+            events,
+            [
+                Event::Loading,
+                Event::Paused(false),
+                Event::Duration(245.3),
+                Event::Playing,
+                Event::Position(0.02),
+                Event::Position(1.01),
+                Event::Buffering(true),
+                Event::Ended(End::Finished),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_new_track_reports_its_first_second_again() {
+        let events = decode_all(&[
+            r#"{"event":"property-change","name":"time-pos","data":0.4}"#,
+            r#"{"event":"end-file","reason":"stop"}"#,
+            r#"{"event":"start-file"}"#,
+            r#"{"event":"property-change","name":"time-pos","data":0.1}"#,
+        ]);
+        assert_eq!(
+            events,
+            [
+                Event::Position(0.4),
+                Event::Ended(End::Stopped),
+                Event::Loading,
+                Event::Position(0.1),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_seek_reports_its_landing_and_keeps_the_exact_position() {
+        let mut decoder = Decoder::default();
+        let mut events = vec![];
+        for line in [
+            r#"{"event":"property-change","name":"time-pos","data":40.2}"#,
+            r#"{"event":"property-change","name":"time-pos","data":40.7}"#,
+            r#"{"event":"seek"}"#,
+            r#"{"event":"property-change","name":"time-pos","data":40.9}"#,
+            r#"{"event":"playback-restart"}"#,
+        ] {
+            events.extend(decoder.decode(line));
+        }
+        assert_eq!(
+            events,
+            [Event::Position(40.2), Event::Position(40.9), Event::Playing]
+        );
+        assert_eq!(decoder.time_pos, Some(40.9));
+        decoder.decode(r#"{"event":"property-change","name":"time-pos","data":41.3}"#);
+        assert_eq!(decoder.time_pos, Some(41.3), "unthrottled");
+        decoder.decode(r#"{"event":"start-file"}"#);
+        assert_eq!(decoder.time_pos, None);
+    }
+
+    #[test]
+    fn failures_and_errors() {
+        let events = decode_all(&[
+            r#"{"event":"log-message","prefix":"stream","level":"error","text":"Failed to open https://x/a.mp3.\n"}"#,
+            r#"{"event":"log-message","prefix":"cplayer","level":"warn","text":"ignored"}"#,
+            r#"{"event":"end-file","reason":"error","file_error":"loading failed"}"#,
+            r#"not json"#,
+        ]);
+        assert_eq!(
+            events,
+            [
+                Event::Error("Failed to open https://x/a.mp3.".into()),
+                Event::Ended(End::Failed("loading failed".into())),
+            ]
+        );
+    }
+
+    #[test]
+    fn events_as_json() {
+        assert_eq!(
+            Event::Position(1.23456).to_json().to_string(),
+            r#"{"event":"position","seconds":1.235}"#
+        );
+        assert_eq!(
+            Event::Ended(End::Finished).to_json().to_string(),
+            r#"{"event":"ended","reason":"eof"}"#
+        );
+        assert_eq!(
+            Event::Exited(None).to_json().to_string(),
+            r#"{"event":"exited","last_words":null}"#
+        );
+    }
+}
