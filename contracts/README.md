@@ -9,3 +9,5 @@ must never air. Fixture audio is placeholder macOS `say` output, not the station
 
 Validate: `python3 contracts/validate.py [DIR ...]` (needs `jsonschema`).
 A contract change needs the user's approval and bumps `v`.
+
+Reserved, not contracts: `state/` belongs to the player (resume file) and `cache/` to whichever track writes it. Other tracks never write there.
