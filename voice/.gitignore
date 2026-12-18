@@ -1,0 +1,7 @@
+/target/
+/models/
+/.cache/
+# Spike audio stays out of git; only the README and timings are tracked.
+/spike/*
+!/spike/README.md
+!/spike/timings.csv

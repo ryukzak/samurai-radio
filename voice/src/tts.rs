@@ -1,0 +1,157 @@
+//! Qwen3-TTS rendering through the qwen3-tts crate (Candle, Metal on Apple Silicon).
+
+use crate::audio;
+use crate::text::{self, Chunk, Split};
+use anyhow::{Context, Result, bail};
+use qwen3_tts::{AudioBuffer, Language, Qwen3TTS, SynthesisOptions, VoiceClonePrompt};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+/// Default models folder: `$RADIO_VOICE_MODELS`, else `voice/models/` next to Cargo.toml.
+pub fn default_models_dir() -> PathBuf {
+    std::env::var_os("RADIO_VOICE_MODELS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("models"))
+}
+
+pub const DESIGN_MODEL: &str = "1.7b-voicedesign";
+pub const CLONE_MODEL: &str = "0.6b-base";
+
+/// Sampling knobs shared by design and clone.
+#[derive(Debug, Clone)]
+pub struct Knobs {
+    pub seed: u64,
+    pub temperature: f64,
+    pub top_p: f64,
+}
+
+impl Knobs {
+    fn options(&self, chunk_text: &str) -> SynthesisOptions {
+        SynthesisOptions {
+            seed: Some(self.seed),
+            temperature: self.temperature,
+            top_p: self.top_p,
+            max_length: text::max_frames_for(chunk_text),
+            ..Default::default()
+        }
+    }
+}
+
+/// What to condition the voice on.
+pub enum Voice<'a> {
+    Design { description: &'a str },
+    Clone { prompt: VoiceClonePrompt },
+}
+
+/// Per-run statistics, printed as one JSON line on stderr and optionally written to a file.
+#[derive(Debug, Default)]
+pub struct Stats {
+    pub model: String,
+    pub mode: &'static str,
+    pub chunks: usize,
+    pub chars: usize,
+    pub load_s: f64,
+    pub prompt_s: f64,
+    pub synth_s: f64,
+    pub audio_s: f64,
+}
+
+impl Stats {
+    pub fn to_json(&self) -> String {
+        format!(
+            "{{\"model\":\"{}\",\"mode\":\"{}\",\"chunks\":{},\"chars\":{},\"load_s\":{:.2},\"prompt_s\":{:.2},\"synth_s\":{:.2},\"audio_s\":{:.2},\"rtf\":{:.3}}}",
+            self.model,
+            self.mode,
+            self.chunks,
+            self.chars,
+            self.load_s,
+            self.prompt_s,
+            self.synth_s,
+            self.audio_s,
+            if self.audio_s > 0.0 { self.synth_s / self.audio_s } else { 0.0 }
+        )
+    }
+}
+
+pub fn load_model(dir: &Path, device: &str) -> Result<Qwen3TTS> {
+    if !dir.join("model.safetensors").exists() {
+        bail!(
+            "model not found in {} (run `make models-design` / `make models-base`)",
+            dir.display()
+        );
+    }
+    let device = qwen3_tts::parse_device(device)?;
+    eprintln!("device: {}", qwen3_tts::device_info(&device));
+    Qwen3TTS::from_pretrained(dir.to_str().context("non-UTF-8 model path")?, device)
+}
+
+/// Build a clone prompt from our own reference clip. With `ref_text` it is an ICL prompt
+/// (best quality); without, only the speaker embedding is used.
+pub fn clone_prompt(model: &Qwen3TTS, ref_wav: &Path, ref_text: Option<&str>) -> Result<VoiceClonePrompt> {
+    let ref_audio = AudioBuffer::load(ref_wav).with_context(|| format!("reading {}", ref_wav.display()))?;
+    model.create_voice_clone_prompt(&ref_audio, ref_text)
+}
+
+/// Speaker embedding (ECAPA-TDNN, Base models only) of a WAV, as a plain vector.
+pub fn speaker_embedding(model: &Qwen3TTS, wav: &Path) -> Result<Vec<f32>> {
+    let p = clone_prompt(model, wav, None)?;
+    Ok(p.speaker_embedding.flatten_all()?.to_dtype(candle_core::DType::F32)?.to_vec1::<f32>()?)
+}
+
+/// Render every chunk, trim each one, join with pauses. Returns (samples, sample_rate).
+pub fn render(
+    model: &Qwen3TTS,
+    voice: &Voice,
+    full_text: &str,
+    split: Split,
+    knobs: &Knobs,
+    stats: &mut Stats,
+) -> Result<(Vec<f32>, u32)> {
+    let chunks: Vec<Chunk> = text::chunks(full_text, split);
+    if chunks.is_empty() {
+        bail!("nothing to say: text is empty");
+    }
+    stats.chunks = chunks.len();
+    stats.chars = chunks.iter().map(|c| c.text.chars().count()).sum();
+    let mut parts = Vec::with_capacity(chunks.len());
+    let mut rate = 24_000;
+    let t_all = Instant::now();
+    for (i, c) in chunks.iter().enumerate() {
+        let t = Instant::now();
+        let opts = Some(knobs.options(&c.text));
+        let buf = match voice {
+            Voice::Design { description } => {
+                model.synthesize_voice_design(&c.text, description, Language::English, opts)?
+            }
+            Voice::Clone { prompt } => model.synthesize_voice_clone(&c.text, prompt, Language::English, opts)?,
+        };
+        rate = buf.sample_rate;
+        let raw_s = buf.duration();
+        let mut s = audio::trim_silence(&buf.samples, rate, 0.01, 60);
+        audio::fade_edges(&mut s, rate, 8);
+        let wall = t.elapsed().as_secs_f64();
+        let cap_s = text::max_frames_for(&c.text) as f64 / 12.5;
+        let warn = if raw_s as f64 >= cap_s - 0.5 { "  WARNING: hit frame cap (no EOS)" } else { "" };
+        eprintln!(
+            "  [{}/{}] {:5.1}s audio in {:5.1}s (rtf {:.2}) \"{}\"{}",
+            i + 1,
+            chunks.len(),
+            raw_s,
+            wall,
+            wall / raw_s.max(0.01) as f64,
+            preview(&c.text),
+            warn
+        );
+        parts.push((s, c.pause_ms));
+    }
+    stats.synth_s = t_all.elapsed().as_secs_f64();
+    let mut out = audio::join(&parts, rate);
+    audio::normalize_peak(&mut out, 0.89);
+    stats.audio_s = out.len() as f64 / rate as f64;
+    Ok((out, rate))
+}
+
+fn preview(s: &str) -> String {
+    let p: String = s.chars().take(48).collect();
+    if p.len() < s.len() { format!("{p}...") } else { p }
+}

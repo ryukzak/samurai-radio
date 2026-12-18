@@ -1,0 +1,9 @@
+Good morning, ladies and gentlemen, and welcome to the Samurai Radio morning roundup! Pour yourself a cup of something hot, because the wires have been buzzing all night long.
+
+First, the good news. Seven pull requests were merged into main before breakfast, including a long-awaited fix for the login page. Three cheers for the reviewers, who read every line... well, nearly every line!
+
+Over in the review queue, four requests are still waiting for a kind pair of eyes. Don't be shy, folks. A quick review today saves a long meeting tomorrow.
+
+And now, a sterner note. The nightly test job took a tumble at three in the morning. Two tests failed, the deploy is on hold, and our engineers are rolling up their sleeves as we speak.
+
+Finally, hot off the presses: version two point fourteen has been released, with faster searches and a shiny new dashboard. That's the news for now. Stay tuned, and keep those builds green!
