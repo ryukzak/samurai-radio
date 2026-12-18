@@ -35,9 +35,9 @@ echo
 python3 "$VALIDATE" "$S"
 echo
 printf '%-34s %-9s %-11s %s\n' ID KIND ROUTINE PRIORITY
-for f in $(cat "$H/files.txt"); do
+while IFS= read -r f; do
   python3 -c 'import json,sys; v=json.load(open(sys.argv[1])); print("%-34s %-9s %-11s %s" % (v["id"], v["kind"], v.get("routine") or (v.get("covers") or {}).get("label",""), v["priority"]))' "$f"
-done
+done < "$H/files.txt"
 echo
 # shellcheck disable=SC2046
 "$BIN" show $(cat "$H/files.txt")
