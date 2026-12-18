@@ -368,7 +368,7 @@ pub fn new_repos(
             .map(one_line)
             .filter(|d| !d.is_empty());
         let title = match &desc {
-            Some(d) => format!("New repo {full}: {}", truncate(d, 120)),
+            Some(d) => format!("New repo {full}: {}", truncate(d, 350)),
             None => format!("New repo {full}"),
         };
         let mut labels: Vec<String> = r
