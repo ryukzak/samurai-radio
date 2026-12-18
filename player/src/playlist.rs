@@ -77,14 +77,6 @@ impl ListView {
         }
     }
 
-    pub fn len(&self) -> usize {
-        self.len
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-
     pub fn up(&mut self) {
         self.selected = self.selected.saturating_sub(1);
     }

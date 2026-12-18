@@ -238,12 +238,7 @@ impl Carrier<'_> {
 
 /// Plays `app`'s current episode from `plan.start`, writing JSON lines to
 /// `out`. Returns the exit verdict: the position advanced (and, with a
-/// scripted test, that test passed).
-pub fn run(options: &Options, app: App, plan: &Plan, out: &mut impl Write) -> Result<bool> {
-    Ok(run_until(options, app, plan, out)?.0)
-}
-
-/// [`run`], also telling whether the station asked for a restart (G3:
+/// scripted test, that test passed), and whether the station asked for a restart (G3:
 /// `control/restart.json` is answered like the TUI does: resume point and
 /// marker saved, the music faded out, the file deleted; the caller exits
 /// with [`crate::restart::EXIT_CODE`]).

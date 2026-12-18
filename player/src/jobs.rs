@@ -218,14 +218,6 @@ impl Jobs {
             .collect()
     }
 
-    /// When this job started, if it runs.
-    pub fn started(&self, kind: &JobKind) -> Option<Instant> {
-        self.running
-            .iter()
-            .find(|r| &r.kind == kind)
-            .map(|r| r.started)
-    }
-
     /// Script ids being rendered, and since when.
     pub fn rendering(&self) -> HashMap<String, Instant> {
         self.running
