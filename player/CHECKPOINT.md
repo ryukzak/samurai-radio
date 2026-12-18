@@ -9,7 +9,7 @@ T3b, T3c, desk contracts, V-a, the STATION update line) is merged in. Only `play
 cd player
 make demo-p3d             # the station TUI in a throwaway RADIO_HOME (AO=null is silent)
 make demo-p3d-headless    # silent, offline: the P3d tests with their transcript, then the validated studio flow
-make test                 # everything (166 tests), silent and offline
+make test                 # everything (169 tests), silent and offline
 ```
 `make demo-p3d` builds a fresh home with `demo/p3d-home.sh`. Its `config.toml` is the contract fixture, and `aired/`
 holds two past jingles, one of them skipped. The demo uses the real `radio-writer` / `radio-voice` when they are built,
@@ -160,6 +160,64 @@ seek inside a jingle, then skip it:
 9 files checked, 0 errors
 studio test exit 0, validate exit 0
 ```
+
+## Fix round 2 (verifier findings in the real TUI)
+
+1. **Timeline keys no longer hit a jingle that is not on the `▸` row.** Before, with `▸` on a music row the studio
+   selection was empty, and `Studio::index()` fell back to the first jingle in the list, so `R` / `x` / `v` / `o` / `e`
+   hit it (at 170x60: `▸` on `#79 Corticyte`, `R` rewrote the scheduled 22:21 intro). Now, with the timeline focused,
+   the jingle keys (`[ ] { } R v o e x t`) resolve only from the `▸` row. On a music row, a row that is gone, or with
+   no pick, they refuse with `pick a jingle in the timeline first` and touch nothing. `R` and `x` never fall back to
+   the first studio jingle anywhere (the studio pane included). `R` on a voiced jingle now asks first:
+   `press R again to write intro again (its voice is dropped)`. `x` already asked before deleting (unscheduling a
+   timeline entry stays one key: it deletes no file).
+2. **The `▸` pick is a row identity, not an index.** Each timeline row has a stable `id` (`entry:7`, `pending:0`,
+   `now`, `ep:#78 Datassette`, `cont:entry:7` for the music after entry 7, aired/past rows by their fixed time). The
+   pick stores the id and is resolved to a row at draw and key time, so `] { }` and drawing land on the same row as
+   estimates move. **Boundary order is stable:** estimated track ends are rounded to whole seconds, equal times keep
+   a fixed order (older entry first), and a timed jingle within 5 s after an estimated track start stays *before*
+   that track (shown at the boundary). A jingle placed "before #77" stays before it.
+3. **config.toml warnings:** `[[writer.repos]]`, `[writer.sources.*]`, `[writer.calendar]`, `[writer.desk]` and
+   `[writer.people]` are the writer's own tables and are no longer reported as unknown keys on reload. A real typo
+   (`tyop`) still is.
+
+Tests (new or changed):
+- `on_a_music_row_the_jingle_keys_refuse_and_touch_nothing` (ui): a voiced, scheduled intro; `▸` on a music row,
+  then with no pick: `R R x x v o e t ] {` each refuse, open no dialog, and leave the schedule, `scripts/`,
+  `segments/` and `state/replaced/` unchanged. The studio pane with nothing chosen: `R x` refuse too. Real output:
+  ```
+  ▸ on a music row (or no pick): R v o e x t [ ] refuse:
+    ▸ #78 continues from 26:12, 37:54 left
+    a music row: R R x x v o e t ] { -> 'pick a jingle in the timeline first', nothing changed
+    no pick: R R x x v o e t ] { -> 'pick a jingle in the timeline first', nothing changed
+    studio pane, nothing chosen: R x refuse too
+    ▸ on the voiced intro: R asks first (press R again ...)
+  ```
+- `timeline_keys_act_on_the_picked_row_after_generating_at_a_slot` (kept; it now runs on the id-based pick): pick A,
+  generate a time check at another `[+]`, then `]` moves A and `x` unschedules A.
+- `a_jingle_at_a_track_boundary_keeps_its_place_and_the_pick_its_row` (timeline): a jingle at `#78`'s slot, plus one
+  mid-`#79` (so a "continues" row exists). It runs 50 redraws with the position jittered by -1.0 to +1.0 s. The
+  jingle stays right before `#78`, and the picks (the jingle, `#78`, `#79 continues`) resolve to the same rows every
+  time: `50 redraws with ±1 s jitter: #78 estimated at 3 different seconds; the jingle stayed before it, every pick on
+  its row`. With the 5 s slack set to 0, the test fails (`jitter 0.6: … #78 …, NEWS boundary …`).
+- `the_writers_own_tables_are_not_unknown_keys` (config): the fixture `[writer]` plus calendar/desk/people tables
+  gives `unknown ["tyop"]` only.
+- `regenerate_replaces_the_text_and_resets_the_voice` and `move_a_planned_jingle_by_keys` now pick the row in the
+  timeline (they used to select in the studio with the timeline focused, which is now refused), and press `R` twice
+  on the voiced intro.
+
+Driven in tmux at 170x60 (`make demo-p3d AO=null`, the fake writer and voice):
+- `▸` on `#77 Phonaut`, `a` and then routine: intro. The intro row sits at 22:35, before `#77`, and `▸` stays on `#77`.
+  Then `R x v o e` on `#77`: LOG `pick a jingle in the timeline first` ×5, nothing changed.
+- `↑` to the intro, then `R`: `press R again to write intro again (its voice is dropped)`. A second `R`: `regenerated …
+  (old files in state/replaced/…)`. `]`: `moved intro at 22:36`, and `▸` follows it. `↓` to `#77 continues`, then `x`:
+  refused. `↑`, then `x`: `unscheduled intro`.
+- A time check at `#78`'s `[+]`: 20 captures, 1 s apart, all show the same order (`time check` before `▸ #78`).
+- An outside edit of `config.toml`, adding `[writer.calendar]`: LOG `config.toml: reloaded, player settings applied`,
+  with no unknown-key warning.
+
+All green: `cargo fmt`, `cargo clippy --all-targets -- -D warnings` clean, `make test` 169 passed,
+`make demo-p3d-headless` exit 0 (`9 files checked, 0 errors`; it now runs the music-row test too).
 
 ## Fix round (verifier findings)
 
