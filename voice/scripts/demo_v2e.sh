@@ -35,6 +35,7 @@ for i in 1 2 3 4; do RADIO_HOME=$H2 $BIN settings > "$H2/out$i.txt" 2>&1 & done
 wait
 grep -h "created\|another program" "$H2"/out*.txt | sed 's/^/   /'
 echo "   speed seen by each: $(grep -h 'speed:' "$H2"/out*.txt | tr -d ' ,' | tr '\n' ' ')"
+# shellcheck disable=SC2010,SC2012  # demo listing, file names are ours
 echo "   files: $(cd "$H2" && ls | grep -v '^out' | tr '\n' ' ') config/: $(ls "$H2/config" | tr '\n' ' ')"
 rm -rf "$H2"
 
