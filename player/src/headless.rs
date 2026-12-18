@@ -277,7 +277,8 @@ pub fn run(options: &Options, app: App, plan: &Plan, out: &mut impl Write) -> Re
     let settings = PlayerSettings::load();
     let (deck, events) = Deck::start(options)?;
     let mut station = Station::new(app, settings, Spool::default_dirs(), Instant::now())
-        .with_schedule(Schedule::load(&crate::schedule::default_path()));
+        .with_schedule(Schedule::load(&crate::schedule::default_path()))
+        .with_history(crate::station::history_path());
     let mut studio = Studio::default_dirs(crate::tui::news_repo(&station.settings));
     let mut st = StudioTest {
         on: plan.studio_test,

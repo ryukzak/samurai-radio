@@ -299,7 +299,8 @@ fn run(mut args: Args) -> Result<ExitCode> {
         Spool::default_dirs(),
         std::time::Instant::now(),
     )
-    .with_schedule(Schedule::load(&schedule::default_path()));
+    .with_schedule(Schedule::load(&schedule::default_path()))
+    .with_history(radio_player::station::history_path());
     let result = tui::run(
         &deck,
         &events,

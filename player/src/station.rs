@@ -109,8 +109,10 @@ pub struct OnAir {
     pub between: bool,
 }
 
-/// Something that happened, for the timeline.
-#[derive(Clone, Debug, PartialEq)]
+/// Something that happened, for the timeline. Kept across runs in
+/// `$RADIO_HOME/state/player-history.json` (player-private).
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum Past {
     Music {
         number: u32,
@@ -208,10 +210,22 @@ pub struct Station {
     /// The episode on now: since when, from where.
     music_since: Option<(DateTime<Local>, f64)>,
     paused_since: Option<DateTime<Local>>,
-    /// What happened this run (oldest first), for the timeline.
+    /// What happened (oldest first), for the timeline; earlier runs too
+    /// when `history_path` is set.
     pub history: Vec<Past>,
+    history_path: Option<PathBuf>,
     /// Recent notes with their time, newest last.
     pub log_lines: VecDeque<(DateTime<Local>, String)>,
+}
+
+/// How many timeline items are kept (across runs).
+pub const HISTORY_KEEP: usize = 300;
+
+/// `$RADIO_HOME/state/player-history.json`.
+pub fn history_path() -> PathBuf {
+    crate::home::radio_home()
+        .join("state")
+        .join("player-history.json")
 }
 
 /// How long a station note stays on screen.
@@ -253,7 +267,36 @@ impl Station {
             music_since: None,
             paused_since: None,
             history: vec![],
+            history_path: None,
             log_lines: VecDeque::new(),
+        }
+    }
+
+    /// The same station, keeping its timeline history in `path` (read
+    /// now; a missing or broken file starts empty).
+    pub fn with_history(mut self, path: PathBuf) -> Self {
+        self.history = std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Vec<Past>>(&b).ok())
+            .unwrap_or_default();
+        self.history_path = Some(path);
+        self
+    }
+
+    /// Notes something for the timeline (and its file).
+    fn remember(&mut self, p: Past) {
+        self.history.push(p);
+        if self.history.len() > HISTORY_KEEP {
+            let extra = self.history.len() - HISTORY_KEEP;
+            self.history.drain(..extra);
+        }
+        if let Some(path) = &self.history_path
+            && let Ok(bytes) = serde_json::to_vec(&self.history)
+        {
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = crate::home::write_atomically(path, &bytes);
         }
     }
 
@@ -287,7 +330,7 @@ impl Station {
             .iter()
             .any(|o| matches!(o, Out::Music(Command::Play { .. })));
         if changed && let Some((started, from)) = self.music_since.take() {
-            self.history.push(Past::Music {
+            self.remember(Past::Music {
                 number: before.0,
                 label: before.1,
                 from,
@@ -378,6 +421,8 @@ impl Station {
     /// An event from the music mpv.
     pub fn music_event(&mut self, event: &Event) -> Vec<Out> {
         let before = self.before();
+        // The finished episode's length (apply moves on to the next one).
+        let before_duration = self.app.duration;
         let was_loaded = self.app.loaded();
         let command = self.app.apply(event);
         if matches!(event, Event::Playing) && !was_loaded && self.music_since.is_none() {
@@ -387,9 +432,9 @@ impl Station {
         if matches!(event, Event::Ended(End::Finished)) {
             // Close the finished episode at its end.
             let mut b = before;
-            b.2 = self.app.duration.unwrap_or(b.2).max(b.2);
+            b.2 = before_duration.unwrap_or(b.2).max(b.2);
             if let Some((started, from)) = self.music_since.take() {
-                self.history.push(Past::Music {
+                self.remember(Past::Music {
                     number: b.0,
                     label: b.1,
                     from,
@@ -442,6 +487,24 @@ impl Station {
             }
             None => {}
         }
+        // A seek closes the stretch played so far and starts a new one.
+        let seek_to = out.iter().find_map(|o| match o {
+            Out::Music(Command::SeekTo(t)) => Some(*t),
+            _ => None,
+        });
+        if let Some(to) = seek_to
+            && let Some((started, from)) = self.music_since.take()
+        {
+            let at = time_pos.unwrap_or(before.2);
+            self.remember(Past::Music {
+                number: before.0,
+                label: before.1.clone(),
+                from,
+                to: at,
+                started,
+            });
+            self.music_since = Some((Local::now(), to));
+        }
         self.track_music(before, &out);
         out
     }
@@ -462,7 +525,7 @@ impl Station {
         } else if self.app.paused {
             if let Some(at) = self.paused_since.take() {
                 let seconds = (Local::now() - at).num_milliseconds() as f64 / 1000.;
-                self.history.push(Past::Pause { at, seconds });
+                self.remember(Past::Pause { at, seconds });
             }
             self.fade = Ramp::new(0., 1., now, length);
             self.volume_out(now, true, &mut out);
@@ -862,7 +925,7 @@ impl Station {
             return;
         };
         if item.ready.is_some() {
-            self.history.push(Past::Jingle {
+            self.remember(Past::Jingle {
                 at: aired_at.with_timezone(&Local),
                 id: item.id.clone(),
                 kind: item.kind.clone(),
@@ -980,6 +1043,17 @@ impl Station {
         let mut out = vec![];
         if matches!(self.air, Air::Airing { .. }) {
             self.finish(false, Some("the player quit".into()), now, &mut out);
+        }
+        // Close the music played so far, so a restart shows it.
+        let b = self.before();
+        if let Some((started, from)) = self.music_since.take() {
+            self.remember(Past::Music {
+                number: b.0,
+                label: b.1,
+                from,
+                to: b.2,
+                started,
+            });
         }
         out
     }
@@ -1353,11 +1427,19 @@ mod tests {
             "after this track",
             now,
         );
+        s.music_event(&Event::Duration(3847.));
         s.music_event(&Event::Position(3600.));
         let out = s.music_event(&Event::Ended(End::Finished));
         assert!(
             !out.iter().any(|o| matches!(o, Out::Music(_))),
             "the next episode waits"
+        );
+        // The finished episode's row ends at its own length, not the next
+        // one's.
+        assert!(
+            matches!(s.history.last(), Some(Past::Music { number: 3, to, .. }) if *to == 3847.),
+            "{:?}",
+            s.history.last()
         );
         assert_eq!(logs(&out), ["between_tracks"]);
         assert!(s.between_tracks());

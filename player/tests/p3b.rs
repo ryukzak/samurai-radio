@@ -151,14 +151,21 @@ fn the_studio_end_to_end_with_the_fake_writer_and_voice() {
         (json!(true), json!(true))
     );
     assert_eq!(run.named("between_tracks").len(), 1);
-    // aired/: one file per jingle, aired v1 shape; fx-002 never aired.
+    // aired/: one file per airing, aired v1 shape; fx-002 never aired.
+    // The library station-id aired twice (air now, then after the track):
+    // the first keeps <id>.aired.json, the repeat gets a stamped name.
     let mut aired: Vec<String> = std::fs::read_dir(home.join("aired"))
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
     aired.sort();
-    assert_eq!(aired.len(), 2, "{aired:?}");
+    assert_eq!(aired.len(), 3, "{aired:?}");
     assert!(aired.iter().any(|a| a == "lib-station-id-F.aired.json"));
+    assert!(
+        aired
+            .iter()
+            .any(|a| a.starts_with("lib-station-id-F.2") && a.ends_with(".aired.json"))
+    );
     assert!(aired.iter().any(|a| a.starts_with("git-news-")));
     assert!(!home.join("aired/fx-002-roundup.aired.json").exists());
     for a in &aired {
