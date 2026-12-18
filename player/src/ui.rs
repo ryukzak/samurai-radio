@@ -279,13 +279,23 @@ impl Ui {
     /// this track).
     fn add_here(&mut self, index: Option<usize>) {
         let plan = self.plan();
-        let slot = index
+        let row = index
             .or_else(|| self.picked_index(&plan))
-            .and_then(|i| plan.rows.get(i))
-            .and_then(|r| r.slot.clone());
+            .and_then(|i| plan.rows.get(i));
+        let slot = row.and_then(|r| r.slot.clone());
         match slot {
             Some(when) => {
-                self.studio.dialog = Some(Dialog::Menu(Menu::add_at(Slot::of(when))));
+                let mut menu = Menu::add_at(Slot::of(when));
+                // Name the place: its clock time and the row it lands before.
+                if let Some(r) = row {
+                    let time = r
+                        .time
+                        .map(|t| format!("~{}, ", t.format("%H:%M")))
+                        .unwrap_or_default();
+                    let before: String = r.text.chars().take(40).collect();
+                    menu.title = format!("{} · {time}before {before}", menu.title);
+                }
+                self.studio.dialog = Some(Dialog::Menu(menu));
             }
             None if index.is_some() || self.studio.timeline_pick.is_some() => {
                 self.station
@@ -1660,6 +1670,11 @@ mod tests {
         r.press(KeyCode::Char('a'));
         let screen = r.draw();
         assert!(screen.contains("ADD A JINGLE after this track"), "{screen}");
+        let Some(Dialog::Menu(m)) = &r.ui.studio.dialog else {
+            panic!()
+        };
+        println!("  title: {}", m.title);
+        assert!(m.title.contains(" before #"), "names the place: {}", m.title);
         for item in [
             "news (git news",
             "routine: time check",
