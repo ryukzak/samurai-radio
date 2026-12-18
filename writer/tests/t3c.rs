@@ -683,3 +683,143 @@ fn polish_keeps_the_when_words_and_knows_when_the_draft_was_written() {
     let args = std::fs::read_to_string(&log).unwrap();
     assert!(args.contains("The draft was written at "), "{args}");
 }
+
+/// W-5: a roundup's length grows 5 s per item after the first (from the news length setting,
+/// 18 s by default), and the template keeps close to it.
+#[test]
+fn a_roundup_is_sized_for_its_items_and_the_template_fits() {
+    let t = dir("roundup-size");
+    let (r, base) = repo(&t);
+    for (n, w) in [
+        ("player", "seek and resume with a long list of small fixes"),
+        ("voice", "the announcer on Metal and a faster render"),
+        ("writer", "merge news after a restart and the polish verb"),
+        ("integration", "the live station and its supervisor"),
+        ("docs", "the about page and the history"),
+    ] {
+        merge(&r, n, w);
+    }
+    let s = written(&news(&t.join("home"), &r, &base, &t.join("out"), true));
+    assert_eq!(s.len(), 1);
+    let target = s[0]["target_seconds"].as_f64().unwrap();
+    assert_eq!(target, 38.0, "18 s + 4 × 5 s");
+    let words = s[0]["text"].as_str().unwrap().split_whitespace().count() as f64;
+    assert!(words <= target * 2.5 * 1.2, "{words} words for {target} s");
+}
+
+/// W-3: a refusal from Claude never airs: the template words go out, labelled with why.
+#[test]
+fn a_claude_refusal_falls_back_to_the_template() {
+    let t = dir("refusal");
+    let (r, base) = repo(&t);
+    merge(&r, "player", "seek and resume");
+    let (bin, _) = stub(
+        &t,
+        &envelope(
+            "I'm sorry, but I can't help with writing that announcement. \
+             Is there anything else I can help you with?",
+        ),
+    );
+    let out = t.join("out");
+    let o = Command::new(BIN)
+        .arg("--home")
+        .arg(t.join("home"))
+        .args([
+            "git-news",
+            "--repo",
+            r.to_str().unwrap(),
+            "--since-commit",
+            &base,
+        ])
+        .arg("--out-dir")
+        .arg(&out)
+        .env("RADIO_WRITER_CLAUDE", bin.join("claude"))
+        .output()
+        .unwrap();
+    let s = written(&o);
+    assert_eq!(s.len(), 1, "{}", String::from_utf8_lossy(&o.stderr));
+    let text = s[0]["text"].as_str().unwrap();
+    assert!(!text.contains("sorry"), "{text}");
+    let note = s[0]["sources"].as_array().unwrap().last().unwrap()["title"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(note.contains("refused"), "{note}");
+}
+
+/// W-1, W-2: a rate-limited claude (exit 1, an is_error envelope with 429) is reported as
+/// `rate_limited` with its reason, not as "no Claude" with the raw JSON.
+#[test]
+fn polish_says_rate_limited_with_the_reason() {
+    let t = dir("polish-429");
+    let bin = t.join("bin429");
+    std::fs::create_dir_all(&bin).unwrap();
+    let reply = t.join("429.json");
+    std::fs::write(
+        &reply,
+        r#"{"type":"result","is_error":true,"api_error_status":429,"result":"You have hit your 5-hour limit, resets 5:40pm","session_id":"x","usage":{}}"#,
+    )
+    .unwrap();
+    let fake = bin.join("claude");
+    std::fs::write(
+        &fake,
+        format!("#!/bin/sh\ncat '{}'\nexit 1\n", reply.display()),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let o = polish(
+        &t,
+        &bin,
+        &["--kind", "news", "--text", DRAFT, "--json-progress"],
+    );
+    assert_eq!(o.status.code(), Some(4));
+    let out = String::from_utf8_lossy(&o.stdout);
+    let err_line = out
+        .lines()
+        .find(|l| l.contains("\"error\""))
+        .unwrap_or_default();
+    let v: Value = serde_json::from_str(err_line).unwrap();
+    assert_eq!(v["code"], "rate_limited", "{v}");
+    let msg = v["message"].as_str().unwrap();
+    assert!(
+        msg.contains("5-hour limit") && !msg.contains("session_id"),
+        "{msg}"
+    );
+}
+
+/// W-8: a repo without a commit is no news, not an error.
+#[test]
+fn an_empty_repo_is_no_news() {
+    let t = dir("empty-repo");
+    let r = t.join("emp");
+    std::fs::create_dir_all(&r).unwrap();
+    git(&r, &["init", "-q", "-b", "master"]);
+    let o = run(
+        &t.join("home"),
+        &[
+            "git-news",
+            "--repo",
+            r.to_str().unwrap(),
+            "--since",
+            "2d",
+            "--out-dir",
+            t.join("out").to_str().unwrap(),
+            "--offline",
+        ],
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(written(&o).is_empty());
+}
+
+/// W-9: a usage error with --json-progress names what is missing.
+#[test]
+fn a_json_usage_error_names_the_missing_argument() {
+    let o = run(
+        &dir("usage-json").join("home"),
+        &["git-news", "--json-progress"],
+    );
+    assert_eq!(o.status.code(), Some(64));
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("--out-dir"), "{out}");
+}

@@ -506,13 +506,16 @@ fn button(label: &str) -> Span<'static> {
     )
 }
 
+/// A menu title longer than this is shortened (tui-7).
+const MENU_TITLE_MAX: usize = 34;
+
 /// A right-click menu at its place, kept on the screen.
 fn draw_menu(frame: &mut Frame, m: &Menu, area: Rect) {
     let w = m
         .items
         .iter()
         .map(|(l, _)| l.width())
-        .chain([m.title.width()])
+        .chain([m.title.width().min(MENU_TITLE_MAX)])
         .max()
         .unwrap_or(10) as u16
         + 6;
@@ -531,7 +534,8 @@ fn draw_menu(frame: &mut Frame, m: &Menu, area: Rect) {
     };
     mouse::add(r, Target::Pane(Pane::Dialog));
     frame.render_widget(Clear, r);
-    let block = panel(&m.title, true);
+    let title = fit(&m.title, (w as usize).saturating_sub(4));
+    let block = panel(title.trim_end(), true);
     let inner = block.inner(r);
     frame.render_widget(block, r);
     let mut lines = vec![];
@@ -844,7 +848,12 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
     }
     let height = inner.height as usize;
     let past_room = (height / 4).max(1);
-    let default_top = current_line.saturating_sub(past_room) as i64;
+    // Everything fits: start at the top, the first history row too (tui-10).
+    let default_top = if lines.len() <= height {
+        0
+    } else {
+        current_line.saturating_sub(past_room) as i64
+    };
     let max_top = lines.len().saturating_sub(1) as i64;
     let mut top = (default_top - i64::from(studio.timeline_scroll)).clamp(0, max_top.max(0)) as u16;
     // Keys moved the pick: keep it in view.
@@ -988,6 +997,26 @@ fn state_of(j: &Jingle, studio: &Studio, now: Instant) -> (String, Style) {
 }
 
 /// The studio panel: schedule, jingles, the selected text, key hints.
+/// A list's first shown row: the last one, moved only as far as needed to
+/// show `sel`, and never past the end.
+fn scroll_top(
+    top: &std::cell::Cell<usize>,
+    sel: Option<usize>,
+    visible: usize,
+    len: usize,
+) -> usize {
+    let mut t = top.get().min(len.saturating_sub(visible));
+    if let Some(i) = sel {
+        if i < t {
+            t = i;
+        } else if visible > 0 && i >= t + visible {
+            t = i + 1 - visible;
+        }
+    }
+    top.set(t);
+    t
+}
+
 pub fn draw_studio(
     frame: &mut Frame,
     station: &Station,
@@ -1000,7 +1029,9 @@ pub fn draw_studio(
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let entries = &station.schedule.entries;
-    let schedule_rows = entries.len().max(1) as u16 + 1;
+    // At most a quarter of the panel (3 rows or more); it scrolls (tui-2).
+    let sched_cap = (inner.height / 4).max(3) as usize;
+    let schedule_rows = entries.len().clamp(1, sched_cap) as u16 + 1;
     let text_rows = (inner.height / 3).clamp(4, 12);
     let [sched, _, list, sep, text, jobs, hints] = Layout::vertical([
         Constraint::Length(schedule_rows),
@@ -1046,8 +1077,23 @@ pub fn draw_studio(
     }
     let local_now = Local::now();
     let hours = station.settings.jingle_age_relative_hours;
-    for (k, e) in entries.iter().enumerate() {
-        let y = 1 + k as u16;
+    let sched_visible = sched.height.saturating_sub(1) as usize;
+    let sel_entry = entries
+        .iter()
+        .position(|e| selected == Some(Sel::Entry(e.n)));
+    let sched_top = scroll_top(
+        &studio.schedule_top,
+        sel_entry,
+        sched_visible,
+        entries.len(),
+    );
+    for (k, e) in entries
+        .iter()
+        .enumerate()
+        .skip(sched_top)
+        .take(sched_visible)
+    {
+        let y = 1 + (k - sched_top) as u16;
         if y < sched.height {
             mouse::add(
                 Rect {
@@ -1066,8 +1112,14 @@ pub fn draw_studio(
             When::BeforeEpisode { ref label, .. } => format!("before {label}"),
             When::At { at } => {
                 let at = at.with_timezone(&Local);
+                // Another day says so (tui-8): "at 16:00 tomorrow (in 23 h)".
+                let day = match (at.date_naive() - local_now.date_naive()).num_days() {
+                    0 => String::new(),
+                    1 => " tomorrow".into(),
+                    _ => format!(" {}", at.format("%b %-d")),
+                };
                 format!(
-                    "at {} ({})",
+                    "at {}{day} ({})",
                     at.format("%H:%M"),
                     timeline::relative(at, local_now)
                 )
@@ -1140,10 +1192,9 @@ pub fn draw_studio(
         Some(Sel::Jingle(k)) => shown.iter().position(|j| &j.key == k),
         _ => None,
     };
-    let top = match sel_jingle {
-        Some(i) if i >= visible => i + 1 - visible,
-        _ => 0,
-    };
+    // The list keeps its scroll; it moves only to keep the selection in
+    // view, so a click does not shift the rows under the mouse (tui-1).
+    let top = scroll_top(&studio.list_top, sel_jingle, visible, shown.len());
     let state_w = 20;
     let kind_w = 20;
     let mark_w = 17;

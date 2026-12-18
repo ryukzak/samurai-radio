@@ -59,6 +59,7 @@ if [ "\$1 \${2:-}" = "git-news --help" ]; then
   exit 0
 fi
 echo "writer \$*" >>"$CALLS"
+if [ -f "$FAKE/writer_fails" ]; then echo "boom" >&2; exit 1; fi
 EOF
 cat >"$R/voice/target/release/radio-voice" <<EOF
 #!/bin/sh
@@ -76,7 +77,7 @@ chmod +x "$T/bin/cargo"
 g add -A; g commit -q -m "initial"; C1=$(g rev-parse HEAD)
 
 start_station() {
-  env PATH="$T/bin:$PATH" STATION_ROOT="$R" RADIO_HOME="$H" STATION_POLL=1 RESTART_WAIT=2 NO_RENDER=1 \
+  env -u CARGO_TARGET_DIR PATH="$T/bin:$PATH" STATION_ROOT="$R" RADIO_HOME="$H" STATION_POLL=1 RESTART_WAIT=2 NO_RENDER=1 \
     OFFLINE=0 "$@" "$ST" --headless-g3-test </dev/null >>"$T/station.out" 2>&1 &
   SPID=$!
 }
@@ -162,6 +163,65 @@ has "restart: SIGTERM player" "$H/logs/station.log" || fail "kill mode"
 ok "RESTART_MODE=kill: SIGTERM at once, relaunched on $(printf '%.9s' "$C6")"
 stop_station
 ok "second run stopped, no leftover processes"
+
+# 7. ST-6: the build at start fails, but a previous build exists: on air with it, status error says why.
+: >"$FAKE/cargo_fail"
+n=$(count "player start")
+start_station
+wait_for "on air with the old build" is_count "player start" $((n + 1))
+wait_for "status error at start" has 'build at start failed' "$H/status/station.status.json"
+has '"state":"error"' "$H/status/station.status.json" || fail "status state after a failed start build"
+rm -f "$FAKE/cargo_fail"
+ok "startup build failed: on air with the previous build, status error"
+
+# 8. ST-1: a second station on the same RADIO_HOME is refused; the first keeps its status and its player.
+code=0
+env -u CARGO_TARGET_DIR PATH="$T/bin:$PATH" STATION_ROOT="$R" RADIO_HOME="$H" NO_RENDER=1 NO_BUILD=1 "$ST" </dev/null \
+  >"$T/second.out" 2>&1 || code=$?
+[ "$code" = 1 ] || fail "second station: exit $code"
+has "another station is already on air" "$T/second.out" || fail "second station: no message"
+sleep 1
+[ "$(count "player start")" = $((n + 1)) ] || fail "second station started a player"
+has '"state":"stopped"' "$H/status/station.status.json" && fail "second station wrote stopped"
+ok "a second station on the same home exits 1 ('another station is already on air'), the first is untouched"
+
+# 9. ST-2: the voice worker dies: logged, reported, started again.
+v=$(count "voice watch")
+pkill -f "$R/voice/target/release/radio-voice" || fail "no voice worker to kill"
+wait_for "voice exit logged" has "voice worker exited" "$H/logs/station.log"
+wait_for "voice restarted" is_count "voice watch" $((v + 1))
+ok "voice worker killed: logged, restarted after the backoff"
+
+# 10. ST-5: the station is killed hard; the next start stops what it left and runs one player, one voice.
+kill -9 "$SPID"; wait "$SPID" 2>/dev/null || true; SPID=""
+sleep 0.5
+pgrep -f "$R/player/target/release/radio-player" >/dev/null || fail "expected an orphaned player"
+n=$(count "player start")
+start_station NO_BUILD=1
+wait_for "relaunch after kill -9" is_count "player start" $((n + 1))
+has "killed hard" "$H/logs/station.log" || fail "stale lock not logged"
+sleep 1
+[ "$(pgrep -f "$R/player/target/release/radio-player" | wc -l | tr -d ' ')" = 1 ] || fail "two players after kill -9"
+[ "$(pgrep -f "$R/voice/target/release/radio-voice" | wc -l | tr -d ' ')" = 1 ] || fail "two voice workers after kill -9"
+stop_station
+ok "after kill -9 the next start stopped the leftovers: one player, one voice; quit leaves nothing behind"
+
+# 11. ST-4: the writer fails on the merge news: logged, last_commit put back, the next start asks again.
+rm -f "$FAKE/writer_old"
+: >"$FAKE/writer_fails"
+PREV=$(field last_commit "$H/state/station.json")
+C7=$(merge "track/news")
+start_station NO_BUILD=1
+wait_for "writer failure logged" has "the writer failed" "$H/logs/station.log"
+wait_for "last_commit put back" has "\"last_commit\":\"$PREV\"" "$H/state/station.json"
+stop_station
+rm -f "$FAKE/writer_fails"
+n=$(count "writer git-news --repo $R --since-commit $PREV")
+start_station NO_BUILD=1
+wait_for "news asked again" is_count "writer git-news --repo $R --since-commit $PREV" $((n + 1))
+wait_for "state moved on" has "$C7" "$H/state/station.json"
+stop_station
+ok "writer failed: logged, $(printf '%.9s' "$PREV")..$(printf '%.9s' "$C7") asked again on the next start"
 
 echo "--- station.log (real output)"; cat "$H/logs/station.log"
 echo "--- fake binaries were called with"; cat "$CALLS"

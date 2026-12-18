@@ -239,9 +239,26 @@ pub struct Editor {
     pub field: Field,
     /// The text cursor, in chars from the start.
     pub cursor: usize,
+    /// The text it opened with (a draft is kept only when it differs).
+    pub original: String,
     /// A new jingle for this place in the timeline (voiced and scheduled
     /// there once saved).
     pub slot: Option<Slot>,
+}
+
+/// An unsaved write / edit text (tui-3, tui-5), kept in
+/// `state/player-draft.json` (player-private) when the dialog is closed
+/// without saving or the player exits (a station restart) with it open.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Draft {
+    /// The jingle being edited (None: a new one).
+    pub key: Option<String>,
+    pub title: String,
+    pub kind: usize,
+    pub text: String,
+    pub original: String,
+    /// The player exited with the dialog open: open it again on start.
+    pub reopen: bool,
 }
 
 impl Editor {
@@ -254,8 +271,22 @@ impl Editor {
             text,
             field: Field::Text,
             cursor,
+            original: String::new(),
             slot: None,
         }
+        .pristine()
+    }
+
+    /// The text as it is now counts as unchanged.
+    fn pristine(mut self) -> Self {
+        self.original = self.text.clone();
+        self
+    }
+
+    fn from_draft(d: Draft) -> Self {
+        let mut ed = Self::new(d.key, d.title, d.kind, d.text);
+        ed.original = d.original;
+        ed
     }
 
     pub fn kind(&self) -> &'static str {
@@ -554,6 +585,10 @@ pub struct Studio {
     /// The first press of a destructive key (R, x) on a jingle, and when.
     confirm: Option<(char, String, Instant)>,
     pending_note: Option<String>,
+    /// The jingles list's and the schedule's first shown rows (kept
+    /// between frames, so they scroll only when the selection leaves them).
+    pub list_top: std::cell::Cell<usize>,
+    pub schedule_top: std::cell::Cell<usize>,
     /// Airings from `aired/` (last [`AIRED_DAYS`]), oldest first.
     pub aired: Vec<AiredRec>,
     /// Airings per script / segment id: how many, and the latest.
@@ -601,6 +636,8 @@ impl Studio {
             next_refresh: Instant::now(),
             confirm: None,
             pending_note: None,
+            list_top: std::cell::Cell::new(0),
+            schedule_top: std::cell::Cell::new(0),
             aired: vec![],
             aired_marks: HashMap::new(),
             hide_aired: false,
@@ -614,6 +651,67 @@ impl Studio {
         };
         s.refresh();
         s
+    }
+
+    fn draft_path(&self) -> PathBuf {
+        self.dirs.state.join("player-draft.json")
+    }
+
+    /// Keeps the write / edit dialog's text if it was changed; true if kept.
+    pub fn stash_draft(&mut self, reopen: bool) -> bool {
+        let Some(Dialog::Write(ed)) = &self.dialog else {
+            return false;
+        };
+        if ed.text.trim().is_empty() || ed.text == ed.original {
+            return false;
+        }
+        let d = Draft {
+            key: ed.key.clone(),
+            title: ed.title.clone(),
+            kind: ed.kind,
+            text: ed.text.clone(),
+            original: ed.original.clone(),
+            reopen,
+        };
+        let Ok(bytes) = serde_json::to_vec_pretty(&d) else {
+            return false;
+        };
+        crate::home::write_atomically(&self.draft_path(), &bytes).is_ok()
+    }
+
+    /// Closes the write / edit dialog; a changed text is kept as a draft
+    /// that `w` (or `e` on the same jingle) brings back.
+    pub fn close_write(&mut self) {
+        if self.stash_draft(false) {
+            self.pending_note = Some("draft kept: press w (or e) again to go on".into());
+        }
+        self.dialog = None;
+    }
+
+    /// The draft for this jingle (None: a new one), taken from the file.
+    fn take_draft(&self, key: Option<&str>) -> Option<Draft> {
+        let path = self.draft_path();
+        let d: Draft = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+        if d.key.as_deref() != key {
+            return None;
+        }
+        let _ = std::fs::remove_file(path);
+        Some(d)
+    }
+
+    /// On start: a dialog that was open when the player exited opens again.
+    pub fn reopen_draft(&mut self) {
+        let path = self.draft_path();
+        let Some(d) = std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Draft>(&b).ok())
+        else {
+            return;
+        };
+        if d.reopen {
+            let _ = std::fs::remove_file(path);
+            self.dialog = Some(Dialog::Write(Editor::from_draft(d)));
+        }
     }
 
     pub fn default_dirs(repo: Option<PathBuf>) -> Self {
@@ -1420,26 +1518,29 @@ impl Studio {
                 Handled::Yes
             }
             KeyCode::Char('w') => {
-                self.dialog = Some(Dialog::Write(Editor::new(
-                    None,
-                    "WRITE A JINGLE".into(),
-                    0,
-                    String::new(),
-                )));
+                let ed = match self.take_draft(None) {
+                    Some(d) => Editor::from_draft(d),
+                    None => Editor::new(None, "WRITE A JINGLE".into(), 0, String::new()),
+                };
+                self.dialog = Some(Dialog::Write(ed));
                 Handled::Yes
             }
             KeyCode::Char('e') => {
                 match &selected {
                     Some(j) if j.editable() => {
-                        self.dialog = Some(Dialog::Write(Editor::new(
-                            Some(j.key.clone()),
-                            format!("EDIT {}", j.id),
-                            KINDS
-                                .iter()
-                                .position(|k| *k == j.info.kind.as_str())
-                                .unwrap_or(0),
-                            j.text.clone(),
-                        )));
+                        let ed = match self.take_draft(Some(&j.key)) {
+                            Some(d) => Editor::from_draft(d),
+                            None => Editor::new(
+                                Some(j.key.clone()),
+                                format!("EDIT {}", j.id),
+                                KINDS
+                                    .iter()
+                                    .position(|k| *k == j.info.kind.as_str())
+                                    .unwrap_or(0),
+                                j.text.clone(),
+                            ),
+                        };
+                        self.dialog = Some(Dialog::Write(ed));
                         Handled::Yes
                     }
                     Some(j) => {
@@ -1591,7 +1692,7 @@ impl Studio {
             return Handled::Act(action);
         }
         match code {
-            KeyCode::Esc => self.dialog = None,
+            KeyCode::Esc => self.close_write(),
             KeyCode::Tab | KeyCode::BackTab => {
                 ed.field = match ed.field {
                     Field::Text if ed.key.is_none() => Field::Kind,

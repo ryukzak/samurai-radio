@@ -40,6 +40,7 @@ NOW=2026-12-18T14:30:00Z
 sh "$HERE/tests/data/w3/make_fixture.sh" "$T" >/dev/null
 export PATH="$T/bin:$PATH" GH_DATA="$T/gh" GH_LOG="$T/gh.log"
 RW() { "$BIN" --home "$T/home" "$@"; }
+# shellcheck disable=SC2016  # $@ belongs to the generated stub script
 printf '#!/bin/sh\nfor a in "$@"; do printf "%%s\\n" "$a"; done > %s\ncat <<EOT\n{"type":"result","is_error":false,"result":"Flash! This just in from the Samurai workshop... the codegen test bench went red ten minutes ago, just as Alice brought her enums home. No blame, friends: a fix is on its way. And now, back to the music!"}\nEOT\n' "$T/prompt.txt" >"$T/bin/claude"
 chmod +x "$T/bin/claude"
 export RADIO_WRITER_CLAUDE="$T/bin/claude"
@@ -72,7 +73,7 @@ SHA=$(cut -c1-7 "$T/sha_pr")
 echo "\$ radio-writer git-news --from ci:acme/codegen:run:9001,git:acme/codegen:sha:$SHA --note \"no blame\" --out-dir \$H/scripts --json"
 RW git-news --from "ci:acme/codegen:run:9001,git:acme/codegen:sha:$SHA" --note "no blame" \
   --out-dir "$T/home/scripts" --json --now $NOW | tail -1
-S=$(ls "$T/home/scripts" | head -1)
+S=$(find "$T/home/scripts" -maxdepth 1 -type f -exec basename {} \; | sort | head -1)
 echo "the script ($S):"
 sed 's/^/   /' "$T/home/scripts/$S"
 echo "the prompt claude got (head):"
@@ -85,7 +86,7 @@ echo "== 4. regenerate: a NEW script, the old one stays"
 ID=${S%.script.json}
 echo "\$ radio-writer regenerate $ID --note shorter --json"
 RW regenerate "$ID" --note shorter --json --now 2026-12-18T15:00:00Z | tail -1
-ls "$T/home/scripts" | sed 's/^/   /'
+find "$T/home/scripts" -maxdepth 1 -type f -exec basename {} \; | sort | sed 's/^/   /'
 grep -h '"replaces"' "$T/home/scripts"/*.script.json | sed 's/^/   /'
 echo "the regenerate prompt (head):"; sed -n '/^Write a NEW/,/^Keep every/p' "$T/prompt.txt" | sed 's/^/   | /'
 python3 "$VALIDATE" "$T/home/scripts" "$T/home/inbox"

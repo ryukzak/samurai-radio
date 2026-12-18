@@ -299,8 +299,16 @@ pub struct Station {
     asap_on_air: Option<String>,
     /// "back on air after update abc1234", since when.
     banner: Option<(String, Instant)>,
+    /// The schedule row of the segment on air (removed from the schedule
+    /// when it went on air): put back if the player quits mid-jingle, so a
+    /// restart airs it again (AIR-1).
+    airing_entry: Option<Entry>,
+    /// Restarted while paused: start the music paused (AIR-4).
+    start_paused: bool,
 }
 
+/// A played stretch shorter than this, closed by a seek, is not kept.
+pub const MIN_STRETCH_SECONDS: f64 = 3.0;
 /// A skipped jingle fades out this fast.
 pub const SKIP_FADE: Duration = Duration::from_millis(400);
 /// A jingle seek moves this far.
@@ -369,6 +377,8 @@ impl Station {
             next_asap: now,
             asap_on_air: None,
             banner: None,
+            airing_entry: None,
+            start_paused: false,
         }
     }
 
@@ -420,6 +430,34 @@ impl Station {
             json!({"event": "resumed_after_update", "banner": banner, "fade_in_seconds": round2(length.as_secs_f64())}),
         );
         out
+    }
+
+    /// Started again after a restart that came while the listener had
+    /// paused: the music stays paused and silent (AIR-4). Call before
+    /// [`Station::start`].
+    pub fn back_after_update_paused(&mut self, banner: String, now: Instant) -> Vec<Out> {
+        let mut out = vec![];
+        self.fade = Ramp::hold(0., now);
+        self.start_paused = true;
+        self.paused_since = Some(Local::now());
+        self.banner = Some((banner.clone(), now));
+        self.log(
+            &mut out,
+            format!("{banner} (paused, as you left it)"),
+            json!({"event": "resumed_after_update", "banner": banner, "paused": true}),
+        );
+        out
+    }
+
+    /// The listener paused (or a fade to pause runs).
+    pub fn is_paused(&self) -> bool {
+        self.app.paused || self.pause_at.is_some()
+    }
+
+    /// A jingle is on the way, on air, or its tail is still playing: a
+    /// restart waits for it (AIR-1).
+    pub fn holds_restart(&self) -> bool {
+        !matches!(self.air, Air::Idle)
     }
 
     /// The "back on air after update" line, while it is fresh.
@@ -698,6 +736,9 @@ impl Station {
         let mut out = vec![];
         self.volume_out(now, true, &mut out);
         out.push(Out::Music(self.app.start(start)));
+        if std::mem::take(&mut self.start_paused) {
+            out.push(Out::Music(Command::SetPaused(true)));
+        }
         out
     }
 
@@ -887,13 +928,17 @@ impl Station {
             && let Some((started, from)) = self.music_since.take()
         {
             let at = time_pos.unwrap_or(before.2);
-            self.remember(Past::Music {
-                number: before.0,
-                label: before.1.clone(),
-                from,
-                to: at,
-                started,
-            });
+            // A stretch of a moment (a held arrow key) is not kept: it
+            // would push aired jingles out of the capped history (AIR-8).
+            if (at - from).abs() >= MIN_STRETCH_SECONDS {
+                self.remember(Past::Music {
+                    number: before.0,
+                    label: before.1.clone(),
+                    from,
+                    to: at,
+                    started,
+                });
+            }
             self.music_since = Some((Local::now(), to));
         }
         self.track_music(before, &out);
@@ -930,9 +975,20 @@ impl Station {
                 json!({"event": "fade", "direction": "in", "seconds": seconds, "from": 0.0}),
             );
         } else {
-            if let Air::Ducking { .. } = self.air {
-                // Not yet on: it airs later. The static goes too.
-                self.air = Air::Idle;
+            if matches!(self.air, Air::Ducking { .. }) {
+                let Air::Ducking { item, .. } = std::mem::replace(&mut self.air, Air::Idle) else {
+                    unreachable!()
+                };
+                // Not yet on: a scheduled row airs later; an "air now" one
+                // is dropped, and the LOG says so (AIR-7). The static goes too.
+                if item.entry.is_none() {
+                    let text = format!("cancelled: {} (paused before it went on air)", item.title);
+                    self.log(
+                        &mut out,
+                        text,
+                        json!({"event": "cancelled", "id": item.id, "reason": "paused"}),
+                    );
+                }
                 self.duck = Ramp::new(self.duck.at(now), 1., now, MIN_DUCK).into();
                 self.noise = Ramp::new(self.noise.at(now), 0., now, MIN_DUCK).into();
                 self.sweep = Curve::hold(0., now);
@@ -1001,9 +1057,7 @@ impl Station {
                     ),
                     volume: f64::from(self.app.volume),
                 });
-                if let Some(n) = item.entry {
-                    self.schedule.remove(n);
-                }
+                self.airing_entry = item.entry.and_then(|n| self.schedule.remove(n));
                 let text = format!("ON AIR: {} {}", item.kind, item.id);
                 let value = json!({
                     "event": "on_air",
@@ -1465,6 +1519,7 @@ impl Station {
         else {
             return;
         };
+        self.airing_entry = None;
         let skipped = error.as_deref() == Some(SKIPPED);
         // A skip is recorded where it was cut.
         let played = if skipped { pos } else { played };
@@ -1627,7 +1682,10 @@ impl Station {
             match sound.change_to(&self.settings.radio) {
                 Change::Nothing => {}
                 Change::Commands(c) => out.push(Out::SegmentFilter(c)),
-                Change::Rebuild(g) => out.push(Out::SegmentGraph(g)),
+                // Rebuilt with the jingle's boost and limiter (AIR-5).
+                Change::Rebuild(g) => out.push(Out::SegmentGraph(
+                    jingle_graph(Some(g), self.settings.jingle_gain_db).unwrap_or_default(),
+                )),
             }
             *sound = self.settings.radio.clone();
         }
@@ -1650,6 +1708,19 @@ impl Station {
     pub fn shutdown(&mut self, now: Instant) -> Vec<Out> {
         let mut out = vec![];
         if matches!(self.air, Air::Airing { .. }) {
+            // A scheduled or merge-news jingle cut short goes back on the
+            // schedule, due at once: it airs again after a restart (AIR-1).
+            if let Some(e) = self.airing_entry.take() {
+                let when = crate::schedule::When::At { at: Utc::now() };
+                let back = self
+                    .schedule
+                    .add(&e.jingle, &e.title, &e.kind, when, &e.said, e.added_at);
+                self.log(
+                    &mut out,
+                    format!("{} was cut short: it airs again on the next start", e.title),
+                    json!({"event": "requeued", "jingle": e.jingle, "entry": back.n}),
+                );
+            }
             self.finish(false, Some("the player quit".into()), now, &mut out);
         }
         // Close the music played so far, so a restart shows it.
@@ -2009,10 +2080,16 @@ mod tests {
             other => panic!("{other:?}"),
         }
         new.radio.wow = 0.;
-        assert!(matches!(
-            &s.set_settings(new.clone(), ms(t0, 1100))[..],
-            [Out::SegmentGraph(_)]
-        ));
+        new.jingle_gain_db = 6.;
+        match &s.set_settings(new.clone(), ms(t0, 1100))[..] {
+            // The rebuilt graph keeps the jingle's boost and limiter (AIR-5).
+            [Out::SegmentGraph(g)] => assert_eq!(
+                Some(g.clone()),
+                jingle_graph(Some(new.radio.graph()), 6.),
+                "{g}"
+            ),
+            other => panic!("{other:?}"),
+        }
         assert!(
             s.set_settings(new.clone(), ms(t0, 1200)).is_empty(),
             "no change"
@@ -2582,6 +2659,30 @@ mod tests {
             seg.to_string(),
         )
         .unwrap();
+    }
+
+    /// AIR-1: a merge news cut short by the player quitting (a restart, a
+    /// SIGTERM) goes back on the schedule, due at once, and a restart
+    /// request waits while it is on air.
+    #[test]
+    fn merge_news_cut_short_by_a_quit_is_requeued() {
+        let Rig { mut s, t0, dir } = manual_rig("asap-requeue");
+        let now = at(NOW);
+        merge_news(&dir, "git-merge-abc");
+        assert_eq!(logs(&s.tick(ms(t0, 0), now)), ["scheduled"]);
+        let due = now + chrono::TimeDelta::seconds(5);
+        assert_eq!(logs(&s.tick(ms(t0, 1100), due)), ["duck"]);
+        assert!(s.holds_restart(), "ducking holds a restart");
+        assert_eq!(logs(&s.tick(ms(t0, 2200), due)), ["on_air"]);
+        assert!(s.schedule.entries.is_empty(), "the row goes when it airs");
+        assert!(s.holds_restart(), "on air holds a restart");
+        let out = s.shutdown(ms(t0, 5000));
+        assert!(logs(&out).contains(&"requeued".to_string()), "{out:?}");
+        let e = &s.schedule.entries[0];
+        assert_eq!(e.jingle, "seg:git-merge-abc");
+        assert!(crate::asap::is_asap_entry(e), "still merge news");
+        assert!(matches!(e.when, crate::schedule::When::At { at } if at <= Utc::now()));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

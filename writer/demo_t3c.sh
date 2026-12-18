@@ -56,6 +56,7 @@ echo
 
 echo "== 2. the same range again (a second restart without new merges): nothing new"
 "$BIN" --home "$H" git-news --repo "$R" --since-commit "$BASE" --air-asap --out-dir "$OUT" $off
+# shellcheck disable=SC2012  # demo count, file names are ours
 echo "scripts: $(ls "$OUT" | wc -l | tr -d ' ')"
 echo
 echo "one more merge, then a restart: only the new one is written"

@@ -458,6 +458,28 @@ fn release_mouse_on_panic() {
     }));
 }
 
+/// Set by SIGTERM / SIGHUP (AIR-2): the loop leaves the way q does, so the
+/// jingle on air is recorded (and re-queued), the resume point saved and
+/// the terminal restored.
+static TERMINATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+extern "C" fn on_terminate(_: libc::c_int) {
+    TERMINATED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn catch_terminate() {
+    for sig in [libc::SIGTERM, libc::SIGHUP] {
+        // SAFETY: the handler only stores to an atomic (async-signal-safe).
+        unsafe {
+            libc::signal(sig, on_terminate as *const () as libc::sighandler_t);
+        }
+    }
+}
+
+fn terminated() -> bool {
+    TERMINATED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// Runs the UI until q, starting the current episode at `start` seconds.
 /// Saves the resume point to `state_path` every [`SAVE_EVERY`] and on the
 /// way out. `ratatui::init` puts the terminal back on panic (the mouse is
@@ -493,14 +515,32 @@ pub fn run(
     set_mouse(mouse_on);
     let size = terminal.size()?;
     let mut ui = Ui::new(station, studio, form, (size.width, size.height), preview_tx);
+    ui.studio.reopen_draft();
     let mut last_save = Instant::now();
     let mut restart = crate::restart::Watch::new(crate::restart::request_path(), Instant::now());
     let mut leaving: Option<crate::restart::Pending> = None;
+    // A restart request waiting for the jingle on air to end (AIR-1).
+    let mut held: Option<(crate::restart::Request, Instant)> = None;
+    catch_terminate();
     let result = (|| -> Result<crate::restart::Exit> {
         loop {
             let now = Instant::now();
+            if terminated() {
+                return Ok(crate::restart::Exit::Quit);
+            }
             // G3: the station has a new build: save, fade out, exit 75.
+            // A jingle on air finishes first (up to HOLD_FOR_JINGLE).
             if let Some(request) = restart.poll(now) {
+                if ui.station.holds_restart() {
+                    ui.station
+                        .say("update ready: restarting after this jingle".to_string());
+                }
+                held = Some((request, now));
+            }
+            let go = held.as_ref().is_some_and(|(_, since)| {
+                !ui.station.holds_restart() || now >= *since + crate::restart::HOLD_FOR_JINGLE
+            });
+            if let Some((request, _)) = held.take_if(|_| go) {
                 save(&ui.station, deck, state_path);
                 let (pending, outs) = crate::restart::begin(
                     &mut ui.station,
@@ -574,7 +614,12 @@ pub fn run(
             } else {
                 IDLE_TICK
             };
-            if !event::poll(wait)? {
+            let ready = match event::poll(wait) {
+                Ok(r) => r,
+                Err(_) if terminated() => return Ok(crate::restart::Exit::Quit),
+                Err(e) => return Err(e.into()),
+            };
+            if !ready {
                 continue;
             }
             let outs = match event::read()? {
@@ -592,6 +637,8 @@ pub fn run(
         }
     })();
     save(&ui.station, deck, state_path);
+    // An open write / edit dialog's text survives a restart (tui-3).
+    ui.studio.stash_draft(true);
     let _ = run_all(ui.station.shutdown(Instant::now()), &mut logs);
     set_mouse(false);
     ratatui::restore();

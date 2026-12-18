@@ -126,7 +126,7 @@ enum Cmd {
     },
     /// Polish a hand-written jingle draft with Claude in the station's 1930s announcer style
     /// (keeps every fact, name, number and link; fits the length). Prints JSON
-    /// {"text", "notes", "seconds"}; writes nothing. No Claude: exit 4; a malformed reply: exit 5.
+    /// {"text", "notes", "seconds"}; writes nothing. No Claude (or Claude reported an error, e.g. a rate limit): exit 4; a malformed reply: exit 5.
     Polish(PolishFlags),
     /// W3: the Writer desk's inbox: every item worth a jingle from all config.toml
     /// [[writer.repos]] (local merges and tags from every clone, GitHub merged PRs and releases,
@@ -392,7 +392,7 @@ struct PolishFlags {
     #[arg(long, alias = "languages")]
     language: Option<String>,
     /// Progress as JSON lines on stdout, then {"event":"done","text","notes","seconds",...} or
-    /// {"event":"error","code":"no_claude|malformed|cancelled",...}. Without it: one JSON object.
+    /// {"event":"error","code":"no_claude|rate_limited|claude_error|malformed|cancelled",...}. Without it: one JSON object.
     #[arg(long = "json-progress", alias = "json")]
     json_progress: bool,
 }
@@ -461,13 +461,16 @@ fn main() {
             }
             if json_args {
                 progress::init(true);
+                // The lines up to "Usage:" (the missing argument names follow the first, W-9).
                 let msg = e.to_string();
-                let first = msg
+                let text = msg
                     .lines()
-                    .next()
-                    .unwrap_or("")
-                    .trim_start_matches("error: ");
-                progress::fail("usage", first, exit::USAGE);
+                    .map(str::trim)
+                    .take_while(|l| !l.starts_with("Usage:"))
+                    .filter(|l| !l.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                progress::fail("usage", text.trim_start_matches("error: "), exit::USAGE);
             }
             let _ = e.print();
             std::process::exit(exit::USAGE);
@@ -1221,8 +1224,10 @@ fn polish_cmd(home: &std::path::Path, f: PolishFlags) -> Result<()> {
         .clamp(3.0, 180.0);
     let settings = radio_writer::settings::load(home);
     let fail = |e: PolishError| -> ! {
-        let code = match e {
+        let code = match &e {
             PolishError::NoClaude(_) => "no_claude",
+            PolishError::Claude(c) if c.rate_limited() => "rate_limited",
+            PolishError::Claude(_) => "claude_error",
             PolishError::Malformed(_) => "malformed",
         };
         progress::fail(code, &e.to_string(), e.exit_code())

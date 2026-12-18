@@ -1,4 +1,6 @@
 #!/bin/sh
+# Demo script: ls counts of our own files, $SINCE/$off word-split on purpose, pids read with $(cat).
+# shellcheck disable=SC2012,SC2013,SC2086
 # make demo-w1: the writer's ground fixes for the Writer desk.
 #   1. a throwaway repo with a 5-day-old merge of 20 commits and a 2-hour-old merge of 2:
 #      `git-news` picks the fresh one (retuned age penalty); run twice = TWO files (fresh ids,

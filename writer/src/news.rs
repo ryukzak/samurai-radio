@@ -189,6 +189,10 @@ impl Gen {
                 crate::progress::stage("check", "checking claude's words");
                 let (words, title) = llm::split_reply(&raw);
                 let (body, said) = lang::split_phrase(&words);
+                if speak::meta_talk(&body) {
+                    eprintln!("  claude refused or asked a question, using the template");
+                    return template("unusable: claude refused or asked a question".into());
+                }
                 match speak::sanitize(&body, target_seconds) {
                     Some(t) if required.iter().all(|r| t.contains(r)) => {
                         *self.fallback.lock().unwrap_or_else(|e| e.into_inner()) = None;

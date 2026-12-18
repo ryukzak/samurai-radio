@@ -25,6 +25,10 @@ pub const FADE_OUT: Duration = Duration::from_millis(1000);
 pub const FADE_IN: Duration = Duration::from_millis(1500);
 /// How long the "back on air after update" banner stays.
 pub const BANNER_FOR: Duration = Duration::from_secs(10);
+/// A request that comes while a jingle is on air waits this long for it
+/// to end (AIR-1); then the jingle is cut and re-queued. Plus [`FADE_OUT`]
+/// it stays under the supervisor's RESTART_WAIT (10 s).
+pub const HOLD_FOR_JINGLE: Duration = Duration::from_secs(7);
 /// A marker older than this is stale (the player was not restarted by the
 /// station, or long ago): it is ignored.
 pub const MARKER_MAX_AGE: u64 = 600;
@@ -114,6 +118,9 @@ pub struct Marker {
     pub episode: Option<u32>,
     pub position_seconds: f64,
     pub saved_at_unix: u64,
+    /// The listener had paused: start paused again (AIR-4).
+    #[serde(default)]
+    pub paused: bool,
 }
 
 fn unix_now() -> u64 {
@@ -133,6 +140,7 @@ impl Marker {
             episode,
             position_seconds: (position.max(0.) * 10.).round() / 10.,
             saved_at_unix: unix_now(),
+            paused: false,
         }
     }
 
@@ -186,12 +194,13 @@ pub fn begin(
     now: Instant,
 ) -> (Pending, Vec<Out>) {
     let app = &station.app;
-    let m = Marker::new(
+    let mut m = Marker::new(
         &request,
         &app.episode().url,
         (!app.single_url).then(|| app.episode().number),
         position.unwrap_or(app.position),
     );
+    m.paused = station.is_paused();
     let saved = save_marker(marker, &m);
     let mut outs = station.fade_out_for_restart(&request.commit, now, FADE_OUT);
     if let Err(e) = saved {

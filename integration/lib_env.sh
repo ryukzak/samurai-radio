@@ -9,14 +9,26 @@ radio_env() {
   RADIO_HOME="${RADIO_HOME:-$HOME/.samurai-radio}"; export RADIO_HOME
   mkdir -p "$RADIO_HOME/scripts" "$RADIO_HOME/segments/library" "$RADIO_HOME/aired" "$RADIO_HOME/config" \
     "$RADIO_HOME/logs"
-  RADIO_PLAYER_BIN=$1/player/target/release/radio-player
-  RADIO_WRITER_BIN=$1/writer/target/release/radio-writer
-  RADIO_VOICE_BIN=$1/voice/target/release/radio-voice
+  RADIO_PLAYER_BIN=$(release_dir "$1" player)/radio-player
+  RADIO_WRITER_BIN=$(release_dir "$1" writer)/radio-writer
+  RADIO_VOICE_BIN=$(release_dir "$1" voice)/radio-voice
   export RADIO_PLAYER_BIN RADIO_WRITER_BIN RADIO_VOICE_BIN
-  PATH="$1/voice/target/release:$1/writer/target/release:$PATH"; export PATH
-  if [ -z "${RADIO_VOICE_MODELS:-}" ] && [ ! -d "$1/voice/models" ]; then
+  PATH="$(release_dir "$1" voice):$(release_dir "$1" writer):$PATH"; export PATH
+  # Only if that folder exists (ST-3): else leave it unset so the voice's own search ($RADIO_HOME/models, ...) runs.
+  if [ -z "${RADIO_VOICE_MODELS:-}" ] && [ ! -d "$1/voice/models" ] \
+    && [ -d "$(dirname "$1")/samurai-radio-wt/voice/voice/models" ]; then
     RADIO_VOICE_MODELS="$(dirname "$1")/samurai-radio-wt/voice/voice/models"; export RADIO_VOICE_MODELS
   fi
+}
+
+# release_dir ROOT CRATE: where `cargo build --release` in ROOT/CRATE puts its binaries: CARGO_TARGET_DIR if set
+# (relative to the crate, as cargo takes it), else the crate's own target/ (CI-8).
+release_dir() {
+  case ${CARGO_TARGET_DIR:-} in
+    "") echo "$1/$2/target/release" ;;
+    /*) echo "$CARGO_TARGET_DIR/release" ;;
+    *) echo "$1/$2/$CARGO_TARGET_DIR/release" ;;
+  esac
 }
 
 # build_crates ROOT CARGO_ARGS...: `cargo build --release CARGO_ARGS` in ROOT's player, writer and voice.

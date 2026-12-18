@@ -12,6 +12,7 @@ pub mod home;
 pub mod jingles;
 pub mod jobs;
 pub mod kind;
+pub mod lock;
 pub mod mouse;
 pub mod mpv;
 pub mod nowline;
