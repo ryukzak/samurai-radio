@@ -61,7 +61,11 @@ jingle: relative ("25 min ago") when under 4 hours, the clock time otherwise.
 
 Strict readers (`additionalProperties: false`) reject the new fields, so the voice copy-through and the
 player's segment reader must accept them in the same merge as this contract change.
-Fixtures: `fixtures/drafts/`, `fixtures/inbox/`, `fx-011-desk-v2` (script + segment).
+Fixtures: `fixtures/drafts/`, `fixtures/inbox/`, `fixtures/scripts/fx-011-desk-v2.script.json`, and the
+matching segment in `fixtures/pending/segments/` (validated, but outside `fixtures/segments/`, so player
+tests that count the ready fixtures do not shift). It moves into `fixtures/segments/` in the player
+milestone that reads and shows the desk fields (that milestone updates its fixture-count tests in the same
+merge).
 
 ## Settings (v1)
 
@@ -90,7 +94,9 @@ paths = ["~/src/samurai-radio", "~/src/samurai-radio-wt/*"]
 [writer.sources]  # the rest of the old top-level writer.toml: orgs to watch for new repos, events, filters, blog
 orgs = ["HealthSamurai"]
 
-[writer.desk]     # the writer desk (TUI tab 2); all optional
+[writer.desk]     # the writer desk (TUI tab 2); all optional. Not yet in fixtures/config/config.toml:
+                  # it joins the fixture with W2, when the writer's config parser accepts it.
+                  # Layout to confirm with the user: the design said [desk] + refresh_minutes in [sources]
 polish_timeout_s = 60   # Ask-Claude polish / draft generation timeout, then the template fallback (draft only)
 queue_size = 4          # writer jobs run by the TUI at once; more wait in the queue
 autosave_s = 5          # editor autosave to drafts/<id>/working.txt

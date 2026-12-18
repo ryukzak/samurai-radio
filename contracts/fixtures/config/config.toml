@@ -37,19 +37,6 @@ merged_prs = true
 enabled = true
 feed_url = "https://www.health-samurai.io/rss.xml"
 
-# Writer desk (TUI tab 2).
-[writer.desk]
-# Polish timeout: seconds to wait for Claude when drafting or polishing; a draft then falls back to the template (5 to 300, default 60).
-polish_timeout_s = 60
-# Job queue: writer jobs the TUI runs at once; more wait in the queue (1 to 8, default 4).
-queue_size = 4
-# Autosave: seconds between editor autosaves to drafts/<id>/working.txt (1 to 60, default 5).
-# autosave_s = 5
-# Trash: days a deleted draft stays in drafts/.trash (1 to 365, default 30).
-# trash_days = 30
-# Inbox refresh: minutes between background source refreshes (1 to 1440, default 10).
-refresh_minutes = 10
-
 [voice]
 # Speed: speaking rate of the announcer (0.8 to 1.3, default 1.05).
 # speed = 1.05
