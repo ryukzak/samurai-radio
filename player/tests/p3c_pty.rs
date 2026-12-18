@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// The wide screen's key bar (its last row).
-const BAR: &str = "space play/pause  ←/→ -30s/+30s  n/b next/prev episode  +/- volume  p playlist  j studio  tab focus  ↑/↓ scroll/choose  s settings  q quit  ";
+const BAR: &str = "space play/pause  ←/→ seek (jingle ±5s)  k skip jingle  n/b next/prev  +/- vol  p playlist  j studio  tab focus  ↑/↓ pick  a add here  [/] ±1 min  s settings  q quit  ";
 
 /// 1-based column of `word` in the key bar (every character is one column).
 fn column(word: &str) -> usize {

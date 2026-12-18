@@ -23,6 +23,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::app::State;
 use crate::form::Form;
 use crate::jingles::{Jingle, Origin};
+use crate::kind::Kind;
 use crate::mouse::{self, Pane, Target, hot_line, key_parts};
 use crate::schedule::When;
 use crate::station::Station;
@@ -108,6 +109,30 @@ pub fn centered(area: Rect, w: u16, h: u16) -> Rect {
     }
 }
 
+/// A kind's colour: routine blue, news cyan, breaking red, retro magenta,
+/// a reminder green, other grey.
+pub fn kind_color(kind: Kind, badge: &str) -> Color {
+    match kind {
+        Kind::Routine if badge.starts_with("REMINDER") => Color::Green,
+        Kind::Routine => Color::Blue,
+        Kind::News => Color::Cyan,
+        Kind::Breaking => Color::Red,
+        Kind::Retro => Color::Magenta,
+        Kind::Other => Color::Gray,
+    }
+}
+
+/// A kind badge as a span: " NEWS " on its colour.
+pub fn badge_span(badge: &str, kind: Kind) -> Span<'static> {
+    Span::styled(
+        format!(" {badge} "),
+        Style::default()
+            .fg(Color::Black)
+            .bg(kind_color(kind, badge))
+            .add_modifier(BOLD),
+    )
+}
+
 /// "next: weather after this track", "next: news at 14:30".
 /// A timed entry due before this track ends comes first (as in the
 /// timeline), else the first after-track entry.
@@ -148,17 +173,31 @@ pub struct View<'a> {
 
 /// Plans the timeline for the screen.
 pub fn plan_of(station: &Station, studio: &Studio, view: &View) -> Plan {
-    let voicing = studio.voicing(view.now);
+    plan_at(station, studio, view.now, view.local, 3)
+}
+
+/// Plans the timeline at a moment, `ahead` episodes after this one.
+pub fn plan_at(
+    station: &Station,
+    studio: &Studio,
+    now: Instant,
+    local: DateTime<Local>,
+    ahead: usize,
+) -> Plan {
+    let progress = studio.progress(now);
+    let pending = studio.pending_rows(now);
     timeline::plan(&timeline::Input {
-        now: view.local,
+        now: local,
         history: &station.history,
+        aired: &studio.aired,
         app: &station.app,
         on_air: station.on_air(),
         between: station.between_tracks(),
         schedule: &station.schedule,
         jingles: &studio.list,
-        voicing: &voicing,
-        episodes_ahead: 3,
+        progress: &progress,
+        pending: &pending,
+        episodes_ahead: ahead,
     })
 }
 
@@ -353,7 +392,7 @@ pub fn draw_dialogs(
             let r = centered(area, 64, 11);
             mouse::add(r, Target::Pane(Pane::Dialog));
             frame.render_widget(Clear, r);
-            let block = panel(&format!("SCHEDULE {}", p.title), true);
+            let block = panel(&format!("SCHEDULE {} · {}", p.kind, p.title), true);
             let inner = block.inner(r);
             frame.render_widget(block, r);
             let mark = |i: usize| if p.choice == i { "▸ " } else { "  " };
@@ -473,11 +512,15 @@ fn draw_menu(frame: &mut Frame, m: &Menu, area: Rect) {
     let h = m.items.len() as u16 + 2;
     let w = w.min(area.width);
     let h = h.min(area.height);
-    let r = Rect {
-        x: m.x.min(area.x + area.width - w),
-        y: m.y.min(area.y + area.height - h),
-        width: w,
-        height: h,
+    let r = if m.centered {
+        centered(area, w, h)
+    } else {
+        Rect {
+            x: m.x.min(area.x + area.width - w),
+            y: m.y.min(area.y + area.height - h),
+            width: w,
+            height: h,
+        }
     };
     mouse::add(r, Target::Pane(Pane::Dialog));
     frame.render_widget(Clear, r);
@@ -608,14 +651,26 @@ fn draw_header(frame: &mut Frame, station: &Station, view: &View, area: Rect) {
             width: bar.width,
         },
     );
-    let total = app.duration.map(clock).unwrap_or_else(|| "--:--".into());
-    frame.render_widget(
-        Gauge::default()
-            .gauge_style(Style::default().fg(Color::Red).bg(Color::Black))
-            .ratio(app.ratio())
-            .label(format!("{} / {}", clock(app.position), total)),
-        bar,
-    );
+    // One progress bar: the track's, or the jingle's while one airs
+    // (←/→ and a click then seek inside the jingle; k skips it).
+    let gauge = match station.jingle_progress() {
+        Some((pos, length, badge)) => Gauge::default()
+            .gauge_style(Style::default().fg(Color::Yellow).bg(Color::Black))
+            .ratio(if length > 0. { (pos / length).clamp(0., 1.) } else { 0. })
+            .label(format!(
+                "JINGLE · {badge} · {} / {} · ←/→ ±5 s · k skip",
+                clock(pos),
+                clock(length)
+            )),
+        None => {
+            let total = app.duration.map(clock).unwrap_or_else(|| "--:--".into());
+            Gauge::default()
+                .gauge_style(Style::default().fg(Color::Red).bg(Color::Black))
+                .ratio(app.ratio())
+                .label(format!("{} / {}", clock(app.position), total))
+        }
+    };
+    frame.render_widget(gauge, bar);
 }
 
 fn draw_now(frame: &mut Frame, station: &Station, plan: &Plan, view: &View, area: Rect) {
@@ -623,7 +678,7 @@ fn draw_now(frame: &mut Frame, station: &Station, plan: &Plan, view: &View, area
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let app = &station.app;
-    let [state, title, bar, next, air, _] = Layout::vertical([
+    let [state, title, next, episode, air, _] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(1),
@@ -675,13 +730,6 @@ fn draw_now(frame: &mut Frame, station: &Station, plan: &Plan, view: &View, area
         ));
     }
     frame.render_widget(Paragraph::new(hot_line(state, spans)), state);
-    mouse::add(
-        bar,
-        Target::Progress {
-            x: bar.x,
-            width: bar.width,
-        },
-    );
     frame.render_widget(
         Paragraph::new(Span::styled(
             app.now_playing(),
@@ -689,34 +737,44 @@ fn draw_now(frame: &mut Frame, station: &Station, plan: &Plan, view: &View, area
         )),
         title,
     );
-    let total = app.duration.map(clock).unwrap_or_else(|| "--:--".into());
-    frame.render_widget(
-        Gauge::default()
-            .gauge_style(Style::default().fg(Color::Red).bg(Color::Black))
-            .ratio(app.ratio())
-            .label(format!("{} / {}", clock(app.position), total)),
-        bar,
-    );
+    // What comes next (the progress bar is the header's).
     let next_line = match &plan.next_jingle {
-        Some((at, title)) => {
-            let secs = (*at - view.local).num_seconds().max(0);
-            let when = if secs < 60 {
-                format!("{secs} s")
-            } else {
-                format!("{} min", (secs + 30) / 60)
-            };
+        Some((at, badge, title)) => {
+            let kind = plan
+                .rows
+                .iter()
+                .find(|r| r.time == Some(*at) && r.badge.as_ref().is_some_and(|b| &b.0 == badge))
+                .and_then(|r| r.badge.as_ref().map(|b| b.1))
+                .unwrap_or(Kind::Other);
             Line::from(vec![
-                Span::raw("next jingle in "),
-                Span::styled(when, Style::default().add_modifier(BOLD)),
-                Span::styled(format!(" · {title} · {}", at.format("%H:%M")), dim()),
+                Span::raw("next jingle "),
+                Span::styled(
+                    timeline::relative(*at, view.local),
+                    Style::default().add_modifier(BOLD),
+                ),
+                Span::raw(" · "),
+                badge_span(badge, kind),
+                Span::styled(format!(" {title} · {}", at.format("%H:%M")), dim()),
             ])
         }
         None => Line::from(Span::styled(
-            "nothing scheduled · j studio, then t to schedule or enter to air now",
+            "no jingle planned · a adds one here · j studio, t schedules",
             dim(),
         )),
     };
     frame.render_widget(Paragraph::new(next_line), next);
+    let episode_line = match &plan.next_episode {
+        Some((at, label)) => Line::from(vec![
+            Span::raw("next episode "),
+            Span::styled(
+                timeline::relative(*at, view.local),
+                Style::default().add_modifier(BOLD),
+            ),
+            Span::styled(format!(" · {label} · {}", at.format("%H:%M")), dim()),
+        ]),
+        None => Line::from(""),
+    };
+    frame.render_widget(Paragraph::new(episode_line), episode);
     frame.render_widget(Paragraph::new(crate::tui::air_line(station, view.now)), air);
 }
 
@@ -728,6 +786,7 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
     // The plan row each line shows.
     let mut line_rows: Vec<usize> = vec![];
     let mut current_line = 0;
+    let mut picked_line = None;
     for (i, row) in plan.rows.iter().enumerate() {
         if i == plan.current {
             current_line = lines.len();
@@ -766,10 +825,29 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
         } else {
             (style, mark)
         };
-        lines.push(Line::from(vec![
+        if picked {
+            picked_line = Some(lines.len());
+        }
+        let mut spans = vec![
             Span::styled(format!("{time} "), time_style),
-            Span::styled(format!("{mark}{}", row.text), style),
-        ]));
+            Span::styled(mark.to_string(), style),
+        ];
+        if let Some((badge, kind)) = &row.badge {
+            let mut b = badge_span(badge, *kind);
+            if row.tone == Tone::Past {
+                // Past rows: dimmed but readable.
+                b.style = Style::default()
+                    .fg(kind_color(*kind, badge))
+                    .add_modifier(BOLD);
+                b.content = format!("{badge} ").into();
+            } else {
+                spans.push(Span::styled("♪ ", style));
+            }
+            spans.push(b);
+            spans.push(Span::styled(" ", style));
+        }
+        spans.push(Span::styled(row.text.clone(), style));
+        lines.push(Line::from(spans));
         line_rows.push(i);
         if let Some(d) = &row.detail {
             lines.push(Line::from(Span::styled(
@@ -783,32 +861,90 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
     let past_room = (height / 4).max(1);
     let default_top = current_line.saturating_sub(past_room) as i64;
     let max_top = lines.len().saturating_sub(1) as i64;
-    let top = (default_top - i64::from(studio.timeline_scroll)).clamp(0, max_top.max(0)) as u16;
+    let mut top = (default_top - i64::from(studio.timeline_scroll)).clamp(0, max_top.max(0)) as u16;
+    // Keys moved the pick: keep it in view.
+    if studio.timeline_follow
+        && let Some(p) = picked_line
+    {
+        let p = p as u16;
+        let h = inner.height.max(1);
+        if p < top {
+            top = p;
+        } else if p >= top + h {
+            top = p + 1 - h;
+        }
+    }
+    let mut last_row = None;
     for (y, &i) in line_rows.iter().skip(top as usize).take(height).enumerate() {
         let row = &plan.rows[i];
+        let line = Rect {
+            y: inner.y + y as u16,
+            height: 1,
+            ..inner
+        };
         mouse::add(
-            Rect {
-                y: inner.y + y as u16,
-                height: 1,
-                ..inner
-            },
+            line,
             Target::TimelineRow {
                 index: i,
                 entry: row.entry,
                 jingle: row.jingle.clone(),
             },
         );
+        // [+] at the right of each place a jingle can be added.
+        if row.slot.is_some() && last_row != Some(i) && line.width > 4 {
+            mouse::add(
+                Rect {
+                    x: line.x + line.width - 3,
+                    width: 3,
+                    ..line
+                },
+                Target::AddAt(i),
+            );
+        }
+        last_row = Some(i);
     }
     frame.render_widget(Paragraph::new(lines).scroll((top, 0)), inner);
+    // The [+] buttons, drawn over the row ends.
+    let mut last_row = None;
+    for (y, &i) in line_rows.iter().skip(top as usize).take(height).enumerate() {
+        if plan.rows[i].slot.is_some() && last_row != Some(i) && inner.width > 4 {
+            frame.render_widget(
+                Paragraph::new(Span::styled("[+]", dim())),
+                Rect {
+                    x: inner.x + inner.width - 3,
+                    y: inner.y + y as u16,
+                    width: 3,
+                    height: 1,
+                },
+            );
+        }
+        last_row = Some(i);
+    }
 }
 
-/// "voiced 0:11", "⠋ voicing 4 s", "text only - press v".
+/// "ready 0:11", "⠋ voicing 4 s", "⠋ writing 3 s", "failed (see LOG)",
+/// "text only - press v".
 fn state_of(j: &Jingle, studio: &Studio, now: Instant) -> (String, Style) {
-    if let Some(d) = j.duration() {
+    if let Some(since) = studio.jobs.regenerating().get(&j.id) {
         return (
-            format!("voiced {}", clock(d)),
+            format!(
+                "{} writing {} s",
+                spinner(now, *since),
+                now.saturating_duration_since(*since).as_secs()
+            ),
+            Style::default().fg(Color::Yellow),
+        );
+    }
+    if let Some(d) = j.duration()
+        && !studio.jobs.rendering().contains_key(&j.id)
+    {
+        return (
+            format!("ready {}", clock(d)),
             Style::default().fg(Color::Green),
         );
+    }
+    if studio.failed.contains_key(&j.id) && !studio.jobs.rendering().contains_key(&j.id) {
+        return ("failed (see LOG)".into(), red());
     }
     match studio.jobs.rendering().get(&j.id) {
         Some(since) => (
@@ -847,8 +983,8 @@ pub fn draw_studio(
         Constraint::Min(3),
         Constraint::Length(1),
         Constraint::Length(text_rows),
-        Constraint::Length(2),
-        Constraint::Length(2),
+        Constraint::Length(1),
+        Constraint::Length(3),
     ])
     .horizontal_margin(1)
     .areas(inner);
@@ -873,10 +1009,11 @@ pub fn draw_studio(
     ))];
     if entries.is_empty() {
         lines.push(Line::from(Span::styled(
-            "  nothing scheduled · t on a jingle: after this track, in N min, at HH:MM",
+            "  nothing scheduled · t on a jingle, or a in the timeline to add one there",
             dim(),
         )));
     }
+    let local_now = Local::now();
     for (k, e) in entries.iter().enumerate() {
         let y = 1 + k as u16;
         if y < sched.height {
@@ -890,63 +1027,103 @@ pub fn draw_studio(
             );
         }
         let on = selected == Some(Sel::Entry(e.n));
+        // The stored time, and how far it is (live, never the stored
+        // "in 5 min").
         let when = match e.when {
             When::AfterTrack => "after this track".to_string(),
-            When::At { at } => format!(
-                "at {} ({})",
-                at.with_timezone(&Local).format("%H:%M:%S"),
-                e.said
-            ),
+            When::At { at } => {
+                let at = at.with_timezone(&Local);
+                format!(
+                    "at {} ({})",
+                    at.format("%H:%M"),
+                    timeline::relative(at, local_now)
+                )
+            }
         };
         let j = studio.find(&e.jingle);
-        let (state, _) = j
+        let (state, state_style) = j
             .map(|j| state_of(j, studio, now))
             .unwrap_or(("missing".into(), dim()));
-        let text = format!(
-            "{}{} · {} · {} · {}",
-            if on { "▸ " } else { "  " },
-            fit(&when, 30).trim_end(),
-            e.kind,
-            e.title,
-            state
-        );
-        lines.push(Line::from(Span::styled(fit(&text, width), sel_style(on))));
+        let info = j
+            .map(|j| j.info.clone())
+            .unwrap_or_else(|| crate::kind::KindInfo::of(&e.kind));
+        let badge = info.badge();
+        let head = format!("{}{} ", if on { "▸ " } else { "  " }, fit(&when, 22));
+        let used = head.width() + badge.width() + 3 + state.width() + 3;
+        lines.push(Line::from(vec![
+            Span::styled(head, sel_style(on)),
+            badge_span(&badge, info.kind),
+            Span::styled(
+                format!(" {} ", fit(&e.title, width.saturating_sub(used))),
+                sel_style(on),
+            ),
+            Span::styled(format!(" {state}"), state_style),
+        ]));
     }
     frame.render_widget(Paragraph::new(lines), sched);
 
     // JINGLES
     let [list_title, list_rows] =
         Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(list);
+    let shown = studio.visible();
+    let filter = studio.kind_shown().map_or("all kinds", |k| k.as_str());
     frame.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled(
-                format!("JINGLES ({})", studio.list.len()),
-                Style::default().add_modifier(BOLD),
-            ),
-            Span::styled("  newest first · library last", dim()),
-        ])),
+        Paragraph::new(hot_line(
+            list_title,
+            vec![
+                (
+                    Span::styled(
+                        format!("JINGLES ({}/{})", shown.len(), studio.list.len()),
+                        Style::default().add_modifier(BOLD),
+                    ),
+                    None,
+                ),
+                (Span::styled("  newest first · library last · ", dim()), None),
+                (
+                    Span::styled(format!("f {filter}"), Style::default().fg(Color::Cyan)),
+                    Some(Target::StudioKey(KeyCode::Char('f'))),
+                ),
+                (Span::styled(" · ", dim()), None),
+                (
+                    Span::styled(
+                        if studio.hide_aired {
+                            "h aired hidden"
+                        } else {
+                            "h aired shown"
+                        },
+                        Style::default().fg(Color::Cyan),
+                    ),
+                    Some(Target::StudioKey(KeyCode::Char('h'))),
+                ),
+            ],
+        )),
         list_title,
     );
     let visible = list_rows.height as usize;
     let sel_jingle = match &selected {
-        Some(Sel::Jingle(k)) => studio.list.iter().position(|j| &j.key == k),
+        Some(Sel::Jingle(k)) => shown.iter().position(|j| &j.key == k),
         _ => None,
     };
     let top = match sel_jingle {
         Some(i) if i >= visible => i + 1 - visible,
         _ => 0,
     };
-    let state_w = 22;
-    let kind_w = 11;
-    let title_w = width.saturating_sub(state_w + kind_w + 3);
+    let state_w = 20;
+    let kind_w = 20;
+    let mark_w = 17;
+    let title_w = width.saturating_sub(state_w + kind_w + mark_w + 4);
     let mut lines = vec![];
-    if studio.list.is_empty() {
+    if shown.is_empty() {
         lines.push(Line::from(Span::styled(
-            "  no jingles yet · g git news · i intro · w write your own",
+            if studio.list.is_empty() {
+                "  no jingles yet · g news · i routine · r retro · w write your own"
+            } else {
+                "  none of this kind (f) or all aired (h)"
+            },
             dim(),
         )));
     }
-    for (i, j) in studio.list.iter().enumerate().skip(top).take(visible) {
+    for (i, j) in shown.iter().enumerate().skip(top).take(visible) {
         mouse::add(
             Rect {
                 y: list_rows.y + (i - top) as u16,
@@ -961,10 +1138,16 @@ pub fn draw_studio(
         if j.origin == Origin::Library {
             title.push_str(" (library)");
         }
+        let badge = j.info.badge();
+        let mut b = badge_span(&fit(&badge, kind_w - 2), j.info.kind);
+        b.content = fit(&b.content, kind_w).into();
         lines.push(Line::from(vec![
             Span::styled(if on { "▸ " } else { "  " }, sel_style(on)),
-            Span::styled(fit(&j.kind, kind_w), sel_style(on).fg(Color::Cyan)),
+            b,
+            Span::raw(" "),
             Span::styled(fit(&title, title_w), sel_style(on)),
+            Span::raw(" "),
+            Span::styled(fit(&studio.aired_mark(j), mark_w), Style::default().fg(Color::Green)),
             Span::raw(" "),
             Span::styled(fit(&state, state_w), state_style),
         ]));
@@ -972,20 +1155,44 @@ pub fn draw_studio(
     frame.render_widget(Paragraph::new(lines), list_rows);
     frame.render_widget(Paragraph::new(Span::styled("─".repeat(width), dim())), sep);
 
-    // The selected item's text.
-    let lines = match studio.selected_jingle(station) {
-        Some(j) => {
+    // The selected item's text (or the text of an aired row picked in
+    // the timeline).
+    let lines = match (&studio.aired_view, studio.selected_jingle(station)) {
+        (Some((head, text)), _) => {
+            let mut v = vec![Line::from(Span::styled(
+                head.clone(),
+                Style::default().add_modifier(BOLD),
+            ))];
+            v.extend(text.split('\n').map(|l| Line::from(l.to_string())));
+            v
+        }
+        (None, Some(j)) => {
             let mut v = vec![Line::from(vec![
-                Span::styled(
-                    format!("{} · {} ", j.kind, j.title),
-                    Style::default().add_modifier(BOLD),
-                ),
-                Span::styled(format!("· {}", j.id), dim()),
+                badge_span(&j.info.badge(), j.info.kind),
+                Span::styled(format!(" {} ", j.title), Style::default().add_modifier(BOLD)),
+                Span::styled(format!("· {} ", j.id), dim()),
+                Span::styled(studio.aired_mark(j), Style::default().fg(Color::Green)),
             ])];
+            if let Some(ev) = &j.info.event {
+                v.push(Line::from(Span::styled(
+                    format!(
+                        "event: {} · {}{}",
+                        ev.title.clone().unwrap_or_else(|| "(private)".into()),
+                        ev.starts_at
+                            .map(|t| t.with_timezone(&Local).format("%H:%M").to_string())
+                            .unwrap_or_default(),
+                        ev.calendar
+                            .as_ref()
+                            .map(|c| format!(" · {c}"))
+                            .unwrap_or_default()
+                    ),
+                    dim(),
+                )));
+            }
             v.extend(j.text.split('\n').map(|l| Line::from(l.to_string())));
             v
         }
-        None => vec![Line::from(Span::styled(
+        (None, None) => vec![Line::from(Span::styled(
             "select a jingle to read its text",
             dim(),
         ))],
@@ -1019,22 +1226,36 @@ pub fn draw_studio(
         ))
     };
     frame.render_widget(Paragraph::new(jobs_line).wrap(Wrap { trim: true }), jobs);
-    // The key hints are buttons.
-    let [buttons_row, keys_row] =
-        Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(hints);
-    let mut buttons = vec![];
+    // The key hints are buttons: what to write, then what to do with
+    // the selected jingle.
+    let [buttons_row, buttons2_row, keys_row] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .areas(hints);
+    let mut buttons = vec![(Span::styled("write: ", dim()), None)];
     for (label, code) in [
         ("g news", KeyCode::Char('g')),
-        ("i intro", KeyCode::Char('i')),
-        ("w write", KeyCode::Char('w')),
-        ("e edit", KeyCode::Char('e')),
-        ("v voice", KeyCode::Char('v')),
-        ("▶ play", KeyCode::Enter),
-        ("t schedule", KeyCode::Char('t')),
-        ("x delete", KeyCode::Char('x')),
+        ("i routine", KeyCode::Char('i')),
+        ("r retro", KeyCode::Char('r')),
+        ("w my own", KeyCode::Char('w')),
     ] {
         buttons.push((button(label), Some(Target::StudioKey(code))));
         buttons.push((Span::raw(" "), None));
+    }
+    let mut buttons2 = vec![(Span::styled("item:  ", dim()), None)];
+    for (label, code) in [
+        ("▶ air", KeyCode::Enter),
+        ("o listen", KeyCode::Char('o')),
+        ("t schedule", KeyCode::Char('t')),
+        ("e edit", KeyCode::Char('e')),
+        ("v voice", KeyCode::Char('v')),
+        ("R regen", KeyCode::Char('R')),
+        ("x delete", KeyCode::Char('x')),
+    ] {
+        buttons2.push((button(label), Some(Target::StudioKey(code))));
+        buttons2.push((Span::raw(" "), None));
     }
     let key = |k: &'static str| Span::styled(k, Style::default().add_modifier(BOLD));
     let keys = hot_line(
@@ -1053,7 +1274,11 @@ pub fn draw_studio(
         ],
     );
     frame.render_widget(
-        Paragraph::new(vec![hot_line(buttons_row, buttons), keys]),
+        Paragraph::new(vec![
+            hot_line(buttons_row, buttons),
+            hot_line(buttons2_row, buttons2),
+            keys,
+        ]),
         hints,
     );
 }
@@ -1105,7 +1330,7 @@ fn draw_station(frame: &mut Frame, station: &Station, studio: &Studio, view: &Vi
             .summary(view.now)
             .into_iter()
             .filter(|s| {
-                let writer = s.starts_with("git-news") || s.starts_with("intro");
+                let writer = !s.starts_with("render ");
                 (track == "writer") == writer
             })
             .collect();
@@ -1181,13 +1406,16 @@ fn draw_keys(frame: &mut Frame, area: Rect) {
     let mut spans = vec![];
     for (k, what) in [
         ("space", "play/pause"),
-        ("←/→", "-30s/+30s"),
-        ("n/b", "next/prev episode"),
-        ("+/-", "volume"),
+        ("←/→", "seek (jingle ±5s)"),
+        ("k", "skip jingle"),
+        ("n/b", "next/prev"),
+        ("+/-", "vol"),
         ("p", "playlist"),
         ("j", "studio"),
         ("tab", "focus"),
-        ("↑/↓", "scroll/choose"),
+        ("↑/↓", "pick"),
+        ("a", "add here"),
+        ("[/]", "±1 min"),
         ("s", "settings"),
         ("q", "quit"),
     ] {
@@ -1302,14 +1530,20 @@ pub(crate) mod tests {
             "PLAYING",
             "next jingle in 12 min",
             "TIMELINE",
-            "♪ aside · written by hand · in 12 min · text only - press v",
+            "♪  NEWS  written by hand · text only - press v",
             "“¡Buenas noches, señoras y señores! ¿Listos para la música?”",
             "#78 continues from 35:",
-            "♪ station_id · station-id · after this track · voiced 0:02 (library)",
+            "♪  ROUTINE·station id  station-id · ready 0:02 (library)",
+            "next episode in ",
+            "[+]",
+            "at ",
+            "(in 12 min)",
+            "JINGLES (2/2)",
+            "f all kinds",
+            "[R regen]",
             "#77 Artist 77 (1:01:17)",
             "JINGLE STUDIO",
             "SCHEDULE (2)",
-            "JINGLES (2)",
             "station-id (library)",
             "text only - press v",
             "Добрый вечер, дамы и господа.",
@@ -1353,7 +1587,7 @@ pub(crate) mod tests {
         let s = render(&mut station, &studio, &home, 170, 60);
         for part in [
             "WRITE A JINGLE",
-            "‹ breaking ›",
+            "‹ news ›",
             "Экстренный выпуск! ¡Atención",
             "ctrl+s save",
         ] {
@@ -1460,7 +1694,7 @@ pub(crate) mod tests {
         // Tab to the kind, pick by first letter.
         key(KeyCode::Tab);
         key(KeyCode::Char('b'));
-        let Handled::Act(crate::studio::Action::Write { kind, text }) =
+        let Handled::Act(crate::studio::Action::Write { kind, text, .. }) =
             studio.editor_key(KeyCode::Char('s'), KeyModifiers::CONTROL)
         else {
             panic!("not saved");
