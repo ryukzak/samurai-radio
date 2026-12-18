@@ -9,7 +9,7 @@ T3b, T3c, desk contracts, V-a, the STATION update line) is merged in. Only `play
 cd player
 make demo-p3d             # the station TUI in a throwaway RADIO_HOME (AO=null is silent)
 make demo-p3d-headless    # silent, offline: the P3d tests with their transcript, then the validated studio flow
-make test                 # everything (169 tests), silent and offline
+make test                 # everything (174 tests), silent and offline
 ```
 `make demo-p3d` builds a fresh home with `demo/p3d-home.sh`. Its `config.toml` is the contract fixture, and `aired/`
 holds two past jingles, one of them skipped. The demo uses the real `radio-writer` / `radio-voice` when they are built,
@@ -160,6 +160,81 @@ seek inside a jingle, then skip it:
 9 files checked, 0 errors
 studio test exit 0, validate exit 0
 ```
+
+## Fix round 3 (verifier findings: boundary order, pending rows, overlapping writes)
+
+1. **A jingle at a later track boundary is tied to the track, not to a time.** The `[+]` on `#78` used to store an
+   absolute time (`When::At`), so after a 15 s pause or a seek back the jingle slid inside the previous track
+   (`#79 continues … 0:12 left`). The slot is now `When::BeforeEpisode { url, label }`. In the schedule file it is
+   `{"type": "before_episode", "url": "…78-datassette.mp3", "label": "#78 Datassette"}`. The timeline puts the jingle
+   right before that episode's row, whatever the estimates. The station turns it into an "after this track" entry
+   when that episode is the one starting (`Schedule::reach_boundary`). It also does this if the listener skipped
+   past the boundary, so the jingle airs at the next track end. Only "in N min", "at HH:MM" and rows inside a track
+   still store a clock time. The `[+]` on the next episode stays "after this track". **Old schedule files still load**
+   (the new variant is additive; tested with a v1 file).
+2. **Pending rows have a stable id.** Each add-at-slot write gets an id from a counter. The row id is
+   `pending:<id>`, not its list position, so when an earlier write finishes the `▸` stays on its own row.
+   `DropPending { id }` drops that write only. `x` on a pending row now asks first:
+   `press x again to drop routine closing for before #77 Phonaut`.
+3. **Each add-at-slot write has its own out dir** (`state/gen/<id>/`), as Regenerate does with `state/regen/<id>/`.
+   When the write ends, its one script is renamed into `scripts/` and scheduled at its slot. Diffing `scripts/` before
+   and after is gone for these writes, so two overlapping writes can no longer get each other's script. A dropped
+   write's dir is removed, and what its job writes later is never scheduled. `g`/`i`/`r` without a slot still write
+   straight into `scripts/`.
+4. **Minors.** With the LOG focused, `[ ] { } R v o e x t` refuse (`the LOG is focused: tab to the timeline or the
+   studio, then pick a jingle`) instead of acting on the studio selection. While the timeline `▸` is on a music
+   row, the studio shows no `▸` (it showed the first jingle as a stand-in). All estimated times are whole seconds:
+   track starts, the jingles between tracks, and "continues" rows. A stored clock time is shown exactly. The add
+   dialog at a boundary names the place once: `ADD A JINGLE before #77 Phonaut · ~22:23`.
+
+Tests (new; all in `make demo-p3d-headless`):
+- `a_jingle_at_a_track_boundary_keeps_its_place_and_the_pick_its_row` (timeline, extended): `#78`'s slot is
+  `BeforeEpisode`. Besides the 50 jittered redraws, it also covers a 15 s pause, a 10 min seek back, both together,
+  and a 5 min pause with a seek forward. In every case the jingle stays right before `#78`:
+  ```
+  50 redraws with ±1 s jitter: #78 estimated at 3 different seconds; the jingle stayed before it, every pick on its row
+  pause 15 s, position 1800: [… "18:01 #79 continues from 31:07, 30:12 left", "18:32 NEWS boundary · …", "18:32 #78 Artist 78 (1:01:18)", …]
+  pause 15 s, position 1200: [… "18:01 #79 continues from 21:07, 40:12 left", "18:42 NEWS boundary · …", "18:42 #78 Artist 78 (1:01:18)", …]
+  ```
+- `a_jingle_before_a_later_episode_waits_for_that_boundary` (station): a jingle placed before the episode after next
+  does not hold the first track end. After a pause and a seek back it is still not due. At the next track end it
+  holds the music (`between_tracks`) and airs.
+- `old_files_load_and_a_boundary_slot_waits_for_its_track` (schedule): a file with `after_track` and `at` entries
+  loads. A `before_episode` entry round-trips, is never timed or due, and becomes after-track only at its boundary.
+- `a_pending_pick_survives_an_earlier_write_finishing` (ui): two writes at slots (time check 0.2 s, retro 3 s, set
+  with FAKE_WRITER_SLEEP through a small wrapper), with `▸` on the retro's row. The time check lands, and `▸` is
+  still on the retro (`after the time check landed, ▸ pending:2 = RETRO·this week writing… 0 s`). The first `x` asks,
+  the second drops the retro, and the time check stays scheduled. The retro's script is never scheduled, and
+  `state/gen/` ends up empty.
+- `two_overlapping_writes_schedule_their_own_scripts` (ui): both writes take 1 s, and the studio looks only after
+  both are done. Before this fix, both new scripts would have been in `scripts/` at that point. Now each lands at its
+  own slot exactly once: `time check: AfterTrack`, `retro week: BeforeEpisode { …76.mp3, "#76 Artist 76" }`.
+- `jingle_keys_refuse_while_the_log_is_focused` (ui): a studio jingle is selected and the LOG is focused. `R x v t e
+  o` open nothing, start no job, and leave the schedule as it was.
+- `on_a_music_row_the_jingle_keys_refuse_and_touch_nothing` (extended): with `▸` on a music row, only one `▸` is on
+  the screen (the timeline's). It fails without the fix.
+- `an_older_writer_says_command_not_available`: `x` on the failed placeholder now needs two presses.
+
+Driven in tmux at 170x60 (`radio-player --ao null` in a `demo/p3d-home.sh` home, fake writer and voice,
+FAKE_WRITER_SLEEP=6):
+- I added a time check at `#78`'s `[+]` and then a retro "this week" at `#77`'s `[+]` while the first was still
+  writing. Both landed in their own places (`before #78 Datassette` and `before #77 Phonaut` in SCHEDULE), each
+  voiced (`ready 0:02`).
+- Then I paused for 16 s and seeked back 12 × 30 s (20:14 to 14:21). The order was unchanged:
+  `21:43 ROUTINE·time check` was right before `21:43 #78 Datassette`, and the retro was right before `#77`.
+  Estimated times moved by 6 min as a block.
+- I started a station-id write after this track and, 3 s later, a "closing" write before `#77`, with `▸` on the
+  closing row. The station id landed and `▸` stayed on `ROUTINE·closing writing… 4 s`. The first `x` showed
+  `press x again to drop routine closing for before #77 Phonaut`, and the second `routine closing for before #77
+  Phonaut: removed`. When its job ended, nothing was scheduled and `state/gen/` was empty.
+- With `tab tab` to the LOG, `R` gave `the LOG is focused: tab to the timeline or the studio, then pick a jingle`.
+- `state/player-schedule.json` held `before_episode` entries (with url and label) next to `after_track` ones.
+
+All green: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` clean, `make test` 174 passed,
+`make demo-p3d-headless` exit 0.
+
+Seen, not fixed (not in this round's list): with fast repeated seeks, the timeline's past part gets one
+zero-length row per seek (`#80 Nicolas Tilly · played 19:50–19:50`). This was already the case before this round.
 
 ## Fix round 2 (verifier findings in the real TUI)
 
