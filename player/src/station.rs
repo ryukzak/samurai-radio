@@ -8,17 +8,19 @@
 //! the time, and answers with [`Out`]s that the TUI or headless mode carry
 //! out. Volumes ramp in small steps sent on each tick.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Local, Utc};
 use serde_json::{Value, json};
 
 use crate::app::{App, Command, Key, State};
 use crate::effect::{Change, RadioSound};
 use crate::mpv::{End, Event, FilterCommand};
-use crate::player_settings::PlayerSettings;
+use crate::jingles::{self, Dirs, Jingle};
+use crate::player_settings::{AirMode, PlayerSettings};
+use crate::schedule::{Entry, Schedule};
 use crate::segments::{self, Hold, Policy, Ready};
 
 /// How often `segments/` is read while nothing airs.
@@ -99,7 +101,40 @@ pub struct OnAir {
     pub effect: bool,
     /// The segment; None for a settings preview (it writes no aired file).
     pub ready: Option<Ready>,
+    /// A short name for the screen ("weather", "written by hand").
+    pub title: String,
+    /// The schedule entry it came from, if any.
+    pub entry: Option<u64>,
+    /// Between two episodes (the music is stopped, not ducked).
+    pub between: bool,
 }
+
+/// Something that happened, for the timeline.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Past {
+    Music {
+        number: u32,
+        label: String,
+        from: f64,
+        to: f64,
+        started: DateTime<Local>,
+    },
+    Jingle {
+        at: DateTime<Local>,
+        id: String,
+        kind: String,
+        title: String,
+        seconds: f64,
+        completed: bool,
+    },
+    Pause {
+        at: DateTime<Local>,
+        seconds: f64,
+    },
+}
+
+/// How many log lines the station keeps.
+pub const LOG_LINES: usize = 200;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Air {
@@ -161,6 +196,22 @@ pub struct Station {
     /// Why the next segment waits ("next jingle 12:05:03"), if one does.
     pub hold: Option<String>,
     note: Option<(String, Instant)>,
+    /// The studio's folders (scripts, library, state).
+    pub dirs: Dirs,
+    /// What the user scheduled.
+    pub schedule: Schedule,
+    /// The episode ended and "after this track" jingles air before the
+    /// next one: the next episode's Play waits here.
+    held_music: Option<Command>,
+    between_pending: bool,
+    next_due_check: Instant,
+    /// The episode on now: since when, from where.
+    music_since: Option<(DateTime<Local>, f64)>,
+    paused_since: Option<DateTime<Local>>,
+    /// What happened this run (oldest first), for the timeline.
+    pub history: Vec<Past>,
+    /// Recent notes with their time, newest last.
+    pub log_lines: VecDeque<(DateTime<Local>, String)>,
 }
 
 /// How long a station note stays on screen.
@@ -179,6 +230,7 @@ fn round2(x: f64) -> f64 {
 
 impl Station {
     pub fn new(app: App, settings: PlayerSettings, spool: Spool, now: Instant) -> Self {
+        let dirs = Dirs::under(spool.segments.parent().unwrap_or(std::path::Path::new(".")));
         Self {
             app,
             settings,
@@ -193,7 +245,64 @@ impl Station {
             done: HashSet::new(),
             hold: None,
             note: None,
+            dirs,
+            schedule: Schedule::default(),
+            held_music: None,
+            between_pending: false,
+            next_due_check: now,
+            music_since: None,
+            paused_since: None,
+            history: vec![],
+            log_lines: VecDeque::new(),
         }
+    }
+
+    /// The same station, with this schedule (read from its file).
+    pub fn with_schedule(mut self, schedule: Schedule) -> Self {
+        if let Some(e) = &schedule.error {
+            self.say(e.clone());
+        }
+        self.schedule = schedule;
+        self
+    }
+
+    /// A note for the screen and the log (the studio's messages).
+    pub fn say(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        self.note = Some((text.clone(), Instant::now()));
+        self.log_lines.push_back((Local::now(), text));
+        while self.log_lines.len() > LOG_LINES {
+            self.log_lines.pop_front();
+        }
+    }
+
+    /// True while "after this track" jingles air between two episodes.
+    pub fn between_tracks(&self) -> bool {
+        self.between_pending
+    }
+
+    /// Notes when the episode changes (for the timeline).
+    fn track_music(&mut self, before: (u32, String, f64), outs: &[Out]) {
+        let changed = outs
+            .iter()
+            .any(|o| matches!(o, Out::Music(Command::Play { .. })));
+        if changed && let Some((started, from)) = self.music_since.take() {
+            self.history.push(Past::Music {
+                number: before.0,
+                label: before.1,
+                from,
+                to: before.2,
+                started,
+            });
+        }
+    }
+
+    fn before(&self) -> (u32, String, f64) {
+        (
+            self.app.episode().number,
+            self.app.now_playing(),
+            self.app.position,
+        )
     }
 
     /// The music's mpv volume now: the listener's volume, ducked and faded.
@@ -231,7 +340,7 @@ impl Station {
     }
 
     fn log(&mut self, out: &mut Vec<Out>, text: impl Into<String>, value: Value) {
-        self.note = Some((text.into(), Instant::now()));
+        self.say(text);
         out.push(Out::Log(value));
     }
 
@@ -268,7 +377,46 @@ impl Station {
 
     /// An event from the music mpv.
     pub fn music_event(&mut self, event: &Event) -> Vec<Out> {
-        self.app.apply(event).map(Out::Music).into_iter().collect()
+        let before = self.before();
+        let was_loaded = self.app.loaded();
+        let command = self.app.apply(event);
+        if matches!(event, Event::Playing) && !was_loaded && self.music_since.is_none() {
+            self.music_since = Some((Local::now(), self.app.position));
+        }
+        let mut out: Vec<Out> = command.map(Out::Music).into_iter().collect();
+        if matches!(event, Event::Ended(End::Finished)) {
+            // Close the finished episode at its end.
+            let mut b = before;
+            b.2 = self.app.duration.unwrap_or(b.2).max(b.2);
+            if let Some((started, from)) = self.music_since.take() {
+                self.history.push(Past::Music {
+                    number: b.0,
+                    label: b.1,
+                    from,
+                    to: b.2,
+                    started,
+                });
+            }
+            if !self.schedule.after_track().is_empty() {
+                // The next episode waits for the jingles.
+                self.held_music = out.iter().find_map(|o| match o {
+                    Out::Music(c) => Some(c.clone()),
+                    _ => None,
+                });
+                out.retain(|o| !matches!(o, Out::Music(_)));
+                self.between_pending = true;
+                self.next_due_check = Instant::now();
+                let n = self.schedule.after_track().len();
+                self.log(
+                    &mut out,
+                    format!("track ended: {n} jingle(s) before the next one"),
+                    json!({"event": "between_tracks", "jingles": n}),
+                );
+            }
+        } else {
+            self.track_music(before, &out);
+        }
+        out
     }
 
     /// A key. `time_pos` is the music's exact position.
@@ -278,14 +426,23 @@ impl Station {
             return self.play_pause(now);
         }
         let mut out = vec![];
+        let before = self.before();
         match self.app.key(key, time_pos, page) {
             Some(Command::SetVolume(v)) => {
                 self.volume_out(now, true, &mut out);
                 out.push(Out::SegmentVolume(f64::from(v)));
             }
-            Some(c) => out.push(Out::Music(c)),
+            Some(c) => {
+                if matches!(c, Command::Play { .. }) && self.between_pending {
+                    // The listener picked the next episode: the break ends.
+                    self.held_music = None;
+                    self.between_pending = false;
+                }
+                out.push(Out::Music(c))
+            }
             None => {}
         }
+        self.track_music(before, &out);
         out
     }
 
@@ -303,6 +460,10 @@ impl Station {
                 out.push(Out::SegmentPause(false));
             }
         } else if self.app.paused {
+            if let Some(at) = self.paused_since.take() {
+                let seconds = (Local::now() - at).num_milliseconds() as f64 / 1000.;
+                self.history.push(Past::Pause { at, seconds });
+            }
             self.fade = Ramp::new(0., 1., now, length);
             self.volume_out(now, true, &mut out);
             out.push(Out::Music(Command::SetPaused(false)));
@@ -324,6 +485,7 @@ impl Station {
                 out.push(Out::SegmentPause(true));
             }
             if length.is_zero() {
+                self.paused_since = Some(Local::now());
                 out.push(Out::Music(Command::SetPaused(true)));
             } else {
                 self.fade = Ramp::new(self.fade.at(now), 0., now, length);
@@ -340,6 +502,7 @@ impl Station {
         let mut out = vec![];
         if self.pause_at.is_some_and(|at| now >= at) {
             self.pause_at = None;
+            self.paused_since = Some(Local::now());
             self.volume_out(now, true, &mut out);
             out.push(Out::Music(Command::SetPaused(true)));
             self.log(&mut out, "paused", json!({"event": "fade", "direction": "out", "done": true, "volume": self.sent_volume}));
@@ -355,6 +518,9 @@ impl Station {
                     graph: sound.as_ref().map(RadioSound::graph),
                     volume: f64::from(self.app.volume),
                 });
+                if let Some(n) = item.entry {
+                    self.schedule.remove(n);
+                }
                 let text = format!("ON AIR: {} {}", item.kind, item.id);
                 let value = json!({
                     "event": "on_air",
@@ -363,6 +529,8 @@ impl Station {
                     "effect": if item.effect { "am_1930s" } else { "none" },
                     "priority": item.ready.as_ref().map(|r| r.segment.priority),
                     "music_volume": self.sent_volume,
+                    "scheduled": item.entry.is_some(),
+                    "between_tracks": item.between,
                 });
                 self.air = Air::Airing {
                     item,
@@ -382,13 +550,141 @@ impl Station {
                     json!({"event": "music_back", "volume": self.sent_volume}),
                 );
             }
+            Air::Idle if self.between_pending => self.air_between(now, &mut out),
+            Air::Idle
+                if now >= self.next_due_check
+                    && !self.user_paused()
+                    && self.schedule.due(utc).is_some() =>
+            {
+                self.next_due_check = now + SCAN_EVERY;
+                self.air_due(now, utc, &mut out);
+            }
             Air::Idle if now >= self.next_scan => {
                 self.next_scan = now + SCAN_EVERY;
-                self.scan(now, utc, &mut out);
+                if self.settings.air_mode == AirMode::Auto {
+                    self.scan(now, utc, &mut out);
+                } else {
+                    self.hold = None;
+                }
             }
             _ => {}
         }
         self.volume_out(now, false, &mut out);
+        out
+    }
+
+    /// An OnAir for a voiced jingle.
+    fn item_of(j: &Jingle, entry: Option<u64>, between: bool) -> Option<OnAir> {
+        let ready = j.ready.clone()?;
+        Some(OnAir {
+            id: ready.segment.id.clone(),
+            kind: ready.segment.kind.clone(),
+            transcript: ready.segment.transcript.clone(),
+            audio: ready.audio_path.clone(),
+            effect: ready.segment.wants_radio_effect(),
+            ready: Some(ready),
+            title: j.title.clone(),
+            entry,
+            between,
+        })
+    }
+
+    /// Timed entries that are due: the first voiced one airs over the
+    /// ducked music. One that is not voiced yet waits (it airs once it is).
+    fn air_due(&mut self, now: Instant, utc: DateTime<Utc>, out: &mut Vec<Out>) {
+        let due: Vec<Entry> = self
+            .schedule
+            .timed()
+            .into_iter()
+            .filter(|e| matches!(e.when, crate::schedule::When::At { at } if at <= utc))
+            .cloned()
+            .collect();
+        let list = jingles::list(&self.dirs);
+        let mut waiting = vec![];
+        for e in due {
+            match list.iter().find(|j| j.key == e.jingle) {
+                None => {
+                    self.schedule.remove(e.n);
+                    let text = format!("{} is gone: unscheduled", e.title);
+                    self.log(out, text, json!({"event": "unscheduled", "jingle": e.jingle, "reason": "gone"}));
+                }
+                Some(j) if !j.voiced() => waiting.push(e.title.clone()),
+                Some(j) => {
+                    let item = Self::item_of(j, Some(e.n), false).expect("voiced");
+                    self.hold = None;
+                    self.duck_for(item, now, out);
+                    return;
+                }
+            }
+        }
+        if !waiting.is_empty() {
+            self.hold = Some(format!("waiting for {} to be voiced (v)", waiting.join(", ")));
+        }
+    }
+
+    /// Between episodes: the next "after this track" jingle, or the next
+    /// episode when none is left.
+    fn air_between(&mut self, now: Instant, out: &mut Vec<Out>) {
+        let list = jingles::list(&self.dirs);
+        let entries: Vec<Entry> = self.schedule.after_track().into_iter().cloned().collect();
+        for e in entries {
+            match list.iter().find(|j| j.key == e.jingle) {
+                None => {
+                    self.schedule.remove(e.n);
+                    let text = format!("{} is gone: unscheduled", e.title);
+                    self.log(out, text, json!({"event": "unscheduled", "jingle": e.jingle, "reason": "gone"}));
+                }
+                Some(j) if !j.voiced() => {
+                    // Not voiced yet: it stays for the end of the next track.
+                    if self.reported.insert(format!("between-{}", e.n)) {
+                        let text = format!("{} is text only: it waits for the next track end", e.title);
+                        self.log(out, text, json!({"event": "held", "jingle": e.jingle, "reason": "text only"}));
+                    }
+                }
+                Some(j) if !self.reported.contains(&format!("aired-between-{}", e.n)) => {
+                    self.reported.insert(format!("aired-between-{}", e.n));
+                    let item = Self::item_of(j, Some(e.n), true).expect("voiced");
+                    self.air = Air::Ducking { item, until: now };
+                    return;
+                }
+                Some(_) => {}
+            }
+        }
+        // Nothing left to air: the next episode.
+        self.between_pending = false;
+        if let Some(c) = self.held_music.take() {
+            let before = self.before();
+            let outs = vec![Out::Music(c)];
+            self.track_music(before, &outs);
+            out.extend(outs);
+        }
+        self.log(out, "next track", json!({"event": "music_resumes"}));
+    }
+
+    /// Enter in the studio: this jingle airs now over the ducked music.
+    pub fn air_now(&mut self, j: &Jingle, now: Instant) -> Vec<Out> {
+        let mut out = vec![];
+        if let Some(item) = self.on_air() {
+            let text = format!("busy: {} is on air", item.id);
+            self.log(&mut out, text, json!({"event": "air_now", "id": j.id, "refused": "on air"}));
+            return out;
+        }
+        if !matches!(self.air, Air::Idle) || self.between_pending {
+            self.log(&mut out, "busy: wait a moment", json!({"event": "air_now", "id": j.id, "refused": "busy"}));
+            return out;
+        }
+        match Self::item_of(j, None, false) {
+            None => {
+                let text = format!("{} is text only: press v to voice it first", j.title);
+                self.log(&mut out, text, json!({"event": "air_now", "id": j.id, "refused": "text only"}));
+            }
+            Some(item) => {
+                let mut log = json!({"event": "air_now", "id": item.id, "jingle": j.key});
+                log["library"] = json!(j.origin == jingles::Origin::Library);
+                out.push(Out::Log(log));
+                self.duck_for(item, now, &mut out);
+            }
+        }
         out
     }
 
@@ -447,7 +743,10 @@ impl Station {
                     transcript: best.segment.transcript.clone(),
                     audio: best.audio_path.clone(),
                     effect: best.segment.wants_radio_effect(),
+                    title: best.segment.id.clone(),
                     ready: Some(best),
+                    entry: None,
+                    between: false,
                 };
                 self.duck_for(item, now, out);
             }
@@ -494,6 +793,9 @@ impl Station {
             audio,
             effect,
             ready: None,
+            title: format!("{track} preview"),
+            entry: None,
+            between: false,
         };
         self.duck_for(item, now, &mut out);
         out
@@ -531,6 +833,20 @@ impl Station {
         else {
             return;
         };
+        if item.ready.is_some() {
+            self.history.push(Past::Jingle {
+                at: aired_at.with_timezone(&Local),
+                id: item.id.clone(),
+                kind: item.kind.clone(),
+                title: item.title.clone(),
+                seconds: if completed {
+                    played.max(item.ready.as_ref().map_or(0., |r| r.segment.duration_seconds))
+                } else {
+                    played
+                },
+                completed,
+            });
+        }
         match &item.ready {
             Some(ready) => {
                 self.done.insert(ready.segment.id.clone());
@@ -584,6 +900,11 @@ impl Station {
                     json!({"event": "preview_done", "id": item.id, "error": error}),
                 );
             }
+        }
+        if item.between {
+            // The music was stopped, not ducked: the break goes on.
+            self.air = Air::Idle;
+            return;
         }
         let length = self.duck_length();
         self.duck = Ramp::new(self.duck.at(now), 1., now, length);
@@ -661,6 +982,7 @@ mod tests {
         let t0 = Instant::now();
         let settings = PlayerSettings {
             min_gap_minutes: 0.,
+            air_mode: AirMode::Auto,
             ..PlayerSettings::default()
         };
         let spool = Spool {

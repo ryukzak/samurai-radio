@@ -400,7 +400,7 @@ mod tests {
     fn a_short_terminal_scrolls_to_the_selection() {
         let dir = temp_dir("view-scroll");
         let mut form = form_in(&dir);
-        for _ in 0..11 {
+        for _ in 0..12 {
             form.key(FormKey::Down);
         }
         let s = screen_of(&form, &station(), 100, 22);

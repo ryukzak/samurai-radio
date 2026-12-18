@@ -103,7 +103,7 @@ pub fn scan(dir: &Path, now: DateTime<Utc>, done: &HashSet<String>) -> Scan {
 }
 
 /// A segment file; None while its audio is missing.
-fn read_segment(path: &Path) -> Result<Option<Ready>> {
+pub fn read_segment(path: &Path) -> Result<Option<Ready>> {
     let bytes = std::fs::read(path)?;
     let segment: Segment = serde_json::from_slice(&bytes).context("not a segment v1")?;
     anyhow::ensure!(segment.v == 1, "v is {}, not 1", segment.v);

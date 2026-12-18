@@ -409,18 +409,49 @@ pub fn bin_env(track: &str) -> String {
     format!("RADIO_{}_BIN", track.to_ascii_uppercase())
 }
 
-/// A track's binary: `$RADIO_<TRACK>_BIN`, else `radio-<track>` on PATH.
+/// A track's binary: `$RADIO_<TRACK>_BIN`, else `radio-<track>` on PATH,
+/// else `<git top level>/<track>/target/release/radio-<track>`.
 pub fn find_binary(track: &str) -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os(bin_env(track)).filter(|v| !v.is_empty()) {
+    locate(track).ok()
+}
+
+/// Like [`find_binary`], but says why nothing was found. A
+/// `$RADIO_<TRACK>_BIN` that is set but does not name an executable file
+/// is an error of its own (it is not silently skipped).
+pub fn locate(track: &str) -> Result<PathBuf, String> {
+    let env = bin_env(track);
+    if let Some(path) = std::env::var_os(&env).filter(|v| !v.is_empty()) {
         let path = PathBuf::from(path);
-        return crate::mpv::is_executable(&path).then_some(path);
+        if crate::mpv::is_executable(&path) {
+            return Ok(path);
+        }
+        let what = if path.exists() {
+            "is not executable"
+        } else {
+            "does not exist"
+        };
+        return Err(format!("{env} is set to {}, which {what}", path.display()));
     }
     let name = format!("radio-{track}");
-    std::env::var_os("PATH")
+    if let Some(p) = std::env::var_os("PATH")
         .into_iter()
         .flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
         .map(|dir| dir.join(&name))
         .find(|p| crate::mpv::is_executable(p))
+    {
+        return Ok(p);
+    }
+    let built = crate::home::git_toplevel()
+        .map(|top| top.join(track).join("target/release").join(&name));
+    if let Some(p) = built.as_ref().filter(|p| crate::mpv::is_executable(p)) {
+        return Ok(p.clone());
+    }
+    Err(format!(
+        "not installed: {name} is not on PATH, {env} is not set{}",
+        built
+            .map(|p| format!(" and {} is not built", p.display()))
+            .unwrap_or_default()
+    ))
 }
 
 /// How long `<binary> settings --schema` may take.

@@ -11,6 +11,7 @@ use crate::settings::{Config, Descriptor};
 pub const RADIO_SOUND: &str = "Radio sound";
 pub const ON_AIR: &str = "On air";
 pub const PLAYBACK: &str = "Playback";
+pub const STUDIO: &str = "Studio";
 
 /// The player's descriptor (settings v1).
 pub fn descriptor() -> Descriptor {
@@ -120,6 +121,11 @@ pub fn descriptor() -> Descriptor {
             true,
             "Slow pitch wobble (0.6 Hz). 0 turns it off if it sounds seasick.",
         ),
+        json!({
+            "key": "air_mode", "label": "Air mode", "group": ON_AIR, "type": "choice",
+            "default": "manual", "choices": ["manual", "auto"], "live": true,
+            "help": "manual: nothing airs unless you play it (enter) or schedule it (t). auto: ready segments in segments/ air on their own, within the min gap and the hourly cap.",
+        }),
         whole(number(
             "min_gap_minutes",
             "Min gap between jingles",
@@ -160,6 +166,11 @@ pub fn descriptor() -> Descriptor {
             false,
             "Space fades out this long before pausing, and back in on resume. Ducking uses it too.",
         ),
+        json!({
+            "key": "news_repo", "label": "News repo", "group": STUDIO, "type": "text",
+            "default": "", "live": true,
+            "help": "The git repo g reads for news (radio-writer git-news --repo). Empty: the git top level of the folder the player was started in.",
+        }),
     ];
     let d: Descriptor = serde_json::from_value(json!({
         "v": 1,
@@ -181,6 +192,27 @@ pub struct PlayerSettings {
     /// The music's level under a jingle, 0–1.
     pub duck_level: f64,
     pub fade_seconds: f64,
+    pub air_mode: AirMode,
+    /// The repo for git news; empty means the start folder's git top level.
+    pub news_repo: String,
+}
+
+/// Whether ready segments air on their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AirMode {
+    /// Nothing airs unless the user plays or schedules it (the default).
+    Manual,
+    /// Ready segments in segments/ air on their own (P3 behaviour).
+    Auto,
+}
+
+impl AirMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            AirMode::Manual => "MANUAL",
+            AirMode::Auto => "AUTO",
+        }
+    }
 }
 
 impl Default for PlayerSettings {
@@ -202,6 +234,11 @@ impl PlayerSettings {
                 .and_then(|s| c.value(s).as_f64())
                 .unwrap_or_default()
         };
+        let text = |key: &str| {
+            d.get(key)
+                .and_then(|s| c.value(s).as_str().map(str::to_string))
+                .unwrap_or_default()
+        };
         Self {
             radio: RadioSound {
                 hiss: n("hiss"),
@@ -217,6 +254,11 @@ impl PlayerSettings {
             max_per_hour: n("max_per_hour").round().max(1.) as u32,
             duck_level: n("duck_level") / 100.,
             fade_seconds: n("fade_seconds"),
+            air_mode: match text("air_mode").as_str() {
+                "auto" => AirMode::Auto,
+                _ => AirMode::Manual,
+            },
+            news_repo: text("news_repo").trim().to_string(),
         }
     }
 
@@ -238,7 +280,7 @@ mod tests {
         let json = serde_json::to_string_pretty(&d).unwrap();
         assert_eq!(Descriptor::parse(&json).unwrap(), d);
         let groups: Vec<String> = d.groups().into_iter().map(|(g, _)| g).collect();
-        assert_eq!(groups, [RADIO_SOUND, ON_AIR, PLAYBACK]);
+        assert_eq!(groups, [RADIO_SOUND, ON_AIR, PLAYBACK, STUDIO]);
         let radio: Vec<&str> = d
             .settings
             .iter()
@@ -280,6 +322,8 @@ mod tests {
         assert_eq!(s.radio.low_cut, 300.);
         assert_eq!(s.duck_level, 0.15);
         assert_eq!(s.max_per_hour, 8);
+        assert_eq!(s.air_mode, AirMode::Manual, "manual first");
+        assert_eq!(s.news_repo, "");
         let mut table = toml::Table::new();
         table.insert("hiss".into(), toml::Value::Float(0.9));
         table.insert("duck_level".into(), toml::Value::Integer(40));

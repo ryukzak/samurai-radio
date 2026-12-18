@@ -31,3 +31,25 @@ pub fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result
     std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, path)
 }
+
+/// The git top level of the folder the player was started in (asked once;
+/// None outside a repo or without git).
+pub fn git_toplevel() -> Option<PathBuf> {
+    static TOP: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    TOP.get_or_init(|| {
+        let out = std::process::Command::new("git")
+            .args(["rev-parse", "--show-toplevel"])
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        let text = String::from_utf8(out.stdout).ok()?;
+        let top = text.trim();
+        (out.status.success() && !top.is_empty()).then(|| PathBuf::from(top))
+    })
+    .clone()
+}
+
+/// `$RADIO_HOME/<name>`.
+pub fn dir(name: &str) -> PathBuf {
+    radio_home().join(name)
+}
