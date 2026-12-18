@@ -142,12 +142,61 @@ pub fn run_claude(
     let stdout = t_out.join().unwrap_or_default();
     let stderr = t_err.join().unwrap_or_default();
     if !status.success() {
+        // The CLI's JSON envelope says why (a rate limit, an API error): report that (W-1).
+        if let Some(e) = envelope_error(&stdout) {
+            return Err(e.into());
+        }
         bail!(
             "claude exited with {status}: {}",
-            first_line(&stderr).or(first_line(&stdout)).unwrap_or("")
+            crate::util::truncate(
+                first_line(&stderr).or(first_line(&stdout)).unwrap_or(""),
+                200
+            )
         );
     }
     Ok(stdout)
+}
+
+/// Claude ran and reported an error (a rate limit, an API error): Claude is there, it said no.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClaudeReported {
+    /// `api_error_status`, e.g. 429.
+    pub status: Option<u64>,
+    /// `.result`, on one line, shortened.
+    pub message: String,
+}
+
+impl ClaudeReported {
+    pub fn rate_limited(&self) -> bool {
+        self.status == Some(429)
+    }
+}
+
+impl std::fmt::Display for ClaudeReported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.status {
+            Some(429) => write!(f, "claude is rate limited (429): {}", self.message),
+            Some(s) => write!(f, "claude reported an error ({s}): {}", self.message),
+            None => write!(f, "claude reported an error: {}", self.message),
+        }
+    }
+}
+
+impl std::error::Error for ClaudeReported {}
+
+/// The error inside a `claude --output-format json` envelope (`is_error`, or a failed run that
+/// still printed one), or None if `out` is not such an envelope.
+pub fn envelope_error(out: &str) -> Option<ClaudeReported> {
+    let v: serde_json::Value = serde_json::from_str(out.trim()).ok()?;
+    let status = v.get("api_error_status").and_then(|x| x.as_u64());
+    let result = v.get("result").and_then(|r| r.as_str());
+    if v.get("is_error").and_then(|x| x.as_bool()) != Some(true) && status.is_none() {
+        return None;
+    }
+    Some(ClaudeReported {
+        status,
+        message: crate::util::truncate(&crate::util::one_line(result.unwrap_or("?")), 160),
+    })
 }
 
 fn first_line(s: &str) -> Option<&str> {
@@ -158,11 +207,8 @@ fn first_line(s: &str) -> Option<&str> {
 pub fn parse_result(json: &str) -> Result<String> {
     let v: serde_json::Value =
         serde_json::from_str(json.trim()).context("claude output is not JSON")?;
-    if v.get("is_error").and_then(|x| x.as_bool()) == Some(true) {
-        bail!(
-            "claude reported an error: {}",
-            v.get("result").and_then(|r| r.as_str()).unwrap_or("?")
-        );
+    if let Some(e) = envelope_error(json) {
+        return Err(e.into());
     }
     v.get("result")
         .and_then(|r| r.as_str())
@@ -182,6 +228,22 @@ mod tests {
         );
         assert!(parse_result(r#"{"is_error":true,"result":"Not logged in"}"#).is_err());
         assert!(parse_result("nope").is_err());
+    }
+
+    /// W-1: a failed run's envelope gives the reason, not the raw JSON.
+    #[test]
+    fn a_rate_limit_envelope_says_why_in_one_short_line() {
+        let out = r#"{"type":"result","is_error":true,"api_error_status":429,"result":"You've hit your 5-hour limit · resets 5:40pm","session_id":"x","usage":{}}"#;
+        let e = envelope_error(out).unwrap();
+        assert!(e.rate_limited());
+        assert_eq!(
+            e.to_string(),
+            "claude is rate limited (429): You've hit your 5-hour limit · resets 5:40pm"
+        );
+        let err = parse_result(out).unwrap_err();
+        assert!(err.downcast_ref::<ClaudeReported>().is_some());
+        assert!(!err.to_string().contains("session_id"));
+        assert!(envelope_error(r#"{"is_error":false,"result":"Flash!"}"#).is_none());
     }
 
     #[test]

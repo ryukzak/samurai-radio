@@ -122,7 +122,7 @@ enum Cmd {
     },
     /// Polish a hand-written jingle draft with Claude in the station's 1930s announcer style
     /// (keeps every fact, name, number and link; fits the length). Prints JSON
-    /// {"text", "notes", "seconds"}; writes nothing. No Claude: exit 4; a malformed reply: exit 5.
+    /// {"text", "notes", "seconds"}; writes nothing. No Claude (or Claude reported an error, e.g. a rate limit): exit 4; a malformed reply: exit 5.
     Polish(PolishFlags),
     /// Long-running git news worker: scans the repos every interval and writes scripts for new
     /// events to $RADIO_HOME/scripts (settings: $RADIO_HOME/config.toml [writer], re-read within
@@ -362,7 +362,7 @@ struct PolishFlags {
     #[arg(long, alias = "languages")]
     language: Option<String>,
     /// Progress as JSON lines on stdout, then {"event":"done","text","notes","seconds",...} or
-    /// {"event":"error","code":"no_claude|malformed|cancelled",...}. Without it: one JSON object.
+    /// {"event":"error","code":"no_claude|rate_limited|claude_error|malformed|cancelled",...}. Without it: one JSON object.
     #[arg(long = "json-progress", alias = "json")]
     json_progress: bool,
 }
@@ -1144,8 +1144,10 @@ fn polish_cmd(home: &std::path::Path, f: PolishFlags) -> Result<()> {
         .clamp(3.0, 180.0);
     let settings = radio_writer::settings::load(home);
     let fail = |e: PolishError| -> ! {
-        let code = match e {
+        let code = match &e {
             PolishError::NoClaude(_) => "no_claude",
+            PolishError::Claude(c) if c.rate_limited() => "rate_limited",
+            PolishError::Claude(_) => "claude_error",
             PolishError::Malformed(_) => "malformed",
         };
         progress::fail(code, &e.to_string(), e.exit_code())

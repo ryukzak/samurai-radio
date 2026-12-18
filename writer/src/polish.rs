@@ -69,6 +69,9 @@ pub struct Polished {
 pub enum PolishError {
     /// No usable Claude CLI (exit 4).
     NoClaude(String),
+    /// Claude is there but reported an error, e.g. a rate limit (exit 4 too; code
+    /// `rate_limited` or `claude_error`, W-2).
+    Claude(llm::ClaudeReported),
     /// Claude answered, but not with the asked JSON (exit 5).
     Malformed(String),
 }
@@ -76,7 +79,7 @@ pub enum PolishError {
 impl PolishError {
     pub fn exit_code(&self) -> i32 {
         match self {
-            PolishError::NoClaude(_) => 4,
+            PolishError::NoClaude(_) | PolishError::Claude(_) => 4,
             PolishError::Malformed(_) => 5,
         }
     }
@@ -86,6 +89,7 @@ impl std::fmt::Display for PolishError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             PolishError::NoClaude(m) => write!(f, "polish needs the Claude CLI: {m}"),
+            PolishError::Claude(e) => write!(f, "{e}"),
             PolishError::Malformed(m) => write!(f, "claude's reply is malformed: {m}"),
         }
     }
@@ -305,8 +309,12 @@ pub fn polish_with(
         "claude",
         &format!("asking claude (timeout {} s)", timeout.as_secs()),
     );
-    let out = llm::run_claude(bin, &system_prompt(), &p, timeout, cancel)
-        .map_err(|e| PolishError::NoClaude(format!("{e:#}")))?;
+    let out = llm::run_claude(bin, &system_prompt(), &p, timeout, cancel).map_err(|e| {
+        match e.downcast_ref::<llm::ClaudeReported>() {
+            Some(c) => PolishError::Claude(c.clone()),
+            None => PolishError::NoClaude(format!("{e:#}")),
+        }
+    })?;
     crate::progress::stage("check", "checking claude's reply");
     let v: serde_json::Value = serde_json::from_str(out.trim()).map_err(|_| {
         PolishError::Malformed(format!(
@@ -314,11 +322,8 @@ pub fn polish_with(
             crate::util::truncate(&crate::util::one_line(&out), 80)
         ))
     })?;
-    if v["is_error"].as_bool() == Some(true) {
-        return Err(PolishError::NoClaude(format!(
-            "claude reported an error: {}",
-            crate::util::one_line(v["result"].as_str().unwrap_or("?"))
-        )));
+    if let Some(e) = llm::envelope_error(&out) {
+        return Err(PolishError::Claude(e));
     }
     let result = v["result"]
         .as_str()

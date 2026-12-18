@@ -746,3 +746,44 @@ fn a_claude_refusal_falls_back_to_the_template() {
         .to_string();
     assert!(note.contains("refused"), "{note}");
 }
+
+/// W-1, W-2: a rate-limited claude (exit 1, an is_error envelope with 429) is reported as
+/// `rate_limited` with its reason, not as "no Claude" with the raw JSON.
+#[test]
+fn polish_says_rate_limited_with_the_reason() {
+    let t = dir("polish-429");
+    let bin = t.join("bin429");
+    std::fs::create_dir_all(&bin).unwrap();
+    let reply = t.join("429.json");
+    std::fs::write(
+        &reply,
+        r#"{"type":"result","is_error":true,"api_error_status":429,"result":"You have hit your 5-hour limit, resets 5:40pm","session_id":"x","usage":{}}"#,
+    )
+    .unwrap();
+    let fake = bin.join("claude");
+    std::fs::write(
+        &fake,
+        format!("#!/bin/sh\ncat '{}'\nexit 1\n", reply.display()),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let o = polish(
+        &t,
+        &bin,
+        &["--kind", "news", "--text", DRAFT, "--json-progress"],
+    );
+    assert_eq!(o.status.code(), Some(4));
+    let out = String::from_utf8_lossy(&o.stdout);
+    let err_line = out
+        .lines()
+        .find(|l| l.contains("\"error\""))
+        .unwrap_or_default();
+    let v: Value = serde_json::from_str(err_line).unwrap();
+    assert_eq!(v["code"], "rate_limited", "{v}");
+    let msg = v["message"].as_str().unwrap();
+    assert!(
+        msg.contains("5-hour limit") && !msg.contains("session_id"),
+        "{msg}"
+    );
+}
