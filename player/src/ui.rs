@@ -1674,7 +1674,11 @@ mod tests {
             panic!()
         };
         println!("  title: {}", m.title);
-        assert!(m.title.contains(" before #"), "names the place: {}", m.title);
+        assert!(
+            m.title.contains(" before #"),
+            "names the place: {}",
+            m.title
+        );
         for item in [
             "news (git news",
             "routine: time check",
@@ -2091,6 +2095,12 @@ mod tests {
     fn the_writer_tab_edits_the_repos_list() {
         println!("writer tab: repos list ([[writer.repos]]):");
         let mut r = rig("repos");
+        // `~` is a temp home with two sansara clones (hermetic: the real
+        // home is never read).
+        for d in ["src/sansara", "src/sansara-2"] {
+            std::fs::create_dir_all(r.home.join(d).join(".git")).unwrap();
+        }
+        crate::config::TEST_HOME.with(|h| *h.borrow_mut() = Some(r.home.clone()));
         let fixture = std::fs::read_to_string(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../contracts/fixtures/config/config.toml"),
@@ -2122,6 +2132,7 @@ mod tests {
         }
         assert!(screen.contains("HealthSamurai/sansara"), "{screen}");
         assert!(screen.contains("~/src/sansara, ~/src/sansara-*"));
+        assert!(screen.contains("2 git clones ✓"), "{screen}");
         assert!(screen.contains("[+] add a repo"));
         // Click [+], type, enter: a new entry at the end of the list.
         let (x, y) = r.locate("[+] add a repo");

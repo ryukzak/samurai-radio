@@ -532,13 +532,28 @@ pub fn migrate_sources(home: &Path) -> (Vec<(String, toml::Table)>, Vec<PathBuf>
     )
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests point `~` at a temp folder (per thread: tests run in parallel).
+    pub static TEST_HOME: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The home folder `~` stands for.
+fn home() -> PathBuf {
+    #[cfg(test)]
+    if let Some(h) = TEST_HOME.with(|h| h.borrow().clone()) {
+        return h;
+    }
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default()
+}
+
 /// `~/x` → `$HOME/x`.
 pub fn expand(p: &str) -> PathBuf {
     match p.strip_prefix("~/") {
-        Some(rest) => std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_default()
-            .join(rest),
+        Some(rest) => home().join(rest),
         None => PathBuf::from(p),
     }
 }
@@ -753,13 +768,8 @@ pub fn misfit(s: &Setting, v: &toml::Value) -> Option<String> {
 /// in the last part match names in its parent (sorted).
 pub fn expand_path(p: &str) -> Vec<PathBuf> {
     let p = match p.strip_prefix("~/") {
-        Some(rest) => std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_default()
-            .join(rest),
-        None if p == "~" => std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_default(),
+        Some(rest) => home().join(rest),
+        None if p == "~" => home(),
         None => PathBuf::from(p),
     };
     let name = p
