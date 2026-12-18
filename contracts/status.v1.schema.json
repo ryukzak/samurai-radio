@@ -20,8 +20,10 @@
       "enum": [
         "player",
         "writer",
-        "voice"
-      ]
+        "voice",
+        "station"
+      ],
+      "description": "Which worker wrote the file; the file name is <track>.status.json. station = the `make station` supervisor (additive, v1)."
     },
     "state": {
       "enum": [
@@ -53,6 +55,39 @@
     "current": {
       "type": "string",
       "description": "Id of the script or segment being worked on, if any."
+    },
+    "queue_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9._-]{1,120}$"
+      },
+      "description": "Optional (additive, v1). Script ids waiting for this worker, in the order it will work on them (the first is next; `current` is not repeated here). Empty = nothing queued."
+    },
+    "last_failure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "reason",
+        "at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,120}$",
+          "description": "Id of the script or segment that failed."
+        },
+        "reason": {
+          "type": "string",
+          "description": "One short human line, e.g. 'model timed out after 120 s'."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "description": "Optional (additive, v1). The worker's most recent failed item; kept until a later failure replaces it."
     }
   }
 }
