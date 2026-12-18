@@ -1357,7 +1357,10 @@ impl Station {
             match sound.change_to(&self.settings.radio) {
                 Change::Nothing => {}
                 Change::Commands(c) => out.push(Out::SegmentFilter(c)),
-                Change::Rebuild(g) => out.push(Out::SegmentGraph(g)),
+                // Rebuilt with the jingle's boost and limiter (AIR-5).
+                Change::Rebuild(g) => out.push(Out::SegmentGraph(
+                    jingle_graph(Some(g), self.settings.jingle_gain_db).unwrap_or_default(),
+                )),
             }
             *sound = self.settings.radio.clone();
         }
@@ -1668,10 +1671,16 @@ mod tests {
             other => panic!("{other:?}"),
         }
         new.radio.wow = 0.;
-        assert!(matches!(
-            &s.set_settings(new.clone(), ms(t0, 1100))[..],
-            [Out::SegmentGraph(_)]
-        ));
+        new.jingle_gain_db = 6.;
+        match &s.set_settings(new.clone(), ms(t0, 1100))[..] {
+            // The rebuilt graph keeps the jingle's boost and limiter (AIR-5).
+            [Out::SegmentGraph(g)] => assert_eq!(
+                Some(g.clone()),
+                jingle_graph(Some(new.radio.graph()), 6.),
+                "{g}"
+            ),
+            other => panic!("{other:?}"),
+        }
         assert!(
             s.set_settings(new.clone(), ms(t0, 1200)).is_empty(),
             "no change"
