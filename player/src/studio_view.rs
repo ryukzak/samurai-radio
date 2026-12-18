@@ -33,7 +33,7 @@ use crate::tui::clock;
 /// From this many columns the wide screen is drawn.
 pub const WIDE_FROM: u16 = 120;
 /// The left column's width on the wide screen.
-pub const LEFT_COLUMNS: u16 = 82;
+pub const LEFT_COLUMNS: u16 = 72;
 
 const BOLD: Modifier = Modifier::BOLD;
 
@@ -1382,7 +1382,8 @@ pub(crate) mod tests {
             "♪ aside · written by hand · in 12 min · text only - press v",
             "“¡Buenas noches, señoras y señores! ¿Listos para la música?”",
             "#78 continues from 35:",
-            "♪ station_id · station-id · after this track · voiced 0:02 (library)",
+            // The 72-column timeline cuts long rows; the start is what matters.
+            "♪ station_id · station-id · after this track · voiced",
             "#77 Artist 77 (1:01:17)",
             "JINGLE STUDIO",
             "SCHEDULE (2)",
