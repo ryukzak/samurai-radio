@@ -193,6 +193,80 @@ pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, n
                     ]));
                 }
             }
+            // The Writer tab: the repos the news comes from ([[writer.repos]]).
+            if let Some(repos) = form.repos() {
+                lines.push(Line::from(""));
+                line_rows.push(None);
+                lines.push(Line::from(vec![
+                    Span::styled(
+                        "Repos",
+                        Style::default().fg(Color::Red).add_modifier(BOLD),
+                    ),
+                    Span::styled(
+                        "  github = GitHub news, paths = local clones (globs ok); enter edit, x remove",
+                        dim(),
+                    ),
+                ]));
+                line_rows.push(None);
+                let first = descriptor.settings.len();
+                let picked = form.selected_repo();
+                for i in 0..=repos.len() {
+                    let is_selected = picked == Some(i);
+                    if is_selected {
+                        selected_line = lines.len();
+                    }
+                    let marker = if is_selected { "▸ " } else { "  " };
+                    let mut style = Style::default();
+                    if is_selected {
+                        style = style.add_modifier(Modifier::REVERSED);
+                    }
+                    let editing = form
+                        .editing
+                        .as_deref()
+                        .filter(|_| is_selected && form.editing_repo == Some(i));
+                    let spans = match (editing, repos.get(i)) {
+                        (Some(e), _) => vec![Span::styled(format!("{marker}{e}▏"), style)],
+                        (None, Some(r)) => vec![
+                            Span::styled(
+                                format!(
+                                    "{marker}{:<label_w$}",
+                                    r.github.as_deref().unwrap_or("(local only)")
+                                ),
+                                style.add_modifier(BOLD),
+                            ),
+                            Span::styled(
+                                format!(
+                                    " {}",
+                                    if r.paths.is_empty() {
+                                        "no local clone".to_string()
+                                    } else {
+                                        r.paths.join(", ")
+                                    }
+                                ),
+                                if is_selected { style } else { dim() },
+                            ),
+                            // Is each local path a git repo?
+                            match r.check() {
+                                Ok(ok) if ok.is_empty() => Span::raw(""),
+                                Ok(ok) => Span::styled(
+                                    format!("  {ok}"),
+                                    Style::default().fg(Color::Green),
+                                ),
+                                Err(why) => Span::styled(
+                                    format!("  ✗ {why}"),
+                                    Style::default().fg(Color::Red),
+                                ),
+                            },
+                        ],
+                        (None, None) => vec![Span::styled(
+                            format!("{marker}[+] add a repo (owner/name: ~/src/clone, …)"),
+                            style.fg(Color::Green),
+                        )],
+                    };
+                    line_rows.push(Some((first + i, Kind::Text)));
+                    lines.push(Line::from(spans));
+                }
+            }
             let height = body.height as usize;
             let offset = if lines.len() <= height {
                 0
@@ -340,10 +414,20 @@ pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, n
                     text(" volume  "),
                     key("q"),
                     text(" quit   "),
-                    vec![(
-                        Span::styled("saved to config/<track>.toml at once", dim()),
-                        None,
-                    )],
+                    vec![match &form.file_status {
+                        Some((text, true)) => (
+                            Span::styled(format!("saved to config.toml at once · {text}"), dim()),
+                            None,
+                        ),
+                        Some((text, false)) => (
+                            Span::styled(
+                                text.clone(),
+                                Style::default().fg(Color::Black).bg(Color::Red),
+                            ),
+                            None,
+                        ),
+                        None => (Span::styled("saved to config.toml at once", dim()), None),
+                    }],
                 ]
                 .concat(),
             ),

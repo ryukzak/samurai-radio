@@ -16,10 +16,14 @@ use crate::deck::{PreviewResult, spawn_preview};
 use crate::form::{Form, FormKey, FormOut};
 use crate::mouse::{self, Hits, Pane, Target, Wheel, fraction};
 use crate::player_settings::{self, PlayerSettings};
+use crate::schedule::When;
 use crate::settings_view;
 use crate::station::{Out, Station};
-use crate::studio::{Action, Dialog, Focus, Handled, Menu, MenuDo, Pick, Sel, Studio};
-use crate::studio_view::{View as WideView, WIDE_FROM, draw_dialogs, draw_wide};
+use crate::studio::{
+    Action, Dialog, Editor, Focus, Handled, Menu, MenuDo, Pick, Sel, Slot, Studio,
+};
+use crate::studio_view::{View as WideView, WIDE_FROM, draw_dialogs, draw_wide, plan_at};
+use crate::timeline::Plan;
 use crate::tui::{draw, form_key_of, key_of, news_repo};
 
 /// Two clicks on the same thing within this long are a double-click.
@@ -28,8 +32,20 @@ pub const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// What a held left button drags.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Drag {
-    Progress { x: u16, width: u16 },
-    Slider { x: u16, width: u16 },
+    Progress {
+        x: u16,
+        width: u16,
+    },
+    Slider {
+        x: u16,
+        width: u16,
+    },
+    /// A planned jingle (schedule entry `n`, timeline row `index`) being
+    /// dragged to another row.
+    Row {
+        n: u64,
+        index: usize,
+    },
 }
 
 pub struct Ui {
@@ -118,12 +134,46 @@ impl Ui {
         self.hits = mouse::take();
     }
 
+    /// config.toml changed on disk (an editor, another program): every
+    /// tab re-reads its table and the player applies its own at once. A
+    /// broken file or a value that does not fit keeps the last good values
+    /// and is said in the LOG; unknown keys are warned about once.
+    pub fn reload_config(&mut self, warned: &mut std::collections::HashSet<String>) -> Vec<Out> {
+        let (errors, unknown) = self.form.reload_all();
+        for e in &errors {
+            self.station.say(format!("config.toml: {e}"));
+        }
+        for k in unknown {
+            if warned.insert(k.clone()) {
+                self.station
+                    .say(format!("config.toml: unknown key {k} (ignored)"));
+            }
+        }
+        let Some(config) = self.form.config("player") else {
+            return vec![];
+        };
+        let new = PlayerSettings::from_config(&player_settings::descriptor(), config);
+        if new == self.station.settings {
+            if errors.is_empty() {
+                self.station.say("config.toml: reloaded (no player change)");
+            }
+            return vec![];
+        }
+        let outs = self.station.set_settings(new, Instant::now());
+        self.studio.repo = news_repo(&self.station.settings);
+        self.station
+            .say("config.toml: reloaded, player settings applied");
+        outs
+    }
+
     /// The outs of a settings form answer (a changed player setting is
     /// applied at once).
     fn form_out(&mut self, out: FormOut) -> Vec<Out> {
         match out {
             FormOut::Nothing => vec![],
             FormOut::Changed { track, .. } => {
+                // One file for every track: any save is our own write.
+                self.own_write = true;
                 if track == "player"
                     && let Some(config) = self.form.config("player")
                 {
@@ -151,6 +201,243 @@ impl Ui {
                     }
                 }
             }
+        }
+    }
+
+    /// The timeline as planned now.
+    pub fn plan(&self) -> Plan {
+        plan_at(
+            &self.station,
+            &self.studio,
+            Instant::now(),
+            chrono::Local::now(),
+            3,
+        )
+    }
+
+    /// The timeline row picked now (by key or click), in `plan`.
+    fn picked_index(&self, plan: &Plan) -> Option<usize> {
+        let p = self.studio.timeline_pick.as_ref()?;
+        plan.rows.iter().position(|r| r.id == p.id)
+    }
+
+    /// Picks timeline row `i`: the studio shows its jingle (or, for an
+    /// aired row, the text that aired).
+    pub fn pick_row(&mut self, plan: &Plan, i: usize) {
+        let Some(row) = plan.rows.get(i) else { return };
+        self.studio.timeline_pick = Some(Pick {
+            id: row.id.clone(),
+            entry: row.entry,
+        });
+        match (row.entry, &row.jingle) {
+            (Some(n), _) => self.studio.select(Sel::Entry(n)),
+            (None, Some(k)) => self.studio.select(Sel::Jingle(k.clone())),
+            _ => {}
+        }
+        if row.entry.is_none() {
+            self.studio.aired_view = row.aired.clone();
+        }
+    }
+
+    /// The timeline is focused (wide screen): its keys act on the ▸ row.
+    fn timeline_focused(&self) -> bool {
+        self.wide() && self.studio.focus == Focus::Timeline
+    }
+
+    /// Makes the studio selection the ▸ row's jingle, so the keys that act
+    /// on "the selected jingle" ([ ] { } x R v o e t) act on the row the
+    /// timeline shows as picked, even after another action (adding a
+    /// jingle at a slot) moved the selection. A picked music row selects
+    /// nothing; a picked entry that is gone leaves the selection alone.
+    fn sync_pick(&mut self) {
+        if self.studio.timeline_pick.is_none() || !self.timeline_focused() {
+            return;
+        }
+        let plan = self.plan();
+        let Some(i) = self.picked_index(&plan) else {
+            return;
+        };
+        let row = &plan.rows[i];
+        let sel = match (row.entry, &row.jingle) {
+            (Some(n), _) => Some(Sel::Entry(n)),
+            (None, Some(k)) => Some(Sel::Jingle(k.clone())),
+            _ => None,
+        };
+        if sel != self.studio.selected {
+            let aired = self.studio.aired_view.take();
+            self.studio.selected = sel;
+            if row.entry.is_none() {
+                self.studio.aired_view = row.aired.clone().or(aired);
+            }
+        }
+    }
+
+    /// With the LOG focused, the jingle keys ([ ] { } R v o e x t) refuse.
+    /// With the timeline focused, they act on the ▸ row only. On a music row, a row that is gone, or with
+    /// no pick, they refuse (true) and touch nothing: never the first
+    /// jingle in the studio list.
+    fn refuse_without_pick(&mut self, code: KeyCode) -> bool {
+        let jingle_key = matches!(
+            code,
+            KeyCode::Char('[' | ']' | '{' | '}' | 'R' | 'v' | 'o' | 'e' | 'x' | 't')
+        );
+        if !jingle_key || self.studio.dialog.is_some() {
+            return false;
+        }
+        // The LOG has no jingles: these keys never reach past it to the
+        // studio's selection.
+        if self.wide() && self.studio.focus == Focus::Log {
+            self.station
+                .say("the LOG is focused: tab to the timeline or the studio, then pick a jingle");
+            return true;
+        }
+        if !self.timeline_focused() {
+            return false;
+        }
+        let plan = self.plan();
+        let ok = self.picked_index(&plan).is_some_and(|i| {
+            let r = &plan.rows[i];
+            r.jingle.is_some()
+                || r.entry.is_some()
+                || (code == KeyCode::Char('x') && r.pending.is_some())
+        });
+        if !ok {
+            self.station.say(crate::studio::PICK_FIRST);
+        }
+        !ok
+    }
+
+    /// Opens "add a jingle here" for the picked row's place (else after
+    /// this track).
+    fn add_here(&mut self, index: Option<usize>) {
+        let plan = self.plan();
+        let row = index
+            .or_else(|| self.picked_index(&plan))
+            .and_then(|i| plan.rows.get(i));
+        let slot = row.and_then(|r| r.slot.clone());
+        match slot {
+            Some(when) => {
+                let boundary = matches!(when, When::BeforeEpisode { .. });
+                let mut menu = Menu::add_at(Slot::of(when));
+                // Name the place: its clock time and the row it lands before
+                // (a track boundary already names its track).
+                if let Some(r) = row {
+                    let time = r.time.map(|t| format!("~{}", t.format("%H:%M")));
+                    let before: String = r.text.chars().take(40).collect();
+                    menu.title = match (boundary, time) {
+                        (true, Some(t)) => format!("{} · {t}", menu.title),
+                        (true, None) => menu.title,
+                        (false, t) => format!(
+                            "{} · {}before {before}",
+                            menu.title,
+                            t.map(|t| format!("{t}, ")).unwrap_or_default()
+                        ),
+                    };
+                }
+                self.studio.dialog = Some(Dialog::Menu(menu));
+            }
+            None if index.is_some() || self.studio.timeline_pick.is_some() => {
+                self.station
+                    .say("that row is in the past: pick a planned row, a track boundary or now");
+            }
+            None => {
+                self.studio.dialog = Some(Dialog::Menu(Menu::add_at(Slot::of(When::AfterTrack))));
+            }
+        }
+    }
+
+    /// Moves the selected schedule entry `minutes` earlier (negative) or
+    /// later; an "after this track" entry becomes timed at its planned
+    /// time ± the minutes. Never into the past.
+    fn move_selected(&mut self, minutes: i64) -> Vec<Out> {
+        let Some(Sel::Entry(n)) = self.studio.selected.clone() else {
+            self.station
+                .say("[ ] { } move a scheduled jingle: pick one in the timeline first");
+            return vec![];
+        };
+        let Some(e) = self
+            .station
+            .schedule
+            .entries
+            .iter()
+            .find(|e| e.n == n)
+            .cloned()
+        else {
+            return vec![];
+        };
+        let plan = self.plan();
+        let planned = plan
+            .rows
+            .iter()
+            .find(|r| r.entry == Some(n))
+            .and_then(|r| r.time)
+            .map(|t| t.with_timezone(&Utc));
+        let base = match e.when {
+            When::At { at } => planned.unwrap_or(at).max(at),
+            When::AfterTrack | When::BeforeEpisode { .. } => planned.unwrap_or_else(Utc::now),
+        };
+        let at = (base + chrono::TimeDelta::minutes(minutes))
+            .max(Utc::now() + chrono::TimeDelta::seconds(5));
+        self.act(Action::Move {
+            n,
+            when: When::At { at },
+        })
+    }
+
+    /// Moves entry `n` to timeline row `to`'s place (a drag).
+    fn move_to_row(&mut self, n: u64, to: usize) -> Vec<Out> {
+        let plan = self.plan();
+        match plan.rows.get(to).and_then(|r| r.slot.clone()) {
+            Some(when) => {
+                let outs = self.act(Action::Move { n, when });
+                self.studio.timeline_pick = Some(Pick {
+                    id: format!("entry:{n}"),
+                    entry: Some(n),
+                });
+                outs
+            }
+            None => {
+                self.station.say("cannot move a jingle into the past");
+                vec![]
+            }
+        }
+    }
+
+    /// A key for the timeline (focused, wide screen), if it is one.
+    fn timeline_key(&mut self, code: KeyCode) -> Option<Vec<Out>> {
+        let plan = self.plan();
+        match code {
+            KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown => {
+                let at = self.picked_index(&plan).unwrap_or(plan.current) as i64;
+                let by = match code {
+                    KeyCode::Up => -1,
+                    KeyCode::Down => 1,
+                    KeyCode::PageUp => -10,
+                    _ => 10,
+                };
+                let to = (at + by).clamp(0, plan.rows.len() as i64 - 1) as usize;
+                self.pick_row(&plan, to);
+                self.studio.timeline_follow = true;
+                self.studio.timeline_scroll = 0;
+                Some(vec![])
+            }
+            KeyCode::Enter => {
+                let key = self
+                    .picked_index(&plan)
+                    .and_then(|i| plan.rows[i].jingle.clone());
+                Some(match key {
+                    Some(key) => self.act(Action::AirNow { key }),
+                    None => vec![],
+                })
+            }
+            KeyCode::Char('x') => {
+                let pending = self.picked_index(&plan).and_then(|i| plan.rows[i].pending);
+                pending.map(|id| match self.studio.drop_pending_key(id) {
+                    Some(action) => self.act(action),
+                    None => vec![],
+                })
+            }
+            _ => None,
         }
     }
 
@@ -244,13 +531,52 @@ impl Ui {
                 }
             }
             Some(Dialog::Overlay) | None => {
+                self.sync_pick();
+                if self.refuse_without_pick(code) {
+                    return vec![];
+                }
                 if code == KeyCode::Char('s') {
                     self.form.rediscover_missing();
                     self.studio.dialog = Some(Dialog::Settings);
                     return vec![];
                 }
+                match code {
+                    KeyCode::Char('k') => return self.station.skip_jingle(Instant::now()),
+                    KeyCode::Char('[') => return self.move_selected(-1),
+                    KeyCode::Char(']') => return self.move_selected(1),
+                    KeyCode::Char('{') => return self.move_selected(-5),
+                    KeyCode::Char('}') => return self.move_selected(5),
+                    KeyCode::Char('a') => {
+                        let timeline = wide && self.studio.focus == Focus::Timeline;
+                        if !timeline {
+                            self.studio.timeline_pick = None;
+                        }
+                        self.add_here(None);
+                        return vec![];
+                    }
+                    _ => {}
+                }
+                if wide
+                    && self.studio.focus == Focus::Timeline
+                    && self.studio.dialog.is_none()
+                    && let Some(outs) = self.timeline_key(code)
+                {
+                    return outs;
+                }
+                let entry = match &self.studio.selected {
+                    Some(Sel::Entry(n)) => Some(*n),
+                    _ => None,
+                };
                 match self.studio.key(code, &self.station, wide) {
-                    Handled::Yes => return vec![],
+                    Handled::Yes => {
+                        // t on a scheduled row: the new time replaces it.
+                        if code == KeyCode::Char('t')
+                            && matches!(self.studio.dialog, Some(Dialog::Schedule(_)))
+                        {
+                            self.reschedule = entry;
+                        }
+                        return vec![];
+                    }
                     Handled::Act(a) => action = Some(a),
                     Handled::No => {}
                 }
@@ -307,11 +633,28 @@ impl Ui {
             MenuDo::AirNow(key) => self.act(Action::AirNow { key }),
             MenuDo::Key(code) => self.key(code, KeyModifiers::NONE, time_pos),
             MenuDo::Reschedule(n) => {
+                self.studio.select(Sel::Entry(n));
                 let outs = self.key(KeyCode::Char('t'), KeyModifiers::NONE, time_pos);
                 if matches!(self.studio.dialog, Some(Dialog::Schedule(_))) {
                     self.reschedule = Some(n);
                 }
                 outs
+            }
+            MenuDo::Act(a) => self.act(a),
+            MenuDo::WriteAt(slot) => {
+                let mut ed = Editor::new(
+                    None,
+                    format!("WRITE A JINGLE {}", slot.said.to_uppercase()),
+                    0,
+                    String::new(),
+                );
+                ed.slot = Some(slot);
+                self.studio.dialog = Some(Dialog::Write(ed));
+                vec![]
+            }
+            MenuDo::Note(text) => {
+                self.station.say(text);
+                vec![]
             }
         }
     }
@@ -341,6 +684,11 @@ impl Ui {
             }
             // A drag seeks once per column it moves (not per motion report).
             MouseEventKind::Drag(MouseButton::Left) if self.drag_column == Some(x) => vec![],
+            MouseEventKind::Drag(MouseButton::Left)
+                if matches!(self.drag, Some(Drag::Row { .. })) =>
+            {
+                vec![]
+            }
             MouseEventKind::Drag(MouseButton::Left) => match self.drag {
                 Some(Drag::Progress { x: x0, width }) => {
                     self.drag_column = Some(x);
@@ -351,11 +699,17 @@ impl Ui {
                     let out = self.form.set_fraction(fraction(x, x0, width));
                     self.form_out(out)
                 }
-                None => vec![],
+                _ => vec![],
             },
             MouseEventKind::Up(_) => {
-                self.drag = None;
+                let drag = self.drag.take();
                 self.drag_column = None;
+                if let Some(Drag::Row { n, index }) = drag
+                    && let Some(Target::TimelineRow { index: to, .. }) = self.hits.at(x, y).cloned()
+                    && to != index
+                {
+                    return self.move_to_row(n, to);
+                }
                 vec![]
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
@@ -417,16 +771,28 @@ impl Ui {
                 index,
                 entry,
                 jingle,
+                id,
             } => {
                 self.focus(Focus::Timeline);
-                self.studio.timeline_pick = Some(Pick { index, entry });
+                self.studio.timeline_follow = false;
                 // The studio shows the picked jingle's text.
-                match (entry, &jingle) {
-                    (Some(n), _) => self.studio.select(Sel::Entry(n)),
-                    (None, Some(k)) => self.studio.select(Sel::Jingle(k.clone())),
-                    _ => {}
+                let plan = self.plan();
+                if let Some(i) = plan.rows.iter().position(|r| r.id == id) {
+                    self.pick_row(&plan, i);
+                } else {
+                    self.studio.timeline_pick = Some(Pick { id, entry });
+                    match (entry, &jingle) {
+                        (Some(n), _) => self.studio.select(Sel::Entry(n)),
+                        (None, Some(k)) => self.studio.select(Sel::Jingle(k.clone())),
+                        _ => {}
+                    }
+                }
+                // A held button on a planned jingle may drag it.
+                if let Some(n) = entry {
+                    self.drag = Some(Drag::Row { n, index });
                 }
                 if double && let Some(key) = jingle {
+                    self.drag = None;
                     return self.act(Action::AirNow { key });
                 }
             }
@@ -508,6 +874,10 @@ impl Ui {
                 let code = if more { KeyCode::Right } else { KeyCode::Left };
                 return self.key(code, none, time_pos);
             }
+            Target::AddAt(index) => {
+                self.focus(Focus::Timeline);
+                self.add_here(Some(index));
+            }
             Target::MenuItem(i) => {
                 let item = match &self.studio.dialog {
                     Some(Dialog::Menu(m)) => m.items.get(i).map(|(_, d)| d.clone()),
@@ -526,12 +896,18 @@ impl Ui {
     fn right_click(&mut self, target: Option<Target>, x: u16, y: u16) {
         let (entry, key) = match target {
             Some(Target::TimelineRow {
-                index,
                 entry,
                 jingle: Some(k),
+                id,
+                ..
             }) => {
                 self.focus(Focus::Timeline);
-                self.studio.timeline_pick = Some(Pick { index, entry });
+                self.studio.timeline_pick = Some(Pick { id, entry });
+                // The menu's keys act on this row.
+                match entry {
+                    Some(n) => self.studio.select(Sel::Entry(n)),
+                    None => self.studio.select(Sel::Jingle(k.clone())),
+                }
                 (entry, k)
             }
             Some(Target::StudioRow(sel)) => {
@@ -566,7 +942,10 @@ impl Ui {
                 let key = if up { Key::VolumeUp } else { Key::VolumeDown };
                 return self.station.key(key, time_pos, self.page, Instant::now());
             }
-            Some(Wheel::Pane(Pane::Timeline)) => self.studio.timeline_scroll += 2 * by,
+            Some(Wheel::Pane(Pane::Timeline)) => {
+                self.studio.timeline_follow = false;
+                self.studio.timeline_scroll += 2 * by
+            }
             Some(Wheel::Pane(Pane::Studio)) => self.studio.step(&self.station, -by),
             Some(Wheel::Pane(Pane::Log)) => self.studio.scroll_log(2 * by),
             Some(Wheel::Pane(Pane::Playlist)) => {
@@ -730,15 +1109,18 @@ mod tests {
             ("SAMURAI RADIO", Target::Pane(Pane::Header)),
             ("vol 70   ", Target::Volume),
             (
-                "written by hand · in 12 min",
+                "written by hand · text only",
                 Target::TimelineRow {
                     index: 0,
                     entry: None,
                     jingle: None,
+                    id: String::new(),
                 },
             ),
             ("[g news]", Target::StudioKey(KeyCode::Char('g'))),
-            ("[▶ play]", Target::StudioKey(KeyCode::Enter)),
+            ("[▶ air]", Target::StudioKey(KeyCode::Enter)),
+            ("[R regen]", Target::StudioKey(KeyCode::Char('R'))),
+            ("[r retro]", Target::StudioKey(KeyCode::Char('r'))),
             ("[x delete]", Target::StudioKey(KeyCode::Char('x'))),
             (
                 "station-id (library)",
@@ -777,6 +1159,27 @@ mod tests {
     }
 
     #[test]
+    fn jingle_keys_refuse_while_the_log_is_focused() {
+        let mut r = rig("log-keys");
+        let (x, y) = r.locate("JINGLE STUDIO");
+        r.click(x, y + 1);
+        let (x, y) = r.locate("station-id (library)");
+        r.click(x, y);
+        assert!(r.ui.studio.selected.is_some());
+        let before = r.ui.station.schedule.entries.clone();
+        let (x, y) = r.locate("LOG");
+        r.click(x, y + 2);
+        assert_eq!(r.ui.studio.focus, Focus::Log);
+        for k in ['R', 'x', 'v', 't', 'e', 'o'] {
+            r.press(KeyCode::Char(k));
+            assert!(r.ui.studio.dialog.is_none(), "{k} opened nothing");
+        }
+        assert!(says(&r.ui, "the LOG is focused"));
+        assert!(!r.ui.studio.jobs.any_running(), "R wrote nothing");
+        assert_eq!(r.ui.station.schedule.entries, before);
+    }
+
+    #[test]
     fn clicks_focus_panes_and_select_rows() {
         println!("focus and select:");
         let mut r = rig("select");
@@ -794,17 +1197,17 @@ mod tests {
             Some(Sel::Jingle("lib:lib-station-id-B".into()))
         );
         // A timeline row: focus, picked, and the studio shows its text.
-        let (x, y) = r.locate("written by hand · in 12 min");
+        let (x, y) = r.locate("written by hand · text only");
         r.click(x, y);
         assert_eq!(r.ui.studio.focus, Focus::Timeline);
         let screen = r.draw();
         assert!(
-            screen.contains("▸ ♪ aside · written by hand"),
+            screen.contains("▸ ♪  NEWS  written by hand"),
             "picked:\n{screen}"
         );
         assert!(matches!(r.ui.studio.selected, Some(Sel::Entry(_))));
         assert!(
-            screen.contains("aside · written by hand · hand-"),
+            screen.contains(" NEWS  written by hand · hand-"),
             "its text:\n{screen}"
         );
         println!("  -> timeline row picked; the studio shows its text");
@@ -814,7 +1217,7 @@ mod tests {
     fn double_click_plays_and_right_click_opens_the_menu() {
         println!("double-click and the right-click menu:");
         let mut r = rig("menu");
-        let (x, y) = r.locate("♪ station_id · station-id · after this track");
+        let (x, y) = r.locate("ROUTINE·station id  station-id · ready");
         let outs = r.double(x, y);
         assert!(
             says(&r.ui, "air now: station-id"),
@@ -824,14 +1227,17 @@ mod tests {
         println!("  -> {} outs, log: air now: station-id", outs.len());
         // Right-click the timed jingle: the menu.
         let entries = r.ui.station.schedule.entries.len();
-        let (x, y) = r.locate("written by hand · in 12 min");
+        let (x, y) = r.locate("written by hand · text only");
         r.right(x + 4, y);
         let screen = r.draw();
         for item in [
-            "play now",
+            "air now",
+            "preview (listen, not aired)",
+            "regenerate text",
             "voice",
             "edit",
             "reschedule",
+            "1 min earlier",
             "remove from the schedule",
         ] {
             assert!(screen.contains(item), "{item} missing:\n{screen}");
@@ -852,7 +1258,7 @@ mod tests {
         assert!(says(&r.ui, "unscheduled written by hand (in 12 min)"));
         println!("  -> rescheduled: in 12 min -> after this track");
         // Right-click it again, remove.
-        let (x, y) = r.locate("♪ aside · written by hand · after this track");
+        let (x, y) = r.locate("NEWS  written by hand · text only");
         r.right(x, y);
         let (x, y) = r.locate("x remove from the schedule");
         r.click(x, y);
@@ -1017,7 +1423,7 @@ mod tests {
         assert_eq!(r.ui.studio.log_scroll, 2);
         assert!(r.draw().contains("LOG · 2 newer below"));
         let before = r.ui.studio.index(&r.ui.station);
-        let (x, y) = r.locate("JINGLES (2)");
+        let (x, y) = r.locate("JINGLES (2/2)");
         r.wheel(x, y, false);
         assert_eq!(r.ui.studio.index(&r.ui.station), before.map(|i| i + 1));
         println!("  -> timeline +2, log 2 back, studio selection one down");
@@ -1027,20 +1433,20 @@ mod tests {
     fn studio_buttons_and_the_dialogs() {
         println!("studio buttons, the write and schedule dialogs:");
         let mut r = rig("dialogs");
-        let (x, y) = r.locate("[w write]");
+        let (x, y) = r.locate("[w my own]");
         r.click(x + 1, y);
         assert!(matches!(r.ui.studio.dialog, Some(Dialog::Write(_))));
         // A kind by click.
-        let (x, y) = r.locate("  roundup  ");
+        let (x, y) = r.locate("  retro  ");
         r.click(x + 3, y);
         let Some(Dialog::Write(ed)) = &r.ui.studio.dialog else {
             panic!()
         };
-        assert_eq!(ed.kind(), "roundup");
+        assert_eq!(ed.kind(), "retro");
         // Outside the dialog: cancel.
         r.click(2, 58);
         assert_eq!(r.ui.studio.dialog, None);
-        println!("  -> write dialog: kind roundup by click, closed by a click outside");
+        println!("  -> write dialog: kind retro by click, closed by a click outside");
         // Schedule the library jingle in 6 minutes by clicks.
         let (x, y) = r.locate("station-id (library)");
         r.click(x, y);
@@ -1123,7 +1529,7 @@ mod tests {
         assert!(r.ui.station.settings.breaking_skips_gap);
         r.click(rect.x + 1, rect.y);
         assert!(!r.ui.station.settings.breaking_skips_gap);
-        let file = std::fs::read_to_string(r.home.join("config/player.toml")).unwrap();
+        let file = std::fs::read_to_string(r.home.join("config.toml")).unwrap();
         assert!(file.contains("breaking_skips_gap = false"), "{file}");
         println!("  -> breaking_skips_gap = false (saved)");
         // The mouse setting can turn the mouse off (the wheel scrolls to it).
@@ -1177,5 +1583,1121 @@ mod tests {
         assert!(outs.contains(&Out::Music(Command::SeekTo(0.))), "{outs:?}");
         let (j, _) = r.find(|t| *t == Target::Key(KeyCode::Char('j')));
         assert!(j.y > 30, "the help line at the bottom");
+    }
+
+    // ---- P3d: jingles managed in the timeline (fake writer and voice) ----
+
+    fn fake(tool: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("demo/fake-bin")
+            .join(format!("radio-{tool}"))
+    }
+
+    fn with_fakes(name: &str) -> Rig {
+        let mut r = rig(name);
+        r.ui.studio.jobs.bins.insert("writer", fake("writer"));
+        r.ui.studio.jobs.bins.insert("voice", fake("voice"));
+        r.ui.studio.repo = Some(r.home.clone());
+        r
+    }
+
+    impl Rig {
+        /// Ticks the studio until no job runs (writer, then voice).
+        fn settle(&mut self) {
+            let until = Instant::now() + Duration::from_secs(20);
+            loop {
+                self.ui.studio.tick(&mut self.ui.station, Instant::now());
+                if !self.ui.studio.jobs.any_running() {
+                    break;
+                }
+                assert!(Instant::now() < until, "the jobs did not finish");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            self.ui.studio.refresh();
+            self.draw();
+        }
+
+        fn press(&mut self, code: KeyCode) -> Vec<Out> {
+            let outs = self.ui.key(code, KeyModifiers::NONE, None);
+            if let Some(n) = self.ui.studio.take_note() {
+                self.ui.station.say(n);
+            }
+            self.draw();
+            outs
+        }
+
+        /// The plan row for schedule entry `n`.
+        fn row_of(&self, n: u64) -> crate::timeline::Row {
+            self.ui
+                .plan()
+                .rows
+                .into_iter()
+                .find(|r| r.entry == Some(n))
+                .expect("planned")
+        }
+
+        /// Picks (▸) the timeline row of schedule entry `n`, as a click does.
+        fn pick_entry(&mut self, n: u64) {
+            let plan = self.ui.plan();
+            let i = plan
+                .rows
+                .iter()
+                .position(|r| r.entry == Some(n))
+                .expect("planned");
+            self.ui.studio.focus = Focus::Timeline;
+            self.ui.pick_row(&plan, i);
+        }
+
+        fn entry_of(&self, key_prefix: &str) -> crate::schedule::Entry {
+            self.ui
+                .station
+                .schedule
+                .entries
+                .iter()
+                .find(|e| e.jingle.starts_with(key_prefix))
+                .cloned()
+                .unwrap_or_else(|| panic!("{key_prefix}: {:?}", self.ui.station.schedule.entries))
+        }
+
+        /// Picks the menu item containing `label` and runs it.
+        fn menu_pick(&mut self, label: &str) -> Vec<Out> {
+            let Some(Dialog::Menu(m)) = &mut self.ui.studio.dialog else {
+                panic!("no menu: {:?}", self.ui.studio.dialog);
+            };
+            let i = m
+                .items
+                .iter()
+                .position(|(l, _)| l.contains(label))
+                .unwrap_or_else(|| panic!("{label} not in {:?}", m.items));
+            m.choice = i;
+            self.press(KeyCode::Enter)
+        }
+    }
+
+    fn log_has(ui: &Ui, text: &str) -> bool {
+        says(ui, text)
+    }
+
+    #[test]
+    fn regenerate_replaces_the_text_and_resets_the_voice() {
+        println!("regenerate (fake writer and voice):");
+        let mut r = with_fakes("regen");
+        let dirs = r.ui.studio.dirs.clone();
+        // A routine intro the writer wrote, voiced and scheduled.
+        let fx = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../contracts/fixtures/scripts/fx-006-routine-intro.script.json");
+        let script = std::fs::read_to_string(fx)
+            .unwrap()
+            .replace("fx-006-routine-intro", "intro-1");
+        std::fs::write(dirs.scripts.join("intro-1.script.json"), &script).unwrap();
+        crate::jingles::tests::voice(&dirs, "intro-1");
+        r.ui.studio.refresh();
+        let old = r.ui.studio.find("script:intro-1").unwrap().clone();
+        assert!(old.voiced() && old.text.starts_with("Good morning"));
+        let now = Utc::now();
+        r.ui.station.schedule.add(
+            "script:intro-1",
+            "intro",
+            "routine",
+            crate::schedule::in_minutes(3, now),
+            "in 3 min",
+            now,
+        );
+        let n = r.entry_of("script:intro-1").n;
+        r.pick_entry(n);
+        // It is voiced: the first R asks, the second writes it again.
+        r.press(KeyCode::Char('R'));
+        assert!(log_has(&r.ui, "press R again to write intro again"));
+        assert!(r.ui.studio.find("script:intro-1").unwrap().voiced());
+        r.press(KeyCode::Char('R'));
+        let screen = r.draw();
+        assert!(
+            screen.contains("writing"),
+            "the row says writing:\n{screen}"
+        );
+        println!("  R on the timeline row: {}", r.row_of(n).plain());
+        r.settle();
+        let new = r.ui.studio.find("script:intro-1").unwrap().clone();
+        println!("  new text: {}", new.text);
+        assert!(new.text.starts_with("(intro, "), "{}", new.text);
+        assert!(!new.voiced(), "text only again");
+        assert_eq!(new.info.badge(), "ROUTINE·intro");
+        let row = r.row_of(n);
+        assert!(row.plain().contains("text only"), "{}", row.plain());
+        assert_eq!(r.ui.station.schedule.entries.len(), 3, "still scheduled");
+        // The old script and voice are in state/replaced/<stamp>/.
+        let replaced: Vec<PathBuf> = std::fs::read_dir(dirs.state.join("replaced"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(replaced.len(), 1);
+        let kept: Vec<String> = std::fs::read_dir(&replaced[0])
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        println!("  state/replaced/: {kept:?}");
+        for f in [
+            "intro-1.script.json",
+            "intro-1-seg.segment.json",
+            "intro-1.m4a",
+        ] {
+            assert!(kept.contains(&f.to_string()), "{f} in {kept:?}");
+        }
+        assert!(
+            !dirs.state.join("regen/intro-1").exists(),
+            "the work dir is gone"
+        );
+        assert!(log_has(&r.ui, "regenerated intro-1: new text, text only"));
+        // v voices it again.
+        r.press(KeyCode::Char('v'));
+        r.settle();
+        assert!(r.ui.studio.find("script:intro-1").unwrap().voiced());
+        assert!(
+            r.row_of(n).plain().contains("ready 0:02"),
+            "{}",
+            r.row_of(n).plain()
+        );
+        println!("  v: {}", r.row_of(n).plain());
+        // Hand-written and library jingles are not regenerated.
+        let hand = r.entry_of("script:hand-").n;
+        r.pick_entry(hand);
+        r.press(KeyCode::Char('R'));
+        assert!(log_has(&r.ui, "was written by hand: e edits it"));
+        let lib = r.entry_of("lib:").n;
+        r.pick_entry(lib);
+        r.press(KeyCode::Char('R'));
+        r.press(KeyCode::Char('R'));
+        assert!(log_has(
+            &r.ui,
+            "is in the library: it cannot be regenerated"
+        ));
+        println!("  hand-written and library: refused with a reason");
+    }
+
+    #[test]
+    fn move_a_planned_jingle_by_keys() {
+        println!("move ±1 / ±5 min and after this track:");
+        let mut r = rig("move");
+        let hand = r.entry_of("script:hand-");
+        let crate::schedule::When::At { at: t0 } = hand.when else {
+            panic!()
+        };
+        r.pick_entry(hand.n);
+        let mins = |r: &Rig| match r.entry_of("script:hand-").when {
+            crate::schedule::When::At { at } => (at - t0).num_seconds() as f64 / 60.,
+            _ => f64::NAN,
+        };
+        for (key, want) in [(']', 1.), ('}', 6.), ('[', 5.), ('{', 0.)] {
+            r.press(KeyCode::Char(key));
+            let row = r.row_of(hand.n);
+            println!(
+                "  {key}: {} {}",
+                row.time.unwrap().format("%H:%M"),
+                row.plain()
+            );
+            assert!((mins(&r) - want).abs() < 0.02, "{key}: {} min", mins(&r));
+            // The timeline re-planned: the row sits at the new time.
+            let crate::schedule::When::At { at } = r.entry_of("script:hand-").when else {
+                panic!()
+            };
+            assert_eq!(row.time.unwrap(), at.with_timezone(&chrono::Local));
+        }
+        // An "after this track" jingle moves around its planned time.
+        let lib = r.entry_of("lib:");
+        let planned = r.row_of(lib.n).time.unwrap();
+        r.pick_entry(lib.n);
+        r.press(KeyCode::Char(']'));
+        let crate::schedule::When::At { at } = r.entry_of("lib:").when else {
+            panic!("timed now")
+        };
+        let d = (at.with_timezone(&chrono::Local) - planned).num_seconds();
+        assert!((59..=61).contains(&d), "{d}");
+        println!(
+            "  ] on the after-track jingle: at {}",
+            at.with_timezone(&chrono::Local).format("%H:%M")
+        );
+        // t, then "after this track": back between the tracks, same entry
+        // count.
+        r.press(KeyCode::Char('t'));
+        let Some(Dialog::Schedule(p)) = &mut r.ui.studio.dialog else {
+            panic!()
+        };
+        p.choice = 0;
+        r.press(KeyCode::Enter);
+        assert_eq!(r.entry_of("lib:").when, crate::schedule::When::AfterTrack);
+        assert_eq!(r.ui.station.schedule.entries.len(), 2);
+        println!("  t + after this track: back after the track");
+    }
+
+    #[test]
+    fn add_a_jingle_at_a_place_in_the_timeline() {
+        println!("generate at a place in the timeline:");
+        let mut r = with_fakes("add");
+        let plan = r.ui.plan();
+        let ep = plan
+            .rows
+            .iter()
+            .position(|row| row.tone == crate::timeline::Tone::Episode)
+            .unwrap();
+        r.ui.pick_row(&plan, ep);
+        r.press(KeyCode::Char('a'));
+        let screen = r.draw();
+        assert!(screen.contains("ADD A JINGLE after this track"), "{screen}");
+        let Some(Dialog::Menu(m)) = &r.ui.studio.dialog else {
+            panic!()
+        };
+        println!("  title: {}", m.title);
+        assert!(
+            m.title.contains(" before #"),
+            "names the place: {}",
+            m.title
+        );
+        for item in [
+            "news (git news",
+            "routine: time check",
+            "retro: today",
+            "reminder from the calendar",
+            "write my own",
+        ] {
+            assert!(screen.contains(item), "{item}:\n{screen}");
+        }
+        r.menu_pick("routine: time check");
+        // Writing: a placeholder row at that place.
+        let plan = r.ui.plan();
+        let row = plan
+            .rows
+            .iter()
+            .find(|row| row.pending.is_some())
+            .expect("placeholder");
+        println!("  placeholder: {}", row.plain());
+        assert!(
+            row.plain().starts_with("ROUTINE·time check writing…"),
+            "{}",
+            row.plain()
+        );
+        assert_eq!(row.slot, Some(crate::schedule::When::AfterTrack));
+        r.settle();
+        let e = r.entry_of("script:time-check-");
+        assert_eq!(e.when, crate::schedule::When::AfterTrack);
+        let j = r.ui.studio.find(&e.jingle).unwrap().clone();
+        assert!(j.voiced(), "voiced by the fake voice");
+        println!("  landed: {}", r.row_of(e.n).plain());
+        assert!(r.row_of(e.n).plain().contains("ready 0:02"));
+        assert!(log_has(&r.ui, "after this track (voicing…)"));
+        // A timed place: the music after the hand-written jingle.
+        let plan = r.ui.plan();
+        let music = plan
+            .rows
+            .iter()
+            .position(|row| row.tone == crate::timeline::Tone::Music)
+            .unwrap();
+        let Some(crate::schedule::When::At { at: want }) = plan.rows[music].slot.clone() else {
+            panic!()
+        };
+        r.ui.pick_row(&plan, music);
+        r.press(KeyCode::Char('a'));
+        r.menu_pick("retro: this week");
+        r.settle();
+        let e = r.entry_of("script:retro-week-");
+        assert_eq!(
+            e.when,
+            crate::schedule::When::At { at: want },
+            "exactly there"
+        );
+        assert_eq!(r.row_of(e.n).badge.as_ref().unwrap().0, "RETRO·this week");
+        println!(
+            "  retro at {}: {}",
+            want.with_timezone(&chrono::Local).format("%H:%M:%S"),
+            r.row_of(e.n).plain()
+        );
+        // Write my own at a place: saved, voiced, scheduled there.
+        let plan = r.ui.plan();
+        let ep = plan
+            .rows
+            .iter()
+            .position(|row| row.tone == crate::timeline::Tone::Episode)
+            .unwrap();
+        r.ui.pick_row(&plan, ep);
+        r.press(KeyCode::Char('a'));
+        r.menu_pick("write my own");
+        assert!(matches!(&r.ui.studio.dialog, Some(Dialog::Write(ed)) if ed.slot.is_some()));
+        for c in "¡Hola! Добрый вечер.".chars() {
+            r.press(KeyCode::Char(c));
+        }
+        r.ui.key(KeyCode::Char('s'), KeyModifiers::CONTROL, None);
+        r.settle();
+        let e = r.entry_of("script:hand-2");
+        let mine =
+            r.ui.station
+                .schedule
+                .entries
+                .iter()
+                .filter(|e| e.when == crate::schedule::When::AfterTrack)
+                .count();
+        assert_eq!(
+            mine, 3,
+            "library + time check + mine after the track: {:?}",
+            r.ui.station.log_lines
+        );
+        assert!(r.ui.studio.find(&e.jingle).is_some());
+        println!(
+            "  write my own: {}",
+            r.row_of(r.ui.station.schedule.entries.last().unwrap().n)
+                .plain()
+        );
+    }
+
+    #[test]
+    fn an_older_writer_says_command_not_available() {
+        let mut r = with_fakes("old-writer");
+        let old = r.home.join("old-writer");
+        std::fs::write(
+            &old,
+            "#!/bin/sh\necho \"error: unrecognized subcommand '$1'\" >&2\nexit 2\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&old, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        r.ui.studio.jobs.bins.insert("writer", old);
+        r.press(KeyCode::Char('r'));
+        r.menu_pick("today");
+        r.settle();
+        assert!(
+            log_has(&r.ui, "writer: command not available (retro day)"),
+            "{:?}",
+            r.ui.station.log_lines
+        );
+        // At a place: the row says failed, and x removes it.
+        r.press(KeyCode::Char('a'));
+        r.menu_pick("routine: closing");
+        r.settle();
+        let plan = r.ui.plan();
+        let i = plan
+            .rows
+            .iter()
+            .position(|row| row.pending.is_some())
+            .unwrap();
+        println!("  failed placeholder: {}", plan.rows[i].plain());
+        assert!(
+            plan.rows[i]
+                .plain()
+                .contains("failed: writer: command not available (routine closing)")
+        );
+        r.ui.studio.focus = Focus::Timeline;
+        r.ui.pick_row(&plan, i);
+        // x asks first, the second x drops it.
+        r.press(KeyCode::Char('x'));
+        assert_eq!(r.ui.studio.pending.len(), 1, "the first x only asks");
+        r.press(KeyCode::Char('x'));
+        assert!(r.ui.studio.pending.is_empty());
+    }
+
+    /// The fake writer, slowed per command: `routine` sleeps `routine_s`,
+    /// every other command `other_s` (FAKE_WRITER_SLEEP).
+    fn slow_writer(r: &Rig, routine_s: &str, other_s: &str) -> PathBuf {
+        let path = r.home.join("slow-writer");
+        std::fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\ncase \"$1\" in routine) FAKE_WRITER_SLEEP={routine_s} ;; *) FAKE_WRITER_SLEEP={other_s} ;; esac\nexport FAKE_WRITER_SLEEP\nexec '{}' \"$@\"\n",
+                fake("writer").display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        path
+    }
+
+    /// Starts "routine: time check" after this track and "retro: this
+    /// week" before the episode after next. Returns that slot.
+    fn two_writes_at_slots(r: &mut Rig) -> crate::schedule::When {
+        r.ui.studio.focus = Focus::Timeline;
+        let plan = r.ui.plan();
+        let eps: Vec<usize> = plan
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.tone == crate::timeline::Tone::Episode)
+            .map(|(i, _)| i)
+            .collect();
+        r.ui.pick_row(&plan, eps[0]);
+        r.press(KeyCode::Char('a'));
+        r.menu_pick("routine: time check");
+        let plan = r.ui.plan();
+        let later = plan
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.tone == crate::timeline::Tone::Episode)
+            .map(|(i, _)| i)
+            .nth(1)
+            .unwrap();
+        let slot = plan.rows[later].slot.clone().unwrap();
+        assert!(matches!(slot, crate::schedule::When::BeforeEpisode { .. }));
+        r.ui.pick_row(&plan, later);
+        r.press(KeyCode::Char('a'));
+        r.menu_pick("retro: this week");
+        assert_eq!(r.ui.studio.pending.len(), 2, "{:?}", r.ui.station.log_lines);
+        slot
+    }
+
+    #[test]
+    fn a_pending_pick_survives_an_earlier_write_finishing() {
+        let mut r = with_fakes("pending-pick");
+        let slow = slow_writer(&r, "0.2", "3");
+        r.ui.studio.jobs.bins.insert("writer", slow);
+        let _ = two_writes_at_slots(&mut r);
+        // Pick the second write's row (the retro, still writing).
+        let plan = r.ui.plan();
+        let retro = r.ui.studio.pending[1].id;
+        let i = plan
+            .rows
+            .iter()
+            .position(|row| row.pending == Some(retro))
+            .unwrap();
+        r.ui.pick_row(&plan, i);
+        let picked = plan.rows[i].id.clone();
+        // The time check finishes first: its row goes.
+        let until = Instant::now() + Duration::from_secs(10);
+        while r.ui.studio.pending.len() == 2 {
+            assert!(Instant::now() < until, "the time check did not finish");
+            r.ui.studio.tick(&mut r.ui.station, Instant::now());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        r.draw();
+        let plan = r.ui.plan();
+        let at = r.ui.picked_index(&plan).expect("the pick is still there");
+        println!(
+            "  after the time check landed, ▸ {} = {}",
+            picked,
+            plan.rows[at].plain()
+        );
+        assert_eq!(plan.rows[at].pending, Some(retro), "still the retro's row");
+        assert!(plan.rows[at].plain().contains("RETRO"));
+        // x asks, x again drops the retro: never the landed time check.
+        r.press(KeyCode::Char('x'));
+        assert_eq!(r.ui.studio.pending.len(), 1);
+        assert!(
+            says(&r.ui, "press x again to drop retro week"),
+            "{:?}",
+            r.ui.station.log_lines
+        );
+        r.press(KeyCode::Char('x'));
+        assert!(r.ui.studio.pending.is_empty());
+        let e = r.entry_of("script:time-check-");
+        assert_eq!(e.when, crate::schedule::When::AfterTrack);
+        r.settle();
+        assert!(
+            !r.ui
+                .station
+                .schedule
+                .entries
+                .iter()
+                .any(|e| e.jingle.starts_with("script:retro-week-")),
+            "the dropped write is never scheduled"
+        );
+        let gen_dir = r.ui.studio.dirs.state.join("gen");
+        let left: Vec<_> = std::fs::read_dir(&gen_dir)
+            .map(|d| d.filter_map(|e| e.ok()).map(|e| e.path()).collect())
+            .unwrap_or_default();
+        assert!(left.is_empty(), "its dir is gone: {left:?}");
+    }
+
+    #[test]
+    fn two_overlapping_writes_schedule_their_own_scripts() {
+        let mut r = with_fakes("overlap");
+        // Both write for 1 s; the studio looks only after both are done,
+        // so both new scripts are there when it does.
+        let slow = slow_writer(&r, "1", "1");
+        r.ui.studio.jobs.bins.insert("writer", slow);
+        let later = two_writes_at_slots(&mut r);
+        std::thread::sleep(Duration::from_millis(2500));
+        r.settle();
+        let tc = r.entry_of("script:time-check-");
+        let retro = r.entry_of("script:retro-week-");
+        println!(
+            "  time check: {:?}\n  retro week: {:?}",
+            tc.when, retro.when
+        );
+        assert_eq!(tc.when, crate::schedule::When::AfterTrack);
+        assert_eq!(retro.when, later);
+        let written = |prefix: &str| {
+            r.ui.station
+                .schedule
+                .entries
+                .iter()
+                .filter(|e| e.jingle.starts_with(prefix))
+                .count()
+        };
+        assert_eq!(
+            (written("script:time-check-"), written("script:retro-week-")),
+            (1, 1),
+            "each scheduled once: {:?}",
+            r.ui.station.schedule.entries
+        );
+        // Both moved into scripts/; no write dir left behind.
+        let gen_dir = r.ui.studio.dirs.state.join("gen");
+        let left: Vec<_> = std::fs::read_dir(&gen_dir)
+            .map(|d| d.filter_map(|e| e.ok()).map(|e| e.path()).collect())
+            .unwrap_or_default();
+        assert!(left.is_empty(), "{left:?}");
+        assert!(
+            r.ui.studio.find(&tc.jingle).is_some() && r.ui.studio.find(&retro.jingle).is_some()
+        );
+    }
+
+    #[test]
+    fn drag_a_jingle_to_another_row_and_the_plus_button() {
+        println!("mouse: drag a planned jingle, [+]:");
+        let mut r = rig("drag");
+        let (x, y) = r.locate("♪  NEWS  written by hand");
+        println!("  press   ({x:>3},{y:>2}) on {:?}", r.ui.hits.at(x, y));
+        r.event(MouseEventKind::Down(MouseButton::Left), x, y);
+        r.event(MouseEventKind::Drag(MouseButton::Left), x, y + 3);
+        let (x2, y2) = r.locate("#77 Artist 77 (1:01:17)");
+        println!("  release ({x2:>3},{y2:>2}) on {:?}", r.ui.hits.at(x2, y2));
+        r.event(MouseEventKind::Up(MouseButton::Left), x2, y2);
+        assert_eq!(
+            r.entry_of("script:hand-").when,
+            crate::schedule::When::AfterTrack
+        );
+        assert!(log_has(&r.ui, "moved written by hand after this track"));
+        println!("  -> moved to after this track");
+        // [+] on the next episode row: the add menu for its place.
+        let (rect, t) = r.find(|t| matches!(t, Target::AddAt(_)));
+        println!("  click   ({:>3},{:>2}) on {t:?}", rect.x, rect.y);
+        r.click(rect.x + 1, rect.y);
+        assert!(
+            matches!(&r.ui.studio.dialog, Some(Dialog::Menu(m)) if m.title.starts_with("ADD A JINGLE")),
+            "{:?}",
+            r.ui.studio.dialog
+        );
+    }
+
+    #[test]
+    fn timeline_keys_act_on_the_picked_row_after_generating_at_a_slot() {
+        println!("▸ row A, generate at another slot, then ] and x act on A:");
+        let mut r = with_fakes("pick-sync");
+        r.ui.studio.focus = Focus::Timeline;
+        let a = r.entry_of("script:hand-");
+        let crate::schedule::When::At { at: t0 } = a.when else {
+            panic!()
+        };
+        let plan = r.ui.plan();
+        let ia = plan
+            .rows
+            .iter()
+            .position(|row| row.entry == Some(a.n))
+            .unwrap();
+        r.ui.pick_row(&plan, ia);
+        println!("  ▸ {}", plan.rows[ia].plain());
+        // [+] on another row (the mouse), not A's.
+        r.draw();
+        let (rect, t) = r.find(|t| matches!(t, Target::AddAt(i) if *i != ia));
+        println!("  [+] {t:?}");
+        r.click(rect.x + 1, rect.y);
+        r.menu_pick("routine: time check");
+        r.settle();
+        let b = r.entry_of("script:time-check-");
+        let b_when = b.when.clone();
+        assert_eq!(
+            r.ui.studio.selected,
+            Some(Sel::Entry(b.n)),
+            "the new jingle is selected in the studio"
+        );
+        assert_eq!(r.ui.studio.timeline_pick.as_ref().unwrap().entry, Some(a.n));
+        // ] moves A (the ▸ row), not the new jingle.
+        r.press(KeyCode::Char(']'));
+        let crate::schedule::When::At { at } = r.entry_of("script:hand-").when else {
+            panic!("A is still timed")
+        };
+        let d = (at - t0).num_seconds();
+        assert!((59..=61).contains(&d), "A moved {d} s");
+        assert_eq!(r.entry_of("script:time-check-").when, b_when, "B stays");
+        println!(
+            "  ]: A {} -> {}, the time check stays {:?}",
+            t0.with_timezone(&chrono::Local).format("%H:%M:%S"),
+            at.with_timezone(&chrono::Local).format("%H:%M:%S"),
+            b_when
+        );
+        // x removes A, not the new jingle.
+        r.press(KeyCode::Char('x'));
+        let left: Vec<u64> = r.ui.station.schedule.entries.iter().map(|e| e.n).collect();
+        assert!(!left.contains(&a.n), "A is unscheduled: {left:?}");
+        assert!(left.contains(&b.n), "B stays: {left:?}");
+        assert!(
+            log_has(&r.ui, "unscheduled written by hand"),
+            "{:?}",
+            r.ui.station.log_lines
+        );
+        println!("  x: unscheduled written by hand; the time check stays");
+        // ▸ on a music row: x and ] touch no jingle.
+        let plan = r.ui.plan();
+        let m = plan
+            .rows
+            .iter()
+            .position(|row| row.tone == crate::timeline::Tone::Music && row.slot.is_some())
+            .unwrap();
+        r.ui.pick_row(&plan, m);
+        let before = r.ui.station.schedule.entries.clone();
+        r.press(KeyCode::Char(']'));
+        r.press(KeyCode::Char('x'));
+        assert_eq!(
+            r.ui.station.schedule.entries, before,
+            "a music row moves nothing"
+        );
+        println!("  ▸ on a music row: ] and x leave the schedule alone");
+    }
+
+    #[test]
+    fn on_a_music_row_the_jingle_keys_refuse_and_touch_nothing() {
+        println!("▸ on a music row (or no pick): R v o e x t [ ] refuse:");
+        let mut r = with_fakes("music-row");
+        let dirs = r.ui.studio.dirs.clone();
+        // A voiced routine intro, scheduled: what R and x hit before.
+        let fx = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../contracts/fixtures/scripts/fx-006-routine-intro.script.json");
+        let script = std::fs::read_to_string(fx)
+            .unwrap()
+            .replace("fx-006-routine-intro", "intro-1");
+        std::fs::write(dirs.scripts.join("intro-1.script.json"), &script).unwrap();
+        crate::jingles::tests::voice(&dirs, "intro-1");
+        r.ui.studio.refresh();
+        let now = Utc::now();
+        r.ui.station.schedule.add(
+            "script:intro-1",
+            "intro",
+            "routine",
+            crate::schedule::in_minutes(3, now),
+            "in 3 min",
+            now,
+        );
+        let files = |d: &Path| {
+            let mut v: Vec<String> = std::fs::read_dir(d)
+                .map(|rd| {
+                    rd.map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
+            v.sort();
+            v
+        };
+        let snapshot = |r: &Rig| {
+            (
+                r.ui.station.schedule.entries.clone(),
+                files(&dirs.scripts),
+                files(&dirs.segments),
+                dirs.state.join("replaced").exists(),
+                r.ui.studio.list.len(),
+            )
+        };
+        let before = snapshot(&r);
+        r.ui.studio.focus = Focus::Timeline;
+        let plan = r.ui.plan();
+        let m = plan
+            .rows
+            .iter()
+            .position(|row| row.tone == crate::timeline::Tone::Music)
+            .expect("a music row");
+        r.ui.pick_row(&plan, m);
+        println!("  ▸ {}", plan.rows[m].plain());
+        // The studio shows no ▸ of its own (not the first jingle).
+        let screen = r.draw();
+        let marks: Vec<&str> = screen.lines().filter(|l| l.contains('▸')).collect();
+        assert_eq!(marks.len(), 1, "only the timeline's ▸: {marks:#?}");
+        assert!(marks[0].contains("continues"), "{marks:?}");
+        for picked in ["a music row", "no pick"] {
+            if picked == "no pick" {
+                r.ui.studio.timeline_pick = None;
+            }
+            for key in ['R', 'R', 'x', 'x', 'v', 'o', 'e', 't', ']', '{'] {
+                r.ui.station.log_lines.clear();
+                let outs = r.press(KeyCode::Char(key));
+                r.settle();
+                assert!(outs.is_empty(), "{picked}, {key}: {outs:?}");
+                assert!(
+                    r.ui.studio.dialog.is_none(),
+                    "{picked}, {key}: {:?}",
+                    r.ui.studio.dialog
+                );
+                assert!(
+                    log_has(&r.ui, "pick a jingle in the timeline first"),
+                    "{picked}, {key}: {:?}",
+                    r.ui.station.log_lines
+                );
+                assert_eq!(snapshot(&r), before, "{picked}, {key} touched something");
+            }
+            println!(
+                "  {picked}: R R x x v o e t ] {{ -> 'pick a jingle in the timeline first', nothing changed"
+            );
+        }
+        // The studio pane with nothing chosen: R and x do not fall back to
+        // the first jingle in the list either.
+        r.ui.studio.focus = Focus::Studio;
+        r.ui.studio.selected = None;
+        for key in ['R', 'x', 'R', 'x'] {
+            r.press(KeyCode::Char(key));
+            r.settle();
+            assert_eq!(snapshot(&r), before, "studio, {key}");
+        }
+        println!("  studio pane, nothing chosen: R x refuse too");
+        // On the intro's own row: the first R asks, nothing moves yet.
+        let n = r.entry_of("script:intro-1").n;
+        r.pick_entry(n);
+        r.press(KeyCode::Char('R'));
+        assert!(log_has(&r.ui, "press R again to write intro again"));
+        assert_eq!(snapshot(&r), before);
+        println!("  ▸ on the voiced intro: R asks first (press R again ...)");
+    }
+
+    #[test]
+    fn the_studio_marks_aired_jingles_and_filters_by_kind() {
+        println!("aired marks, ×N, h and f:");
+        let mut r = rig("aired");
+        let dirs = r.ui.studio.dirs.clone();
+        let lib = r.ui.studio.find("lib:lib-station-id-B").unwrap().clone();
+        let seg = lib.ready.as_ref().unwrap().segment.clone();
+        let t1 = Utc::now() - chrono::TimeDelta::minutes(30);
+        let t2 = Utc::now() - chrono::TimeDelta::minutes(5);
+        crate::segments::write_aired(&dirs.aired, &seg, t1, 2.9, true).unwrap();
+        crate::segments::write_aired(&dirs.aired, &seg, t2, 1.2, false).unwrap();
+        r.ui.studio.refresh();
+        let screen = r.draw();
+        let hhmm = t2.with_timezone(&chrono::Local).format("%H:%M").to_string();
+        assert!(screen.contains(&format!("✓ aired {hhmm} ×2")), "{screen}");
+        // The timeline: two past rows, dimmed, with how they aired.
+        assert!(
+            screen.contains("ROUTINE·station id “You're listening to Samurai…” · aired"),
+            "{screen}"
+        );
+        // The left column cuts the row; the start is what matters.
+        assert!(screen.contains("· skipped at"), "{screen}");
+        println!("  ✓ aired {hhmm} ×2; timeline rows for both airings");
+        // h hides aired jingles; f cycles the kind.
+        r.ui.studio.focus = Focus::Studio;
+        r.press(KeyCode::Char('h'));
+        let keys: Vec<String> =
+            r.ui.studio
+                .visible()
+                .iter()
+                .map(|j| j.key.clone())
+                .collect();
+        assert!(
+            !keys.contains(&"lib:lib-station-id-B".to_string()),
+            "{keys:?}"
+        );
+        assert!(r.draw().contains("h aired hidden"));
+        r.press(KeyCode::Char('h'));
+        r.press(KeyCode::Char('f'));
+        assert_eq!(r.ui.studio.kind_shown(), Some(crate::kind::Kind::Routine));
+        let keys: Vec<String> =
+            r.ui.studio
+                .visible()
+                .iter()
+                .map(|j| j.key.clone())
+                .collect();
+        assert_eq!(keys, ["lib:lib-station-id-B"]);
+        r.press(KeyCode::Char('f'));
+        let keys: Vec<String> =
+            r.ui.studio
+                .visible()
+                .iter()
+                .map(|j| j.key.clone())
+                .collect();
+        assert_eq!(keys.len(), 1, "news: the hand-written one");
+        assert!(r.draw().contains("f news"));
+        for _ in 0..3 {
+            r.press(KeyCode::Char('f'));
+        }
+        assert_eq!(r.ui.studio.kind_shown(), None, "all again");
+        println!("  h hides aired; f: routine → news → breaking → retro → all");
+        // A restart (a new studio on the same folders) shows them too.
+        let again = crate::studio::Studio::new(
+            dirs.clone(),
+            crate::jobs::Jobs::new(r.home.join("logs"), dirs.scripts.clone()),
+            None,
+        );
+        let plan = crate::studio_view::plan_at(
+            &r.ui.station,
+            &again,
+            Instant::now(),
+            chrono::Local::now(),
+            1,
+        );
+        let past: Vec<String> = plan
+            .rows
+            .iter()
+            .filter(|row| row.aired.is_some())
+            .map(|row| row.plain())
+            .collect();
+        println!("  after a restart: {past:?}");
+        assert_eq!(past.len(), 2);
+        // Picking an aired row shows its full text in the studio.
+        let i = plan
+            .rows
+            .iter()
+            .position(|row| row.aired.is_some())
+            .unwrap();
+        let plan = r.ui.plan();
+        r.ui.pick_row(&plan, i);
+        assert!(r.ui.studio.aired_view.as_ref().unwrap().0.contains("aired"));
+        assert!(r.draw().contains("· aired "));
+    }
+
+    #[test]
+    fn kind_badges_render_wide_and_compact() {
+        let mut r = rig("badges");
+        let dirs = r.ui.studio.dirs.clone();
+        let fx = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../contracts/fixtures/scripts");
+        for f in [
+            "fx-001-breaking",
+            "fx-006-routine-intro",
+            "fx-007-news",
+            "fx-008-retro-day",
+            "fx-009-reminder",
+        ] {
+            std::fs::copy(
+                fx.join(format!("{f}.script.json")),
+                dirs.scripts.join(format!("{f}.script.json")),
+            )
+            .unwrap();
+        }
+        r.ui.studio.refresh();
+        let screen = r.draw();
+        for b in [
+            "BREAKING",
+            "ROUTINE·intro",
+            "NEWS",
+            "RETRO·today",
+            "REMINDER ",
+            "ROUTINE·station id",
+        ] {
+            assert!(screen.contains(b), "{b}:\n{screen}");
+        }
+        for line in screen.lines() {
+            assert_eq!(line.width(), 170, "{line}");
+        }
+        // The reminder shows its event.
+        r.ui.studio
+            .select(Sel::Jingle("script:fx-009-reminder".into()));
+        assert!(r.draw().contains("event: Daily stand-up"));
+        // Compact, with the studio overlay.
+        r.ui.size = (100, 34);
+        r.ui.studio.dialog = Some(Dialog::Overlay);
+        let mut terminal = Terminal::new(TestBackend::new(100, 34)).unwrap();
+        let home = r.home.clone();
+        terminal.draw(|f| r.ui.draw(f, &home)).unwrap();
+        let buf = terminal.backend().buffer().clone();
+        let text: String = (0..34)
+            .map(|y| {
+                (0..100)
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect::<String>()
+                    + "\n"
+            })
+            .collect();
+        for b in ["BREAKING", "ROUTINE·intro", "RETRO·today", "REMINDER"] {
+            assert!(text.contains(b), "{b}:\n{text}");
+        }
+    }
+
+    #[test]
+    fn schedule_suggestions_per_kind() {
+        use crate::studio::suggest;
+        let r = rig("suggest");
+        let mut j = r.ui.studio.find("lib:lib-station-id-B").unwrap().clone();
+        let now = chrono::Local::now();
+        assert_eq!(suggest(&j, now).0, 0, "station id: after this track");
+        j.info = crate::kind::KindInfo::of("routine");
+        j.info.routine = Some("closing".into());
+        assert_eq!(suggest(&j, now), (2, 5, "17:30".into()));
+        j.info = crate::kind::KindInfo::of("retro");
+        assert_eq!(suggest(&j, now).2, crate::studio::RETRO_AT);
+        j.info = crate::kind::KindInfo::of("breaking");
+        assert_eq!(suggest(&j, now).0..suggest(&j, now).1 as usize, 1..1);
+        j.info = crate::kind::KindInfo::of("routine");
+        j.info.routine = Some("reminder".into());
+        j.info.event = Some(crate::kind::EventInfo {
+            starts_at: Some(Utc::now() + chrono::TimeDelta::minutes(30)),
+            ..Default::default()
+        });
+        let (choice, _, clock) = suggest(&j, now);
+        let want = (now + chrono::TimeDelta::minutes(25))
+            .format("%H:%M")
+            .to_string();
+        assert_eq!((choice, clock), (2, want), "5 min before the event");
+    }
+
+    #[test]
+    fn the_writer_tab_edits_the_repos_list() {
+        println!("writer tab: repos list ([[writer.repos]]):");
+        let mut r = rig("repos");
+        // `~` is a temp home with two sansara clones (hermetic: the real
+        // home is never read).
+        for d in ["src/sansara", "src/sansara-2"] {
+            std::fs::create_dir_all(r.home.join(d).join(".git")).unwrap();
+        }
+        crate::config::TEST_HOME.with(|h| *h.borrow_mut() = Some(r.home.clone()));
+        let fixture = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../contracts/fixtures/config/config.toml"),
+        )
+        .unwrap();
+        std::fs::write(r.home.join("config.toml"), &fixture).unwrap();
+        // A writer that describes one setting (languages).
+        let mut d =
+            crate::settings::Descriptor::parse(&crate::settings::tests::voice_fixture()).unwrap();
+        d.track = "writer".into();
+        d.settings.truncate(1);
+        d.settings[0].key = "languages".into();
+        d.settings[0].label = "Team languages".into();
+        d.settings[0].kind = crate::settings::Kind::Text;
+        d.settings[0].min = None;
+        d.settings[0].max = None;
+        d.settings[0].unit = None;
+        d.settings[0].default = serde_json::json!("ru,es");
+        d.check().unwrap();
+        r.ui.form.tabs[1] = crate::form::Tab::ready(d, &r.home.join("config.toml"), None);
+        r.press(KeyCode::Char('s'));
+        r.press(KeyCode::Tab);
+        let screen = r.draw();
+        for l in screen
+            .lines()
+            .filter(|l| l.contains("Repos") || l.contains("/s") || l.contains("add a repo"))
+        {
+            println!("  |{}", l.trim_end());
+        }
+        assert!(screen.contains("HealthSamurai/sansara"), "{screen}");
+        assert!(screen.contains("~/src/sansara, ~/src/sansara-*"));
+        assert!(screen.contains("2 git clones ✓"), "{screen}");
+        assert!(screen.contains("[+] add a repo"));
+        // Click [+], type, enter: a new entry at the end of the list.
+        let (x, y) = r.locate("[+] add a repo");
+        r.click(x, y);
+        r.press(KeyCode::Enter);
+        for c in "healthsamurai/aidbox: ~/src/aidbox".chars() {
+            r.press(KeyCode::Char(c));
+        }
+        let screen = r.draw();
+        assert!(
+            screen.contains("healthsamurai/aidbox: ~/src/aidbox▏"),
+            "{screen}"
+        );
+        r.press(KeyCode::Enter);
+        let text = std::fs::read_to_string(r.home.join("config.toml")).unwrap();
+        assert!(
+            text.contains(
+                "[[writer.repos]]\ngithub = \"healthsamurai/aidbox\"\npaths = [\"~/src/aidbox\"]"
+            ),
+            "{text}"
+        );
+        println!("  -> added healthsamurai/aidbox: ~/src/aidbox");
+        // Edit the 2nd (atomic-ehr/codegen): give it a local clone.
+        let (x, y) = r.locate("atomic-ehr/codegen");
+        r.click(x, y);
+        r.press(KeyCode::Enter);
+        for c in ": ~/src/codegen".chars() {
+            r.press(KeyCode::Char(c));
+        }
+        r.press(KeyCode::Enter);
+        // Remove the 3rd (ryukzak/samurai-radio).
+        let (x, y) = r.locate("ryukzak/samurai-radio");
+        r.click(x, y);
+        r.press(KeyCode::Char('x'));
+        let text = std::fs::read_to_string(r.home.join("config.toml")).unwrap();
+        let repos =
+            crate::config::Repo::list(&crate::config::track_table(&text, "writer").unwrap());
+        let got: Vec<String> = repos.iter().map(|r| r.text()).collect();
+        println!("  -> {got:?}");
+        assert_eq!(
+            got,
+            [
+                "HealthSamurai/sansara: ~/src/sansara, ~/src/sansara-*",
+                "atomic-ehr/codegen: ~/src/codegen",
+                "healthsamurai/aidbox: ~/src/aidbox"
+            ]
+        );
+        // Everything else in the file is as it was (comments included).
+        assert!(text.contains("# every local clone; globs allowed"));
+        assert!(text.contains("[writer.sources.blog]"));
+        assert_eq!(
+            crate::config::track_table(&text, "voice").unwrap(),
+            crate::config::track_table(&fixture, "voice").unwrap()
+        );
+        // A bad name is refused and stays in the editor.
+        let (x, y) = r.locate("[+] add a repo");
+        r.click(x, y);
+        r.press(KeyCode::Enter);
+        for c in "not-a-repo".chars() {
+            r.press(KeyCode::Char(c));
+        }
+        r.press(KeyCode::Enter);
+        assert!(r.ui.form.editing.is_some());
+        let screen = r.draw();
+        assert!(screen.contains("is not owner/name"), "{screen}");
+        println!("  -> \"not-a-repo\" refused: not owner/name");
+    }
+
+    #[test]
+    fn an_outside_edit_of_config_toml_applies_live() {
+        println!("config.toml edited outside (as the 1 s watch sees it):");
+        let mut r = rig("reload");
+        let path = r.home.join("config.toml");
+        let mut warned = Default::default();
+        std::fs::write(&path, "[player]\nhiss = 0.2 # quieter\nvolume_knob = 11\n").unwrap();
+        r.ui.reload_config(&mut warned);
+        assert_eq!(r.ui.station.settings.radio.hiss, 0.2);
+        let log: Vec<String> =
+            r.ui.station
+                .log_lines
+                .iter()
+                .map(|(_, t)| t.clone())
+                .collect();
+        println!("  LOG: {log:?}");
+        assert!(
+            log.iter()
+                .any(|l| l == "config.toml: unknown key [player] volume_knob (ignored)")
+        );
+        assert!(
+            log.iter()
+                .any(|l| l == "config.toml: reloaded, player settings applied")
+        );
+        // Warned once only.
+        r.ui.reload_config(&mut warned);
+        let n =
+            r.ui.station
+                .log_lines
+                .iter()
+                .filter(|(_, t)| t.contains("volume_knob"))
+                .count();
+        assert_eq!(n, 1);
+        // Broken: the last good values stay; the settings screen says why.
+        std::fs::write(&path, "[player]\nhiss = 0.9\nwow = [\n").unwrap();
+        r.ui.reload_config(&mut warned);
+        assert_eq!(r.ui.station.settings.radio.hiss, 0.2);
+        r.press(KeyCode::Char('s'));
+        let screen = r.draw();
+        let line = screen
+            .lines()
+            .find(|l| l.contains("q quit"))
+            .unwrap_or("")
+            .trim();
+        println!("  settings: {line}");
+        assert!(
+            line.contains("config.toml: not valid TOML: TOML parse error at line 3, column 8"),
+            "{screen}"
+        );
+        std::fs::write(&path, "[player]\nhiss = 0.6\n").unwrap();
+        r.ui.reload_config(&mut warned);
+        assert_eq!(r.ui.station.settings.radio.hiss, 0.6);
+        let screen = r.draw();
+        let line = screen
+            .lines()
+            .find(|l| l.contains("q quit"))
+            .unwrap_or("")
+            .trim();
+        println!("  settings: {line}");
+        assert!(line.contains("· config.toml: reloaded "), "{screen}");
     }
 }

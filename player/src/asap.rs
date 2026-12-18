@@ -162,7 +162,7 @@ impl Asap {
                 .filter(|e| is_asap_entry(e))
                 .filter_map(|e| match e.when {
                     When::At { at } => Some(at + ms(length(&e.jingle) + GAP_SECONDS)),
-                    When::AfterTrack => None,
+                    When::AfterTrack | When::BeforeEpisode { .. } => None,
                 })
                 .max();
             let at = (now + ms(delay_seconds)).max(chain.unwrap_or(now));

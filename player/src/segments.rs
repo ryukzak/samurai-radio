@@ -34,9 +34,33 @@ pub struct Segment {
     /// rolling headline.
     #[serde(default)]
     pub title: Option<String>,
+    /// For kind=routine: which piece of station furniture.
+    #[serde(default)]
+    pub routine: Option<String>,
+    /// For kind=retro: the period it looks back on.
+    #[serde(default)]
+    pub covers: Option<serde_json::Value>,
+    /// For routine=reminder: the calendar event.
+    #[serde(default)]
+    pub event: Option<serde_json::Value>,
 }
 
 impl Segment {
+    /// Its kind, with routine / covers / event.
+    pub fn info(&self) -> crate::kind::KindInfo {
+        let mut v = json!({"kind": self.kind});
+        if let Some(r) = &self.routine {
+            v["routine"] = json!(r);
+        }
+        if let Some(c) = &self.covers {
+            v["covers"] = c.clone();
+        }
+        if let Some(e) = &self.event {
+            v["event"] = e.clone();
+        }
+        crate::kind::KindInfo::from_json(&v)
+    }
+
     /// True for `"effect": "am_1930s"`: dry speech the player treats live.
     pub fn wants_radio_effect(&self) -> bool {
         self.effect.as_deref() == Some("am_1930s")
@@ -199,6 +223,79 @@ pub fn read_aired(dir: &Path) -> AiredLog {
     log
 }
 
+/// One airing read from `aired/<...>.aired.json`, for the timeline and
+/// the studio's aired marks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AiredRec {
+    pub id: String,
+    pub script_id: String,
+    pub kind: String,
+    pub aired_at: DateTime<Utc>,
+    pub played: f64,
+    pub completed: bool,
+    pub transcript: String,
+}
+
+#[derive(Deserialize)]
+struct AiredFull {
+    id: String,
+    #[serde(default)]
+    script_id: String,
+    #[serde(default)]
+    kind: String,
+    aired_at: String,
+    #[serde(default)]
+    played_seconds: f64,
+    #[serde(default = "yes")]
+    completed: bool,
+    #[serde(default)]
+    transcript: String,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Every airing in `aired/` since `since`, oldest first (files that do
+/// not parse are skipped), at most the newest `keep`.
+pub fn aired_records(dir: &Path, since: DateTime<Utc>, keep: usize) -> Vec<AiredRec> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return vec![];
+    };
+    let mut out: Vec<AiredRec> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(AIRED_SUFFIX))
+        })
+        .filter_map(|p| {
+            let f: AiredFull = serde_json::from_slice(&std::fs::read(&p).ok()?).ok()?;
+            let at = DateTime::parse_from_rfc3339(&f.aired_at)
+                .ok()?
+                .with_timezone(&Utc);
+            (at >= since).then(|| AiredRec {
+                script_id: if f.script_id.is_empty() {
+                    f.id.clone()
+                } else {
+                    f.script_id
+                },
+                id: f.id,
+                kind: f.kind,
+                aired_at: at,
+                played: f.played_seconds.max(0.),
+                completed: f.completed,
+                transcript: f.transcript,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.aired_at.cmp(&b.aired_at).then(a.id.cmp(&b.id)));
+    if out.len() > keep {
+        out.drain(..out.len() - keep);
+    }
+    out
+}
+
 /// The air policy from the player's settings.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Policy {
@@ -258,7 +355,9 @@ pub fn write_aired(
         "v": 1,
         "id": segment.id,
         "script_id": segment.script_id,
-        "kind": segment.kind,
+        // aired v1 lists the four older kinds: routine is written as
+        // station_id, news and retro as roundup.
+        "kind": segment.info().aired_kind(),
         "aired_at": timestamp(aired_at),
         "played_seconds": (played_seconds.max(0.) * 1000.).round() / 1000.,
         "completed": completed,
