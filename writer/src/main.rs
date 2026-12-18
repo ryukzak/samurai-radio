@@ -14,6 +14,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+mod desk_cmds;
+
 /// Samurai Radio writer: turns local git history into 1930s radio news scripts.
 const AFTER_HELP: &str = "Generating commands (git-news, intro, routine, retro, polish) take \
 --json-progress (alias --json): stdout is JSON lines {\"event\":\"progress\",\"stage\":\
@@ -119,11 +121,26 @@ enum Cmd {
         offline: bool,
         #[command(flatten)]
         words: WordsFlags,
+        #[command(flatten)]
+        from: desk_cmds::FromFlags,
     },
     /// Polish a hand-written jingle draft with Claude in the station's 1930s announcer style
     /// (keeps every fact, name, number and link; fits the length). Prints JSON
     /// {"text", "notes", "seconds"}; writes nothing. No Claude: exit 4; a malformed reply: exit 5.
     Polish(PolishFlags),
+    /// W3: the Writer desk's inbox: every item worth a jingle from all config.toml
+    /// [[writer.repos]] (local merges and tags from every clone, GitHub merged PRs and releases,
+    /// CI on the default branch), scored with the parts, with the user's state and the scripts
+    /// and airs that used each one. Cache: $RADIO_HOME/inbox/items.json.
+    Sources(desk_cmds::SourcesFlags),
+    /// W3: the inbox's seen / archived marks ($RADIO_HOME/inbox/state.json).
+    Inbox {
+        #[command(subcommand)]
+        cmd: desk_cmds::InboxCmd,
+    },
+    /// W3: a NEW version of a script (fresh id <base>-v<N+1>, "replaces" = the old id) from its
+    /// inbox items and text; never overwrites. Names and facts are kept, time words restated.
+    Regenerate(desk_cmds::RegenFlags),
     /// Long-running git news worker: scans the repos every interval and writes scripts for new
     /// events to $RADIO_HOME/scripts (settings: $RADIO_HOME/config.toml [writer], re-read within
     /// a second of a change).
@@ -474,6 +491,9 @@ impl Cmd {
             | Cmd::Retro { words, .. }
             | Cmd::GitNews { words, .. } => words.json_progress,
             Cmd::Polish(f) => f.json_progress,
+            Cmd::Sources(f) => f.json,
+            Cmd::Inbox { cmd } => cmd.json(),
+            Cmd::Regenerate(f) => f.words.json_progress,
             Cmd::Kinds { .. } => true,
             Cmd::Measure { json, .. } => *json,
             _ => false,
@@ -490,6 +510,8 @@ impl Cmd {
                 | Cmd::Retro { .. }
                 | Cmd::GitNews { .. }
                 | Cmd::Polish(_)
+                | Cmd::Sources(_)
+                | Cmd::Regenerate(_)
         )
     }
 }
@@ -715,6 +737,18 @@ fn run(cli: Cli) -> Result<()> {
             eprintln!("  ({phrase})");
             let m = news::write_fresh(&out_dir, &home, s, origin, g.take_fallback())?;
             report(&[m], serde_json::json!({}));
+        }
+        Cmd::Sources(f) => desk_cmds::sources(&home, f)?,
+        Cmd::Inbox { cmd } => desk_cmds::inbox(&home, cmd)?,
+        Cmd::Regenerate(f) => desk_cmds::regenerate(&home, f)?,
+        Cmd::GitNews {
+            out_dir,
+            offline,
+            words,
+            from,
+            ..
+        } if !from.from.is_empty() => {
+            desk_cmds::git_news_from(&home, out_dir, offline, words, from)?
         }
         Cmd::GitNews {
             repo,

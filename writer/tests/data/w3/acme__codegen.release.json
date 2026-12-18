@@ -1,0 +1,4 @@
+[
+  {"name": "Quiet logs", "tagName": "v1.0.0", "publishedAt": "2026-12-18T11:30:00Z", "createdAt": "2026-12-18T11:29:00Z", "isDraft": false, "isPrerelease": false},
+  {"name": "next", "tagName": "v1.1.0", "publishedAt": null, "createdAt": "2026-12-18T14:00:00Z", "isDraft": true, "isPrerelease": false}
+]
