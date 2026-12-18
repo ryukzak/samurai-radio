@@ -2,5 +2,24 @@
 name = "radio-voice"
 version = "0.1.0"
 edition = "2024"
+description = "Samurai Radio voice track: local Qwen3-TTS (Candle/Metal) + 1930s AM radio chain"
+license = "MIT"
+publish = false
+
+[features]
+default = ["metal"]
+# Apple Silicon GPU. Candle compiles its Metal shaders at runtime, so no Xcode is needed.
+metal = ["qwen3-tts/metal"]
 
 [dependencies]
+# TrevorS/qwen3-tts-rs (MIT per its Cargo.toml), pinned to the audited commit.
+qwen3-tts = { git = "https://github.com/TrevorS/qwen3-tts-rs", rev = "711ceee07cad92673f86de8997bdf54c30caa49f", default-features = false }
+anyhow = "1"
+clap = { version = "4.5", features = ["derive"] }
+hound = "3.5"
+
+[profile.release]
+# Thin LTO keeps build time and target/ size down; inference is GPU-bound anyway.
+lto = "thin"
+codegen-units = 16
+debug = false
