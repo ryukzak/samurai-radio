@@ -25,7 +25,9 @@ use crate::form::{Form, FormKey, FormOut, Tab};
 use crate::mpv::{End, Event, Options};
 use crate::player_settings::{self, PlayerSettings};
 use crate::playlist::SEEK_STEP;
+use crate::schedule::Schedule;
 use crate::station::{Air, Out, Spool, Station};
+use crate::studio::{Action, Studio};
 
 /// What a headless run does.
 pub struct Plan {
@@ -37,6 +39,8 @@ pub struct Plan {
     pub seek_test: bool,
     /// Settings, airing, live effect and fades (see the module docs).
     pub air_test: bool,
+    /// The jingle studio end to end (see [`StudioTest`]).
+    pub studio_test: bool,
     /// Save the resume point here (every 10 s and at the end).
     pub state_path: Option<PathBuf>,
     /// Extra facts for the first line (episode number, title...).
@@ -254,11 +258,14 @@ pub fn run(options: &Options, app: App, plan: &Plan, out: &mut impl Write) -> Re
         None,
     )]);
     if air.on {
-        let mut saved = press(&mut form, "min_gap_minutes", FormKey::Left, 60);
+        let mut saved = press(&mut form, "air_mode", FormKey::Right, 1);
+        saved.extend(press(&mut form, "min_gap_minutes", FormKey::Left, 60));
         saved.extend(press(&mut form, "hiss", FormKey::Left, 2));
         let path = crate::settings::config_path("player");
         let text = std::fs::read_to_string(&path).unwrap_or_default();
-        air.settings_written = !saved.is_empty() && text.contains("min_gap_minutes = 0");
+        air.settings_written = !saved.is_empty()
+            && text.contains("min_gap_minutes = 0")
+            && text.contains("air_mode = \"auto\"");
         for l in saved {
             line(out, l)?;
         }
@@ -269,7 +276,13 @@ pub fn run(options: &Options, app: App, plan: &Plan, out: &mut impl Write) -> Re
     }
     let settings = PlayerSettings::load();
     let (deck, events) = Deck::start(options)?;
-    let mut station = Station::new(app, settings, Spool::default_dirs(), Instant::now());
+    let mut station = Station::new(app, settings, Spool::default_dirs(), Instant::now())
+        .with_schedule(Schedule::load(&crate::schedule::default_path()));
+    let mut studio = Studio::default_dirs(crate::tui::news_repo(&station.settings));
+    let mut st = StudioTest {
+        on: plan.studio_test,
+        ..StudioTest::default()
+    };
     let mut first = json!({
         "event": "started",
         "mpv_pid": deck.music.pid(),
@@ -356,6 +369,16 @@ pub fn run(options: &Options, app: App, plan: &Plan, out: &mut impl Write) -> Re
                 break;
             }
             _ => {}
+        }
+        for l in studio.tick(&mut station, Instant::now()) {
+            line(out, l)?;
+        }
+        if st.on {
+            st.step(&mut studio, &mut station, &mut carrier, &mut air, out)?;
+            if st.done {
+                stop_reason = "studio-test";
+                break;
+            }
         }
         if air.on {
             air_step(&mut air, &mut form, &mut station, &mut carrier, out)?;
@@ -453,7 +476,7 @@ pub fn run(options: &Options, app: App, plan: &Plan, out: &mut impl Write) -> Re
                 Event::Ended(End::Stopped) => {}
                 // An episode that finished or failed moves on (the app
                 // says so); a single URL, or the last failure, ends the run.
-                Event::Ended(_) if advanced_to.is_some() => {}
+                Event::Ended(_) if advanced_to.is_some() || plan.studio_test => {}
                 Event::Ended(_) => {
                     stop_reason = "ended";
                     break 'run;
@@ -519,8 +542,433 @@ pub fn run(options: &Options, app: App, plan: &Plan, out: &mut impl Write) -> Re
         });
         verdict &= ok;
     }
+    if plan.studio_test {
+        let ok = st.done && st.checks.values().all(|v| v == &json!(true));
+        summary["studio_test"] = json!({"ok": ok, "steps_done": st.step, "checks": st.checks});
+        // The studio test plays a generated tone: no position check.
+        verdict = ok;
+    }
     line(out, summary)?;
     Ok(verdict)
+}
+
+/// `--studio-test`: the jingle studio end to end, on the real mpvs, with
+/// whatever `radio-writer` / `radio-voice` are found (the tests and
+/// `make demo-p3b-headless` use the fakes in `demo/fake-bin`). Manual
+/// mode: a segment waiting in segments/ is listed and never airs on its
+/// own. Steps: git news (text only) → voice it (voiced) → write by hand →
+/// edit → voice → edit again (text only again) → air a library jingle now
+/// → schedule the news in 1 s and the library item after this track → the
+/// news airs over the ducked music → a seek to the end → the library item
+/// airs between tracks → delete the hand-written script; the library
+/// refuses. Every step is checked; the summary lists the checks.
+#[derive(Default)]
+struct StudioTest {
+    on: bool,
+    step: u32,
+    waiting_since: Option<Instant>,
+    news: Option<String>,
+    hand: Option<String>,
+    library: Option<String>,
+    checks: serde_json::Map<String, Value>,
+    done: bool,
+    /// The voice has no render command: the rest must still work.
+    no_render: bool,
+}
+
+/// The hand-written texts: Spanish and Russian, to prove they survive.
+const HAND_TEXT: &str =
+    "¡Buenas noches, señoras y señores! ¿Listos para la música?\nДобрый вечер, дамы и господа.";
+const HAND_EDIT: &str = "¡Atención! ¿Qué pasa en la radio?\nЭкстренный выпуск: всё работает.";
+
+/// How long one studio step may wait.
+const STEP_TIMEOUT: Duration = Duration::from_secs(30);
+
+impl StudioTest {
+    fn check(&mut self, name: &str, ok: bool) {
+        self.checks.insert(name.into(), json!(ok));
+    }
+
+    fn next(&mut self) {
+        self.step += 1;
+        self.waiting_since = Some(Instant::now());
+    }
+
+    fn timed_out(&self) -> bool {
+        self.waiting_since
+            .is_some_and(|t| t.elapsed() >= STEP_TIMEOUT)
+    }
+
+    fn aired_count(station: &Station, id: &str) -> usize {
+        station
+            .history
+            .iter()
+            .filter(|p| matches!(p, crate::station::Past::Jingle { id: i, completed: true, .. } if i == id))
+            .count()
+    }
+
+    fn act(
+        &mut self,
+        a: Action,
+        studio: &mut Studio,
+        station: &mut Station,
+        carrier: &mut Carrier<'_>,
+        air: &mut AirTest,
+        out: &mut dyn Write,
+    ) -> Result<bool> {
+        let (outs, log) = studio.act(a, station, Instant::now(), Utc::now());
+        let ok = log["ok"] == json!(true);
+        (carrier.line)(out, log)?;
+        carrier.carry(outs, station, air, out)?;
+        Ok(ok)
+    }
+
+    fn snapshot(
+        &self,
+        studio: &Studio,
+        station: &Station,
+        out: &mut dyn Write,
+        carrier: &Carrier<'_>,
+    ) -> Result<()> {
+        let voicing = studio.voicing(Instant::now());
+        let list: Vec<Value> = studio
+            .list
+            .iter()
+            .map(|j| {
+                json!({
+                    "key": j.key,
+                    "state": crate::timeline::voice_state(Some(j), &voicing),
+                    "deletable": j.deletable(),
+                })
+            })
+            .collect();
+        (carrier.line)(out, json!({"event": "jingles", "list": list}))?;
+        let plan = crate::timeline::plan(&crate::timeline::Input {
+            now: chrono::Local::now(),
+            history: &station.history,
+            app: &station.app,
+            on_air: station.on_air(),
+            between: station.between_tracks(),
+            schedule: &station.schedule,
+            jingles: &studio.list,
+            voicing: &voicing,
+            episodes_ahead: 2,
+        });
+        let rows: Vec<String> = plan
+            .rows
+            .iter()
+            .map(|r| {
+                format!(
+                    "{} {}{}",
+                    r.time
+                        .map(|t| t.format("%H:%M:%S").to_string())
+                        .unwrap_or_default(),
+                    r.text,
+                    r.detail
+                        .as_ref()
+                        .map(|d| format!(" “{d}”"))
+                        .unwrap_or_default()
+                )
+            })
+            .collect();
+        (carrier.line)(out, json!({"event": "timeline", "rows": rows}))
+    }
+
+    fn step(
+        &mut self,
+        studio: &mut Studio,
+        station: &mut Station,
+        carrier: &mut Carrier<'_>,
+        air: &mut AirTest,
+        out: &mut dyn Write,
+    ) -> Result<()> {
+        if self.timed_out() {
+            self.check(&format!("step_{}_in_time", self.step), false);
+            self.done = true;
+            return Ok(());
+        }
+        let find = |studio: &Studio, key: &Option<String>| {
+            key.as_ref().and_then(|k| studio.find(k)).cloned()
+        };
+        match self.step {
+            0 => {
+                studio.refresh();
+                // The shortest library jingle (the station id).
+                self.library = studio
+                    .list
+                    .iter()
+                    .filter(|j| j.origin == crate::jingles::Origin::Library)
+                    .min_by(|a, b| {
+                        a.duration()
+                            .unwrap_or(0.)
+                            .total_cmp(&b.duration().unwrap_or(0.))
+                    })
+                    .map(|j| j.key.clone());
+                let loose = studio
+                    .list
+                    .iter()
+                    .any(|j| j.origin == crate::jingles::Origin::Segment);
+                self.check(
+                    "manual_mode",
+                    station.settings.air_mode == crate::player_settings::AirMode::Manual,
+                );
+                self.check("segments_listed", loose);
+                self.check("library_listed", self.library.is_some());
+                self.snapshot(studio, station, out, carrier)?;
+                let ok = self.act(Action::GitNews, studio, station, carrier, air, out)?;
+                self.check("git_news_started", ok);
+                self.next();
+            }
+            1 if !studio.jobs.any_running() => {
+                studio.refresh();
+                let news = studio
+                    .list
+                    .iter()
+                    .find(|j| j.id.starts_with("git-news"))
+                    .cloned();
+                self.check(
+                    "git_news_text_only",
+                    news.as_ref().is_some_and(|j| !j.voiced()),
+                );
+                self.news = news.map(|j| j.key);
+                let Some(key) = self.news.clone() else {
+                    self.done = true;
+                    return Ok(());
+                };
+                let ok = self.act(Action::Voice { key }, studio, station, carrier, air, out)?;
+                self.check("voice_started", ok);
+                self.next();
+            }
+            2 if !studio.jobs.any_running() => {
+                studio.refresh();
+                if studio.jobs.render_available == Some(false) {
+                    // A voice without `render`: say so, keep the rest working.
+                    self.no_render = true;
+                    let said = station
+                        .log_lines
+                        .iter()
+                        .any(|(_, l)| l.starts_with(crate::jobs::NO_RENDER));
+                    self.check("no_render_reported", said);
+                    self.check(
+                        "news_still_text_only",
+                        find(studio, &self.news).is_some_and(|j| !j.voiced()),
+                    );
+                    let write = Action::Write {
+                        kind: "aside".into(),
+                        text: HAND_TEXT.into(),
+                    };
+                    let ok = self.act(write, studio, station, carrier, air, out)?;
+                    self.check("write_still_works", ok);
+                    let key = self.library.clone().unwrap_or_default();
+                    let ok =
+                        self.act(Action::AirNow { key }, studio, station, carrier, air, out)?;
+                    self.check("air_now_still_works", ok);
+                    self.snapshot(studio, station, out, carrier)?;
+                    self.step = 3;
+                    self.next();
+                    return Ok(());
+                }
+                self.check(
+                    "news_voiced",
+                    find(studio, &self.news).is_some_and(|j| j.voiced()),
+                );
+                let write = Action::Write {
+                    kind: "aside".into(),
+                    text: HAND_TEXT.into(),
+                };
+                let ok = self.act(write, studio, station, carrier, air, out)?;
+                self.hand = studio
+                    .list
+                    .iter()
+                    .find(|j| j.id.starts_with("hand-"))
+                    .map(|j| j.key.clone());
+                let hand = find(studio, &self.hand);
+                self.check(
+                    "written_text_only",
+                    ok && hand
+                        .as_ref()
+                        .is_some_and(|j| !j.voiced() && j.text == HAND_TEXT.trim()),
+                );
+                let key = self.hand.clone().unwrap_or_default();
+                let ok = self.act(
+                    Action::Edit {
+                        key: key.clone(),
+                        text: HAND_EDIT.into(),
+                    },
+                    studio,
+                    station,
+                    carrier,
+                    air,
+                    out,
+                )?;
+                self.check(
+                    "edited",
+                    ok && find(studio, &self.hand).is_some_and(|j| j.text == HAND_EDIT),
+                );
+                self.act(Action::Voice { key }, studio, station, carrier, air, out)?;
+                self.next();
+            }
+            3 if !studio.jobs.any_running() => {
+                studio.refresh();
+                self.check(
+                    "hand_voiced",
+                    find(studio, &self.hand).is_some_and(|j| j.voiced()),
+                );
+                let key = self.hand.clone().unwrap_or_default();
+                let ok = self.act(
+                    Action::Edit {
+                        key,
+                        text: format!("{HAND_EDIT} ¡Otra vez!"),
+                    },
+                    studio,
+                    station,
+                    carrier,
+                    air,
+                    out,
+                )?;
+                self.check(
+                    "edit_of_voiced_is_text_only_again",
+                    ok && find(studio, &self.hand).is_some_and(|j| !j.voiced()),
+                );
+                self.snapshot(studio, station, out, carrier)?;
+                let key = self.library.clone().unwrap_or_default();
+                let ok = self.act(Action::AirNow { key }, studio, station, carrier, air, out)?;
+                self.check("air_now_started", ok);
+                self.next();
+            }
+            4 => {
+                let lib_id = find(studio, &self.library)
+                    .map(|j| j.id)
+                    .unwrap_or_default();
+                if Self::aired_count(station, &lib_id) >= 1 && matches!(station.air, Air::Idle) {
+                    let aired = station.spool.aired.join(format!("{lib_id}.aired.json"));
+                    self.check("air_now_wrote_aired", aired.is_file());
+                    if self.no_render {
+                        self.done = true;
+                        return Ok(());
+                    }
+                    let utc = Utc::now();
+                    let news = self.news.clone().unwrap_or_default();
+                    let in_1s = crate::schedule::When::At {
+                        at: utc + chrono::TimeDelta::seconds(1),
+                    };
+                    let a = self.act(
+                        Action::Schedule {
+                            key: news,
+                            when: in_1s,
+                            said: "in 1 s (test)".into(),
+                        },
+                        studio,
+                        station,
+                        carrier,
+                        air,
+                        out,
+                    )?;
+                    let lib = self.library.clone().unwrap_or_default();
+                    let b = self.act(
+                        Action::Schedule {
+                            key: lib,
+                            when: crate::schedule::When::AfterTrack,
+                            said: "after this track".into(),
+                        },
+                        studio,
+                        station,
+                        carrier,
+                        air,
+                        out,
+                    )?;
+                    let saved = std::fs::read_to_string(crate::schedule::default_path())
+                        .unwrap_or_default();
+                    self.check(
+                        "scheduled_and_saved",
+                        a && b && saved.contains("after_track") && saved.contains("\"at\""),
+                    );
+                    self.snapshot(studio, station, out, carrier)?;
+                    self.next();
+                }
+            }
+            5 => {
+                let news_id = find(studio, &self.news).map(|j| j.id).unwrap_or_default();
+                if Self::aired_count(station, &news_id) >= 1 && matches!(station.air, Air::Idle) {
+                    self.check(
+                        "in_n_min_aired_once",
+                        Self::aired_count(station, &news_id) == 1,
+                    );
+                    self.check(
+                        "in_n_min_wrote_aired",
+                        station
+                            .spool
+                            .aired
+                            .join(format!("{news_id}.aired.json"))
+                            .is_file(),
+                    );
+                    self.check(
+                        "in_n_min_left_the_schedule",
+                        station.schedule.timed().is_empty(),
+                    );
+                    // Seek to the end of the track: the "after this track" jingle airs next.
+                    let to = station.app.duration.unwrap_or(0.) - 2.;
+                    (carrier.line)(
+                        out,
+                        json!({"event": "key", "key": "seek to the end", "to": to}),
+                    )?;
+                    carrier.carry(
+                        vec![Out::Music(Command::SeekTo(to.max(0.)))],
+                        station,
+                        air,
+                        out,
+                    )?;
+                    self.next();
+                }
+            }
+            6 => {
+                let lib_id = find(studio, &self.library)
+                    .map(|j| j.id)
+                    .unwrap_or_default();
+                if Self::aired_count(station, &lib_id) >= 2
+                    && !station.between_tracks()
+                    && matches!(station.air, Air::Idle)
+                {
+                    self.check(
+                        "after_track_aired_once",
+                        Self::aired_count(station, &lib_id) == 2,
+                    );
+                    self.check("schedule_empty", station.schedule.entries.is_empty());
+                    let key = self.hand.clone().unwrap_or_default();
+                    let ok =
+                        self.act(Action::Delete { key }, studio, station, carrier, air, out)?;
+                    self.check("deleted", ok && find(studio, &self.hand).is_none());
+                    let key = self.library.clone().unwrap_or_default();
+                    let refused =
+                        !self.act(Action::Delete { key }, studio, station, carrier, air, out)?;
+                    self.check(
+                        "library_not_deletable",
+                        refused && find(studio, &self.library).is_some(),
+                    );
+                    // Manual mode: the loose segment never aired on its own.
+                    let loose: Vec<String> = studio
+                        .list
+                        .iter()
+                        .filter(|j| j.origin == crate::jingles::Origin::Segment)
+                        .map(|j| j.id.clone())
+                        .collect();
+                    let never = loose.iter().all(|id| {
+                        !station
+                            .spool
+                            .aired
+                            .join(format!("{id}.aired.json"))
+                            .exists()
+                    });
+                    self.check("manual_never_auto_aired", !loose.is_empty() && never);
+                    self.snapshot(studio, station, out, carrier)?;
+                    self.next();
+                    self.done = true;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
 }
 
 /// One step of the air test.
@@ -550,6 +998,7 @@ fn air_step(
     } else {
         None
     };
+    let rebuilt = air.live_done && step.is_some();
     if let Some(saved) = step {
         for l in saved {
             (carrier.line)(out, l)?;
@@ -558,7 +1007,12 @@ fn air_step(
         let new = PlayerSettings::from_config(&player_settings::descriptor(), config);
         let outs = station.set_settings(new, now);
         carrier.carry(outs, station, air, out)?;
-        // What mpv has now (after the wow rebuild).
+    }
+    if rebuilt {
+        // What mpv reports for `af` after the wow rebuild. Only printed
+        // here: mpv's `af` property is the graph as last *set*, so after
+        // runtime af-commands alone it would still show the old values
+        // (the commands' own "mpv" verdicts above are their proof).
         let af = carrier
             .deck
             .segment
@@ -575,6 +1029,7 @@ fn air_step(
             out,
             json!({
                 "event": "filter_readback",
+                "after": "rebuild (af set)",
                 "label": af[0]["label"],
                 "highpass": find("highpass@lc1"),
                 "vibrato": find("vibrato"),

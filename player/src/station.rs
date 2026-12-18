@@ -1268,4 +1268,118 @@ mod tests {
         assert!(!dir.join("aired").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    /// A rig in manual mode with the station id in the library.
+    fn manual_rig(name: &str) -> Rig {
+        let mut r = rig(name, &["fx-001-breaking"]);
+        r.s.settings.air_mode = AirMode::Manual;
+        let lib = r.dir.join("segments/library");
+        std::fs::create_dir_all(&lib).unwrap();
+        for ext in ["segment.json", "m4a"] {
+            std::fs::copy(
+                fixtures().join(format!("fx-003-station-id.{ext}")),
+                lib.join(format!("fx-003-station-id.{ext}")),
+            )
+            .unwrap();
+        }
+        r
+    }
+
+    fn library() -> &'static str {
+        "lib:fx-003-station-id"
+    }
+
+    #[test]
+    fn manual_mode_never_airs_a_ready_segment_on_its_own() {
+        let Rig { mut s, t0, dir } = manual_rig("manual");
+        for i in 0..5 {
+            let out = s.tick(ms(t0, i * 1100), at(NOW));
+            assert!(logs(&out).is_empty(), "{out:?}");
+        }
+        assert_eq!(s.air, Air::Idle);
+        assert!(!dir.join("aired").exists());
+        // Enter on it in the studio airs it.
+        let j = jingles::find(&s.dirs, "seg:fx-001-breaking").unwrap();
+        let out = s.air_now(&j, ms(t0, 6000));
+        assert_eq!(logs(&out), ["air_now", "duck"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_timed_entry_airs_once_over_the_music_and_leaves_the_schedule() {
+        let Rig { mut s, t0, dir } = manual_rig("timed");
+        let now = at(NOW);
+        s.schedule.add(
+            library(),
+            "station id",
+            "station_id",
+            crate::schedule::in_minutes(2, now),
+            "in 2 min",
+            now,
+        );
+        assert!(logs(&s.tick(ms(t0, 0), now)).is_empty(), "not yet");
+        let later = now + chrono::TimeDelta::minutes(2);
+        assert_eq!(logs(&s.tick(ms(t0, 1100), later)), ["duck"]);
+        let out = s.tick(ms(t0, 1900), later);
+        assert_eq!(logs(&out), ["on_air"]);
+        assert!(s.schedule.entries.is_empty(), "removed when it went on air");
+        let out = s.segment_event(&Event::Ended(End::Finished), ms(t0, 5000));
+        assert_eq!(logs(&out), ["aired", "unduck"]);
+        assert!(dir.join("aired/fx-003-station-id.aired.json").exists());
+        s.tick(ms(t0, 6000), later);
+        for i in 0..4 {
+            let out = s.tick(ms(t0, 7000 + i * 1100), later);
+            assert!(!logs(&out).contains(&"duck".to_string()), "aired once");
+        }
+        assert!(matches!(
+            s.history.last(),
+            Some(Past::Jingle {
+                completed: true,
+                ..
+            })
+        ));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn after_this_track_holds_the_next_episode_until_the_jingle_aired() {
+        let Rig { mut s, t0, dir } = manual_rig("between");
+        let now = at(NOW);
+        s.schedule.add(
+            library(),
+            "station id",
+            "station_id",
+            crate::schedule::When::AfterTrack,
+            "after this track",
+            now,
+        );
+        s.music_event(&Event::Position(3600.));
+        let out = s.music_event(&Event::Ended(End::Finished));
+        assert!(
+            !out.iter().any(|o| matches!(o, Out::Music(_))),
+            "the next episode waits"
+        );
+        assert_eq!(logs(&out), ["between_tracks"]);
+        assert!(s.between_tracks());
+        let out = s.tick(ms(t0, 100), now);
+        assert!(out.is_empty() || logs(&out).is_empty());
+        let out = s.tick(ms(t0, 130), now);
+        assert_eq!(logs(&out), ["on_air"]);
+        assert!(out.iter().any(|o| matches!(o, Out::SegmentPlay { .. })));
+        let out = s.segment_event(&Event::Ended(End::Finished), ms(t0, 3000));
+        assert_eq!(logs(&out), ["aired"], "no unduck: the music was stopped");
+        let out = s.tick(ms(t0, 3030), now);
+        assert!(
+            matches!(&out[..], [Out::Music(Command::Play { url, .. }), ..] if url.ends_with("/2.mp3")),
+            "{out:?}"
+        );
+        assert_eq!(logs(&out), ["music_resumes"]);
+        assert!(!s.between_tracks());
+        assert!(s.schedule.entries.is_empty());
+        assert!(matches!(
+            s.history.first(),
+            Some(Past::Music { number: 3, .. })
+        ));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

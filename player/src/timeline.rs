@@ -174,6 +174,10 @@ pub fn plan(input: &Input) -> Plan {
         });
     }
 
+    // Oldest first (an episode is noted when it ends, after the jingles
+    // that aired during it).
+    rows.sort_by_key(|r| r.time);
+
     // On now.
     let position = app.position;
     let duration = app.duration.unwrap_or(position).max(position);
@@ -195,7 +199,10 @@ pub fn plan(input: &Input) -> Plan {
         }
         rows.push(r);
     } else {
-        let state = if app.paused { "PAUSED" } else { "PLAYING" };
+        let state = match &app.state {
+            crate::app::State::Error(_) => "ERROR".to_string(),
+            s => s.label(),
+        };
         let mut text = format!(
             "{}{} · {state} {} / {}",
             number(ep.number),
@@ -206,7 +213,7 @@ pub fn plan(input: &Input) -> Plan {
         if let Some(item) = input.on_air {
             text.push_str(&format!("  ON AIR ♪ {} · {}", item.kind, item.title));
         }
-        rows.push(Row::new(Some(now - secs(position)), Tone::Now, text));
+        rows.push(Row::new(Some(now), Tone::Now, text));
     }
 
     // The plan.

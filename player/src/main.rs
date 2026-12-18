@@ -24,7 +24,7 @@ radio-player — Samurai Radio (plays music for programming through mpv)
 USAGE:
     radio-player settings --schema     print the player's settings descriptor
     radio-player [--episode N] [--start-at S] [--fresh] [--url URL] [--ao NAME]
-    radio-player --headless [--seconds N] [--seek-test | --air-test] [--resume]
+    radio-player --headless [--seconds N] [--seek-test | --air-test | --studio-test] [--resume]
                  [--episode N] [--start-at S] [--url URL] [--ao NAME]
 
 OPTIONS:
@@ -47,16 +47,28 @@ OPTIONS:
                    segments/, move radio-effect sliders during an
                    am_1930s segment, then check the pause fade out and in;
                    exit 0 only if all of it worked (default 120 s at most)
+    --studio-test  headless: the jingle studio end to end (manual mode):
+                   git news, voice, write, edit, air now, schedule in 1 s
+                   and after this track, delete; uses the radio-writer /
+                   radio-voice it finds; exit 0 only if every check passed
 
-KEYS: s settings (↑/↓ choose, ←/→ change, enter toggle/edit, r default,
-      v preview, tab next track, s/esc back), space play/pause (fades), ←/→ -30s/+30s, n/p next (older)/previous (newer),
-      +/- volume, l or tab list, ↑/↓ home/end select, enter play, c current,
-      q quit. An episode that ends is followed by the next older one.
+KEYS: space play/pause (fades), ←/→ -30s/+30s, n/b next (older)/previous
+      (newer) episode, +/- volume, p playlist, s settings, q quit.
+      Jingle studio (j focuses it; tab moves focus; below 120 columns j
+      opens it over the screen): ↑/↓ choose, enter air now, t schedule
+      (after this track | in N min | at HH:MM), g git news, i intro,
+      w write your own, e edit, v voice, x delete (or unschedule), esc back.
+      Manual first: nothing airs unless you play or schedule it
+      (Settings > On air > Air mode). An episode that ends is followed by
+      the next older one.
 ENV:  RADIO_HOME (default ~/.samurai-radio): the feed cache is cache/mfp.json,
       the resume point state/player.json, settings config/<track>.toml;
       segments/ is aired, aired/ written.
+      The schedule is kept in state/player-schedule.json; tool output goes
+      to logs/<tool>.log.
       RADIO_WRITER_BIN, RADIO_VOICE_BIN: the other tracks' binaries (else
-      radio-writer / radio-voice on PATH) for their settings tabs.
+      radio-writer / radio-voice on PATH, else <git top level>/<track>/
+      target/release/radio-<track>) for the studio and the settings tabs.
 ";
 
 #[derive(Debug, Default)]
@@ -71,6 +83,7 @@ struct Args {
     fresh: bool,
     seek_test: bool,
     air_test: bool,
+    studio_test: bool,
     resume: bool,
 }
 
@@ -111,6 +124,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Option<Args>> {
             "--fresh" => args.fresh = true,
             "--seek-test" => args.seek_test = true,
             "--air-test" => args.air_test = true,
+            "--studio-test" => args.studio_test = true,
             "--resume" => args.resume = true,
             other => {
                 if let Some(ao) = other.strip_prefix("--ao=") {
@@ -125,14 +139,20 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Option<Args>> {
         (args.seconds.is_some(), "--seconds"),
         (args.seek_test, "--seek-test"),
         (args.air_test, "--air-test"),
+        (args.studio_test, "--studio-test"),
         (args.resume, "--resume"),
     ] {
         if set && !args.headless {
             bail!("{flag} only goes with --headless");
         }
     }
-    if args.seek_test && args.air_test {
-        bail!("--seek-test and --air-test do not go together");
+    if [args.seek_test, args.air_test, args.studio_test]
+        .iter()
+        .filter(|b| **b)
+        .count()
+        > 1
+    {
+        bail!("--seek-test, --air-test and --studio-test do not go together");
     }
     Ok(Some(args))
 }
@@ -181,7 +201,40 @@ fn choose(args: &Args, saved: Option<&Saved>) -> Result<Choice> {
     })
 }
 
-fn run(args: Args) -> Result<ExitCode> {
+/// A 60 s, 220 Hz tone (8 kHz mono WAV) for `--studio-test`: a "track"
+/// with an exact length that can be sought to its end.
+fn studio_tone() -> Result<PathBuf> {
+    const RATE: u32 = 8000;
+    const SECONDS: u32 = 60;
+    let path = radio_player::home::cache_dir().join("studio-test-tone.wav");
+    let samples = RATE * SECONDS;
+    let mut wav = Vec::with_capacity(44 + samples as usize * 2);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + samples * 2).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+    wav.extend_from_slice(&RATE.to_le_bytes());
+    wav.extend_from_slice(&(RATE * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&(samples * 2).to_le_bytes());
+    for i in 0..samples {
+        let t = f64::from(i) / f64::from(RATE);
+        let v = (t * 220. * std::f64::consts::TAU).sin() * 0.2 * f64::from(i16::MAX);
+        wav.extend_from_slice(&(v as i16).to_le_bytes());
+    }
+    radio_player::home::write_atomically(&path, &wav)
+        .with_context(|| format!("cannot write {}", path.display()))?;
+    Ok(path)
+}
+
+fn run(mut args: Args) -> Result<ExitCode> {
+    if args.studio_test && args.url.is_none() {
+        args.url = Some(studio_tone()?.display().to_string());
+    }
     let mpv = match &args.mpv {
         Some(p) => p.clone(),
         None => mpv::find_mpv().context("mpv not found: install it or set RADIO_MPV")?,
@@ -211,7 +264,7 @@ fn run(args: Args) -> Result<ExitCode> {
             }
             None => json!({}),
         };
-        let default_seconds = if args.air_test {
+        let default_seconds = if args.air_test || args.studio_test {
             120.
         } else if args.seek_test {
             60.
@@ -223,6 +276,7 @@ fn run(args: Args) -> Result<ExitCode> {
             start: choice.start,
             seek_test: args.seek_test,
             air_test: args.air_test,
+            studio_test: args.studio_test,
             state_path: state_path.filter(|_| choice.catalog.is_some()),
             about,
         };

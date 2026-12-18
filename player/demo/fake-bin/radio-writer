@@ -1,0 +1,33 @@
+#!/bin/sh
+# Stand-in for radio-writer in the player's tests and demo-p3b-headless:
+# no LLM, no network. `git-news` and `intro` write a script v1 to --out-dir
+# (tmp + rename), made from a contract fixture with a fresh id and time.
+# FAKE_WRITER_SLEEP (default 0.3) pretends to think.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+fx="$here/../../../contracts/fixtures/scripts"
+cmd=${1:-}
+[ $# -gt 0 ] && shift
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out-dir) out=$2; shift 2 ;;
+    *) shift ;;
+  esac
+done
+case "$cmd" in
+  git-news) src=fx-005-git-merge; name=git-news ;;
+  intro) src=fx-003-station-id; name=intro ;;
+  *) echo "fake radio-writer: git-news | intro (--out-dir DIR)" >&2; exit 2 ;;
+esac
+[ -n "$out" ] || { echo "fake radio-writer: --out-dir is required" >&2; exit 2; }
+mkdir -p "$out"
+id="$name-$(date +%H%M%S)-$$"
+now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+echo "fake writer: $cmd -> $id" >&2
+sleep "${FAKE_WRITER_SLEEP:-0.3}"
+sed -e "s/\"id\": \"$src\"/\"id\": \"$id\"/" \
+    -e "s/\"created_at\": \"[^\"]*\"/\"created_at\": \"$now\"/" \
+    "$fx/$src.script.json" > "$out/$id.script.json.tmp"
+mv "$out/$id.script.json.tmp" "$out/$id.script.json"
+echo "$out/$id.script.json"
