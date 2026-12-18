@@ -470,9 +470,28 @@ impl Station {
         if key == Key::PlayPause && !finished {
             return self.play_pause(now);
         }
-        let mut out = vec![];
         let before = self.before();
-        match self.app.key(key, time_pos, page) {
+        let command = self.app.key(key, time_pos, page);
+        self.command_out(command, before, time_pos, now)
+    }
+
+    /// A seek to `target` seconds (a click or drag on the progress bar).
+    pub fn seek_to(&mut self, target: f64, time_pos: Option<f64>, now: Instant) -> Vec<Out> {
+        let before = self.before();
+        let command = self.app.seek_abs(target);
+        self.command_out(command, before, time_pos, now)
+    }
+
+    /// The outs for the app's answer to a key or a seek.
+    fn command_out(
+        &mut self,
+        command: Option<Command>,
+        before: (u32, String, f64),
+        time_pos: Option<f64>,
+        now: Instant,
+    ) -> Vec<Out> {
+        let mut out = vec![];
+        match command {
             Some(Command::SetVolume(v)) => {
                 self.volume_out(now, true, &mut out);
                 out.push(Out::SegmentVolume(f64::from(v)));

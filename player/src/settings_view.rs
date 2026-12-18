@@ -11,6 +11,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 use crate::form::{Form, Source};
+use crate::mouse::{self, Target, hot_line, key_parts};
 use crate::settings::{Kind, Setting, SettingValue};
 use crate::station::Station;
 
@@ -124,6 +125,8 @@ pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, n
             let order = descriptor.screen_order();
             let selected = order.get(form.row).copied();
             let mut lines: Vec<Line> = vec![];
+            // The setting each line shows: (place in the screen order, kind).
+            let mut line_rows: Vec<Option<(usize, Kind)>> = vec![];
             let mut selected_line = 0;
             // The label column fits the longest label (26 at least).
             let label_w = descriptor
@@ -138,10 +141,12 @@ pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, n
                     format!("config file unreadable, showing defaults: {why}"),
                     Style::default().fg(Color::Red),
                 )));
+                line_rows.push(None);
             }
             for (group, list) in descriptor.groups() {
                 if !lines.is_empty() {
                     lines.push(Line::from(""));
+                    line_rows.push(None);
                 }
                 let title = if group.is_empty() {
                     "General".into()
@@ -152,6 +157,7 @@ pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, n
                     title,
                     Style::default().fg(Color::Red).add_modifier(BOLD),
                 )));
+                line_rows.push(None);
                 for i in list {
                     let s = &descriptor.settings[i];
                     let v = config.value(s);
@@ -172,6 +178,7 @@ pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, n
                         value_style = value_style.add_modifier(Modifier::REVERSED);
                     }
                     let marker = if is_selected { "▸ " } else { "  " };
+                    line_rows.push(order.iter().position(|&o| o == i).map(|p| (p, s.kind)));
                     lines.push(Line::from(vec![
                         Span::styled(format!("{marker}{:<label_w$}", s.label), row_style),
                         Span::styled(
@@ -194,6 +201,30 @@ pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, n
                     .saturating_sub(height / 2)
                     .min(lines.len() - height)
             };
+            // Clicks: the row selects; the control changes (a slider by
+            // where it is clicked or dragged).
+            for (y, row) in line_rows.iter().skip(offset).take(height).enumerate() {
+                let Some((place, kind)) = *row else { continue };
+                let line = Rect { y: body.y + y as u16, height: 1, ..body };
+                mouse::add(line, Target::SettingRow(place));
+                let x = line.x + 2 + label_w as u16 + 1;
+                let control = Rect {
+                    x,
+                    width: (SLIDER as u16).min(line.right().saturating_sub(x)),
+                    ..line
+                };
+                mouse::add(
+                    control,
+                    match kind {
+                        Kind::Number => Target::Slider {
+                            row: place,
+                            x: control.x,
+                            width: control.width,
+                        },
+                        _ => Target::SettingToggle(place),
+                    },
+                );
+            }
             frame.render_widget(
                 Paragraph::new(
                     lines
@@ -243,48 +274,72 @@ pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, n
             note,
         );
     }
-    let key = |k: &'static str| Span::styled(k, Style::default().add_modifier(BOLD));
+    // Every key label is clickable; [Preview] too.
+    let bold = Style::default().add_modifier(BOLD);
+    let key = |k: &'static str| key_parts(k, bold, mouse::code_of);
+    let text = |t: &'static str| vec![(Span::raw(t), None)];
+    let [first, second] =
+        Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(keys);
     let lines = if form.editing.is_some() {
-        vec![Line::from(vec![
-            Span::raw("typing: "),
-            key("enter"),
-            Span::raw(" save  "),
-            key("esc"),
-            Span::raw(" cancel  "),
-            key("backspace"),
-            Span::raw(" delete"),
-        ])]
+        vec![hot_line(
+            first,
+            [
+                text("typing: "),
+                key("enter"),
+                text(" save  "),
+                key("esc"),
+                text(" cancel  "),
+                key("backspace"),
+                text(" delete"),
+            ]
+            .concat(),
+        )]
     } else {
         vec![
-            Line::from(vec![
-                key("↑/↓"),
-                Span::raw(" choose  "),
-                key("←/→"),
-                Span::raw(" change  "),
-                key("enter"),
-                Span::raw(" toggle/edit  "),
-                key("r"),
-                Span::raw(" default  "),
-                key("v"),
-                Span::raw(if form.current_tab().track == "player" {
-                    " hear the radio sound  "
-                } else {
-                    " preview  "
-                }),
-                key("tab"),
-                Span::raw(" next track"),
-            ]),
-            Line::from(vec![
-                key("s/esc"),
-                Span::raw(" back  "),
-                key("space"),
-                Span::raw(" play/pause  "),
-                key("+/-"),
-                Span::raw(" volume  "),
-                key("q"),
-                Span::raw(" quit   "),
-                Span::styled("saved to config/<track>.toml at once", dim()),
-            ]),
+            hot_line(
+                first,
+                [
+                    key("↑/↓"),
+                    text(" choose  "),
+                    key("←/→"),
+                    text(" change  "),
+                    key("enter"),
+                    text(" toggle/edit  "),
+                    key("r"),
+                    text(" default  "),
+                    key("v"),
+                    text(if form.current_tab().track == "player" {
+                        " hear the radio sound  "
+                    } else {
+                        " preview  "
+                    }),
+                    key("tab"),
+                    text(" next track  "),
+                    vec![(
+                        Span::styled(
+                            "[Preview]",
+                            Style::default().fg(Color::Black).bg(Color::Gray),
+                        ),
+                        Some(Target::Preview),
+                    )],
+                ]
+                .concat(),
+            ),
+            hot_line(
+                second,
+                [
+                    key("s/esc"),
+                    text(" back  "),
+                    key("space"),
+                    text(" play/pause  "),
+                    key("+/-"),
+                    text(" volume  "),
+                    key("q"),
+                    text(" quit   "),
+                    vec![(Span::styled("saved to config/<track>.toml at once", dim()), None)],
+                ]
+                .concat(),
+            ),
         ]
     };
     frame.render_widget(Paragraph::new(lines), keys);
@@ -308,10 +363,10 @@ fn draw_tabs(frame: &mut Frame, form: &Form, area: Rect) {
                 .bg(Color::Red)
                 .add_modifier(BOLD);
         }
-        spans.push(Span::styled(text, style));
-        spans.push(Span::raw("  "));
+        spans.push((Span::styled(text, style), Some(Target::Tab(i))));
+        spans.push((Span::raw("  "), None));
     }
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    frame.render_widget(Paragraph::new(hot_line(area, spans)), area);
 }
 
 #[cfg(test)]

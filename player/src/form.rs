@@ -310,6 +310,43 @@ impl Form {
         FormOut::Nothing
     }
 
+    /// Opens tab `i` (a click on it). Ignored while typing.
+    pub fn select_tab(&mut self, i: usize) {
+        if self.editing.is_none() && i < self.tabs.len() && i != self.tab {
+            self.tab = i;
+            self.row = 0;
+        }
+    }
+
+    /// Selects row `row` of the current tab (a click on it). Ignored while
+    /// typing.
+    pub fn select_row(&mut self, row: usize) {
+        if self.editing.is_none() && row < self.rows() {
+            self.row = row;
+        }
+    }
+
+    /// Sets the selected number setting to the point `t` (0–1) along its
+    /// slider, on its step (a click or drag on the slider).
+    pub fn set_fraction(&mut self, t: f64) -> FormOut {
+        if self.editing.is_some() {
+            return FormOut::Nothing;
+        }
+        let Some((s, value)) = self.selected() else {
+            return FormOut::Nothing;
+        };
+        if s.kind != Kind::Number {
+            return FormOut::Nothing;
+        }
+        let (min, max) = (s.min.unwrap_or(0.), s.max.unwrap_or(1.));
+        let n = min + t.clamp(0., 1.) * (max - min);
+        let new = SettingValue::Number(s.stepped(n, 0));
+        if new == value {
+            return FormOut::Nothing;
+        }
+        self.save(Some(new))
+    }
+
     fn edit_key(&mut self, key: FormKey) -> FormOut {
         let Some(text) = &mut self.editing else {
             return FormOut::Nothing;
@@ -420,6 +457,32 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn clicks_pick_tabs_rows_and_slider_points() {
+        let dir = temp_dir("form-clicks");
+        let mut f = form_in(&dir);
+        f.select_row(2);
+        assert_eq!(f.selected().unwrap().0.key, "hum");
+        assert_eq!(
+            f.set_fraction(1.),
+            FormOut::Changed {
+                track: "player".into(),
+                key: "hum".into()
+            }
+        );
+        assert_eq!(file(&dir, "player"), "hum = 1.0\n");
+        // Low cut 200–500 by 10: 0.5 is 350 Hz.
+        f.select_row(3);
+        f.set_fraction(0.5);
+        assert_eq!(f.selected().unwrap().1, SettingValue::Number(350.));
+        assert_eq!(f.set_fraction(0.5), FormOut::Nothing, "already there");
+        f.select_tab(2);
+        assert_eq!((f.tab, f.row), (2, 0));
+        f.select_row(99);
+        assert_eq!(f.row, 0, "out of range: ignored");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn breaking_skips_gap_is_a_toggle_on_the_player_tab() {
         let dir = temp_dir("form-breaking");
         let mut f = form_in(&dir);
@@ -485,7 +548,7 @@ pub(crate) mod tests {
         for _ in 0..30 {
             f.key(FormKey::Down);
         }
-        assert_eq!(f.selected().unwrap().0.key, "news_repo");
+        assert_eq!(f.selected().unwrap().0.key, "mouse");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

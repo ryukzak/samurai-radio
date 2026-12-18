@@ -12,6 +12,7 @@ pub const RADIO_SOUND: &str = "Radio sound";
 pub const ON_AIR: &str = "On air";
 pub const PLAYBACK: &str = "Playback";
 pub const STUDIO: &str = "Studio";
+pub const SCREEN: &str = "Screen";
 
 /// The player's descriptor (settings v1).
 pub fn descriptor() -> Descriptor {
@@ -176,6 +177,11 @@ pub fn descriptor() -> Descriptor {
             "default": "", "live": true,
             "help": "The git repo g reads for news (radio-writer git-news --repo). Empty: the git top level of the folder the player was started in.",
         }),
+        json!({
+            "key": "mouse", "label": "Mouse", "group": SCREEN, "type": "bool",
+            "default": true, "live": true,
+            "help": "Click, double-click, right-click, drag and scroll in the terminal. Off: the terminal's own text selection works again; every key still works.",
+        }),
     ];
     let d: Descriptor = serde_json::from_value(json!({
         "v": 1,
@@ -202,6 +208,8 @@ pub struct PlayerSettings {
     pub air_mode: AirMode,
     /// The repo for git news; empty means the start folder's git top level.
     pub news_repo: String,
+    /// Mouse capture in the TUI.
+    pub mouse: bool,
 }
 
 /// Whether ready segments air on their own.
@@ -270,6 +278,10 @@ impl PlayerSettings {
                 _ => AirMode::Manual,
             },
             news_repo: text("news_repo").trim().to_string(),
+            mouse: d
+                .get("mouse")
+                .and_then(|s| c.value(s).as_bool())
+                .unwrap_or(true),
         }
     }
 
@@ -291,7 +303,7 @@ mod tests {
         let json = serde_json::to_string_pretty(&d).unwrap();
         assert_eq!(Descriptor::parse(&json).unwrap(), d);
         let groups: Vec<String> = d.groups().into_iter().map(|(g, _)| g).collect();
-        assert_eq!(groups, [RADIO_SOUND, ON_AIR, PLAYBACK, STUDIO]);
+        assert_eq!(groups, [RADIO_SOUND, ON_AIR, PLAYBACK, STUDIO, SCREEN]);
         let radio: Vec<&str> = d
             .settings
             .iter()
@@ -337,6 +349,7 @@ mod tests {
         assert_eq!(s.news_repo, "");
         assert_eq!((s.radio.hiss, s.radio.crackle), (0.35, 0.35), "quieter noise");
         assert!(s.breaking_skips_gap, "breaking news skips the gap by default");
+        assert!(s.mouse, "the mouse is on by default");
         let mut table = toml::Table::new();
         table.insert("hiss".into(), toml::Value::Float(0.9));
         table.insert("duck_level".into(), toml::Value::Integer(40));

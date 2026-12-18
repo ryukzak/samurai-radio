@@ -17,14 +17,14 @@ use ratatui::widgets::{Block, BorderType, Borders, Cell, Gauge, Paragraph, Row, 
 
 pub use crate::app::{App, State};
 use crate::app::{Key, View};
-use crate::deck::{Deck, Events, PreviewResult, spawn_preview};
-use crate::form::{Form, FormKey, FormOut};
-use crate::player_settings::{self, PlayerSettings};
+use crate::deck::{Deck, Events, PreviewResult};
+use crate::form::{Form, FormKey};
+use crate::mouse::{self, Pane, Target};
+use crate::player_settings::PlayerSettings;
 use crate::settings::FileWatch;
-use crate::settings_view;
 use crate::station::{Out, Station};
-use crate::studio::{Dialog, Handled, Studio};
-use crate::studio_view::{View as WideView, WIDE_FROM, draw_dialogs, draw_wide};
+use crate::studio::Studio;
+use crate::ui::Ui;
 
 /// How often the resume point is saved while playing.
 pub const SAVE_EVERY: Duration = Duration::from_secs(10);
@@ -187,6 +187,7 @@ fn draw_now_playing(frame: &mut Frame, station: &Station, area: Rect, now: Insta
         )),
         title,
     );
+    mouse::add(bar, Target::Progress { x: bar.x, width: bar.width });
     frame.render_widget(
         Gauge::default()
             .gauge_style(Style::default().fg(Color::Red).bg(Color::Black))
@@ -297,8 +298,15 @@ pub(crate) fn draw_list(frame: &mut Frame, app: &mut App, area: Rect) -> usize {
         ));
     let inner = block.inner(area);
     frame.render_widget(block, area);
+    mouse::add(area, Target::Pane(Pane::Playlist));
     let rows_shown = inner.height as usize;
     let range = app.list.layout(rows_shown);
+    for (y, i) in range.clone().enumerate() {
+        mouse::add(
+            Rect { y: inner.y + y as u16, height: 1, ..inner },
+            Target::PlaylistRow(i),
+        );
+    }
     let progress = progress_text(app);
     let rows: Vec<Row> = range
         .map(|i| {
@@ -346,33 +354,46 @@ pub(crate) fn draw_list(frame: &mut Frame, app: &mut App, area: Rect) -> usize {
 }
 
 fn draw_help(frame: &mut Frame, app: &App, area: Rect) {
-    let key = |k: &'static str| Span::styled(k, Style::default().add_modifier(BOLD));
+    // Every key label is clickable.
+    let bold = Style::default().add_modifier(BOLD);
+    let key = |k: &'static str| mouse::key_parts(k, bold, mouse::code_of);
+    let text = |t: &'static str| vec![(Span::raw(t), None)];
+    let [first, second] =
+        Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
     let lines = vec![
-        Line::from(vec![
-            key("space"),
-            Span::raw(" play/pause  "),
-            key("←/→"),
-            Span::raw(" -30s/+30s  "),
-            key("n/b"),
-            Span::raw(" next/prev  "),
-            key("+/-"),
-            Span::raw(" volume  "),
-            key("j"),
-            Span::raw(" studio"),
-        ]),
-        Line::from(vec![
-            key("↑/↓"),
-            Span::raw(" select "),
-            key("enter"),
-            Span::raw(" play it  "),
-            key("l/p"),
-            Span::raw(" list  "),
-            key("s"),
-            Span::raw(" settings  "),
-            key("q"),
-            Span::raw(" quit  "),
-            Span::styled(app.source.clone(), dim()),
-        ]),
+        mouse::hot_line(
+            first,
+            [
+                key("space"),
+                text(" play/pause  "),
+                key("←/→"),
+                text(" -30s/+30s  "),
+                key("n/b"),
+                text(" next/prev  "),
+                key("+/-"),
+                text(" volume  "),
+                key("j"),
+                text(" studio"),
+            ]
+            .concat(),
+        ),
+        mouse::hot_line(
+            second,
+            [
+                key("↑/↓"),
+                text(" select "),
+                key("enter"),
+                text(" play it  "),
+                key("l/p"),
+                text(" list  "),
+                key("s"),
+                text(" settings  "),
+                key("q"),
+                text(" quit  "),
+                vec![(Span::styled(app.source.clone(), dim()), None)],
+            ]
+            .concat(),
+        ),
     ];
     frame.render_widget(Paragraph::new(lines), area);
 }
@@ -422,15 +443,39 @@ pub fn news_repo(settings: &PlayerSettings) -> Option<std::path::PathBuf> {
     }
 }
 
+/// Turns mouse capture on or off (SGR reporting: iTerm2 and Terminal.app).
+fn set_mouse(on: bool) {
+    use ratatui::crossterm::event::{DisableMouseCapture, EnableMouseCapture};
+    use ratatui::crossterm::execute;
+    let mut out = std::io::stdout();
+    let _ = if on {
+        execute!(out, EnableMouseCapture)
+    } else {
+        execute!(out, DisableMouseCapture)
+    };
+}
+
+/// On a panic the mouse is released before the terminal is restored (the
+/// hook `ratatui::init` installed runs next), so the shell does not get
+/// mouse codes typed into it.
+fn release_mouse_on_panic() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        set_mouse(false);
+        previous(info);
+    }));
+}
+
 /// Runs the UI until q, starting the current episode at `start` seconds.
 /// Saves the resume point to `state_path` every [`SAVE_EVERY`] and on the
-/// way out. `ratatui::init` puts the terminal back on panic; the terminal
-/// is also restored on every return path here.
+/// way out. `ratatui::init` puts the terminal back on panic (the mouse is
+/// released first); the terminal is also restored on every return path
+/// here.
 pub fn run(
     deck: &Deck,
     events: &Events,
     mut station: Station,
-    mut form: Form,
+    form: Form,
     start: f64,
     state_path: Option<&Path>,
 ) -> Result<()> {
@@ -448,83 +493,70 @@ pub fn run(
     let player_toml = crate::settings::config_path("player");
     let mut watch = FileWatch::new(&player_toml);
     let mut last_watch = Instant::now();
-    let mut studio = Studio::default_dirs(news_repo(&station.settings));
+    let studio = Studio::default_dirs(news_repo(&station.settings));
     let home = crate::home::radio_home();
     let mut terminal = ratatui::init();
+    release_mouse_on_panic();
+    let mut mouse_on = station.settings.mouse;
+    set_mouse(mouse_on);
+    let size = terminal.size()?;
+    let mut ui = Ui::new(station, studio, form, (size.width, size.height), preview_tx);
     let mut last_save = Instant::now();
-    let mut page = 10;
     let result = (|| -> Result<()> {
         loop {
             let now = Instant::now();
             while let Ok(event) = events.music.try_recv() {
-                let outs = station.music_event(&event);
+                let outs = ui.station.music_event(&event);
                 run_all(outs, &mut logs)?;
             }
             while let Ok(event) = events.segment.try_recv() {
-                let outs = station.segment_event(&event, Instant::now());
+                let outs = ui.station.segment_event(&event, Instant::now());
                 run_all(outs, &mut logs)?;
             }
             while let Ok((track, result)) = preview_rx.try_recv() {
                 let outs = match result {
-                    Ok(path) => station.preview(&track, path, false, Instant::now()),
+                    Ok(path) => ui.station.preview(&track, path, false, Instant::now()),
                     Err(why) => {
-                        form.say_now(format!("preview failed: {why}"));
+                        ui.form.say_now(format!("preview failed: {why}"));
                         vec![]
                     }
                 };
                 run_all(outs, &mut logs)?;
             }
+            if ui.own_write {
+                ui.own_write = false;
+                watch.changed(&player_toml); // our own write
+            }
             if last_watch.elapsed() >= WATCH_EVERY {
                 last_watch = Instant::now();
                 if watch.changed(&player_toml) {
-                    form.reload("player");
-                    let outs = station.set_settings(PlayerSettings::load(), Instant::now());
+                    ui.form.reload("player");
+                    let outs = ui.station.set_settings(PlayerSettings::load(), Instant::now());
                     run_all(outs, &mut logs)?;
-                    studio.repo = news_repo(&station.settings);
+                    ui.studio.repo = news_repo(&ui.station.settings);
                 }
             }
-            studio.tick(&mut station, Instant::now());
-            if let Some(note) = studio.take_note() {
-                station.say(note);
+            if ui.station.settings.mouse != mouse_on {
+                mouse_on = ui.station.settings.mouse;
+                set_mouse(mouse_on);
             }
-            run_all(station.tick(Instant::now(), Utc::now()), &mut logs)?;
+            ui.studio.tick(&mut ui.station, Instant::now());
+            if let Some(note) = ui.studio.take_note() {
+                ui.station.say(note);
+            }
+            run_all(ui.station.tick(Instant::now(), Utc::now()), &mut logs)?;
             // The deck's verdicts on filter changes: shown as a note.
             for log in logs.drain(..) {
                 if log["mpv"].as_str().is_some_and(|v| v != "success") {
-                    form.say_now(format!("mpv refused a filter change: {}", log["mpv"]));
+                    ui.form.say_now(format!("mpv refused a filter change: {}", log["mpv"]));
                 }
             }
             if last_save.elapsed() >= SAVE_EVERY {
-                save(&station, deck, state_path);
+                save(&ui.station, deck, state_path);
                 last_save = Instant::now();
             }
-            let wide = terminal.size()?.width >= WIDE_FROM;
-            terminal.draw(|f| {
-                let view = WideView {
-                    form: &form,
-                    now: Instant::now(),
-                    local: chrono::Local::now(),
-                    home: &home,
-                };
-                let shown = if wide {
-                    draw_wide(f, &mut station, &studio, &view)
-                } else if studio.dialog == Some(Dialog::Settings) {
-                    settings_view::draw(f, &form, &station, Instant::now());
-                    0
-                } else {
-                    let shown = draw(f, &mut station, Instant::now());
-                    let dialog = draw_dialogs(f, &mut station, &studio, &view);
-                    if studio.dialog == Some(Dialog::Playlist) {
-                        dialog
-                    } else {
-                        shown
-                    }
-                };
-                if shown > 0 {
-                    page = shown.saturating_sub(1).max(1);
-                }
-            })?;
-            let wait = if station.busy(now) || studio.jobs.any_running() {
+            terminal.draw(|f| ui.draw(f, &home))?;
+            let wait = if ui.station.busy(now) || ui.studio.jobs.any_running() {
                 RAMP_TICK
             } else {
                 IDLE_TICK
@@ -532,159 +564,23 @@ pub fn run(
             if !event::poll(wait)? {
                 continue;
             }
-            let TermEvent::Key(press) = event::read()? else {
-                continue;
+            let outs = match event::read()? {
+                TermEvent::Key(press) if press.kind == KeyEventKind::Press => {
+                    ui.key(press.code, press.modifiers, deck.music.time_pos())
+                }
+                TermEvent::Mouse(m) if mouse_on => {
+                    ui.mouse(m, deck.music.time_pos(), Instant::now())
+                }
+                _ => continue,
             };
-            if press.kind != KeyEventKind::Press {
-                continue;
-            }
-            let ctrl_c =
-                press.code == KeyCode::Char('c') && press.modifiers.contains(KeyModifiers::CONTROL);
-            let mut action = None;
-            match studio.dialog.clone() {
-                _ if ctrl_c => {}
-                Some(Dialog::Settings) => {
-                    if let Some(k) = form_key_of(press.code, form.editing.is_some()) {
-                        match form.key(k) {
-                            FormOut::Nothing => {}
-                            FormOut::Changed { track, .. } => {
-                                if track == "player"
-                                    && let Some(config) = form.config("player")
-                                {
-                                    let new = PlayerSettings::from_config(
-                                        &player_settings::descriptor(),
-                                        config,
-                                    );
-                                    let outs = station.set_settings(new, Instant::now());
-                                    run_all(outs, &mut logs)?;
-                                    studio.repo = news_repo(&station.settings);
-                                    watch.changed(&player_toml); // our own write
-                                }
-                            }
-                            FormOut::Preview { track, argv } => {
-                                form.say_now(format!("rendering a {track} preview..."));
-                                spawn_preview(track, argv, preview_tx.clone());
-                            }
-                            FormOut::PreviewEffect => {
-                                match crate::segments::latest_effect_audio(&station.spool.segments) {
-                                    Some(audio) => {
-                                        let outs =
-                                            station.preview("player", audio, true, Instant::now());
-                                        run_all(outs, &mut logs)?;
-                                    }
-                                    None => form.say_now(
-                                        "no am_1930s segment in segments/ to preview the radio sound with",
-                                    ),
-                                }
-                            }
-                        }
-                        continue;
-                    }
-                    if form.editing.is_some() {
-                        continue;
-                    }
-                    if matches!(press.code, KeyCode::Esc | KeyCode::Char('s')) {
-                        studio.dialog = None;
-                        continue;
-                    }
-                }
-                Some(Dialog::Write(_)) => {
-                    if let Handled::Act(a) = studio.editor_key(press.code, press.modifiers) {
-                        action = Some(a);
-                    } else {
-                        continue;
-                    }
-                }
-                Some(Dialog::Schedule(_)) => {
-                    if let Handled::Act(a) = studio.picker_key(press.code, Utc::now()) {
-                        action = Some(a);
-                    } else {
-                        continue;
-                    }
-                }
-                Some(Dialog::Playlist) => {
-                    if matches!(press.code, KeyCode::Esc | KeyCode::Char('p')) {
-                        studio.dialog = None;
-                        continue;
-                    }
-                    if press.code == KeyCode::Enter {
-                        let outs =
-                            station.key(Key::Enter, deck.music.time_pos(), page, Instant::now());
-                        studio.dialog = None;
-                        run_all(outs, &mut logs)?;
-                        continue;
-                    }
-                }
-                Some(Dialog::Overlay) | None => {
-                    if press.code == KeyCode::Char('s') {
-                        form.rediscover_missing();
-                        studio.dialog = Some(Dialog::Settings);
-                        continue;
-                    }
-                    match studio.key(press.code, &station, wide) {
-                        Handled::Yes => continue,
-                        Handled::Act(a) => action = Some(a),
-                        Handled::No => {}
-                    }
-                }
-            }
-            if let Some(a) = action {
-                let (outs, _) = studio.act(a, &mut station, Instant::now(), Utc::now());
-                run_all(outs, &mut logs)?;
-                continue;
-            }
-            let Some(key) = key_of(press.code, press.modifiers) else {
-                continue;
-            };
-            let in_dialog = studio.dialog.is_some();
-            let music_key = matches!(
-                key,
-                Key::Quit
-                    | Key::PlayPause
-                    | Key::VolumeUp
-                    | Key::VolumeDown
-                    | Key::Next
-                    | Key::Previous
-            );
-            let list_key = matches!(
-                key,
-                Key::Up
-                    | Key::Down
-                    | Key::PageUp
-                    | Key::PageDown
-                    | Key::Home
-                    | Key::End
-                    | Key::Current
-            );
-            if in_dialog && !music_key && !(studio.dialog == Some(Dialog::Playlist) && list_key) {
-                continue;
-            }
-            if wide && !in_dialog && (list_key || key == Key::Enter || key == Key::ToggleList) {
-                // On the wide screen the episode list lives in the playlist dialog.
-                if key == Key::ToggleList {
-                    studio.dialog = Some(Dialog::Playlist);
-                }
-                continue;
-            }
-            // The list keys open the list when it does not fit under now
-            // playing.
-            if !wide
-                && matches!(key, Key::Up | Key::Down | Key::Home | Key::End | Key::Enter)
-                && station.app.view == View::NowPlaying
-                && !station.app.single_url
-                && terminal.size()?.height < list_fits_from()
-            {
-                station.app.view = View::List;
-                continue;
-            }
-            let outs = station.key(key, deck.music.time_pos(), page, Instant::now());
             if !run_all(outs, &mut logs)? {
                 return Ok(());
             }
         }
     })();
-    save(&station, deck, state_path);
-    let _ = run_all(station.shutdown(Instant::now()), &mut logs);
+    save(&ui.station, deck, state_path);
+    let _ = run_all(ui.station.shutdown(Instant::now()), &mut logs);
+    set_mouse(false);
     ratatui::restore();
     result
 }
@@ -694,7 +590,7 @@ const RAMP_TICK: Duration = Duration::from_millis(30);
 const IDLE_TICK: Duration = Duration::from_millis(200);
 
 /// The terminal height from which the list shows under now playing.
-fn list_fits_from() -> u16 {
+pub(crate) fn list_fits_from() -> u16 {
     // Borders 2, header 1, blank 1, now playing 7, help 2.
     13 + MIN_LIST_ROWS
 }
