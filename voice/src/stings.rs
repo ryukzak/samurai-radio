@@ -3,7 +3,6 @@
 //! - flash: a 1 kHz telegraph "flash" (three dots, a pause, then dots again, 1.6 s);
 //! - a 0.35 s gap between a sting and the voice.
 
-use crate::script::Kind;
 use std::f64::consts::TAU;
 
 pub const GAP_S: f64 = 0.35;
@@ -39,16 +38,46 @@ pub enum Sting {
     Flash,
 }
 
-/// Stings before and after the voice for a script kind (`enabled` = the `stings` setting).
-/// breaking: flash, then a closing chime; station_id and roundup: chime; aside: nothing.
-pub fn for_kind(kind: Kind, enabled: bool) -> (Option<Sting>, Option<Sting>) {
+/// The per-kind sting setting (`sting_routine`, `sting_news`, `sting_breaking`, `sting_retro`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    Chime,
+    Flash,
+    None,
+}
+
+impl Choice {
+    pub const ALL: [&'static str; 3] = ["chime", "flash", "none"];
+
+    pub fn parse(s: &str) -> Option<Choice> {
+        match s.trim().to_lowercase().as_str() {
+            "chime" => Some(Choice::Chime),
+            "flash" => Some(Choice::Flash),
+            "none" => Some(Choice::None),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Choice::Chime => "chime",
+            Choice::Flash => "flash",
+            Choice::None => "none",
+        }
+    }
+}
+
+/// Stings before and after the voice for a sting choice (`enabled` = the `stings` master switch).
+/// chime: a chime before; flash: the bulletin pattern, a telegraph flash before and a chime
+/// after; none: nothing.
+pub fn layout(choice: Choice, enabled: bool) -> (Option<Sting>, Option<Sting>) {
     if !enabled {
         return (None, None);
     }
-    match kind {
-        Kind::Breaking => (Some(Sting::Flash), Some(Sting::Chime)),
-        Kind::StationId | Kind::Roundup => (Some(Sting::Chime), None),
-        Kind::Aside => (None, None),
+    match choice {
+        Choice::Chime => (Some(Sting::Chime), None),
+        Choice::Flash => (Some(Sting::Flash), Some(Sting::Chime)),
+        Choice::None => (None, None),
     }
 }
 
@@ -115,13 +144,11 @@ pub fn render_at(s: Sting, rate: u32, gain_db: f64) -> Vec<f32> {
 pub fn assemble(
     voice: &[f32],
     rate: u32,
-    kind: Kind,
-    stings: bool,
+    (pre, post): (Option<Sting>, Option<Sting>),
     sting_gain_db: f64,
     intro_s: f64,
     outro_s: f64,
 ) -> Vec<f32> {
-    let (pre, post) = for_kind(kind, stings);
     let mut out = silence(intro_s, rate);
     if let Some(s) = pre {
         out.extend(render_at(s, rate, sting_gain_db));
@@ -141,17 +168,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sting_selection_by_kind() {
+    fn sting_layout_per_choice() {
         assert_eq!(
-            for_kind(Kind::Breaking, true),
+            layout(Choice::Flash, true),
             (Some(Sting::Flash), Some(Sting::Chime))
         );
-        assert_eq!(for_kind(Kind::StationId, true), (Some(Sting::Chime), None));
-        assert_eq!(for_kind(Kind::Roundup, true), (Some(Sting::Chime), None));
-        assert_eq!(for_kind(Kind::Aside, true), (None, None));
-        for k in [Kind::Breaking, Kind::StationId, Kind::Roundup, Kind::Aside] {
-            assert_eq!(for_kind(k, false), (None, None));
+        assert_eq!(layout(Choice::Chime, true), (Some(Sting::Chime), None));
+        assert_eq!(layout(Choice::None, true), (None, None));
+        for c in [Choice::Chime, Choice::Flash, Choice::None] {
+            assert_eq!(layout(c, false), (None, None));
+            assert_eq!(Choice::parse(c.as_str()), Some(c));
         }
+        assert_eq!(Choice::parse(" Flash "), Some(Choice::Flash));
+        assert_eq!(Choice::parse("gong"), None);
     }
 
     #[test]
@@ -216,16 +245,19 @@ mod tests {
         let r = 1000;
         let v = vec![0.5; 3000];
         let gap = secs(GAP_S, r);
-        let a = assemble(&v, r, Kind::Breaking, true, 0.0, 0.4, 0.6);
+        let a = assemble(&v, r, layout(Choice::Flash, true), 0.0, 0.4, 0.6);
         assert_eq!(a.len(), 400 + 1600 + gap + 3000 + gap + 1740 + 600);
         assert_eq!(a[400 + 1600 + gap], 0.5);
         assert_eq!(
-            assemble(&v, r, Kind::StationId, true, 0.0, 0.0, 0.0).len(),
+            assemble(&v, r, layout(Choice::Chime, true), 0.0, 0.0, 0.0).len(),
             1740 + gap + 3000
         );
-        assert_eq!(assemble(&v, r, Kind::Aside, true, 8.0, 0.0, 0.0), v);
         assert_eq!(
-            assemble(&v, r, Kind::Breaking, false, 8.0, 0.1, 0.2).len(),
+            assemble(&v, r, layout(Choice::None, true), 8.0, 0.0, 0.0),
+            v
+        );
+        assert_eq!(
+            assemble(&v, r, layout(Choice::Flash, false), 8.0, 0.1, 0.2).len(),
             100 + 3000 + 200
         );
     }
@@ -258,7 +290,7 @@ mod tests {
         );
         // In the layout, the sting samples (and only they) are lifted.
         let v = vec![0.5f32; 1000];
-        let a = assemble(&v, r, Kind::StationId, true, 10.0, 0.0, 0.0);
+        let a = assemble(&v, r, layout(Choice::Chime, true), 10.0, 0.0, 0.0);
         let c = chime(r);
         let k = 1000; // a sample inside the first note
         assert!((a[k] / c[k] - 3.162_278).abs() < 1e-3);

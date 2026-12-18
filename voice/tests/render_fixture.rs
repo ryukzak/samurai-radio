@@ -44,13 +44,14 @@ fn renders_station_id_fixture_with_the_real_model() {
     assert_eq!(seg["script_id"], "fx-003-station-id");
     assert_eq!(seg["kind"], "station_id");
     assert_eq!(seg["priority"], 10);
-    assert_eq!(seg["effect"], "am_1930s");
+    // Default bake_effect = true: the chain is baked in, so the segment has no `effect`.
+    assert!(seg.get("effect").is_none(), "{seg}");
     assert_eq!(
         seg["transcript"],
         "You're listening to Samurai Radio! ... Stay tuned!"
     );
     let dur = seg["duration_seconds"].as_f64().unwrap();
-    // intro 0.4 + chime 1.74 + gap 0.35 + ~2-4 s of speech + outro 0.6
+    // intro 0.2 + chime 1.74 + gap 0.35 + ~2-4 s of speech + outro 0.4
     assert!((4.0..12.0).contains(&dur), "duration {dur}");
     let lufs = seg["loudness_lufs"].as_f64().unwrap();
     assert!((lufs + 16.0).abs() < 1.5, "loudness {lufs}");

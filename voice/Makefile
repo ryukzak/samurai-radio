@@ -4,7 +4,7 @@ BIN := ./target/release/radio-voice
 LINE ?= Good evening, ladies and gentlemen! This is Samurai Radio, and the news is hot off the wire.
 
 .PHONY: build test models-design models-base spike spike-design spike-s5 spike-blind \
-        demo-v1 demo-v1-radio demo-v2 demo-v2b demo-v2c preview pick-ref clean-spike
+        demo-v1 demo-v1-radio demo-v2 demo-v2b demo-v2c demo-v2d preview pick-ref clean-spike
 
 build:
 	cargo build --release
@@ -67,6 +67,11 @@ demo-v2b: build
 # line (no model); then renders the mixed line baked and plays it. NO_RENDER=1 skips the audio.
 demo-v2c: build
 	scripts/demo_v2c.sh
+
+# V2d: jingle kinds. Renders a routine intro, news, retro, breaking and a closing routine with the
+# per-kind stings; prints kind/routine/covers per segment, validates, plays (SILENT=1).
+demo-v2d: build
+	scripts/demo_v2d.sh
 
 # One short line (English, Russian, Spanish) with the settings in $$RADIO_HOME/config/voice.toml,
 # always with the am_1930s chain baked in; prints the audio path.
