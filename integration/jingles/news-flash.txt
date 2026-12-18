@@ -1,0 +1,2 @@
+# sting: flash
+Flash! News from the Samurai workshop. The player track has landed on master: seek, playlist and resume, all in one merge. More news as it breaks!

@@ -1,0 +1,2 @@
+# sting: flash
+The workshop weather report! Clear skies over master, scattered warnings in the test suite, and a gentle breeze of pull requests coming in from the east.
