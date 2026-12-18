@@ -361,8 +361,8 @@ fn draw_help(frame: &mut Frame, app: &App, area: Rect) {
             Span::raw(" studio"),
         ]),
         Line::from(vec![
-            key("↑/↓ home/end"),
-            Span::raw(" select  "),
+            key("↑/↓"),
+            Span::raw(" select "),
             key("enter"),
             Span::raw(" play it  "),
             key("l/p"),
@@ -370,7 +370,7 @@ fn draw_help(frame: &mut Frame, app: &App, area: Rect) {
             key("s"),
             Span::raw(" settings  "),
             key("q"),
-            Span::raw(" quit   "),
+            Span::raw(" quit  "),
             Span::styled(app.source.clone(), dim()),
         ]),
     ];
