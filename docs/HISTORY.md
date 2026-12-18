@@ -70,6 +70,45 @@ All times CET, from the git history.
 | 12:38 | Writer merged; first full news bulletin end to end |
 | 12:55 | Voice V2 and writer T2b built (render and news workers, settings), in review |
 | 13:00 | Player P3 merged: settings screen, live radio sound, airing, fades |
-| 13:08 | Player P3b under way: the 170 × 60 studio with the timeline |
+| 13:10 | Writer T2b news worker and voice V2 render worker merged: the spool runs end to end |
+| 13:24 | CI on GitHub Actions; the announcer speaks Russian and Spanish greetings |
+| 13:54 | Release kit: `samurai-radio` command, `make install`, Homebrew formula |
+| 14:11 | Player P3b merged: the 170 × 60 studio with a timeline, manual first |
+| 14:43 | Jingle kinds: routine, news, breaking, retro (writer, voice and player) |
+| 14:47 | Mouse support in the TUI; quieter radio noise |
+| 15:06 | `make station`: a merge into master rebuilds the station and restarts it |
+| 15:16 | One `config.toml` for all three programs, reloaded every second; weather now means repo and CI weather |
+| 15:27 | The radio break-in: static rises under the music, the music dips, the announcer cuts in |
+| 15:44 | Merge news since the last restart; Claude polishes hand-written drafts; jingles say *when* things happened |
+| 15:52 | First step of the Writer desk: formats for drafts and the news inbox |
+| 16:22 | The player takes the restart request (fade out, resume); merge news airs by itself 5 s after it is voiced; jingles 6 dB above the music |
+| 16:26 | Names in the news: first names from commits, handles made speakable, bots skipped |
+| 16:37 | End-to-end test: merge → rebuild → restart → news written → voiced → on air in about 35 s |
+| 16:45 | Feature freeze: a stabilization pass over master (bug hunters, verify, fix, re-test) |
 
-The day continues; this file will be updated as the station grows.
+## Where it stands at the demo
+
+- **A live station.** `make station` plays Music For Programming, and every merge into master
+  rebuilds the station in the background, restarts it without losing the place, and airs a short
+  bulletin about what was merged and who did it, in the announcer's voice, about a minute later.
+- **A studio.** The TUI shows the timeline (what played, what is next), the jingle studio, the
+  workers' state and a log. Jingles can be written by hand, polished by Claude, voiced, played now
+  or scheduled.
+- **An original voice.** Designed from a description, rendered locally on the Mac GPU, with a
+  1930s AM sound baked in.
+- **Built by agents, checked by agents.** Every milestone was built in its own worktree and verified
+  by an independent agent before it was merged; about thirty verified merges in one day.
+
+## Lessons from the day
+
+- **Contracts first paid off.** Agreeing on the spool formats in the first hour let three tracks run in
+  parallel all day with only additive changes.
+- **An independent verifier finds real bugs.** Several milestones failed their first review (a
+  timeline key acting on the wrong jingle, a lost calendar reminder, a test that only passed on macOS)
+  and were fixed before they reached master.
+- **Agents need a clear hand-off.** When the user sent new messages, agents sometimes took the newest
+  message as their task and refused the assigned one; a delegation note in every task fixed it.
+- **Hear it, don't just test it.** Loudness, the break-in and the voice were tuned by ear: the tests
+  prove the order of events, the ear decides whether it sounds like radio.
+
+See [ROADMAP.md](ROADMAP.md) for what is next.
