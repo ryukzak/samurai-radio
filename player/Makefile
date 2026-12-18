@@ -1,7 +1,7 @@
 # Samurai Radio, track 1: the player.
 CARGO ?= cargo
 
-.PHONY: build test demo-pfx demo-pfx-headless demo-p1 demo-p1-headless demo-p2 demo-p2-headless demo-p3 demo-p3-headless demo-p3b demo-p3b-headless demo-p3c demo-p3c-headless
+.PHONY: build test demo-hotfix demo-pfx demo-pfx-headless demo-p1 demo-p1-headless demo-p2 demo-p2-headless demo-p3 demo-p3-headless demo-p3b demo-p3b-headless demo-p3c demo-p3c-headless
 
 build:
 	$(CARGO) build --release
@@ -14,6 +14,11 @@ build:
 # All silent (--ao null) and offline.
 test:
 	$(CARGO) test
+
+# HOTFIX: a jingle at the current position that is still being voiced
+# keeps the music; it airs once voiced (fake voice takes 10 s; silent).
+demo-hotfix:
+	$(CARGO) test --lib hotfix -- --nocapture --test-threads=1
 
 # The TUI: plays the newest music-for-programming episode out loud.
 # space = play/pause, q = quit.
