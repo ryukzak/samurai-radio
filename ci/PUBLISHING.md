@@ -1,7 +1,7 @@
 # Before going public: decisions for the maintainer
 
 Nothing here is decided by the CI track. Each item needs a yes/no or a choice from you before the
-repository is made public. Facts were checked on master at 6f059ee (2026-12-18).
+repository is made public. Facts were checked on master at e262f4e (2026-12-18).
 
 ## 1. License for this repository
 
@@ -41,12 +41,13 @@ repository is made public. Facts were checked on master at 6f059ee (2026-12-18).
 
 ## 3. The voice
 
-- [ ] **Voice reference clips are our own generated voice**: the announcer was designed from a text
-      description with Qwen3-TTS VoiceDesign (`voice/texts/v*.desc`), then cloned from our own take.
-      No real person's or character's voice was used. Today the reference takes live in the
-      gitignored `voice/spike/` folder, so a fresh clone of the repo cannot speak until someone runs
-      the voice spike (`make -C voice spike`, `make -C voice pick-ref`). Decide: commit the chosen
-      reference clip (small WAV, our own) so `make radio` works from a clone, or document the steps.
+- [ ] **Voice reference clips are our own generated voice**: `voice/ref/station-B.wav` (438 KB,
+      the station voice) and `voice/ref/station-D.wav` (520 KB, alternative) are tracked since V2.
+      Per `voice/ref/README.md` both are unprocessed takes designed from a trait-only text
+      description with Qwen3-TTS 1.7B VoiceDesign (`voice/texts/v1.desc`); every broadcast is
+      cloned from them. No real person's or character's voice was used. Confirm you are fine
+      publishing them (they are what makes `make radio` speak from a fresh clone), and under which
+      license (the repo's, or e.g. CC-BY for the audio).
 - [ ] Keep the "original voice, never clone a real person" rule in the README (it is there now).
 
 ## 4. Internal names and data
@@ -63,6 +64,8 @@ repo is your call.
       `writer/src/fixtures.rs`, `writer/tests/offline.rs`: HealthSamurai org and repo names.
 - [ ] `contracts/fixtures/scripts/*.json`, `contracts/fixtures/segments/fx-002-roundup.segment.json`:
       news text about Aidbox / HealthSamurai.
+- [ ] `docs/ABOUT.md` and `docs/HISTORY.md`: the hackathon card and build history ("The soundtrack
+      to life at Health Samurai", Health Samurai Hackathon 2026).
 - [ ] Old root README said "for Health Samurai ... a little office gossip" (rewritten in this branch).
 - [ ] Absolute paths with the local user name (`/Users/<you>/src/samurai-radio`) in
       `docs/voice-research.md` and `writer/CHECKPOINT.md` (hygiene check prints them as warnings).
@@ -91,7 +94,6 @@ or genericize them (replace fixtures with synthetic orgs/repos/names) before pub
 
 - CI blocks tracked files over 5 MB, model weights, `.env`/keys, and token-shaped strings
   (`ci/hygiene.sh`), and runs gitleaks over the full history.
-- No secrets were found in tracked files at 6f059ee (the one `ghp_...` string is a deliberate fake
+- No secrets were found in tracked files at e262f4e (the one `ghp_...` string is a deliberate fake
   in a writer test, shorter than a real token, allowlisted by exact value in `.gitleaks.toml`).
-- Largest tracked file: 224 KB (`contracts/fixtures/segments/fx-002-roundup.m4a`); no blob over 5 MB
-  in history.
+- Largest tracked file: 520 KB (`voice/ref/station-D.wav`); no blob over 5 MB in history.

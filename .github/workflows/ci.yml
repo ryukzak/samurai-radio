@@ -87,8 +87,8 @@ jobs:
           # Offline: recorded fixtures + throwaway git repos, then the binary's own output is
           # checked by contracts/validate.py. Never calls claude, gh or the network.
           - { crate: writer, os: ubuntu-latest, test: make test }
-          # Metal build; unit tests only. Model weights are never present in CI, and no unit
-          # test needs them.
+          # Metal build. Model weights are never present in CI: build.rs then marks the
+          # real-model test (tests/render_fixture.rs) #[ignore]. Needs ffmpeg.
           - { crate: voice, os: macos-14, test: cargo test --locked --release }
     steps:
       - uses: actions/checkout@v4
@@ -107,6 +107,13 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: brew install mpv && mpv --version | head -n 1
+      - name: Install ffmpeg
+        # voice's render test runs its post-model pipeline (loudness, AM chain) through ffmpeg.
+        if: matrix.crate == 'voice'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew install ffmpeg && ffmpeg -hide_banner -version | head -n 1
       - uses: actions/setup-python@v5
         if: matrix.crate == 'writer'
         with:

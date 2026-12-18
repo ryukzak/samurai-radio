@@ -49,7 +49,7 @@ It runs the same checks as GitHub Actions and prints PASS / FAIL / SKIP per chec
 | format | `cargo fmt --check` |
 | lint | `cargo clippy --locked --all-targets -- -D warnings` |
 | build | `cargo build --locked --release` |
-| test | `player`: `cargo test` (needs mpv, silent); `writer`: `make test` (offline, needs git + python3 jsonschema); `voice`: `cargo test --release` (no model weights needed) |
+| test | `player`: `cargo test` (needs mpv, silent); `writer`: `make test` (offline, needs git + python3 jsonschema); `voice`: `cargo test --release` (needs ffmpeg; the real-model test is ignored without weights) |
 | dependencies | `cargo deny check --config deny.toml` (licenses, advisories, bans, sources) |
 | contracts | `python3 ci/check_schemas.py` and `python3 contracts/validate.py` |
 | shell | `shellcheck` on every tracked `*.sh` |

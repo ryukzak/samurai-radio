@@ -53,7 +53,8 @@ crate_test() {
   case $1 in
     # writer's make test also runs the binary offline and validates its output with contracts/validate.py.
     writer) make -C writer test ;;
-    # Model-dependent paths are never exercised by unit tests; no weights needed.
+    # Needs ffmpeg. Without weights in voice/models/, build.rs marks the real-model test #[ignore]
+    # (with weights present, e.g. in the main checkout, that test runs the model).
     voice) (cd voice && cargo test --locked --release) ;;
     # Integration tests drive a real mpv, always with --ao null (silent).
     player) (cd player && cargo test --locked) ;;
@@ -65,7 +66,9 @@ crate() {
   run "fmt:$c" sh -c "cd $c && cargo fmt --check -- --color=never"
   run "clippy:$c" sh -c "cd $c && cargo clippy --locked --all-targets -- -D warnings"
   run "build:$c" sh -c "cd $c && cargo build --locked --release"
-  if [ "$c" = player ] && ! have mpv; then skip "test:$c" "mpv missing"; else run "test:$c" crate_test "$c"; fi
+  if [ "$c" = player ] && ! have mpv; then skip "test:$c" "mpv missing"
+  elif [ "$c" = voice ] && ! have ffmpeg; then skip "test:$c" "ffmpeg missing"
+  else run "test:$c" crate_test "$c"; fi
   if have cargo-deny; then
     run "deny:$c" cargo deny --manifest-path "$c/Cargo.toml" check --config deny.toml
   else
