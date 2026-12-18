@@ -67,11 +67,20 @@ sleep "${FAKE_WRITER_SLEEP:-0.3}"
 label=today
 [ "$period" = week ] && label="this week"
 stamp="$name, $(date +%H:%M:%S)"
+# The title the studio shows (the fixture's source title): "time check",
+# "today in review", rather than the fixture's own.
+case "$cmd" in
+  routine|intro) title=$(echo "${which:-intro}" | tr - ' ') ;;
+  retro) title="$label in review" ;;
+  *) title="" ;;
+esac
 sed -e "s/\"id\": \"$src\"/\"id\": \"$id\"/" \
     -e "s/\"created_at\": \"[^\"]*\"/\"created_at\": \"$now\"/" \
     -e "s/\"routine\": \"intro\"/\"routine\": \"${routine:-intro}\"/" \
     -e "s/\"label\": \"today\"/\"label\": \"$label\"/" \
     -e "s/\"text\": \"/\"text\": \"($stamp) /" \
+    -e "${title:+s/\"title\": \"intro\"/\"title\": \"$title\"/}" \
+    -e "${title:+s/\"title\": \"day summary\"/\"title\": \"$title\"/}" \
     "$fx/$src.script.json" > "$out/$id.script.json.tmp"
 mv "$out/$id.script.json.tmp" "$out/$id.script.json"
 echo "$out/$id.script.json"
