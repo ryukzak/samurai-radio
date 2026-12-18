@@ -377,7 +377,10 @@ fn render_break(argv: &[String]) -> Result<()> {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let mut r = Render {
         out: manifest.join("out/pfx-demo.wav"),
-        jingle: manifest.join("../contracts/fixtures/segments/fx-001-breaking.m4a"),
+        // The station's own voice when its library is rendered (the fixture is an old placeholder).
+        jingle: Some(crate_home().join("segments/library/lib-news-flash-B.wav"))
+            .filter(|p| p.is_file())
+            .unwrap_or_else(|| manifest.join("../contracts/fixtures/segments/fx-001-breaking.m4a")),
         music: None,
         seconds: 20.,
         break_at: 3.,
@@ -409,4 +412,12 @@ fn render_break(argv: &[String]) -> Result<()> {
         println!("{line}");
     }
     Ok(())
+}
+
+/// The user's spool ($RADIO_HOME or ~/.samurai-radio), for the demo's default jingle.
+fn crate_home() -> PathBuf {
+    std::env::var_os("RADIO_DEMO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".samurai-radio")))
+        .unwrap_or_default()
 }
