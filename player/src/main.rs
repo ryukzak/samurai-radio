@@ -358,8 +358,14 @@ fn run(mut args: Args) -> Result<ExitCode> {
     .with_history(radio_player::station::history_path())
     .with_asap(radio_player::asap::default_path());
     let mut station = station;
-    if let Some(m) = &marker {
-        station.back_after_update(m.banner(), std::time::Instant::now(), restart::FADE_IN);
+    match &marker {
+        Some(m) if m.paused => {
+            station.back_after_update_paused(m.banner(), std::time::Instant::now());
+        }
+        Some(m) => {
+            station.back_after_update(m.banner(), std::time::Instant::now(), restart::FADE_IN);
+        }
+        None => {}
     }
     let result = tui::run(
         &deck,

@@ -60,7 +60,16 @@ mod tests {
         let first = take(&path).unwrap().expect("first takes it");
         assert_eq!(take(&path).unwrap().unwrap_err(), Some(std::process::id()));
         drop(first);
-        assert!(take(&path).unwrap().is_ok(), "free again after drop");
+        // Another test's fork may hold a copy of the descriptor until its
+        // exec closes it (CLOEXEC): allow a moment.
+        let free = (0..50).any(|_| {
+            let ok = take(&path).unwrap().is_ok();
+            if !ok {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            ok
+        });
+        assert!(free, "free again after drop");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

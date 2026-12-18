@@ -162,3 +162,56 @@ fn restart_json_exits_75_and_the_next_start_says_back_on_air() {
     drop(tui);
     std::fs::remove_dir_all(home).unwrap();
 }
+
+/// AIR-4: a restart while the listener has paused starts paused again.
+#[test]
+fn a_restart_while_paused_starts_paused() {
+    let home = home("paused");
+    let mut tui = Tui::start(&home);
+    assert!(tui.wait_for(0, b"JINGLE", 10), "the wide screen is drawn");
+    std::thread::sleep(Duration::from_millis(1500));
+    tui.input.write_all(b" ").unwrap();
+    std::thread::sleep(Duration::from_millis(2500)); // the fade-out, then paused
+    std::fs::write(
+        home.join("control/restart.json"),
+        r#"{"v":1,"reason":"merge","commit":"feed1234beef"}"#,
+    )
+    .unwrap();
+    let status = tui.exited(6).expect("the player answered the request");
+    assert_eq!(status.code(), Some(75));
+    let marker = std::fs::read_to_string(home.join("state/player-restart.json")).unwrap();
+    assert!(marker.contains(r#""paused":true"#), "{marker}");
+    drop(tui);
+
+    let mut tui = Tui::start(&home);
+    assert!(
+        tui.wait_for(0, b"as you left it", 10),
+        "started again, paused"
+    );
+    tui.input.write_all(b"q").unwrap();
+    assert!(tui.exited(10).expect("q quits").success());
+    drop(tui);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+/// AIR-2: SIGTERM leaves the way q does: the terminal is restored (the
+/// alternate screen left) and the timeline history is saved.
+#[test]
+fn sigterm_quits_cleanly() {
+    let home = home("sigterm");
+    let mut tui = Tui::start(&home);
+    assert!(tui.wait_for(0, b"JINGLE", 10), "the wide screen is drawn");
+    std::thread::sleep(Duration::from_millis(1500));
+    let from = tui.output.lock().unwrap().len();
+    // SAFETY: signalling our own child.
+    unsafe { libc::kill(tui.child.id() as i32, libc::SIGTERM) };
+    let status = tui.exited(6).expect("SIGTERM ends the player");
+    assert!(status.success(), "a clean exit, not killed: {status}");
+    assert!(
+        tui.wait_for(from, b"\x1b[?1049l", 2),
+        "left the alternate screen"
+    );
+    assert!(home.join("state/player-history.json").exists());
+    drop(tui);
+    std::fs::remove_dir_all(home).unwrap();
+}

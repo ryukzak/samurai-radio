@@ -20,7 +20,10 @@ fn a_second_player_on_one_home_is_refused() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(3), "stderr: {err}");
     assert!(err.contains("another player is already on air"), "{err}");
-    assert!(err.contains(&format!("pid {}", std::process::id())), "{err}");
+    assert!(
+        err.contains(&format!("pid {}", std::process::id())),
+        "{err}"
+    );
     assert!(home.join("state/player-restart.json").exists());
     drop(held);
     let _ = std::fs::remove_dir_all(&home);
