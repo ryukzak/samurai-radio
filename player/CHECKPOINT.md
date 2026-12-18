@@ -1,6 +1,7 @@
 # Player: checkpoint P3b, "Jingle studio" (manual first)
 
-Branch `track/player`, crate `player/` (binary `radio-player`). Master was merged first; it was already up to date.
+Branch `track/player`, crate `player/` (binary `radio-player`). Latest master (voice V2b/V2c with `render`, writer T2c,
+the status schema reformat) is merged in (`fdca649`), and the fix round below sits on top of it.
 Your direction is built in: **manual first**. Nothing airs unless you play it (enter) or schedule it (t).
 
 ## Try it
@@ -18,12 +19,51 @@ make test                 # unit tests + silent integration tests
 - Your feed cache and resume point are copied in.
 - The real `radio-writer` / `radio-voice` are used when they are built (PATH or `<repo>/<track>/target/release`).
   Otherwise the demo says so and uses the stand-ins in `demo/fake-bin`, which produce fixture text and fixture audio. From the
-  main checkout, the writer is already built, so `g` and `i` call the real writer (Claude CLI). The voice has no `render`
-  on master yet, so `v` shows "voice: render not available" until voice V2 is merged. Use `AO=null` for a silent run.
+  main checkout, where the tools are built, `g` and `i` call the real writer (Claude CLI) and `v` calls the real
+  `radio-voice render <script> --out-dir <segments>` (voice V2b; its CLI matches what the player sends). If a voice
+  without `render` is found, `v` shows "voice: render not available". Use `AO=null` for a silent run.
 
-Keys: `j` studio · `↑/↓` choose · `enter` air now · `t` schedule · `g` git news · `i` intro · `w` write (tab = kind,
-ctrl+s = save) · `e` edit · `v` voice · `x` delete (or unschedule a schedule row; press it twice to delete) · `p` playlist ·
+Keys: `j` studio · `↑/↓` choose · `enter` air now · `t` schedule · `g` git news · `i` intro · `w` write (arrows,
+home/end move the cursor; tab = kind, then ←/→ or its first letter; ctrl+s = save) · `e` edit · `v` voice · `x` delete (or unschedule a schedule row; press it twice to delete) · `p` playlist ·
 `s` settings · `tab` focus · `esc` back · `q` quit.
+
+## Fix round (verifier findings)
+
+Blocking:
+1. **`at HH:MM` takes the time as the dialog says to type it.** `13:41`, `1341` and `9:05` all schedule. The colon
+   is added after two digits as before, and a typed colon after it is ignored (it was doubled into `13::`). Test:
+   `studio_view::tests::at_hh_mm_takes_the_colon_typed_or_not`. Seen in the real TUI in tmux at 170 × 60: typing
+   `15:58` showed `at 15:58▏` and enter scheduled `at 15:58`.
+2. **No child outlives the TUI.** `jobs.rs` starts every writer/voice child in its own process group
+   (`process_group(0)`). On quit (`Jobs` is dropped with the studio, also on error paths), each group gets SIGTERM,
+   up to 2 s to end, then SIGKILL; a job thread that has not spawned yet will not spawn (`stopping` flag under the
+   same lock). Unit test `jobs::tests::quitting_stops_the_children_and_their_children`: a shell child that sleeps
+   1.5 s and then writes a file is stopped in under 2 s, its process group is gone, and the file never appears.
+   Repeated in the real TUI in tmux: `FAKE_VOICE_SLEEP=30`, `w` + text, `v`, then `q`. The TUI exited 0 at once,
+   `pgrep` found no `radio-voice` and no `sleep 30`, 30 s later `segments/` held no `hand-…` segment, and
+   `logs/voice.log` ended with `--- render hand-20261218-125755 exited: signal: 15 (SIGTERM)`.
+
+Minor:
+3. The header's `next:` now agrees with NOW: a timed entry due before the track ends comes first, else the first
+   after-this-track entry (the 170 × 60 test now expects `next: written by hand at …`, due in 12 min).
+4. A finished episode's past row ends at its own length (the length is taken before mpv moves to the next
+   episode). Unit test: the after-track test sets a 3847 s duration and checks the row ends at 3847.
+5. In the minutes field, the first digit replaces the preset 5 (`1` → 1 min, `12` → 12 min). Test
+   `typed_minutes_replace_the_preset`; tmux: `t ↓ 1 enter` scheduled `in 1 min`.
+6. The studio's job row shows the latest result or error for 20 s, so the compact overlay shows it too (tmux at
+   100 × 40 with `RADIO_WRITER_BIN=/nonexistent/radio-writer`, `j i`: `› writer: RADIO_WRITER_BIN is set to
+   /nonexistent/radio-writer, which does not exist`). LOG lines now wrap instead of being cut.
+7. `enter` on a text-only item logs only `… is text only: press v to voice it first`.
+8. The write dialog has a real cursor: ←/→, ↑/↓ (by line), home/end, backspace, delete; text is inserted at the
+   cursor. The kind line shows all four kinds with the chosen one marked, `tab to change`, and in the kind field
+   ←/→ or a kind's first letter (`b r a s`) picks it. Test `the_write_dialog_moves_its_cursor` (Cyrillic and `¡ ¿`).
+9. **Every airing is recorded.** The first airing of a segment writes `aired/<id>.aired.json` as the contract says.
+   A repeat (a library jingle aired twice) keeps that file and writes `aired/<id>.<UTC stamp>.aired.json`, same
+   aired v1 content. See decision 2.
+10. Master is merged (see the top).
+11. **Timeline history survives a restart** in `state/player-history.json` (player-private, tmp + rename, the last
+    300 items). On quit the music played so far is closed into a row. A seek closes the stretch played so far and
+    starts a new one (for example `#80 · played 7:21–9:02`, then `#80 · played 9:32–…` after a +30 s seek).
 
 ## What was built
 
@@ -71,7 +111,7 @@ ctrl+s = save) · `e` edit · `v` voice · `x` delete (or unschedule a schedule 
    - **`i`** runs `radio-writer intro --out-dir …`.
    - **`v`** runs `radio-voice render <script> --out-dir $RADIO_HOME/segments`.
    - **How jobs run:**
-     - Child processes on threads; the UI never waits.
+     - Child processes on threads, each in its own process group; the UI never waits. Quitting stops them all.
      - stdout and stderr go to `logs/<tool>.log`, and a one-line result or error (the last stderr line) goes to the
        log and notes.
      - Binaries are found through `$RADIO_*_BIN`, then PATH, then `<git top>/<track>/target/release/radio-<track>`.
@@ -79,8 +119,8 @@ ctrl+s = save) · `e` edit · `v` voice · `x` delete (or unschedule a schedule 
        `RADIO_WRITER_BIN is set to /x, which does not exist`. The settings tabs say the same.
      - Before its first render, the voice is probed with `render --help`. If that fails, the studio shows
        **`voice: render not available`** and everything else keeps working.
-   - **`w`** opens a multi-line editor (enter = new line, tab = kind `breaking|roundup|aside|station_id`, ctrl+s or
-     enter on the kind = save). The player writes a **script v1** itself, tmp + rename, with these fields:
+   - **`w`** opens a multi-line editor (cursor keys, enter = new line, tab = kind `breaking|roundup|aside|station_id`,
+     ctrl+s or enter on the kind = save). The player writes a **script v1** itself, tmp + rename, with these fields:
      - id `hand-YYYYMMDD-HHMMSS`
      - priority by kind
      - `target_seconds` from the word count
@@ -91,7 +131,7 @@ ctrl+s = save) · `e` edit · `v` voice · `x` delete (or unschedule a schedule 
    - **`x`** deletes the script and its segment (JSON + audio) and unschedules it. Library items refuse. On a
      schedule row, `x` unschedules.
    - **`enter`** airs it now over the ducked music through the P3 path. `"effect":"am_1930s"` gets the live radio
-     chain; anything else plays as is. `aired/<id>.aired.json` is written.
+     chain; anything else plays as is. `aired/<id>.aired.json` is written (a repeat airing gets a stamped name).
    - **`t`** schedules `after this track` | `in N minutes` | `at HH:MM` (today, or tomorrow if that time has passed).
      - **In N min / at HH:MM:** airs at its time over the ducked music (duck, air, resume).
      - **After this track:** airs between episodes. The next episode's Play is held until the jingles have aired,
@@ -118,9 +158,10 @@ ctrl+s = save) · `e` edit · `v` voice · `x` delete (or unschedule a schedule 
 
 ## Test output (real)
 
-`make test`, run twice in a row with no failures, all silent and offline:
+`make test` after the fix round, all silent and offline:
 ```
-unittests src/lib.rs   test result: ok. 81 passed   (+ jingles, schedule, timeline, station manual/timed/between, 170x60 screen, compact overlay, RU/ES dialog)
+unittests src/lib.rs   test result: ok. 86 passed   (+ jobs quit/ok, HH:MM with and without colon, typed minutes, editor cursor,
+                                                     aired repeat name, finished-episode row length)
 tests/p2.rs            test result: ok. 6 passed
 tests/p3.rs            test result: ok. 4 passed
 tests/p3_tabs.rs       test result: ok. 1 passed
@@ -161,8 +202,13 @@ tests/play_fixture.rs  test result: ok. 4 passed
   "library_not_deletable":true,"manual_never_auto_aired":true,...}}}
 --- state/player-schedule.json   {"v": 1, "entries": []}
 --- logs/writer.log / logs/voice.log: one "--- <time> <binary> <args>" header per run, then the tool's stderr/stdout
+--- aired/   (fix round run: the library station-id aired twice, both kept)
+git-news-140015-5678.aired.json
+lib-station-id-F.20261218T130027647Z.aired.json
+lib-station-id-F.aired.json
+--- state/   player-history.json  player-schedule.json  replaced
 --- python3 contracts/validate.py scripts/ segments/ aired/
-8 files checked, 0 errors
+9 files checked, 0 errors
 studio test exit 0, validate exit 0
 ```
 `make demo-p3-headless` still exits 0: `settings_saved air_mode manual→auto`, three segments aired, fx-004 skipped,
@@ -202,13 +248,11 @@ this worktree has no built tools. It drew the screen, and on `q` printed the hom
 
 ## Known limitations
 
-- The text editor appends at the end and has no cursor movement. Backspace deletes the last character. It is enough
-  for jingles, not for prose.
+- The text editor moves by characters and lines; ↑/↓ move by logical line, not by wrapped row.
 - Without `--url`, `--studio-test` plays a generated tone. With a single URL, nothing follows the between-tracks
   jingle, so the music does not continue.
 - The STATION panel's `player` line is computed live. The player does not write `status/player.status.json`.
 - `state/replaced/` (old voices of edited scripts) is never cleaned.
-- The timeline keeps this run's history only. It starts empty after a restart.
 - Fixture durations show as `voiced 0:02` for 2.95 s, because the clock floors seconds.
 
 ## Decisions needed
@@ -220,8 +264,11 @@ this worktree has no built tools. It drew the screen, and on `q` printed the hom
      - moves an edited script's old segment to `state/replaced/`.
    - Should `contracts/README.md` say so? It would read: "the TUI may write and delete scripts/ and segments/ on the
      user's request".
-2. **aired/ for library airings.** Air-now and scheduled library jingles write `aired/lib-*.aired.json`, which is
-   overwritten on each airing. Should the library leave `aired/` alone instead, given that the writer reads it?
+2. **aired/ for repeat airings (contract clarification).** A segment that airs again now writes
+   `aired/<id>.<stamp>.aired.json` beside the first `aired/<id>.aired.json`, so nothing is overwritten. The writer
+   reads any `*.aired.json` by content and the voice checks only `<id>.aired.json`, so both work as is, and
+   `validate.py` accepts the files. Should `contracts/README.md` allow that name, or should library airings leave
+   `aired/` alone?
 3. **The gap and the cap.** Scheduled and air-now jingles ignore the min gap and the max per hour, because you chose
    them. Keep that?
 4. **Text-only items at their time.**
@@ -233,8 +280,8 @@ this worktree has no built tools. It drew the screen, and on `q` printed the hom
    - `esc` no longer quits (it means back).
    - The `j/k/g/G` list aliases are gone because `j`/`g` are studio keys.
    - OK?
-6. **Status file name.** `contracts/README.md` says `status/<track>.status.json`; the status schema's description says
-   `status/<track>.json`. The player reads both. Please settle one name in the contract.
+6. **Timeline history file.** The player now keeps `state/player-history.json` (its own, like
+   `state/player-schedule.json`). Should `contracts/README.md` list it among the reserved state files?
 7. **Pausing and timed jingles.** A timed jingle that comes due while you are paused airs as soon as you resume.
    Is that what you want, or should it be skipped?
 8. Decisions 1–6 of P3 (ducking depth, breaking vs. the gap, voice previews and the effect, defaults by ear) still stand.
