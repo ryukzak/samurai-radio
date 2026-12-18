@@ -86,7 +86,20 @@ pub fn is_bot(name: &str, email: &str) -> bool {
     if local.ends_with("bot") && local.len() > 3 && !local.contains('.') {
         return true;
     }
-    if e == "noreply@github.com" || e.ends_with("@anthropic.com") || e.ends_with("@openai.com") {
+    // AI coding agents commit from their vendor's domain (cursoragent@cursor.com, ...).
+    if e == "noreply@github.com"
+        || [
+            "@anthropic.com",
+            "@openai.com",
+            "@cursor.com",
+            "@cursor.sh",
+            "@devin.ai",
+            "@codeium.com",
+        ]
+        .iter()
+        .any(|d| e.ends_with(d))
+        || n.ends_with(" agent")
+    {
         return true;
     }
     let ai = AI_NAMES.contains(&n.as_str())
@@ -733,5 +746,12 @@ mod tests {
         );
         assert_eq!(parse_contact("Ivan"), Some((s("Ivan"), s(""))));
         assert_eq!(parse_contact("  "), None);
+    }
+
+    #[test]
+    fn ai_agent_co_authors_are_not_credited() {
+        assert!(is_bot("Cursor Agent", "cursoragent@cursor.com"));
+        assert!(is_bot("Some Coding Agent", "x@example.com"));
+        assert!(!is_bot("Ivan Petrov", "ivan@example.com"));
     }
 }

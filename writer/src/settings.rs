@@ -175,7 +175,7 @@ fn type_name(v: &toml::Value) -> &'static str {
     v.type_str()
 }
 
-/// `[writer.people]`: `aliases = { ryukzak = "Alex" }` (or a sub-table) and
+/// `[writer.people]`: `aliases = { someone = "Sam" }` (or a sub-table) and
 /// `never_name = ["someone@example.com"]`. Names come only from here and the data.
 fn people_of(
     v: &toml::Value,
@@ -190,7 +190,7 @@ fn people_of(
             "aliases" => {
                 let a = v
                     .as_table()
-                    .ok_or("writer.people.aliases: want a table like { ryukzak = \"Alex\" }")?;
+                    .ok_or("writer.people.aliases: want a table like { someone = \"Sam\" }")?;
                 for (who, name) in a {
                     let name = name
                         .as_str()
