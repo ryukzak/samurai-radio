@@ -11,7 +11,7 @@ FIXTURE_REPOS := HealthSamurai/hyper-fhir-studio,HealthSamurai/aidbox-docs,Healt
 NEWS_REPO ?= $(abspath $(shell git rev-parse --path-format=absolute --git-common-dir)/..)
 NEWS_OUT  ?= target/demo-news-text
 
-.PHONY: build test demo-t2c demo-t2b demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline demo-t1-offline-all fixtures clean
+.PHONY: build test demo-t3 demo-t3-offline demo-t2c demo-t2b demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline demo-t1-offline-all fixtures clean
 build:
 	cargo build --release --quiet
 
@@ -24,6 +24,19 @@ test: build
 	$(BIN) --home target/test-home git-news --repo .. --since 30d --max 3 --out-dir target/test-news --offline >/dev/null
 	python3 ../contracts/validate.py target/test-news
 	python3 ../contracts/validate.py target/test-watch
+	python3 ../contracts/validate.py target/test-t3/routine target/test-t3/weather target/test-t3/retro
+	$(BIN) --home target/test-home retro --period week --repo .. --out-dir target/test-news --offline >/dev/null
+	python3 ../contracts/validate.py target/test-news
+
+# T3: one jingle of every kind (routine x5, news/breaking, retro day + week) from the main repo,
+# words by the real claude CLI; weather from Open-Meteo (free, no key; Barcelona unless
+# WEATHER_CITY/WEATHER_LAT/WEATHER_LON). Throwaway home; never touches the repo or the spool.
+demo-t3: build
+	./demo_t3.sh $(abspath $(BIN)) $(NEWS_REPO)
+
+# Same with template words: no claude (weather still asks Open-Meteo).
+demo-t3-offline: build
+	./demo_t3.sh $(abspath $(BIN)) $(NEWS_REPO) 1
 
 # T2c: an intro and three news scripts from the main repo, words by the real claude CLI, with the
 # team-language greetings and phrases. DEMO_PHRASE_CHANCE=1 so every news script shows its phrase

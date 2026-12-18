@@ -34,7 +34,8 @@ impl GitKind {
     fn base_score(self) -> u32 {
         match self {
             GitKind::Merge => 90,
-            GitKind::Tag => 75,
+            // A release is as big as a merge: breaking news by default (breaking_score 85).
+            GitKind::Tag => 88,
             GitKind::NewBranch => 50,
             GitKind::Worktree => 40,
             GitKind::Commits => 20,
@@ -222,6 +223,8 @@ impl Repo {
     pub fn events(&self, since: DateTime<Utc>, now: DateTime<Utc>) -> Result<Vec<GitEvent>> {
         let default = self.default_branch()?;
         let since_arg = format!("--since={}", since.to_rfc3339());
+        // Nothing after `now`: a retro for a past day must not count later work.
+        let until_arg = format!("--until={}", now.to_rfc3339());
         let branches = self.branches()?;
         let default_tip = branches
             .iter()
@@ -231,9 +234,13 @@ impl Repo {
         let mut ev = Vec::new();
 
         // 1. Merges into the default branch (first-parent line only: the trunk's own story).
-        for (sha, parents, ts, subj) in
-            self.log(&[&default, "--first-parent", "--merges", &since_arg])?
-        {
+        for (sha, parents, ts, subj) in self.log(&[
+            &default,
+            "--first-parent",
+            "--merges",
+            &since_arg,
+            &until_arg,
+        ])? {
             if parents.len() < 2 {
                 continue;
             }
@@ -263,7 +270,13 @@ impl Repo {
         }
 
         // 2. Commits made straight on the default branch (no merge), batched.
-        let direct = self.log(&[&default, "--first-parent", "--no-merges", &since_arg])?;
+        let direct = self.log(&[
+            &default,
+            "--first-parent",
+            "--no-merges",
+            &since_arg,
+            &until_arg,
+        ])?;
         if !direct.is_empty() {
             ev.push(batch(&default, &direct));
         }
@@ -274,9 +287,10 @@ impl Repo {
                 continue;
             }
             let range = format!("{default}..{b}");
-            let own = self.log(&["--no-merges", &range, &since_arg])?;
+            let own = self.log(&["--no-merges", &range, &since_arg, &until_arg])?;
             if let Some(created) = self.branch_created(b, &default)
                 && created >= since
+                && created <= now
             {
                 ev.push(GitEvent {
                     id: hash_id(GitKind::NewBranch, &format!("{b}\0{}", created.timestamp())),
@@ -310,7 +324,7 @@ impl Repo {
                 continue;
             };
             let ts = ts.with_timezone(&Utc);
-            if ts < since {
+            if ts < since || ts > now {
                 continue;
             }
             ev.push(GitEvent {
@@ -331,7 +345,7 @@ impl Repo {
         }
 
         // 5. Linked worktrees (the main one is the repo itself, never news).
-        ev.extend(self.worktrees(since)?);
+        ev.extend(self.worktrees(since)?.into_iter().filter(|e| e.ts <= now));
 
         for e in &mut ev {
             e.score = score(e, now);
@@ -343,6 +357,36 @@ impl Repo {
                 .then(a.id.cmp(&b.id))
         });
         Ok(ev)
+    }
+
+    /// Who committed in the window (all branches, no merges, bots left out): (name, commits),
+    /// most commits first.
+    pub fn authors(
+        &self,
+        since: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> Result<Vec<(String, usize)>> {
+        let out = self.git(&[
+            "log",
+            "--all",
+            "--no-merges",
+            "--format=%aN",
+            &format!("--since={}", since.to_rfc3339()),
+            &format!("--until={}", until.to_rfc3339()),
+        ])?;
+        let mut counts: Vec<(String, usize)> = Vec::new();
+        for name in out.lines().map(str::trim).filter(|n| !n.is_empty()) {
+            let l = name.to_ascii_lowercase();
+            if l.contains("[bot]") || l.ends_with("-bot") || l == "dependabot" {
+                continue;
+            }
+            match counts.iter_mut().find(|(n, _)| n == name) {
+                Some(c) => c.1 += 1,
+                None => counts.push((name.to_string(), 1)),
+            }
+        }
+        counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        Ok(counts)
     }
 
     fn worktrees(&self, since: DateTime<Utc>) -> Result<Vec<GitEvent>> {

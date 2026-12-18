@@ -1,4 +1,6 @@
 //! T2a: `intro` and `git-news` -> script.v1 files (contracts/script.v1.schema.json).
+//! T3: jingle kinds. Git news is `news` (priority 50), or `breaking` (priority 90) when the
+//! event scores at least `breaking_score`; the intro is `routine` / `routine: intro`.
 
 use crate::gitlog::{GitEvent, GitKind, Repo};
 use crate::lang::{self, DayPart, Lang, Pick};
@@ -30,7 +32,34 @@ pub struct Script {
     pub target_seconds: f64,
     pub text: String,
     pub sources: Vec<Source>,
+    /// For kind `routine`: intro, closing, station_id, weather, time_check.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routine: Option<String>,
+    /// For kind `retro`: the period it looks back on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub covers: Option<Covers>,
 }
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Covers {
+    pub from: String,
+    pub to: String,
+    pub label: String,
+}
+
+/// Kinds and priorities (contracts/README.md, "Jingle kinds").
+pub const KIND_ROUTINE: &str = "routine";
+pub const KIND_NEWS: &str = "news";
+pub const KIND_BREAKING: &str = "breaking";
+pub const KIND_RETRO: &str = "retro";
+pub const PRIORITY_BREAKING: u32 = 90;
+pub const PRIORITY_NEWS: u32 = 50;
+pub const PRIORITY_RETRO: u32 = 30;
+pub const PRIORITY_ROUTINE: u32 = 20;
+/// The intro opens the programme, so it airs ahead of whatever news is queued.
+pub const PRIORITY_INTRO: u32 = 100;
+/// Default `breaking_score`: fresh merges into the default branch and release tags.
+pub const DEFAULT_BREAKING_SCORE: u32 = 85;
 
 /// Where the words came from, for the human summary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,7 +68,6 @@ pub enum Origin {
     Template,
 }
 
-#[derive(Default)]
 pub struct Gen {
     pub offline: bool,
     /// Transcripts that aired lately: shown to claude so it does not repeat their phrasing.
@@ -52,6 +80,22 @@ pub struct Gen {
     pub languages: Vec<Lang>,
     /// Chance (0-1) that a news script ends with a phrase in one of `languages`.
     pub phrase_chance: f64,
+    /// Git events scoring at least this are `breaking`; the rest are `news`.
+    pub breaking_score: u32,
+}
+
+impl Default for Gen {
+    fn default() -> Self {
+        Gen {
+            offline: false,
+            recent: vec![],
+            cancel: None,
+            target_seconds: None,
+            languages: vec![],
+            phrase_chance: 0.0,
+            breaking_score: DEFAULT_BREAKING_SCORE,
+        }
+    }
 }
 
 impl Gen {
@@ -204,9 +248,9 @@ pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Origin) 
     let s = Script {
         v: 1,
         id: "station-intro".into(),
-        kind: "station_id".into(),
+        kind: KIND_ROUTINE.into(),
         // Opens the programme: airs ahead of the news it introduces.
-        priority: 100,
+        priority: PRIORITY_INTRO,
         created_at: ts(now),
         expires_at: ts(now + Duration::days(365)),
         target_seconds: target,
@@ -215,12 +259,14 @@ pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Origin) 
             kind: "station".into(),
             title: "Station ident".into(),
         }],
+        routine: Some("intro".into()),
+        covers: None,
     };
     (s, origin)
 }
 
 /// The prompt facts for one event: speakable names and cleaned subjects only (no SHAs, no paths).
-pub fn news_prompt(e: &GitEvent, target: f64, now: DateTime<Utc>) -> String {
+pub fn news_prompt(e: &GitEvent, target: f64, now: DateTime<Utc>, breaking: bool) -> String {
     let what = match e.kind {
         GitKind::Merge => format!(
             "{} was merged into the main line ({} commits).",
@@ -261,7 +307,7 @@ pub fn news_prompt(e: &GitEvent, target: f64, now: DateTime<Utc>) -> String {
          Open like a 1930s newsreader (\"Flash!\", \"This just in from the Samurai workshop\"), \
          turn one or two of the changes into plain words a listener understands, and close by \
          handing back to the music.",
-        kind = if kind_for(e) == "breaking" {
+        kind = if breaking {
             "breaking"
         } else {
             "short roundup"
@@ -270,20 +316,31 @@ pub fn news_prompt(e: &GitEvent, target: f64, now: DateTime<Utc>) -> String {
     )
 }
 
-pub(crate) fn kind_for(e: &GitEvent) -> &'static str {
-    match e.kind {
-        GitKind::Merge | GitKind::Tag => "breaking",
-        _ => "roundup",
+/// `breaking` when the event scores at least `breaking_score`, else `news`.
+pub fn kind_for(e: &GitEvent, breaking_score: u32) -> &'static str {
+    if e.score >= breaking_score {
+        KIND_BREAKING
+    } else {
+        KIND_NEWS
+    }
+}
+
+pub fn priority_of(kind: &str) -> u32 {
+    if kind == KIND_BREAKING {
+        PRIORITY_BREAKING
+    } else {
+        PRIORITY_NEWS
     }
 }
 
 pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Origin) {
-    let breaking = kind_for(e) == "breaking";
+    let kind = kind_for(e, g.breaking_score);
+    let breaking = kind == KIND_BREAKING;
     let target = g
         .target_seconds
         .unwrap_or(if breaking { 18.0 } else { 20.0 });
     let (text, origin) = g.text(
-        &news_prompt(e, target, now),
+        &news_prompt(e, target, now, breaking),
         target,
         speak::template_news(e),
         g.phrase_for(&e.id),
@@ -292,8 +349,8 @@ pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Origin) {
     let s = Script {
         v: 1,
         id: e.id.clone(),
-        kind: kind_for(e).into(),
-        priority: e.score.min(100),
+        kind: kind.into(),
+        priority: priority_of(kind),
         created_at: ts(now),
         expires_at: ts(now + Duration::days(3)),
         target_seconds: target,
@@ -302,6 +359,8 @@ pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Origin) {
             kind: "git".into(),
             title: e.title.clone(),
         }],
+        routine: None,
+        covers: None,
     };
     (s, origin)
 }
@@ -328,7 +387,7 @@ pub fn git_news(
     Ok((events, written))
 }
 
-/// One script for several small events (new branches, worktrees, commit batches): a `roundup`
+/// One script for several small events (new branches, worktrees, commit batches): a `news` roundup
 /// whose id is derived from the member ids, so the same batch always gets the same id.
 pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Origin) {
     use sha2::{Digest, Sha256};
@@ -368,8 +427,8 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Ori
     let s = Script {
         v: 1,
         id,
-        kind: "roundup".into(),
-        priority: events.iter().map(|e| e.score).max().unwrap_or(0).min(100),
+        kind: KIND_NEWS.into(),
+        priority: PRIORITY_NEWS,
         created_at: ts(now),
         expires_at: ts(now + Duration::days(3)),
         target_seconds: target,
@@ -381,6 +440,8 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Ori
                 title: e.title.clone(),
             })
             .collect(),
+        routine: None,
+        covers: None,
     };
     (s, origin)
 }

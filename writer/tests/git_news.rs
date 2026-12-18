@@ -177,7 +177,14 @@ fn offline_scripts_are_speakable_and_valid() {
     let merge: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&all[1]).unwrap()).unwrap();
     assert_eq!(merge["kind"], "breaking");
+    assert_eq!(merge["priority"], 90);
     assert_eq!(merge["sources"][0]["type"], "git");
+    let intro: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&all[0]).unwrap()).unwrap();
+    assert_eq!(
+        (&intro["kind"], &intro["routine"]),
+        (&"routine".into(), &"intro".into())
+    );
     let t = merge["text"].as_str().unwrap();
     assert!(t.starts_with("Flash!"), "{t}");
     assert!(t.to_lowercase().contains("the player track"), "{t}");
@@ -207,6 +214,8 @@ fn check_script_v1(v: &serde_json::Value) {
         "target_seconds",
         "text",
         "sources",
+        "routine",
+        "covers",
     ];
     assert!(
         o.keys().all(|k| allowed.contains(&k.as_str())),
@@ -221,7 +230,13 @@ fn check_script_v1(v: &serde_json::Value) {
                 .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)),
         "{id}"
     );
-    assert!(["breaking", "roundup", "aside", "station_id"].contains(&v["kind"].as_str().unwrap()));
+    let kind = v["kind"].as_str().unwrap();
+    assert!(
+        ["routine", "news", "breaking", "retro"].contains(&kind),
+        "{kind}"
+    );
+    assert_eq!(v.get("routine").is_some(), kind == "routine");
+    assert_eq!(v.get("covers").is_some(), kind == "retro");
     let pr = v["priority"].as_u64().unwrap();
     assert!(pr <= 100);
     for k in ["created_at", "expires_at"] {
@@ -237,6 +252,56 @@ fn check_script_v1(v: &serde_json::Value) {
                 .contains(&s["type"].as_str().unwrap())
         );
     }
+}
+
+#[test]
+fn kinds_and_priorities_follow_breaking_score() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = workshop(tmp.path());
+    let now = Utc::now() + Duration::minutes(1);
+    let ev = Repo::open(&repo)
+        .unwrap()
+        .events(now - Duration::days(7), now)
+        .unwrap();
+    let g = Gen {
+        offline: true,
+        ..Default::default()
+    };
+    assert_eq!(g.breaking_score, 85);
+    for e in &ev {
+        let (s, _) = news::news(&g, e, now);
+        let want = if matches!(e.kind, GitKind::Merge | GitKind::Tag) {
+            ("breaking", 90)
+        } else {
+            ("news", 50)
+        };
+        assert_eq!(
+            (s.kind.as_str(), s.priority),
+            want,
+            "{:?} score {}",
+            e.kind,
+            e.score
+        );
+    }
+    // Raise the bar above the merge's score: everything is plain news.
+    let strict = Gen {
+        offline: true,
+        breaking_score: 101,
+        ..Default::default()
+    };
+    for e in &ev {
+        let (s, _) = news::news(&strict, e, now);
+        assert_eq!((s.kind.as_str(), s.priority), ("news", 50));
+    }
+    // A roundup of small events is news.
+    let small: Vec<_> = ev
+        .iter()
+        .filter(|e| !matches!(e.kind, GitKind::Merge | GitKind::Tag))
+        .cloned()
+        .collect();
+    let (r, _) = news::roundup(&g, &small, now);
+    assert_eq!((r.kind.as_str(), r.priority), ("news", 50));
+    assert!(r.id.starts_with("git-roundup-"));
 }
 
 #[test]

@@ -315,7 +315,7 @@ fn new_merge_gives_exactly_one_script_and_restarts_never_repeat() {
         "small events batched into one roundup: {first:?}"
     );
     let r = read(&home, roundups[0]);
-    assert_eq!(r["kind"], "roundup");
+    assert_eq!(r["kind"], "news");
     assert!(r["sources"].as_array().unwrap().len() >= 2, "{r}");
     assert_eq!(first.len(), 3, "{first:?}");
     let s = status(&home).unwrap();
@@ -521,8 +521,14 @@ fn settings_schema_is_a_writer_descriptor() {
         .iter()
         .map(|s| s["key"].as_str().unwrap())
         .collect();
-    assert_eq!(keys.len(), 14, "{keys:?}");
+    assert_eq!(keys.len(), 20, "{keys:?}");
     for k in [
+        "breaking_score",
+        "weather_city",
+        "weather_lat",
+        "weather_lon",
+        "retro_daily_at",
+        "retro_weekly_day",
         "languages",
         "phrase_chance",
         "quiet_start",
@@ -661,7 +667,7 @@ fn roundup_pacing_follows_the_settings() {
     let s = scripts(&home);
     assert_eq!(s.len(), 1, "{s:?}\n{}", log(&home));
     let r = read(&home, s.iter().next().unwrap());
-    assert_eq!(r["kind"], "roundup");
+    assert_eq!(r["kind"], "news");
     let titles = r["sources"].to_string();
     assert!(
         titles.contains("alpha") && titles.contains("beta"),
