@@ -42,6 +42,10 @@ pub struct Script {
     /// T3c: air as soon as it is voiced, even in manual mode (the merge news after a restart).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub air_asap: bool,
+    /// W1: who wrote the words, script v1's optional `origin` (`claude` | `template`), set by
+    /// [`label`] when the script is written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -294,8 +298,8 @@ impl Origin {
     }
 }
 
-/// W1: the `sources[]` note that tells any reader where the words came from (script v1 has no
-/// `origin` field yet): `{"type":"station","title":"words: claude"}` or
+/// W1: the `sources[]` note that tells any reader where the words came from and, for a
+/// template, why (script v1 `origin` says only claude / template; the reason has no field): `{"type":"station","title":"words: claude"}` or
 /// `{"type":"station","title":"words: template (claude timed out after 90 s)"}`. It goes last,
 /// so the player's title (the first source) is unchanged.
 pub const WORDS_NOTE: &str = "words: ";
@@ -307,8 +311,9 @@ pub fn words_note(origin: Origin, fallback_reason: Option<&str>) -> String {
     }
 }
 
-/// Add (or replace) the words note of [`words_note`].
+/// Set `origin` and add (or replace) the words note of [`words_note`].
 pub fn label(s: &mut Script, origin: Origin, fallback_reason: Option<&str>) {
+    s.origin = Some(origin.as_str().into());
     s.sources
         .retain(|x| !(x.kind == "station" && x.title.starts_with(WORDS_NOTE)));
     s.sources.push(Source {
@@ -473,6 +478,7 @@ pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Origin) 
         routine: Some("intro".into()),
         covers: None,
         air_asap: false,
+        origin: None,
     };
     (s, origin)
 }
@@ -580,6 +586,7 @@ pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Origin) {
         routine: None,
         covers: None,
         air_asap: false,
+        origin: None,
     };
     (s, origin)
 }
@@ -673,6 +680,7 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Ori
         routine: None,
         covers: None,
         air_asap: false,
+        origin: None,
     };
     (s, origin)
 }

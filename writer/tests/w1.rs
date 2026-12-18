@@ -234,6 +234,7 @@ fn git_news_twice_gives_two_files_newest_story_first() {
     assert_eq!(a["origin"], "template");
     assert_eq!(a["fallback_reason"], "offline");
     assert_eq!(words_note(&s), "words: template (offline)");
+    assert_eq!(s["origin"], "template"); // script v1 `origin` (on master since Step 0)
     // A voiced id is taken too: its segment exists, so the next run gets a fresh one.
     std::fs::create_dir_all(home.join("segments")).unwrap();
     let c_id = format!("{ia}-zz");
@@ -341,6 +342,7 @@ fn a_failing_claude_is_a_labelled_template_with_the_reason() {
     );
     let s = script(d["script"].as_str().unwrap());
     assert_eq!(words_note(&s), "words: claude");
+    assert_eq!(s["origin"], "claude");
     // Stages in order, then done.
     let l = lines(&run(
         &home,

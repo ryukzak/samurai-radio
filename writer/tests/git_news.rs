@@ -221,6 +221,7 @@ fn check_script_v1(v: &serde_json::Value) {
         "sources",
         "routine",
         "covers",
+        "origin",
     ];
     assert!(
         o.keys().all(|k| allowed.contains(&k.as_str())),

@@ -343,6 +343,7 @@ pub fn single(g: &Gen, e: &GitEvent, air_asap: bool, now: DateTime<Utc>) -> (Scr
         routine: None,
         covers: None,
         air_asap,
+        origin: None,
     };
     (s, origin)
 }
@@ -398,6 +399,7 @@ pub fn roundup(
             label: format!("the {} changes since the last restart", events.len()),
         }),
         air_asap,
+        origin: None,
     };
     (s, origin)
 }
