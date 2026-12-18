@@ -218,10 +218,7 @@ impl Ui {
     /// The timeline row picked now (by key or click), in `plan`.
     fn picked_index(&self, plan: &Plan) -> Option<usize> {
         let p = self.studio.timeline_pick.as_ref()?;
-        match p.entry {
-            Some(n) => plan.rows.iter().position(|r| r.entry == Some(n)),
-            None => (p.index < plan.rows.len()).then_some(p.index),
-        }
+        plan.rows.iter().position(|r| r.id == p.id)
     }
 
     /// Picks timeline row `i`: the studio shows its jingle (or, for an
@@ -229,7 +226,7 @@ impl Ui {
     pub fn pick_row(&mut self, plan: &Plan, i: usize) {
         let Some(row) = plan.rows.get(i) else { return };
         self.studio.timeline_pick = Some(Pick {
-            index: i,
+            id: row.id.clone(),
             entry: row.entry,
         });
         match (row.entry, &row.jingle) {
@@ -273,6 +270,31 @@ impl Ui {
                 self.studio.aired_view = row.aired.clone().or(aired);
             }
         }
+    }
+
+    /// With the timeline focused, the jingle keys ([ ] { } R v o e x t)
+    /// act on the ▸ row only. On a music row, a row that is gone, or with
+    /// no pick, they refuse (true) and touch nothing: never the first
+    /// jingle in the studio list.
+    fn refuse_without_pick(&mut self, code: KeyCode) -> bool {
+        let jingle_key = matches!(
+            code,
+            KeyCode::Char('[' | ']' | '{' | '}' | 'R' | 'v' | 'o' | 'e' | 'x' | 't')
+        );
+        if !jingle_key || !self.timeline_focused() || self.studio.dialog.is_some() {
+            return false;
+        }
+        let plan = self.plan();
+        let ok = self.picked_index(&plan).is_some_and(|i| {
+            let r = &plan.rows[i];
+            r.jingle.is_some()
+                || r.entry.is_some()
+                || (code == KeyCode::Char('x') && r.pending.is_some())
+        });
+        if !ok {
+            self.station.say(crate::studio::PICK_FIRST);
+        }
+        !ok
     }
 
     /// Opens "add a jingle here" for the picked row's place (else after
@@ -352,7 +374,7 @@ impl Ui {
             Some(when) => {
                 let outs = self.act(Action::Move { n, when });
                 self.studio.timeline_pick = Some(Pick {
-                    index: to,
+                    id: format!("entry:{n}"),
                     entry: Some(n),
                 });
                 outs
@@ -490,6 +512,9 @@ impl Ui {
             }
             Some(Dialog::Overlay) | None => {
                 self.sync_pick();
+                if self.refuse_without_pick(code) {
+                    return vec![];
+                }
                 if code == KeyCode::Char('s') {
                     self.form.rediscover_missing();
                     self.studio.dialog = Some(Dialog::Settings);
@@ -723,15 +748,16 @@ impl Ui {
                 index,
                 entry,
                 jingle,
+                id,
             } => {
                 self.focus(Focus::Timeline);
                 self.studio.timeline_follow = false;
                 // The studio shows the picked jingle's text.
                 let plan = self.plan();
-                if plan.rows.get(index).is_some_and(|r| r.entry == entry) {
-                    self.pick_row(&plan, index);
+                if let Some(i) = plan.rows.iter().position(|r| r.id == id) {
+                    self.pick_row(&plan, i);
                 } else {
-                    self.studio.timeline_pick = Some(Pick { index, entry });
+                    self.studio.timeline_pick = Some(Pick { id, entry });
                     match (entry, &jingle) {
                         (Some(n), _) => self.studio.select(Sel::Entry(n)),
                         (None, Some(k)) => self.studio.select(Sel::Jingle(k.clone())),
@@ -847,12 +873,13 @@ impl Ui {
     fn right_click(&mut self, target: Option<Target>, x: u16, y: u16) {
         let (entry, key) = match target {
             Some(Target::TimelineRow {
-                index,
                 entry,
                 jingle: Some(k),
+                id,
+                ..
             }) => {
                 self.focus(Focus::Timeline);
-                self.studio.timeline_pick = Some(Pick { index, entry });
+                self.studio.timeline_pick = Some(Pick { id, entry });
                 // The menu's keys act on this row.
                 match entry {
                     Some(n) => self.studio.select(Sel::Entry(n)),
@@ -1064,6 +1091,7 @@ mod tests {
                     index: 0,
                     entry: None,
                     jingle: None,
+                    id: String::new(),
                 },
             ),
             ("[g news]", Target::StudioKey(KeyCode::Char('g'))),
@@ -1480,6 +1508,18 @@ mod tests {
                 .expect("planned")
         }
 
+        /// Picks (▸) the timeline row of schedule entry `n`, as a click does.
+        fn pick_entry(&mut self, n: u64) {
+            let plan = self.ui.plan();
+            let i = plan
+                .rows
+                .iter()
+                .position(|r| r.entry == Some(n))
+                .expect("planned");
+            self.ui.studio.focus = Focus::Timeline;
+            self.ui.pick_row(&plan, i);
+        }
+
         fn entry_of(&self, key_prefix: &str) -> crate::schedule::Entry {
             self.ui
                 .station
@@ -1536,7 +1576,11 @@ mod tests {
             now,
         );
         let n = r.entry_of("script:intro-1").n;
-        r.ui.studio.select(Sel::Entry(n));
+        r.pick_entry(n);
+        // It is voiced: the first R asks, the second writes it again.
+        r.press(KeyCode::Char('R'));
+        assert!(log_has(&r.ui, "press R again to write intro again"));
+        assert!(r.ui.studio.find("script:intro-1").unwrap().voiced());
         r.press(KeyCode::Char('R'));
         let screen = r.draw();
         assert!(
@@ -1588,11 +1632,12 @@ mod tests {
         println!("  v: {}", r.row_of(n).plain());
         // Hand-written and library jingles are not regenerated.
         let hand = r.entry_of("script:hand-").n;
-        r.ui.studio.select(Sel::Entry(hand));
+        r.pick_entry(hand);
         r.press(KeyCode::Char('R'));
         assert!(log_has(&r.ui, "was written by hand: e edits it"));
-        r.ui.studio
-            .select(Sel::Jingle("lib:lib-station-id-B".into()));
+        let lib = r.entry_of("lib:").n;
+        r.pick_entry(lib);
+        r.press(KeyCode::Char('R'));
         r.press(KeyCode::Char('R'));
         assert!(log_has(
             &r.ui,
@@ -1609,7 +1654,7 @@ mod tests {
         let crate::schedule::When::At { at: t0 } = hand.when else {
             panic!()
         };
-        r.ui.studio.select(Sel::Entry(hand.n));
+        r.pick_entry(hand.n);
         let mins = |r: &Rig| match r.entry_of("script:hand-").when {
             crate::schedule::When::At { at } => (at - t0).num_seconds() as f64 / 60.,
             _ => f64::NAN,
@@ -1632,7 +1677,7 @@ mod tests {
         // An "after this track" jingle moves around its planned time.
         let lib = r.entry_of("lib:");
         let planned = r.row_of(lib.n).time.unwrap();
-        r.ui.studio.select(Sel::Entry(lib.n));
+        r.pick_entry(lib.n);
         r.press(KeyCode::Char(']'));
         let crate::schedule::When::At { at } = r.entry_of("lib:").when else {
             panic!("timed now")
@@ -1917,6 +1962,102 @@ mod tests {
             "a music row moves nothing"
         );
         println!("  ▸ on a music row: ] and x leave the schedule alone");
+    }
+
+    #[test]
+    fn on_a_music_row_the_jingle_keys_refuse_and_touch_nothing() {
+        println!("▸ on a music row (or no pick): R v o e x t [ ] refuse:");
+        let mut r = with_fakes("music-row");
+        let dirs = r.ui.studio.dirs.clone();
+        // A voiced routine intro, scheduled: what R and x hit before.
+        let fx = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../contracts/fixtures/scripts/fx-006-routine-intro.script.json");
+        let script = std::fs::read_to_string(fx)
+            .unwrap()
+            .replace("fx-006-routine-intro", "intro-1");
+        std::fs::write(dirs.scripts.join("intro-1.script.json"), &script).unwrap();
+        crate::jingles::tests::voice(&dirs, "intro-1");
+        r.ui.studio.refresh();
+        let now = Utc::now();
+        r.ui.station.schedule.add(
+            "script:intro-1",
+            "intro",
+            "routine",
+            crate::schedule::in_minutes(3, now),
+            "in 3 min",
+            now,
+        );
+        let files = |d: &Path| {
+            let mut v: Vec<String> = std::fs::read_dir(d)
+                .map(|rd| {
+                    rd.map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
+            v.sort();
+            v
+        };
+        let snapshot = |r: &Rig| {
+            (
+                r.ui.station.schedule.entries.clone(),
+                files(&dirs.scripts),
+                files(&dirs.segments),
+                dirs.state.join("replaced").exists(),
+                r.ui.studio.list.len(),
+            )
+        };
+        let before = snapshot(&r);
+        r.ui.studio.focus = Focus::Timeline;
+        let plan = r.ui.plan();
+        let m = plan
+            .rows
+            .iter()
+            .position(|row| row.tone == crate::timeline::Tone::Music)
+            .expect("a music row");
+        r.ui.pick_row(&plan, m);
+        println!("  ▸ {}", plan.rows[m].plain());
+        for picked in ["a music row", "no pick"] {
+            if picked == "no pick" {
+                r.ui.studio.timeline_pick = None;
+            }
+            for key in ['R', 'R', 'x', 'x', 'v', 'o', 'e', 't', ']', '{'] {
+                r.ui.station.log_lines.clear();
+                let outs = r.press(KeyCode::Char(key));
+                r.settle();
+                assert!(outs.is_empty(), "{picked}, {key}: {outs:?}");
+                assert!(
+                    r.ui.studio.dialog.is_none(),
+                    "{picked}, {key}: {:?}",
+                    r.ui.studio.dialog
+                );
+                assert!(
+                    log_has(&r.ui, "pick a jingle in the timeline first"),
+                    "{picked}, {key}: {:?}",
+                    r.ui.station.log_lines
+                );
+                assert_eq!(snapshot(&r), before, "{picked}, {key} touched something");
+            }
+            println!(
+                "  {picked}: R R x x v o e t ] {{ -> 'pick a jingle in the timeline first', nothing changed"
+            );
+        }
+        // The studio pane with nothing chosen: R and x do not fall back to
+        // the first jingle in the list either.
+        r.ui.studio.focus = Focus::Studio;
+        r.ui.studio.selected = None;
+        for key in ['R', 'x', 'R', 'x'] {
+            r.press(KeyCode::Char(key));
+            r.settle();
+            assert_eq!(snapshot(&r), before, "studio, {key}");
+        }
+        println!("  studio pane, nothing chosen: R x refuse too");
+        // On the intro's own row: the first R asks, nothing moves yet.
+        let n = r.entry_of("script:intro-1").n;
+        r.pick_entry(n);
+        r.press(KeyCode::Char('R'));
+        assert!(log_has(&r.ui, "press R again to write intro again"));
+        assert_eq!(snapshot(&r), before);
+        println!("  ▸ on the voiced intro: R asks first (press R again ...)");
     }
 
     #[test]

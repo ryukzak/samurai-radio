@@ -144,6 +144,9 @@ pub const REFRESH_EVERY: Duration = Duration::from_secs(1);
 /// A second x within this long deletes.
 pub const CONFIRM_FOR: Duration = Duration::from_secs(3);
 
+/// What a jingle key says when no jingle is picked.
+pub const PICK_FIRST: &str = "pick a jingle in the timeline first";
+
 /// What the user asked the studio to do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
@@ -509,11 +512,12 @@ impl Menu {
     }
 }
 
-/// The timeline row picked by a click: its place in the plan, and the
-/// schedule entry it plans (which keeps it picked as the plan moves).
+/// The timeline row picked (▸): its identity ([`crate::timeline::Row::id`],
+/// resolved to a row each time the plan is drawn, so it stays on the same
+/// row as estimated times move), and the schedule entry it plans.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pick {
-    pub index: usize,
+    pub id: String,
     pub entry: Option<u64>,
 }
 
@@ -540,7 +544,8 @@ pub struct Studio {
     /// The repo `g` reads (None: no git top level and no setting).
     pub repo: Option<PathBuf>,
     next_refresh: Instant,
-    confirm_delete: Option<(String, Instant)>,
+    /// The first press of a destructive key (R, x) on a jingle, and when.
+    confirm: Option<(char, String, Instant)>,
     pending_note: Option<String>,
     /// Airings from `aired/` (last [`AIRED_DAYS`]), oldest first.
     pub aired: Vec<AiredRec>,
@@ -585,7 +590,7 @@ impl Studio {
             log_scroll: 0,
             repo,
             next_refresh: Instant::now(),
-            confirm_delete: None,
+            confirm: None,
             pending_note: None,
             aired: vec![],
             aired_marks: HashMap::new(),
@@ -723,26 +728,46 @@ impl Studio {
             .collect()
     }
 
-    /// The selected row's index (the first jingle when nothing is chosen).
+    /// The selected row's index (the first jingle when nothing is chosen;
+    /// None when the chosen row is not in the list, such as a hidden one).
     pub fn index(&self, station: &Station) -> Option<usize> {
         let rows = self.rows(station);
-        let first_jingle = rows.iter().position(|r| matches!(r, Sel::Jingle(_)));
         match &self.selected {
-            Some(sel) => rows.iter().position(|r| r == sel).or(first_jingle),
-            None => first_jingle.or(if rows.is_empty() { None } else { Some(0) }),
+            Some(sel) => rows.iter().position(|r| r == sel),
+            None => rows
+                .iter()
+                .position(|r| matches!(r, Sel::Jingle(_)))
+                .or(if rows.is_empty() { None } else { Some(0) }),
         }
     }
 
-    /// The selected jingle (for a schedule row: its jingle).
-    pub fn selected_jingle(&self, station: &Station) -> Option<&Jingle> {
-        let rows = self.rows(station);
-        match rows.get(self.index(station)?)? {
+    /// The jingle a row is about (for a schedule row: its jingle).
+    fn jingle_of(&self, sel: &Sel, station: &Station) -> Option<&Jingle> {
+        match sel {
             Sel::Jingle(key) => self.find(key),
             Sel::Entry(n) => {
                 let e = station.schedule.entries.iter().find(|e| e.n == *n)?;
                 self.find(&e.jingle)
             }
         }
+    }
+
+    /// The selected jingle, else the first one in the list (what the
+    /// studio shows).
+    pub fn selected_jingle(&self, station: &Station) -> Option<&Jingle> {
+        match &self.selected {
+            Some(sel) => self.jingle_of(sel, station),
+            None => {
+                let rows = self.rows(station);
+                self.jingle_of(rows.get(self.index(station)?)?, station)
+            }
+        }
+    }
+
+    /// The jingle chosen on purpose (never the first one by default):
+    /// what a destructive key (R, x) acts on.
+    pub fn chosen_jingle(&self, station: &Station) -> Option<&Jingle> {
+        self.jingle_of(self.selected.as_ref()?, station)
     }
 
     pub fn select(&mut self, sel: Sel) {
@@ -1227,9 +1252,9 @@ impl Studio {
         let focus_studio =
             (wide && self.focus == Focus::Studio) || self.dialog == Some(Dialog::Overlay);
         let selected = self.selected_jingle(station).cloned();
-        let row = self
-            .index(station)
-            .and_then(|i| self.rows(station).get(i).cloned());
+        // R and x never fall back to the first jingle in the list.
+        let chosen = self.chosen_jingle(station).cloned();
+        let row = self.selected.clone();
         match code {
             KeyCode::Tab | KeyCode::BackTab if wide => {
                 let forward = code == KeyCode::Tab;
@@ -1299,9 +1324,20 @@ impl Studio {
                 Some(j) => Handled::Act(Action::Preview { key: j.key.clone() }),
                 None => Handled::Yes,
             },
-            KeyCode::Char('R') => match &selected {
+            KeyCode::Char('R') => match &chosen {
+                // A voiced jingle loses its voice: press again to confirm.
+                Some(j) if j.voiced() && !self.confirmed('R', &j.key) => {
+                    self.flash_reason(format!(
+                        "press R again to write {} again (its voice is dropped)",
+                        j.title
+                    ));
+                    Handled::Yes
+                }
                 Some(j) => Handled::Act(Action::Regenerate { key: j.key.clone() }),
-                None => Handled::Yes,
+                None => {
+                    self.flash_reason(PICK_FIRST.into());
+                    Handled::Yes
+                }
             },
             KeyCode::Char('h') => {
                 self.hide_aired = !self.hide_aired;
@@ -1371,7 +1407,7 @@ impl Studio {
                 }
                 None => Handled::Yes,
             },
-            KeyCode::Char('x') => match (&row, &selected) {
+            KeyCode::Char('x') => match (&row, &chosen) {
                 (Some(Sel::Entry(n)), _) => Handled::Act(Action::Unschedule { n: *n }),
                 (_, Some(j)) if !j.deletable() => {
                     self.flash_reason(format!(
@@ -1381,20 +1417,17 @@ impl Studio {
                     Handled::Yes
                 }
                 (_, Some(j)) => {
-                    let confirmed = self
-                        .confirm_delete
-                        .as_ref()
-                        .is_some_and(|(k, at)| *k == j.key && at.elapsed() < CONFIRM_FOR);
-                    if confirmed {
-                        self.confirm_delete = None;
+                    if self.confirmed('x', &j.key) {
                         Handled::Act(Action::Delete { key: j.key.clone() })
                     } else {
-                        self.confirm_delete = Some((j.key.clone(), Instant::now()));
                         self.flash_reason(format!("press x again to delete {}", j.title));
                         Handled::Yes
                     }
                 }
-                _ => Handled::Yes,
+                _ => {
+                    self.flash_reason(PICK_FIRST.into());
+                    Handled::Yes
+                }
             },
             KeyCode::Char('p') => {
                 self.dialog = Some(Dialog::Playlist);
@@ -1402,6 +1435,21 @@ impl Studio {
             }
             _ => Handled::No,
         }
+    }
+
+    /// True when `key` was pressed on this jingle a moment ago (the second
+    /// press of a destructive key); else this press is the first.
+    fn confirmed(&mut self, key: char, jingle: &str) -> bool {
+        let again = self
+            .confirm
+            .as_ref()
+            .is_some_and(|(c, k, at)| *c == key && k == jingle && at.elapsed() < CONFIRM_FOR);
+        self.confirm = if again {
+            None
+        } else {
+            Some((key, jingle.to_string(), Instant::now()))
+        };
+        again
     }
 
     /// Scrolls the log `by` lines back (negative: toward the newest).

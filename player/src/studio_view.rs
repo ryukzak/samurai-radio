@@ -800,10 +800,7 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
         let picked = studio
             .timeline_pick
             .as_ref()
-            .is_some_and(|p| match p.entry {
-                Some(n) => row.entry == Some(n),
-                None => p.index == i,
-            });
+            .is_some_and(|p| p.id == row.id);
         let time = row
             .time
             .map(|t| t.format("%H:%M").to_string())
@@ -894,6 +891,7 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
                 index: i,
                 entry: row.entry,
                 jingle: row.jingle.clone(),
+                id: row.id.clone(),
             },
         );
         // [+] at the right of each place a jingle can be added.

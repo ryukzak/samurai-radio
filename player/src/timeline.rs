@@ -54,6 +54,9 @@ pub struct Row {
     pub slot: Option<When>,
     /// An aired row: its full transcript and the airing's header.
     pub aired: Option<(String, String)>,
+    /// What this row is, stable across redraws (a pick keeps it while
+    /// estimated times move): `entry:7`, `now`, `ep:#77 …`, `cont:entry:7`.
+    pub id: String,
 }
 
 impl Row {
@@ -69,6 +72,7 @@ impl Row {
             pending: None,
             slot: None,
             aired: None,
+            id: String::new(),
         }
     }
 
@@ -414,9 +418,18 @@ pub fn plan(input: &Input) -> Plan {
         .copied()
         .filter(|i| matches!(i.when(), When::At { .. }))
         .collect();
-    timed.sort_by_key(|i| match i.when() {
-        When::At { at } => *at,
-        When::AfterTrack => chrono::DateTime::<chrono::Utc>::MAX_UTC,
+    // Same time: the older entry first, then jingles being written (a
+    // fixed order, so equal times never swap places between redraws).
+    timed.sort_by_key(|i| {
+        let at = match i.when() {
+            When::At { at } => *at,
+            When::AfterTrack => chrono::DateTime::<chrono::Utc>::MAX_UTC,
+        };
+        let seq = match i {
+            Item::Entry(e) => (0, e.n),
+            Item::Pending(k, _) => (1, *k as u64),
+        };
+        (at, seq)
     });
     let after: Vec<Item> = items
         .iter()
@@ -429,7 +442,13 @@ pub fn plan(input: &Input) -> Plan {
             next_jingle = Some((at, badge.to_string(), title.to_string()));
         }
     };
-    let ep_end = if input.between { now } else { now + secs(left) };
+    // Estimated times are whole seconds (the position wobbles by
+    // milliseconds between redraws).
+    let ep_end = if input.between {
+        now
+    } else {
+        whole_second(now + secs(left))
+    };
     // Timed jingles inside this episode: the music goes on under them.
     let mut cursor = now;
     let in_episode = |rows: &mut Vec<Row>,
@@ -444,9 +463,13 @@ pub fn plan(input: &Input) -> Plan {
         while let Some(item) = timed.first().copied() {
             let When::At { at } = item.when() else { break };
             let at = at.with_timezone(&Local).max(*cursor);
-            if at >= end {
+            // A jingle at a track boundary stays before the next track:
+            // the estimated boundary wobbles by a second or so between
+            // redraws, and it must not swap places with the track's row.
+            if at >= end + BOUNDARY_SLACK {
                 break;
             }
+            let at = at.min(end);
             timed.remove(0);
             let (row, length, badge) = item_row(at, item, input);
             note(at, &badge, &item_title(item));
@@ -550,11 +573,61 @@ pub fn plan(input: &Input) -> Plan {
             rows.push(row);
         }
     }
+    set_ids(&mut rows);
     Plan {
         rows,
         current,
         next_jingle,
         next_episode,
+    }
+}
+
+/// How far after an estimated track boundary a timed jingle still counts
+/// as "before the next track".
+const BOUNDARY_SLACK: TimeDelta = TimeDelta::seconds(5);
+
+/// `t` rounded to the nearest whole second.
+fn whole_second(t: DateTime<Local>) -> DateTime<Local> {
+    use chrono::DurationRound as _;
+    t.duration_round(TimeDelta::seconds(1)).unwrap_or(t)
+}
+
+/// Gives every row its identity: what it is, not where it is or when it
+/// is estimated (`entry:7`, `pending:0`, `now`, `ep:#77 Artist 77#0`,
+/// `cont:entry:7` for the music going on after entry 7). A repeat gets
+/// `#k`.
+fn set_ids(rows: &mut [Row]) {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut prev = String::new();
+    for r in rows.iter_mut() {
+        let base = if let Some(n) = r.entry {
+            format!("entry:{n}")
+        } else if let Some(i) = r.pending {
+            format!("pending:{i}")
+        } else {
+            match r.tone {
+                Tone::Now => "now".into(),
+                Tone::Music => format!("cont:{prev}"),
+                Tone::Episode => {
+                    // "#77 Artist 77 (1:01:17)": the label, without the length.
+                    let label = r.text.rsplit_once(" (").map_or(r.text.as_str(), |(l, _)| l);
+                    format!("ep:{label}")
+                }
+                Tone::Past | Tone::Jingle => format!(
+                    "past:{}:{}",
+                    r.time.map(|t| t.timestamp_millis()).unwrap_or_default(),
+                    r.jingle.as_deref().unwrap_or(&r.text)
+                ),
+            }
+        };
+        let k = seen.entry(base.clone()).or_insert(0);
+        r.id = if *k == 0 {
+            base.clone()
+        } else {
+            format!("{base}#{k}")
+        };
+        *k += 1;
+        prev = r.id.clone();
     }
 }
 
@@ -666,6 +739,105 @@ mod tests {
     }
 
     #[test]
+    fn a_jingle_at_a_track_boundary_keeps_its_place_and_the_pick_its_row() {
+        // Estimated track starts wobble by about a second between redraws
+        // (the music's position is sampled). A jingle placed "before #78"
+        // stays before it, and a pick (▸) stays on the same row.
+        let now_utc = Utc::now();
+        let now = now_utc.with_timezone(&Local);
+        let jingles = vec![jingle(
+            "script:b",
+            "news",
+            "boundary",
+            "Hello there, folks.",
+        )];
+        let progress = Progress::default();
+        let plan_with = |schedule: &Schedule, position: f64| {
+            let mut app = App::new(episodes(80), 0, String::new(), 100);
+            app.start(0.);
+            app.apply(&Event::Playing);
+            app.apply(&Event::Duration(3600.));
+            app.apply(&Event::Position(position));
+            plan(&Input {
+                now,
+                history: &[],
+                aired: &[],
+                app: &app,
+                on_air: None,
+                between: false,
+                schedule,
+                jingles: &jingles,
+                progress: &progress,
+                pending: &[],
+                episodes_ahead: 3,
+            })
+        };
+        // Where #78 starts, and its slot ("add a jingle here").
+        let base = plan_with(&Schedule::default(), 1800.);
+        let ep78 = base
+            .rows
+            .iter()
+            .find(|r| r.text.starts_with("#78 "))
+            .unwrap();
+        let Some(When::At { at: t78 }) = ep78.slot.clone() else {
+            panic!("#78 has a timed slot")
+        };
+        let mut schedule = Schedule::default();
+        let b = schedule.add(
+            "script:b",
+            "boundary",
+            "news",
+            ep78.slot.clone().unwrap(),
+            "at",
+            now_utc,
+        );
+        // One more, in the middle of #79: the music continues after it.
+        let mid = schedule.add(
+            "script:b",
+            "mid",
+            "news",
+            When::At {
+                at: t78 - TimeDelta::minutes(30),
+            },
+            "at",
+            now_utc,
+        );
+        let first = plan_with(&schedule, 1800.);
+        let id_of =
+            |p: &Plan, f: &dyn Fn(&Row) -> bool| p.rows.iter().find(|r| f(r)).unwrap().id.clone();
+        let pick_b = id_of(&first, &|r| r.entry == Some(b.n));
+        let pick_ep = id_of(&first, &|r| r.text.starts_with("#78 "));
+        let pick_cont = id_of(&first, &|r| r.text.starts_with("#79 continues"));
+        println!("picks: {pick_b:?} {pick_ep:?} {pick_cont:?}");
+        assert_eq!(pick_cont, format!("cont:entry:{}", mid.n));
+        let mut seen = HashSet::new();
+        for i in 0..50 {
+            // -1.0 ..= +1.0 s, in tenths, in a scrambled order.
+            let jitter = ((i * 37) % 21) as f64 / 10. - 1.;
+            let p = plan_with(&schedule, 1800. + jitter);
+            let at = |id: &str| p.rows.iter().position(|r| r.id == id).expect(id);
+            let (ib, iep, icont) = (at(&pick_b), at(&pick_ep), at(&pick_cont));
+            assert_eq!(
+                ib + 1,
+                iep,
+                "jitter {jitter}: the jingle stays before #78: {:?}",
+                texts(&p)
+            );
+            assert_eq!(p.rows[ib].entry, Some(b.n));
+            assert!(p.rows[iep].text.starts_with("#78 "));
+            assert!(p.rows[icont].text.starts_with("#79 continues"));
+            // Times are whole seconds.
+            assert_eq!(p.rows[iep].time.unwrap().timestamp_subsec_millis(), 0);
+            seen.insert(p.rows[iep].time.unwrap().timestamp());
+        }
+        println!(
+            "50 redraws with ±1 s jitter: #78 estimated at {} different seconds; the jingle stayed before it, every pick on its row",
+            seen.len()
+        );
+        assert!(seen.len() > 1, "the jitter moved the estimate");
+    }
+
+    #[test]
     fn plans_jingles_between_and_inside_episodes() {
         let mut app = App::new(episodes(80), 0, String::new(), 100);
         app.start(0.);
@@ -756,8 +928,10 @@ mod tests {
         assert_eq!(relative(at, now), "in 10 min");
         let (ep_at, ep) = p.next_episode.unwrap();
         assert_eq!(ep, "#79 Artist 79");
-        // The episode starts after the jingle: 30 min left + 3 s.
-        assert_eq!((p.rows[5].time.unwrap() - now).num_seconds(), 1803);
+        // The episode starts after the jingle: 30 min left + 3 s (the
+        // estimate is rounded to a whole second).
+        let d = (p.rows[5].time.unwrap() - now).num_milliseconds();
+        assert!((1_802_500..=1_803_500).contains(&d), "{d}");
         assert_eq!(ep_at, p.rows[5].time.unwrap());
         // Places to add a jingle: now, the music after a jingle, the next
         // episode (= after this track), not the past.

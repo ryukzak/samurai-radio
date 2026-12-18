@@ -1097,7 +1097,10 @@ mod tests {
         )
         .unwrap();
         let (unknown, bad) = problems(&d, &writer);
-        println!("writer table keys {:?} -> unknown {unknown:?}", writer.keys().collect::<Vec<_>>());
+        println!(
+            "writer table keys {:?} -> unknown {unknown:?}",
+            writer.keys().collect::<Vec<_>>()
+        );
         assert_eq!(unknown, vec!["tyop".to_string()]);
         assert!(bad.is_empty(), "{bad:?}");
     }

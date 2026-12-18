@@ -55,6 +55,8 @@ pub enum Target {
         index: usize,
         entry: Option<u64>,
         jingle: Option<String>,
+        /// The row's identity ([`crate::timeline::Row::id`]).
+        id: String,
     },
     /// A row of the studio's list.
     StudioRow(Sel),
@@ -257,6 +259,7 @@ mod tests {
                     index: 3,
                     entry: Some(7),
                     jingle: None,
+                    id: "entry:7".into(),
                 },
             ),
             (r(0, 0, 100, 50), Target::Cancel),
@@ -278,7 +281,8 @@ mod tests {
             Some(&Target::TimelineRow {
                 index: 3,
                 entry: Some(7),
-                jingle: None
+                jingle: None,
+                id: "entry:7".into(),
             })
         );
         assert_eq!(open.wheel_at(3, 5), Some(Wheel::Pane(Pane::Timeline)));
