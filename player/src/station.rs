@@ -22,6 +22,8 @@ use crate::mpv::{End, Event, FilterCommand};
 use crate::player_settings::{AirMode, PlayerSettings};
 use crate::schedule::{Entry, Schedule};
 use crate::segments::{self, Hold, Policy, Ready};
+pub use crate::transition::Ramp;
+use crate::transition::{Curve, factor};
 
 /// How often `segments/` is read while nothing airs.
 pub const SCAN_EVERY: Duration = Duration::from_secs(1);
@@ -49,44 +51,16 @@ pub enum Out {
     SegmentGraph(String),
     SegmentPause(bool),
     SegmentVolume(f64),
+    /// Start the radio-static bed on the noise mpv, silent.
+    StaticStart,
+    /// The static's mpv volume (0–100).
+    StaticVolume(f64),
+    /// The tuning whistle's level in the static (0–1).
+    StaticSweep(f64),
+    /// Stop the static (it is silent).
+    StaticStop,
     /// A JSON line for headless mode (the TUI shows its text).
     Log(Value),
-}
-
-/// A straight volume ramp from `from` to `to`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Ramp {
-    pub from: f64,
-    pub to: f64,
-    pub start: Instant,
-    pub length: Duration,
-}
-
-impl Ramp {
-    pub fn hold(value: f64, now: Instant) -> Self {
-        Self::new(value, value, now, Duration::ZERO)
-    }
-
-    pub fn new(from: f64, to: f64, start: Instant, length: Duration) -> Self {
-        Self {
-            from,
-            to,
-            start,
-            length,
-        }
-    }
-
-    pub fn at(&self, now: Instant) -> f64 {
-        if self.done(now) {
-            return self.to;
-        }
-        let t = now.saturating_duration_since(self.start).as_secs_f64() / self.length.as_secs_f64();
-        self.from + (self.to - self.from) * t.clamp(0., 1.)
-    }
-
-    pub fn done(&self, now: Instant) -> bool {
-        self.length.is_zero() || now >= self.start + self.length
-    }
 }
 
 /// What is on (or about to be) over the music.
@@ -154,9 +128,12 @@ pub enum Air {
         /// The effect's values on the segment mpv now.
         sound: Option<RadioSound>,
     },
-    /// The music is coming back up.
+    /// The music is coming back up (with the break-in: the static tail,
+    /// then the music). `between` episodes: the static tail, then the
+    /// next episode.
     Restoring {
         until: Instant,
+        between: bool,
     },
 }
 
@@ -184,7 +161,15 @@ pub struct Station {
     pub spool: Spool,
     pub air: Air,
     /// The music's level for ducking, 0–1 (in mpv volume units).
-    duck: Ramp,
+    duck: Curve,
+    /// The radio static's level (mpv volume factor, 0–1).
+    noise: Curve,
+    /// The tuning whistle's level, 0–1.
+    sweep: Curve,
+    /// The static mpv is playing the bed.
+    noise_on: bool,
+    sent_noise: Option<f64>,
+    sent_sweep: Option<f64>,
     /// The music's level for play/pause fades, 0–1.
     fade: Ramp,
     /// A fade-out runs; pause the music when it ends.
@@ -250,7 +235,12 @@ impl Station {
             settings,
             spool,
             air: Air::Idle,
-            duck: Ramp::hold(1., now),
+            duck: Curve::hold(1., now),
+            noise: Curve::hold(0., now),
+            sweep: Curve::hold(0., now),
+            noise_on: false,
+            sent_noise: None,
+            sent_sweep: None,
             fade: Ramp::hold(1., now),
             pause_at: None,
             sent_volume: None,
@@ -357,6 +347,8 @@ impl Station {
     /// tens of ms) rather than a few times a second.
     pub fn busy(&self, now: Instant) -> bool {
         !self.duck.done(now)
+            || !self.noise.done(now)
+            || !self.sweep.done(now)
             || !self.fade.done(now)
             || self.pause_at.is_some()
             || matches!(self.air, Air::Ducking { .. } | Air::Restoring { .. })
@@ -393,6 +385,52 @@ impl Station {
 
     fn duck_length(&self) -> Duration {
         self.fade_length().max(MIN_DUCK)
+    }
+
+    /// The static's mpv volume now: scaled like the music by the
+    /// listener's volume and the pause fades.
+    pub fn static_volume(&self, now: Instant) -> f64 {
+        f64::from(self.app.volume) * self.noise.at(now) * self.fade.at(now)
+    }
+
+    /// The static's volume and whistle, if they moved enough to send.
+    fn static_out(&mut self, now: Instant, force: bool, out: &mut Vec<Out>) {
+        if !self.noise_on {
+            return;
+        }
+        let v = (self.static_volume(now) * 100.).round() / 100.;
+        let settled = self.noise.done(now) && self.fade.done(now);
+        let send = match self.sent_noise {
+            None => true,
+            Some(sent) => force || (sent - v).abs() >= VOLUME_STEP || (settled && sent != v),
+        };
+        if send {
+            self.sent_noise = Some(v);
+            out.push(Out::StaticVolume(v));
+        }
+        let w = (self.sweep.at(now) * 1000.).round() / 1000.;
+        let send = match self.sent_sweep {
+            None => true,
+            Some(sent) => (sent - w).abs() >= 0.02 || (self.sweep.done(now) && sent != w),
+        };
+        if send {
+            self.sent_sweep = Some(w);
+            out.push(Out::StaticSweep(w));
+        }
+    }
+
+    /// The static is silent and nothing needs it: stop its mpv.
+    fn static_stop(&mut self, now: Instant, out: &mut Vec<Out>) {
+        let quiet = self.noise.done(now)
+            && self.noise.end() == 0.
+            && self.sweep.done(now)
+            && self.sweep.end() == 0.;
+        if self.noise_on && quiet && matches!(self.air, Air::Idle) && !self.between_pending {
+            self.static_out(now, true, out);
+            self.noise_on = false;
+            out.push(Out::StaticStop);
+            out.push(Out::Log(json!({"event": "static", "on": false})));
+        }
     }
 
     /// The music volume, if it moved enough to send (always when `force`
@@ -494,6 +532,7 @@ impl Station {
         match command {
             Some(Command::SetVolume(v)) => {
                 self.volume_out(now, true, &mut out);
+                self.static_out(now, true, &mut out);
                 out.push(Out::SegmentVolume(f64::from(v)));
             }
             Some(c) => {
@@ -559,9 +598,11 @@ impl Station {
             );
         } else {
             if let Air::Ducking { .. } = self.air {
-                // Not yet on: it airs later.
+                // Not yet on: it airs later. The static goes too.
                 self.air = Air::Idle;
-                self.duck = Ramp::new(self.duck.at(now), 1., now, MIN_DUCK);
+                self.duck = Ramp::new(self.duck.at(now), 1., now, MIN_DUCK).into();
+                self.noise = Ramp::new(self.noise.at(now), 0., now, MIN_DUCK).into();
+                self.sweep = Curve::hold(0., now);
             }
             if airing {
                 out.push(Out::SegmentPause(true));
@@ -595,6 +636,13 @@ impl Station {
                     unreachable!()
                 };
                 let sound = item.effect.then(|| self.settings.radio.clone());
+                if self.noise_on {
+                    // The voice cuts in: the static settles under it.
+                    self.noise = self
+                        .settings
+                        .transition
+                        .under_voice(now, self.noise.at(now));
+                }
                 out.push(Out::SegmentPlay {
                     path: item.audio.clone(),
                     graph: sound.as_ref().map(RadioSound::graph),
@@ -611,6 +659,7 @@ impl Station {
                     "effect": if item.effect { "am_1930s" } else { "none" },
                     "priority": item.ready.as_ref().map(|r| r.segment.priority),
                     "music_volume": self.sent_volume,
+                    "static_volume": self.noise_on.then_some(self.sent_noise).flatten(),
                     "scheduled": item.entry.is_some(),
                     "between_tracks": item.between,
                 });
@@ -622,7 +671,19 @@ impl Station {
                 };
                 self.log(&mut out, text, value);
             }
-            Air::Restoring { until } if now >= *until => {
+            Air::Restoring {
+                until,
+                between: true,
+            } if now >= *until => {
+                // The static tail is over: the next jingle or episode.
+                self.air = Air::Idle;
+                self.log(
+                    &mut out,
+                    "static tail done",
+                    json!({"event": "static_tail_done", "static_volume": self.sent_noise}),
+                );
+            }
+            Air::Restoring { until, .. } if now >= *until => {
                 self.air = Air::Idle;
                 self.next_scan = now;
                 self.volume_out(now, true, &mut out);
@@ -652,6 +713,8 @@ impl Station {
             _ => {}
         }
         self.volume_out(now, false, &mut out);
+        self.static_out(now, false, &mut out);
+        self.static_stop(now, &mut out);
         out
     }
 
@@ -742,7 +805,7 @@ impl Station {
                 Some(j) if !self.reported.contains(&format!("aired-between-{}", e.n)) => {
                     self.reported.insert(format!("aired-between-{}", e.n));
                     let item = Self::item_of(j, Some(e.n), true).expect("voiced");
-                    self.air = Air::Ducking { item, until: now };
+                    self.duck_for(item, now, out);
                     return;
                 }
                 Some(_) => {}
@@ -865,11 +928,20 @@ impl Station {
         }
     }
 
-    /// Ducks the music; `item` starts when it is down.
+    /// Ducks the music; `item` starts when it is down. With the
+    /// transition on: the radio break-in (static in, cross, voice).
+    /// Between episodes nothing ducks.
     fn duck_for(&mut self, item: OnAir, now: Instant, out: &mut Vec<Out>) {
+        if self.settings.transition.on {
+            return self.break_in(item, now, out);
+        }
+        if item.between {
+            self.air = Air::Ducking { item, until: now };
+            return;
+        }
         let length = self.duck_length();
         let to = duck_factor(self.settings.duck_level);
-        self.duck = Ramp::new(self.duck.at(now), to, now, length);
+        self.duck = Ramp::new(self.duck.at(now), to, now, length).into();
         let text = format!("ducking for {}", item.id);
         let value = json!({
             "event": "duck",
@@ -882,6 +954,45 @@ impl Station {
         self.air = Air::Ducking {
             item,
             until: now + length,
+        };
+        self.log(out, text, value);
+    }
+
+    /// The radio break-in: the static starts (silent) and rises under the
+    /// music, the music ducks as it peaks, and `item` starts after.
+    fn break_in(&mut self, item: OnAir, now: Instant, out: &mut Vec<Out>) {
+        if !self.noise_on {
+            self.noise_on = true;
+            self.sent_noise = None;
+            self.sent_sweep = Some(0.);
+            out.push(Out::StaticStart);
+        }
+        let t = self.settings.transition.clone();
+        let to = duck_factor(self.settings.duck_level);
+        let (env, voice_at) =
+            t.break_in(now, self.duck.at(now), self.noise.at(now), to, item.between);
+        if !item.between {
+            self.duck = env.music;
+        }
+        self.noise = env.noise;
+        self.sweep = Ramp::smooth(self.sweep.at(now), 0., now, 0.2).into();
+        let text = format!("break-in for {}", item.id);
+        let value = json!({
+            "event": "duck",
+            "style": "break_in",
+            "id": item.id,
+            "between_tracks": item.between,
+            "from_volume": round2(self.music_volume(now)),
+            "to_volume": if item.between { Value::Null } else { json!(round2(f64::from(self.app.volume) * to * self.fade.to)) },
+            "level_percent": (self.settings.duck_level * 100.).round(),
+            "static_in": t.static_in,
+            "overlap": if item.between { 0. } else { t.overlap },
+            "static_peak_volume": round2(f64::from(self.app.volume) * factor(t.static_peak)),
+            "voice_in": round2(voice_at.saturating_duration_since(now).as_secs_f64()),
+        });
+        self.air = Air::Ducking {
+            item,
+            until: voice_at,
         };
         self.log(out, text, value);
     }
@@ -1017,15 +1128,54 @@ impl Station {
                 );
             }
         }
+        if self.noise_on && self.settings.transition.on {
+            // The break-out: static tail, then the music (or the next
+            // episode) while the static fades.
+            let t = self.settings.transition.clone();
+            let (env, back_at) =
+                t.break_out(now, self.duck.at(now), self.noise.at(now), item.between);
+            if !item.between {
+                self.duck = env.music;
+            }
+            self.noise = env.noise;
+            self.sweep = env.sweep;
+            let until = if item.between {
+                back_at
+            } else {
+                self.duck.ends_at()
+            };
+            self.air = Air::Restoring {
+                until,
+                between: item.between,
+            };
+            self.log(
+                out,
+                "static tail, music coming back",
+                json!({
+                    "event": "unduck",
+                    "style": "break_out",
+                    "between_tracks": item.between,
+                    "static_out": t.static_out,
+                    "music_return": if item.between { 0. } else { t.music_return },
+                    "tuning_sweep": t.tuning_sweep,
+                    "seconds": round2(until.saturating_duration_since(now).as_secs_f64()),
+                }),
+            );
+            return;
+        }
+        // No break-in (off, or switched off mid-air): any static fades.
+        self.noise = Ramp::new(self.noise.at(now), 0., now, MIN_DUCK).into();
+        self.sweep = Curve::hold(0., now);
         if item.between {
             // The music was stopped, not ducked: the break goes on.
             self.air = Air::Idle;
             return;
         }
         let length = self.duck_length();
-        self.duck = Ramp::new(self.duck.at(now), 1., now, length);
+        self.duck = Ramp::new(self.duck.at(now), 1., now, length).into();
         self.air = Air::Restoring {
             until: now + length,
+            between: false,
         };
         self.log(
             out,
@@ -1050,10 +1200,16 @@ impl Station {
             }
             *sound = self.settings.radio.clone();
         }
-        let ducked = matches!(self.air, Air::Ducking { .. } | Air::Airing { .. });
+        // The duck level follows at once on air (and while a plain duck
+        // runs; a break-in keeps its plan and the next one uses it).
+        let ducked = match &self.air {
+            Air::Airing { item, .. } => !item.between,
+            Air::Ducking { item, .. } => !item.between && !old.transition.on,
+            _ => false,
+        };
         if ducked && old.duck_level != self.settings.duck_level {
             let to = duck_factor(self.settings.duck_level);
-            self.duck = Ramp::new(self.duck.at(now), to, now, MIN_DUCK);
+            self.duck = Ramp::new(self.duck.at(now), to, now, MIN_DUCK).into();
         }
         out
     }
@@ -1093,7 +1249,16 @@ mod tests {
         dir: PathBuf,
     }
 
+    /// A station in auto mode with these fixture segments, the radio
+    /// break-in off (the plain duck these tests were written for; the
+    /// break-in has its own tests below).
     fn rig(name: &str, segments: &[&str]) -> Rig {
+        let mut r = rig_with(name, segments);
+        r.s.settings.transition.on = false;
+        r
+    }
+
+    fn rig_with(name: &str, segments: &[&str]) -> Rig {
         let dir = temp_dir(&format!("station-{name}"));
         let seg_dir = dir.join("segments");
         std::fs::create_dir_all(&seg_dir).unwrap();
@@ -1172,6 +1337,7 @@ mod tests {
         );
         let out = s.tick(t0, at(NOW));
         assert_eq!(logs(&out), ["skipped", "duck"]);
+        assert!(statics(&out).is_empty(), "no static with the break-in off");
         let Air::Ducking { item, .. } = &s.air else {
             panic!("{:?}", s.air)
         };
@@ -1513,6 +1679,245 @@ mod tests {
             s.history.first(),
             Some(Past::Music { number: 3, .. })
         ));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The static outs: "start", "stop", volumes as numbers, sweeps as "~x".
+    fn statics(out: &[Out]) -> Vec<String> {
+        out.iter()
+            .filter_map(|o| match o {
+                Out::StaticStart => Some("start".into()),
+                Out::StaticStop => Some("stop".into()),
+                Out::StaticVolume(v) => Some(format!("{v}")),
+                Out::StaticSweep(v) => Some(format!("~{v}")),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn static_volumes(out: &[Out]) -> Vec<f64> {
+        out.iter()
+            .filter_map(|o| match o {
+                Out::StaticVolume(v) => Some(*v),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Ticks every 30 ms from `from` to `to` (ms after t0), collecting outs.
+    fn run(s: &mut Station, t0: Instant, from: u64, to: u64) -> Vec<Out> {
+        let mut all = vec![];
+        let mut t = from;
+        while t <= to {
+            all.extend(s.tick(ms(t0, t), at(NOW)));
+            t += 30;
+        }
+        all
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 0.3
+    }
+
+    #[test]
+    fn the_break_in_static_then_duck_then_voice_then_tail_then_music() {
+        let Rig { mut s, t0, dir } = rig_with("break-in", &["fx-003-station-id"]);
+        assert!(s.settings.transition.on, "on by default");
+        let peak = 80. * factor(0.5);
+        let ducked = 80. * duck_factor(0.15);
+        // Static in: it starts silent and rises; the music stays.
+        let out = s.tick(t0, at(NOW));
+        assert_eq!(logs(&out), ["duck"]);
+        let duck = out.iter().find_map(|o| match o {
+            Out::Log(v) if v["event"] == "duck" => Some(v.clone()),
+            _ => None,
+        });
+        let duck = duck.unwrap();
+        assert_eq!(duck["style"], "break_in");
+        assert_eq!(duck["voice_in"], 2.0);
+        assert_eq!(statics(&out)[..2], ["start", "0"]);
+        let out = run(&mut s, t0, 30, 1200);
+        assert!(
+            volumes(&out).is_empty(),
+            "the music stays up: {:?}",
+            volumes(&out)
+        );
+        assert!(close(s.static_volume(ms(t0, 600)), peak / 2.));
+        assert!(close(s.static_volume(ms(t0, 1200)), peak));
+        // Cross: the music ducks under the peaked static.
+        let out = run(&mut s, t0, 1230, 1980);
+        assert!(close(s.music_volume(ms(t0, 1600)), (80. + ducked) / 2.));
+        assert!(static_volumes(&out).iter().all(|v| close(*v, peak)));
+        assert!(
+            !out.iter().any(|o| matches!(o, Out::SegmentPlay { .. })),
+            "not yet"
+        );
+        // Voice: it starts at 2.0 s, the music is down, the static settles.
+        let out = s.tick(ms(t0, 2010), at(NOW));
+        assert!(out.iter().any(|o| matches!(o, Out::SegmentPlay { .. })));
+        assert_eq!(logs(&out), ["on_air"]);
+        assert!(close(s.music_volume(ms(t0, 2010)), ducked));
+        let out = run(&mut s, t0, 2040, 4000);
+        assert_eq!(static_volumes(&out).last(), Some(&0.), "under the voice: 0");
+        // Out: the static tail, the music still down, then it returns.
+        let out = s.segment_event(&Event::Ended(End::Finished), ms(t0, 5000));
+        assert_eq!(logs(&out), ["aired", "unduck"]);
+        let out = run(&mut s, t0, 5030, 5600);
+        assert!(close(*static_volumes(&out).last().unwrap(), peak));
+        assert!(close(s.music_volume(ms(t0, 5590)), ducked));
+        let out = run(&mut s, t0, 5630, 7200);
+        assert!(
+            logs(&out).contains(&"music_back".to_string()),
+            "{:?}",
+            logs(&out)
+        );
+        assert_eq!(s.music_volume(ms(t0, 7200)), 80.);
+        assert_eq!(*volumes(&out).last().unwrap(), 80.);
+        assert_eq!(static_volumes(&out).last(), Some(&0.));
+        let st = statics(&out);
+        assert_eq!(st.last().map(String::as_str), Some("stop"), "{st:?}");
+        // Quiet afterwards: no static outs at all.
+        assert!(statics(&run(&mut s, t0, 7230, 9000)).is_empty());
+        assert!(dir.join("aired/fx-003-station-id.aired.json").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_pause_during_the_break_in_leaves_no_static_and_no_duck() {
+        let Rig { mut s, t0, dir } = rig_with("break-pause", &[]);
+        let out = s.preview("voice", fixtures().join("fx-003-station-id.m4a"), false, t0);
+        assert_eq!(statics(&out)[0], "start");
+        run(&mut s, t0, 30, 1500);
+        assert!(s.static_volume(ms(t0, 1500)) > 50.);
+        assert!(s.music_volume(ms(t0, 1500)) < 80.);
+        // Space mid-cross: the break is off, music and static go back.
+        s.key(Key::PlayPause, None, 10, ms(t0, 1500));
+        assert_eq!(s.air, Air::Idle);
+        let out = run(&mut s, t0, 1530, 3000);
+        assert!(!out.iter().any(|o| matches!(o, Out::SegmentPlay { .. })));
+        assert!(out.contains(&Out::Music(Command::SetPaused(true))));
+        assert_eq!(statics(&out).last().map(String::as_str), Some("stop"));
+        s.music_event(&Event::Paused(true));
+        s.key(Key::PlayPause, None, 10, ms(t0, 4000));
+        s.music_event(&Event::Paused(false));
+        run(&mut s, t0, 4030, 5000);
+        assert_eq!(s.music_volume(ms(t0, 5000)), 80., "not stuck ducked");
+        assert_eq!(s.static_volume(ms(t0, 5000)), 0.);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn pause_and_seek_on_air_then_the_music_comes_all_the_way_back() {
+        let Rig { mut s, t0, dir } = rig_with("break-seek", &[]);
+        s.settings.transition.static_under_voice = 0.1;
+        s.preview("voice", fixtures().join("fx-003-station-id.m4a"), true, t0);
+        run(&mut s, t0, 30, 2600);
+        assert!(matches!(s.air, Air::Airing { .. }));
+        let under = 80. * factor(0.1);
+        assert!(close(s.static_volume(ms(t0, 2600)), under));
+        // Pause on air: the static fades with the music.
+        let out = s.key(Key::PlayPause, None, 10, ms(t0, 2600));
+        assert!(out.contains(&Out::SegmentPause(true)));
+        run(&mut s, t0, 2630, 3400);
+        assert_eq!(s.static_volume(ms(t0, 3400)), 0.);
+        s.music_event(&Event::Paused(true));
+        s.key(Key::PlayPause, None, 10, ms(t0, 4000));
+        s.music_event(&Event::Paused(false));
+        run(&mut s, t0, 4030, 4800);
+        assert!(
+            close(s.static_volume(ms(t0, 4800)), under),
+            "the bed is back"
+        );
+        // Seek and skip on air: the music moves, the break goes on.
+        let out = s.key(Key::Forward, Some(100.), 10, ms(t0, 4800));
+        assert!(matches!(out[..], [Out::Music(Command::SeekTo(_))]));
+        let out = s.key(Key::Next, None, 10, ms(t0, 4900));
+        assert!(
+            out.iter()
+                .any(|o| matches!(o, Out::Music(Command::Play { .. })))
+        );
+        assert!(matches!(s.air, Air::Airing { .. }));
+        s.segment_event(&Event::Ended(End::Finished), ms(t0, 6000));
+        let out = run(&mut s, t0, 6030, 8500);
+        assert!(logs(&out).contains(&"music_back".to_string()));
+        assert_eq!(s.music_volume(ms(t0, 8500)), 80.);
+        assert_eq!(statics(&out).last().map(String::as_str), Some("stop"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn between_episodes_static_in_voice_static_out_next_episode() {
+        let Rig { mut s, t0, dir } = manual_rig("break-between");
+        s.settings.transition.on = true;
+        s.settings.transition.tuning_sweep = true;
+        let now = at(NOW);
+        s.schedule.add(
+            library(),
+            "station id",
+            "station_id",
+            crate::schedule::When::AfterTrack,
+            "after this track",
+            now,
+        );
+        s.music_event(&Event::Duration(3847.));
+        s.music_event(&Event::Position(3600.));
+        s.music_event(&Event::Ended(End::Finished));
+        let out = s.tick(ms(t0, 100), now);
+        assert_eq!(logs(&out), ["duck"]);
+        assert_eq!(statics(&out)[0], "start");
+        let out = run(&mut s, t0, 130, 1330);
+        assert!(volumes(&out).is_empty(), "no music to duck");
+        assert!(
+            logs(&out).contains(&"on_air".to_string()),
+            "voice 1.2 s after the break began"
+        );
+        let out = s.segment_event(&Event::Ended(End::Finished), ms(t0, 4000));
+        assert_eq!(logs(&out), ["aired", "unduck"]);
+        // The tail (with the whistle), then the next episode.
+        let out = run(&mut s, t0, 4030, 4570);
+        assert!(!out.iter().any(|o| matches!(o, Out::Music(_))), "not yet");
+        assert!(
+            statics(&out)
+                .iter()
+                .any(|x| x.starts_with("~0.9") || x == "~1"),
+            "{:?}",
+            statics(&out)
+        );
+        let out = run(&mut s, t0, 4600, 4700);
+        assert_eq!(logs(&out), ["static_tail_done", "music_resumes"]);
+        assert!(
+            out.iter()
+                .any(|o| matches!(o, Out::Music(Command::Play { .. })))
+        );
+        assert!(
+            s.static_volume(ms(t0, 4700)) > 30.,
+            "fading under the new episode"
+        );
+        let out = run(&mut s, t0, 4730, 6500);
+        assert_eq!(statics(&out).last().map(String::as_str), Some("stop"));
+        assert!(
+            statics(&out).contains(&"~0".to_string()),
+            "the whistle ends"
+        );
+        assert_eq!(s.music_volume(ms(t0, 6500)), 80.);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_break_in_off_is_the_old_duck() {
+        let Rig { mut s, t0, dir } = rig_with("break-off", &[]);
+        s.settings.transition.on = false;
+        let out = s.preview("voice", fixtures().join("fx-003-station-id.m4a"), false, t0);
+        assert_eq!(logs(&out), ["duck"]);
+        let out = run(&mut s, t0, 30, 750);
+        assert!(
+            out.iter().any(|o| matches!(o, Out::SegmentPlay { .. })),
+            "0.7 s"
+        );
+        s.segment_event(&Event::Ended(End::Finished), ms(t0, 3000));
+        let out = run(&mut s, t0, 3030, 4000);
+        assert!(statics(&out).is_empty());
+        assert_eq!(s.music_volume(ms(t0, 4000)), 80.);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

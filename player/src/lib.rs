@@ -22,5 +22,6 @@ pub mod station;
 pub mod studio;
 pub mod studio_view;
 pub mod timeline;
+pub mod transition;
 pub mod tui;
 pub mod ui;

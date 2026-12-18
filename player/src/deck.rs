@@ -1,4 +1,5 @@
-//! The two mpvs: one for the music, one for what airs over it. The deck
+//! The three mpvs: one for the music, one for what airs over it, and one
+//! for the radio static of the break-in (PFX). The deck
 //! carries out the [`Out`]s of the [`Station`](crate::station::Station)
 //! and reports mpv's verdict on every filter change.
 
@@ -10,12 +11,15 @@ use anyhow::{Context as _, Result};
 use serde_json::{Value, json};
 
 use crate::app::Command;
-use crate::mpv::{Event, Options, Player};
+use crate::mpv::{Event, FilterCommand, Options, Player};
 use crate::station::Out;
+use crate::transition;
 
 pub struct Deck {
     pub music: Player,
     pub segment: Player,
+    /// The radio-static bed (a lavfi source), idle between breaks.
+    pub noise: Player,
 }
 
 /// Both mpvs' events.
@@ -28,8 +32,19 @@ impl Deck {
     pub fn start(options: &Options) -> Result<(Self, Events)> {
         let (music, music_events) = Player::start(options)?;
         let (segment, segment_events) = Player::start(options).context("the segment mpv")?;
+        // Its events are not needed (the static has no end and the station
+        // drives it by volume alone), but they must be read: the reader
+        // thread stops, and with it mpv's replies, once nobody listens.
+        let (noise, noise_events) = Player::start(options).context("the static mpv")?;
+        std::thread::Builder::new()
+            .name("radio-mpv-static".into())
+            .spawn(move || for _ in noise_events {})?;
         Ok((
-            Self { music, segment },
+            Self {
+                music,
+                segment,
+                noise,
+            },
             Events {
                 music: music_events,
                 segment: segment_events,
@@ -77,10 +92,34 @@ impl Deck {
             }
             Out::SegmentPause(p) => self.segment.set_paused(*p)?,
             Out::SegmentVolume(v) => self.segment.set_volume_f(*v)?,
+            Out::StaticStart => {
+                self.noise.set_volume_f(0.)?;
+                let verdict = self.noise.set_filter(Some(&transition::sweep_filter()))?;
+                logs.push(json!({"event": "filter", "op": "static", "mpv": verdict}));
+                self.noise.play(&static_url())?;
+            }
+            Out::StaticVolume(v) => self.noise.set_volume_f(*v)?,
+            Out::StaticSweep(v) => {
+                let c = FilterCommand {
+                    target: "volume@sweep".into(),
+                    command: "volume".into(),
+                    argument: format!("{v:.3}"),
+                };
+                let verdict = self.noise.filter_command(&c)?;
+                if verdict != "success" {
+                    logs.push(json!({"event": "filter", "op": "sweep", "mpv": verdict}));
+                }
+            }
+            Out::StaticStop => self.noise.stop()?,
             Out::Log(_) => {}
         }
         Ok(true)
     }
+}
+
+/// The static bed as an mpv URL.
+pub fn static_url() -> String {
+    format!("av://lavfi:{}", transition::static_source())
 }
 
 pub fn run_music(player: &Player, command: &Command) -> Result<()> {
