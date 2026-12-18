@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 
 use crate::app::{App, Command, Key, State};
 use crate::effect::{Change, RadioSound};
-use crate::mpv::{End, Event, FilterCommand};
 use crate::jingles::{self, Dirs, Jingle};
+use crate::mpv::{End, Event, FilterCommand};
 use crate::player_settings::{AirMode, PlayerSettings};
 use crate::schedule::{Entry, Schedule};
 use crate::segments::{self, Hold, Policy, Ready};
@@ -606,7 +606,11 @@ impl Station {
                 None => {
                     self.schedule.remove(e.n);
                     let text = format!("{} is gone: unscheduled", e.title);
-                    self.log(out, text, json!({"event": "unscheduled", "jingle": e.jingle, "reason": "gone"}));
+                    self.log(
+                        out,
+                        text,
+                        json!({"event": "unscheduled", "jingle": e.jingle, "reason": "gone"}),
+                    );
                 }
                 Some(j) if !j.voiced() => waiting.push(e.title.clone()),
                 Some(j) => {
@@ -618,7 +622,10 @@ impl Station {
             }
         }
         if !waiting.is_empty() {
-            self.hold = Some(format!("waiting for {} to be voiced (v)", waiting.join(", ")));
+            self.hold = Some(format!(
+                "waiting for {} to be voiced (v)",
+                waiting.join(", ")
+            ));
         }
     }
 
@@ -632,13 +639,22 @@ impl Station {
                 None => {
                     self.schedule.remove(e.n);
                     let text = format!("{} is gone: unscheduled", e.title);
-                    self.log(out, text, json!({"event": "unscheduled", "jingle": e.jingle, "reason": "gone"}));
+                    self.log(
+                        out,
+                        text,
+                        json!({"event": "unscheduled", "jingle": e.jingle, "reason": "gone"}),
+                    );
                 }
                 Some(j) if !j.voiced() => {
                     // Not voiced yet: it stays for the end of the next track.
                     if self.reported.insert(format!("between-{}", e.n)) {
-                        let text = format!("{} is text only: it waits for the next track end", e.title);
-                        self.log(out, text, json!({"event": "held", "jingle": e.jingle, "reason": "text only"}));
+                        let text =
+                            format!("{} is text only: it waits for the next track end", e.title);
+                        self.log(
+                            out,
+                            text,
+                            json!({"event": "held", "jingle": e.jingle, "reason": "text only"}),
+                        );
                     }
                 }
                 Some(j) if !self.reported.contains(&format!("aired-between-{}", e.n)) => {
@@ -666,17 +682,29 @@ impl Station {
         let mut out = vec![];
         if let Some(item) = self.on_air() {
             let text = format!("busy: {} is on air", item.id);
-            self.log(&mut out, text, json!({"event": "air_now", "id": j.id, "refused": "on air"}));
+            self.log(
+                &mut out,
+                text,
+                json!({"event": "air_now", "id": j.id, "refused": "on air"}),
+            );
             return out;
         }
         if !matches!(self.air, Air::Idle) || self.between_pending {
-            self.log(&mut out, "busy: wait a moment", json!({"event": "air_now", "id": j.id, "refused": "busy"}));
+            self.log(
+                &mut out,
+                "busy: wait a moment",
+                json!({"event": "air_now", "id": j.id, "refused": "busy"}),
+            );
             return out;
         }
         match Self::item_of(j, None, false) {
             None => {
                 let text = format!("{} is text only: press v to voice it first", j.title);
-                self.log(&mut out, text, json!({"event": "air_now", "id": j.id, "refused": "text only"}));
+                self.log(
+                    &mut out,
+                    text,
+                    json!({"event": "air_now", "id": j.id, "refused": "text only"}),
+                );
             }
             Some(item) => {
                 let mut log = json!({"event": "air_now", "id": item.id, "jingle": j.key});
@@ -840,7 +868,11 @@ impl Station {
                 kind: item.kind.clone(),
                 title: item.title.clone(),
                 seconds: if completed {
-                    played.max(item.ready.as_ref().map_or(0., |r| r.segment.duration_seconds))
+                    played.max(
+                        item.ready
+                            .as_ref()
+                            .map_or(0., |r| r.segment.duration_seconds),
+                    )
                 } else {
                     played
                 },

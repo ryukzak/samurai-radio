@@ -441,8 +441,8 @@ pub fn locate(track: &str) -> Result<PathBuf, String> {
     {
         return Ok(p);
     }
-    let built = crate::home::git_toplevel()
-        .map(|top| top.join(track).join("target/release").join(&name));
+    let built =
+        crate::home::git_toplevel().map(|top| top.join(track).join("target/release").join(&name));
     if let Some(p) = built.as_ref().filter(|p| crate::mpv::is_executable(p)) {
         return Ok(p.clone());
     }

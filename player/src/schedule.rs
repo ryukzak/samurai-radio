@@ -71,7 +71,10 @@ impl Schedule {
                     let mut aside = path.as_os_str().to_owned();
                     aside.push(".broken");
                     let _ = std::fs::rename(path, PathBuf::from(aside));
-                    s.error = Some(format!("{} was broken ({e}); kept as .broken", path.display()));
+                    s.error = Some(format!(
+                        "{} was broken ({e}); kept as .broken",
+                        path.display()
+                    ));
                 }
             },
         }
@@ -214,9 +217,30 @@ mod tests {
         let now = at("2026-12-18T12:00:00Z");
         let mut s = Schedule::load(&path);
         assert!(s.entries.is_empty());
-        s.add("lib:a", "weather", "station_id", When::AfterTrack, "after this track", now);
-        s.add("script:b", "news", "breaking", in_minutes(10, now), "in 10 min", now);
-        s.add("script:c", "aside", "aside", in_minutes(2, now), "in 2 min", now);
+        s.add(
+            "lib:a",
+            "weather",
+            "station_id",
+            When::AfterTrack,
+            "after this track",
+            now,
+        );
+        s.add(
+            "script:b",
+            "news",
+            "breaking",
+            in_minutes(10, now),
+            "in 10 min",
+            now,
+        );
+        s.add(
+            "script:c",
+            "aside",
+            "aside",
+            in_minutes(2, now),
+            "in 2 min",
+            now,
+        );
         assert!(path.exists() && s.error.is_none());
         let again = Schedule::load(&path);
         assert_eq!(again.entries, s.entries, "read back");
@@ -224,7 +248,10 @@ mod tests {
         let timed: Vec<&str> = again.timed().iter().map(|e| e.title.as_str()).collect();
         assert_eq!(timed, ["aside", "news"]);
         assert!(again.due(now).is_none());
-        assert_eq!(again.due(now + TimeDelta::minutes(3)).unwrap().title, "aside");
+        assert_eq!(
+            again.due(now + TimeDelta::minutes(3)).unwrap().title,
+            "aside"
+        );
         let mut again = again;
         let n = again.due(now + TimeDelta::minutes(30)).unwrap().n;
         again.remove(n);

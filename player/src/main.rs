@@ -13,6 +13,7 @@ use radio_player::form::Form;
 use radio_player::headless::{self, Plan};
 use radio_player::mpv::{self, Options};
 use radio_player::player_settings::PlayerSettings;
+use radio_player::schedule::{self, Schedule};
 use radio_player::state::{self, Saved};
 use radio_player::station::{Spool, Station};
 use radio_player::tui;
@@ -243,7 +244,8 @@ fn run(args: Args) -> Result<ExitCode> {
         PlayerSettings::load(),
         Spool::default_dirs(),
         std::time::Instant::now(),
-    );
+    )
+    .with_schedule(Schedule::load(&schedule::default_path()));
     let result = tui::run(
         &deck,
         &events,

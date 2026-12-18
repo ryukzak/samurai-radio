@@ -189,13 +189,21 @@ impl Jobs {
             } else if kind.tool() == "writer" {
                 let mut new: Vec<String> = names(&self.scripts)
                     .difference(&r.scripts_before)
-                    .map(|n| n.trim_end_matches(crate::jingles::SCRIPT_SUFFIX).to_string())
+                    .map(|n| {
+                        n.trim_end_matches(crate::jingles::SCRIPT_SUFFIX)
+                            .to_string()
+                    })
                     .collect();
                 new.sort();
                 if new.is_empty() {
                     format!("{}: no new script ({:.0} s)", kind.name(), seconds)
                 } else {
-                    format!("{}: wrote {} ({:.0} s)", kind.name(), new.join(", "), seconds)
+                    format!(
+                        "{}: wrote {} ({:.0} s)",
+                        kind.name(),
+                        new.join(", "),
+                        seconds
+                    )
                 }
             } else {
                 format!("{}: voiced ({:.0} s)", kind.name(), seconds)
@@ -249,7 +257,9 @@ fn run_one(
             return (false, NO_RENDER.into(), true);
         }
     }
-    let stdout = open_log().map(Stdio::from).unwrap_or_else(|_| Stdio::null());
+    let stdout = open_log()
+        .map(Stdio::from)
+        .unwrap_or_else(|_| Stdio::null());
     let child = Command::new(bin)
         .args(args)
         .stdin(Stdio::null())
