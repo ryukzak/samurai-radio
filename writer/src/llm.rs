@@ -10,12 +10,20 @@ use std::time::{Duration, Instant};
 
 pub const TIMEOUT: Duration = Duration::from_secs(90);
 
-pub const SYSTEM_PROMPT: &str = "You write copy for Samurai Radio, a small station whose announcer \
+/// The station's house style: who the announcer is (shared by every prompt, `polish` too).
+pub const HOUSE_STYLE: &str = "You write copy for Samurai Radio, a small station whose announcer \
 is an original 1930s mid-Atlantic AM radio newsreader: brisk, warm, a little theatrical, period \
-phrasing (\"Flash!\", \"ladies and gentlemen\", \"this just in\"). Reply with ONLY the words to be \
+phrasing (\"Flash!\", \"ladies and gentlemen\", \"this just in\").";
+
+pub const SYSTEM_PROMPT: &str = concat!(
+    "You write copy for Samurai Radio, a small station whose announcer \
+is an original 1930s mid-Atlantic AM radio newsreader: brisk, warm, a little theatrical, period \
+phrasing (\"Flash!\", \"ladies and gentlemen\", \"this just in\").",
+    " Reply with ONLY the words to be \
 read aloud: plain English sentences, no markdown, no lists, no emoji, no quotes around the text, \
 no stage directions, no commit hashes, no URLs, no file paths. Use \"...\" for a short pause. \
-Never invent facts beyond the ones given; you may leave details out.";
+Never invent facts beyond the ones given; you may leave details out."
+);
 
 /// Run `claude -p <prompt>` and return `.result`. Any failure (missing binary, timeout,
 /// non-zero exit, `is_error`, bad JSON) is an error; callers fall back to a template.
@@ -54,6 +62,19 @@ pub fn ask_claude_with(
     timeout: Duration,
     cancel: Option<&AtomicBool>,
 ) -> Result<String> {
+    parse_result(&run_claude(bin, SYSTEM_PROMPT, prompt, timeout, cancel)?)
+}
+
+/// Run `claude -p <prompt> --output-format json` with this system prompt and return its raw
+/// stdout (the JSON envelope; see [`parse_result`]). Errors: the binary cannot start, timeout,
+/// cancel, non-zero exit.
+pub fn run_claude(
+    bin: &str,
+    system: &str,
+    prompt: &str,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<String> {
     let mut child = Command::new(bin)
         .args([
             "-p",
@@ -61,7 +82,7 @@ pub fn ask_claude_with(
             "--output-format",
             "json",
             "--system-prompt",
-            SYSTEM_PROMPT,
+            system,
         ])
         .args([
             "--tools",
@@ -126,7 +147,7 @@ pub fn ask_claude_with(
             first_line(&stderr).or(first_line(&stdout)).unwrap_or("")
         );
     }
-    parse_result(&stdout)
+    Ok(stdout)
 }
 
 fn first_line(s: &str) -> Option<&str> {
@@ -161,6 +182,11 @@ mod tests {
         );
         assert!(parse_result(r#"{"is_error":true,"result":"Not logged in"}"#).is_err());
         assert!(parse_result("nope").is_err());
+    }
+
+    #[test]
+    fn house_style_leads_the_system_prompt() {
+        assert!(SYSTEM_PROMPT.starts_with(HOUSE_STYLE));
     }
 
     #[test]

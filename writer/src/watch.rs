@@ -555,6 +555,7 @@ impl Worker {
             languages: self.cfg.languages.clone(),
             phrase_chance: self.cfg.phrase_chance,
             breaking_score: self.cfg.breaking_score,
+            relative_hours: self.cfg.relative_hours,
         }
     }
 
@@ -923,7 +924,10 @@ mod tests {
         let p = plan(v.clone(), 0, 5, true, Pacing::default());
         assert_eq!(p.roundup.len(), 12);
         assert_eq!(p.held.len(), 4);
-        let text = speak::template_roundup(&p.roundup);
+        let text = speak::template_roundup(
+            &p.roundup,
+            &crate::when::Clock::local(Utc::now(), crate::when::DEFAULT_RELATIVE_HOURS),
+        );
         assert_eq!(
             text.matches("On the t").count() + text.matches("on the t").count(),
             6,
