@@ -45,7 +45,8 @@ impl Engine {
         Ok(Engine { model, prompts: HashMap::new() })
     }
 
-    /// Speak `text` in the configured station voice: dry, trimmed, sentence by sentence.
+    /// Speak `text` in the configured station voice: dry, trimmed, sentence by sentence, each
+    /// sentence in its own language (the `language` setting).
     pub fn speak(&mut self, text: &str, cfg: &Config) -> Result<(Vec<f32>, u32)> {
         if !self.prompts.contains_key(&cfg.voice) {
             let (wav, txt) = ref_files(&cfg.voice);
@@ -60,7 +61,7 @@ impl Engine {
         let knobs = tts::Knobs { seed: SEED, temperature: 0.9, top_p: 0.9 };
         let mut stats = tts::Stats { model: tts::CLONE_MODEL.into(), mode: "clone-icl", ..Default::default() };
         let pause = (cfg.sentence_pause * 1000.0).round() as u32;
-        tts::render(&self.model, &voice, text, Split::Sentence, &knobs, Some(pause), &mut stats)
+        tts::render(&self.model, &voice, text, Split::Sentence, cfg.language_mode(), &knobs, Some(pause), &mut stats)
     }
 }
 
@@ -126,7 +127,15 @@ pub fn finish(s: &Script, voice: &[f32], rate: u32, cfg: &Config, out_dir: &Path
 fn finish_inner(s: &Script, voice: &[f32], rate: u32, cfg: &Config, out_dir: &Path) -> Result<Segment> {
     std::fs::create_dir_all(out_dir).with_context(|| format!("creating {}", out_dir.display()))?;
     // Silences are laid out before the tempo stage, so stretch them to come out at the set length.
-    let laid = stings::assemble(voice, rate, s.kind, cfg.stings, cfg.intro_silence * cfg.speed, cfg.outro_silence * cfg.speed);
+    let laid = stings::assemble(
+        voice,
+        rate,
+        s.kind,
+        cfg.stings,
+        stings::sting_gain_db(cfg.bake_effect),
+        cfg.intro_silence * cfg.speed,
+        cfg.outro_silence * cfg.speed,
+    );
     let work = out_dir.join(format!("{}.work.wav.tmp", s.id));
     audio::write_wav_direct(&work, &laid, rate)?;
     let audio_name = script::audio_name(&s.id);

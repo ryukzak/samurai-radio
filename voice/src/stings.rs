@@ -11,6 +11,24 @@ pub const GAP_S: f64 = 0.35;
 /// so their level relative to the voice is kept.
 const SINE_AMP: f64 = 0.125;
 
+/// In dry mode the stings, at their original level, sit well under the voice: the original
+/// jingles went through the am_1930s compressor, which lifted them. Dry mode has no compressor,
+/// so the stings are lifted to sit about 4 dB under the voice (decision taken in V2b).
+/// Measured on a dry station_id render (loudest 100 ms RMS, chime vs speech): the chime sat
+/// 13.9 dB under the speech unlifted (the V2 report rounded this to "about 12"), and 5.9 dB under
+/// with an 8 dB lift, so the lift is 10 dB. The baked chain keeps the original level.
+pub const DRY_UNDER_VOICE_DB: f64 = 14.0;
+pub const TARGET_UNDER_VOICE_DB: f64 = 4.0;
+
+/// Gain for the stings, in dB: the lift in dry mode, 0 when the chain is baked.
+pub fn sting_gain_db(bake_effect: bool) -> f64 {
+    if bake_effect { 0.0 } else { DRY_UNDER_VOICE_DB - TARGET_UNDER_VOICE_DB }
+}
+
+pub fn db_to_gain(db: f64) -> f64 {
+    10f64.powf(db / 20.0)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sting {
     Chime,
@@ -78,18 +96,33 @@ pub fn render(s: Sting, rate: u32) -> Vec<f32> {
     }
 }
 
+/// A sting at `gain_db` (0 = the original level).
+pub fn render_at(s: Sting, rate: u32, gain_db: f64) -> Vec<f32> {
+    let g = db_to_gain(gain_db) as f32;
+    render(s, rate).into_iter().map(|x| x * g).collect()
+}
+
 /// Lay out a jingle: intro silence, [sting, gap], voice, [gap, sting], outro silence.
-pub fn assemble(voice: &[f32], rate: u32, kind: Kind, stings: bool, intro_s: f64, outro_s: f64) -> Vec<f32> {
+/// Stings are played at `sting_gain_db` (see [`sting_gain_db`]).
+pub fn assemble(
+    voice: &[f32],
+    rate: u32,
+    kind: Kind,
+    stings: bool,
+    sting_gain_db: f64,
+    intro_s: f64,
+    outro_s: f64,
+) -> Vec<f32> {
     let (pre, post) = for_kind(kind, stings);
     let mut out = silence(intro_s, rate);
     if let Some(s) = pre {
-        out.extend(render(s, rate));
+        out.extend(render_at(s, rate, sting_gain_db));
         out.extend(silence(GAP_S, rate));
     }
     out.extend_from_slice(voice);
     if let Some(s) = post {
         out.extend(silence(GAP_S, rate));
-        out.extend(render(s, rate));
+        out.extend(render_at(s, rate, sting_gain_db));
     }
     out.extend(silence(outro_s, rate));
     out
@@ -159,11 +192,43 @@ mod tests {
         let r = 1000;
         let v = vec![0.5; 3000];
         let gap = secs(GAP_S, r);
-        let a = assemble(&v, r, Kind::Breaking, true, 0.4, 0.6);
+        let a = assemble(&v, r, Kind::Breaking, true, 0.0, 0.4, 0.6);
         assert_eq!(a.len(), 400 + 1600 + gap + 3000 + gap + 1740 + 600);
         assert_eq!(a[400 + 1600 + gap], 0.5);
-        assert_eq!(assemble(&v, r, Kind::StationId, true, 0.0, 0.0).len(), 1740 + gap + 3000);
-        assert_eq!(assemble(&v, r, Kind::Aside, true, 0.0, 0.0), v);
-        assert_eq!(assemble(&v, r, Kind::Breaking, false, 0.1, 0.2).len(), 100 + 3000 + 200);
+        assert_eq!(assemble(&v, r, Kind::StationId, true, 0.0, 0.0, 0.0).len(), 1740 + gap + 3000);
+        assert_eq!(assemble(&v, r, Kind::Aside, true, 8.0, 0.0, 0.0), v);
+        assert_eq!(assemble(&v, r, Kind::Breaking, false, 8.0, 0.1, 0.2).len(), 100 + 3000 + 200);
+    }
+
+    fn rms(x: &[f32]) -> f64 {
+        (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt()
+    }
+
+    /// Dry: lifted from ~14 dB under the voice to ~4 dB under it (+10 dB). Baked: unchanged.
+    #[test]
+    fn dry_stings_are_lifted_10_db_and_baked_ones_are_not() {
+        assert_eq!(sting_gain_db(false), 10.0);
+        assert_eq!(sting_gain_db(true), 0.0);
+        assert!((db_to_gain(10.0) - 3.162_278).abs() < 1e-5);
+        assert_eq!(db_to_gain(0.0), 1.0);
+        let r = 24_000;
+        for s in [Sting::Chime, Sting::Flash] {
+            let (base, lifted) = (render(s, r), render_at(s, r, sting_gain_db(false)));
+            assert_eq!(render_at(s, r, sting_gain_db(true)), base);
+            let gained = db(rms(&lifted)) - db(rms(&base));
+            assert!((gained - 10.0).abs() < 1e-3, "{gained}");
+            // Lifted, the loudest sting still peaks well under the voice's 0.89 peak normalisation.
+            let peak = lifted.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!(peak < 0.45, "{peak}");
+        }
+        // Where the stings sit relative to the voice: 14 dB under before, 4 dB under after.
+        assert_eq!(DRY_UNDER_VOICE_DB - sting_gain_db(false), TARGET_UNDER_VOICE_DB);
+        // In the layout, the sting samples (and only they) are lifted.
+        let v = vec![0.5f32; 1000];
+        let a = assemble(&v, r, Kind::StationId, true, 10.0, 0.0, 0.0);
+        let c = chime(r);
+        let k = 1000; // a sample inside the first note
+        assert!((a[k] / c[k] - 3.162_278).abs() < 1e-3);
+        assert_eq!(&a[a.len() - 1000..], &v[..]);
     }
 }

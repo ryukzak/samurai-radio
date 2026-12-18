@@ -13,6 +13,8 @@ pub const VOICES: &[&str] = &["B", "D"];
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub voice: String,
+    /// `auto` (per sentence) or a forced `en` / `ru` / `es` (see `lang::CHOICES`).
+    pub language: String,
     pub speed: f64,
     pub intro_silence: f64,
     pub outro_silence: f64,
@@ -27,6 +29,7 @@ impl Default for Config {
         // speed 1.05 and 0.22 s sentence pauses are what the jingles the user liked were made with.
         Config {
             voice: "B".into(),
+            language: "auto".into(),
             speed: 1.05,
             intro_silence: 0.4,
             outro_silence: 0.6,
@@ -63,6 +66,10 @@ const NUMBERS: &[NumSpec] = &[
 ];
 
 impl Config {
+    pub fn language_mode(&self) -> crate::lang::Mode {
+        crate::lang::Mode::parse(&self.language).unwrap_or(crate::lang::Mode::Auto)
+    }
+
     fn number(&self, key: &str) -> f64 {
         match key {
             "speed" => self.speed,
@@ -102,6 +109,12 @@ impl Config {
                 _ => warn.push(format!("voice = {v} is not one of {VOICES:?}; using {}", c.voice)),
             }
         }
+        if let Some(v) = table.get("language") {
+            match v.as_str().filter(|s| crate::lang::Mode::parse(s).is_some()) {
+                Some(s) => c.language = s.trim().to_lowercase(),
+                None => warn.push(format!("language = {v} is not one of {:?}; using {}", crate::lang::CHOICES, c.language)),
+            }
+        }
         for n in NUMBERS {
             let Some(v) = table.get(n.key) else { continue };
             let x = match v {
@@ -139,6 +152,11 @@ impl Config {
             "default": d.voice, "choices": VOICES, "live": false,
             "help": "Which station reference to clone: B (station voice) or D (alternative)."
         })];
+        settings.push(json!({
+            "key": "language", "label": "Language", "group": "Delivery", "type": "choice",
+            "default": d.language, "choices": crate::lang::CHOICES, "live": false,
+            "help": "auto: each sentence in its own language (Cyrillic: Russian; ¡ ¿ ñ or Spanish words: Spanish; else English). en / ru / es: one language for everything. Same station voice in all three."
+        }));
         for n in NUMBERS {
             settings.push(json!({
                 "key": n.key, "label": n.label, "group": n.group, "type": "number",
@@ -251,6 +269,21 @@ mod tests {
     }
 
     #[test]
+    fn language_is_read_and_bad_values_fall_back() {
+        use crate::lang::{Lang, Mode};
+        assert_eq!(Config::default().language_mode(), Mode::Auto);
+        let (c, w) = Config::parse("language = \"ru\"");
+        assert_eq!((c.language_mode(), w.len()), (Mode::Force(Lang::Ru), 0));
+        let (c, w) = Config::parse("language = \"ES\"");
+        assert_eq!((c.language.as_str(), c.language_mode()), ("es", Mode::Force(Lang::Es)));
+        assert!(w.is_empty());
+        let (c, w) = Config::parse("language = \"fr\"");
+        assert_eq!((c.language_mode(), w.len()), (Mode::Auto, 1));
+        let (c, w) = Config::parse("language = 3");
+        assert_eq!((c.language.as_str(), w.len()), ("auto", 1));
+    }
+
+    #[test]
     fn unknown_voice_and_broken_toml_fall_back() {
         let (c, w) = Config::parse("voice = \"Z\"");
         assert_eq!(c.voice, "B");
@@ -269,7 +302,7 @@ mod tests {
         let keys: Vec<&str> = d["settings"].as_array().unwrap().iter().map(|s| s["key"].as_str().unwrap()).collect();
         assert_eq!(
             keys,
-            ["voice", "speed", "intro_silence", "outro_silence", "sentence_pause", "loudness_lufs", "stings", "bake_effect"]
+            ["voice", "language", "speed", "intro_silence", "outro_silence", "sentence_pause", "loudness_lufs", "stings", "bake_effect"]
         );
         for s in d["settings"].as_array().unwrap() {
             assert_eq!(s["live"], false);
@@ -278,6 +311,7 @@ mod tests {
             assert_eq!(Config::parse(&toml_line).0, Config::default(), "{toml_line}");
         }
         assert_eq!(d["settings"][0]["choices"], json!(["B", "D"]));
+        assert_eq!(d["settings"][1]["choices"], json!(["auto", "en", "ru", "es"]));
     }
 
     #[test]

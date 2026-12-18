@@ -3,6 +3,7 @@
 
 mod audio;
 mod config;
+mod lang;
 mod radio;
 mod render;
 mod script;
@@ -101,12 +102,16 @@ enum Cmd {
         #[arg(long, default_value = "auto")]
         device: String,
     },
-    /// Print how a text would be cut into render chunks (no model needed).
+    /// Print how a text would be cut into render chunks, with each chunk's language
+    /// (no model needed).
     Split {
         #[command(flatten)]
         text: TextArg,
         #[arg(long, value_enum, default_value_t = Split::Sentence)]
         split: Split,
+        /// auto | en | ru | es
+        #[arg(long, default_value = "auto", value_parser = parse_language)]
+        language: lang::Mode,
     },
 }
 
@@ -144,6 +149,9 @@ struct Common {
     /// How to cut long text into render passes.
     #[arg(long, value_enum, default_value_t = Split::Sentence)]
     split: Split,
+    /// auto (per sentence: Cyrillic -> ru, Spanish markers -> es, else en) | en | ru | es
+    #[arg(long, default_value = "auto", value_parser = parse_language)]
+    language: lang::Mode,
     #[arg(long, default_value_t = 0.9)]
     temperature: f64,
     #[arg(long, default_value_t = 0.9)]
@@ -214,16 +222,22 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Preview { text, device } => cmd_preview(&text, &device),
-        Cmd::Split { text, split } => {
-            for c in text::chunks(&text.get()?, split) {
-                println!("{:>4}ms | {}", c.pause_ms, c.text);
+        Cmd::Split { text, split, language } => {
+            for (c, l) in lang::chunks(&text.get()?, split, language) {
+                println!("{:>4}ms | {} | {}", c.pause_ms, l.code(), c.text);
             }
             Ok(())
         }
     }
 }
 
-const PREVIEW_LINE: &str = "This is Samurai Radio, testing the wire. Stay tuned, folks!";
+/// English, Russian and Spanish, so the preview covers every language the announcer speaks.
+const PREVIEW_LINE: &str =
+    "This is Samurai Radio, testing the wire. Добрый вечер, друзья! ¡Buenas noches, amigos! Stay tuned, folks!";
+
+fn parse_language(s: &str) -> std::result::Result<lang::Mode, String> {
+    lang::Mode::parse(s).ok_or_else(|| format!("expected one of {:?}", lang::CHOICES))
+}
 
 /// Timestamped log line on stderr.
 pub fn log(msg: &str) {
@@ -260,9 +274,10 @@ fn cmd_render(path: &Path, out_dir: &Path, device: &str) -> Result<()> {
     Ok(())
 }
 
+/// The preview always bakes the am_1930s chain, so it sounds like air whatever `bake_effect` says.
 fn cmd_preview(text: &str, device: &str) -> Result<()> {
     let home = config::radio_home();
-    let cfg = config::Watched::new(config::config_path(&home)).config;
+    let cfg = preview_config(config::Watched::new(config::config_path(&home)).config);
     let dir = home.join("cache").join("voice").join("preview");
     let s = script::Script {
         v: 1,
@@ -284,6 +299,10 @@ fn cmd_preview(text: &str, device: &str) -> Result<()> {
     Ok(())
 }
 
+fn preview_config(cfg: config::Config) -> config::Config {
+    config::Config { bake_effect: true, ..cfg }
+}
+
 /// Read the text and reject an empty one before the (slow) model load and Metal init.
 fn checked_text(c: &Common) -> Result<String> {
     let text = c.text.get()?;
@@ -301,7 +320,7 @@ fn synth_and_save(
     stats: &mut tts::Stats,
 ) -> Result<()> {
     let knobs = tts::Knobs { seed: c.seed, temperature: c.temperature, top_p: c.top_p };
-    let (samples, rate) = tts::render(model, voice, text, c.split, &knobs, None, stats)?;
+    let (samples, rate) = tts::render(model, voice, text, c.split, c.language, &knobs, None, stats)?;
     audio::write_wav(&c.out, &samples, rate)?;
     let json = stats.to_json();
     eprintln!("wrote {} | {json}", c.out.display());
@@ -317,4 +336,21 @@ fn secs(t: Instant) -> f64 {
 
 fn dir_name(p: &Path) -> String {
     p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_always_bakes_and_speaks_three_languages() {
+        let dry = config::Config::default();
+        assert!(!dry.bake_effect);
+        let p = preview_config(dry.clone());
+        assert!(p.bake_effect);
+        assert_eq!(config::Config { bake_effect: false, ..p }, dry);
+        let langs: Vec<lang::Lang> =
+            lang::chunks(PREVIEW_LINE, Split::Sentence, lang::Mode::Auto).into_iter().map(|(_, l)| l).collect();
+        assert_eq!(langs, [lang::Lang::En, lang::Lang::Ru, lang::Lang::Es, lang::Lang::En]);
+    }
 }
