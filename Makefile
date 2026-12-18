@@ -1,4 +1,4 @@
-.PHONY: validate ci install uninstall build-release demo-install radio station demo-g3
+.PHONY: validate ci install uninstall build-release demo-install radio station demo-g3 demo-e2e
 validate:
 	python3 contracts/validate.py
 
@@ -11,6 +11,9 @@ station:  ## the live station: make radio that stays on air; a merge to master r
 
 demo-g3:  ## G3 demo: the station supervisor against a throwaway repo and fake binaries (silent, ~15 s)
 	@SILENT=1 integration/tests/g3_test.sh
+
+demo-e2e:  ## E2E: a merge into master becomes news on the air (real station.sh, player, writer; stub voice, REAL=1 real voice; silent, ~1 min)
+	@SILENT=1 integration/tests/e2e_merge_news.sh
 
 compare-voice:  ## A/B: V1 pipeline vs V2 with your TUI voice settings (LINE="..." SILENT=1)
 	@integration/compare_voice.sh
