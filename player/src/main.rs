@@ -17,6 +17,7 @@ const USAGE: &str = "\
 radio-player — Samurai Radio (plays music for programming through mpv)
 
 USAGE:
+    radio-player settings --schema     print the player's settings descriptor
     radio-player [--episode N] [--start-at S] [--fresh] [--url URL] [--ao NAME]
     radio-player --headless [--seconds N] [--seek-test] [--resume] [--episode N]
                  [--start-at S] [--url URL] [--ao NAME]
@@ -223,7 +224,20 @@ fn run(args: Args) -> Result<ExitCode> {
 }
 
 fn main() -> ExitCode {
-    let args = match parse_args(std::env::args().skip(1)) {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.first().map(String::as_str) == Some("settings") {
+        if argv.get(1).map(String::as_str) == Some("--schema") && argv.len() == 2 {
+            let d = radio_player::player_settings::descriptor();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&d).expect("descriptor as JSON")
+            );
+            return ExitCode::SUCCESS;
+        }
+        eprintln!("radio-player: usage: radio-player settings --schema");
+        return ExitCode::from(2);
+    }
+    let args = match parse_args(argv.into_iter()) {
         Ok(Some(args)) => args,
         Ok(None) => {
             print!("{USAGE}");

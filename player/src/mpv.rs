@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -97,7 +98,28 @@ pub struct Player {
     child: Mutex<Option<Child>>,
     pid: u32,
     next_request: AtomicU64,
+    /// Requests waiting for mpv's reply, by request id.
+    replies: Replies,
 }
+
+/// Where the reader thread hands mpv's replies to [`Player::request`].
+type Replies = Arc<Mutex<HashMap<u64, Sender<Value>>>>;
+
+/// How long [`Player::request`] waits for mpv's reply.
+pub const REPLY_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// A command to one filter inside the `@radio` lavfi graph
+/// (`af-command radio <command> <argument> <target>`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FilterCommand {
+    /// The filter instance in the graph, e.g. `volume@hiss`.
+    pub target: String,
+    pub command: String,
+    pub argument: String,
+}
+
+/// The label of the player's own filter in mpv's `af` list.
+pub const FILTER_LABEL: &str = "radio";
 
 /// The properties the player follows.
 const OBSERVED: [&str; 4] = ["pause", "time-pos", "duration", "paused-for-cache"];
@@ -149,11 +171,13 @@ impl Player {
         let (events, rx) = channel();
         let reader = ours.try_clone().context("cannot share the socket")?;
         let time_pos = Arc::new(Mutex::new(None));
+        let replies: Replies = Arc::default();
         {
             let time_pos = time_pos.clone();
+            let replies = replies.clone();
             std::thread::Builder::new()
                 .name("radio-mpv".into())
-                .spawn(move || read_events(reader, &events, &last_words, &time_pos))?;
+                .spawn(move || read_events(reader, &events, &last_words, &time_pos, &replies))?;
         }
         let player = Self {
             socket: Mutex::new(ours),
@@ -161,6 +185,7 @@ impl Player {
             child: Mutex::new(Some(child)),
             pid,
             next_request: AtomicU64::new(1),
+            replies,
         };
         for name in OBSERVED {
             player.command(json!(["observe_property", 1, name]))?;
@@ -204,6 +229,62 @@ impl Player {
         self.command(json!(["set_property", "volume", volume.min(100)]))
     }
 
+    /// mpv's volume as a float, 0–100: fades and ducking step it smoothly.
+    pub fn set_volume_f(&self, volume: f64) -> Result<()> {
+        self.command(json!(["set_property", "volume", volume.clamp(0., 100.)]))
+    }
+
+    /// Sets the `@radio` lavfi filter to `graph`, or removes it (None).
+    /// mpv rebuilds its filter chain and keeps the position. Returns mpv's
+    /// verdict ("success" or its error).
+    pub fn set_filter(&self, graph: Option<&str>) -> Result<String> {
+        let reply = match graph {
+            Some(graph) => self.request(json!(["af", "set", af_value(graph)]))?,
+            None => self.request(json!(["af", "set", ""]))?,
+        };
+        Ok(verdict(&reply))
+    }
+
+    /// Sends a runtime command to one filter of the `@radio` graph, without
+    /// rebuilding it. Returns mpv's verdict ("success" or its error).
+    pub fn filter_command(&self, c: &FilterCommand) -> Result<String> {
+        let reply = self.request(json!([
+            "af-command",
+            FILTER_LABEL,
+            c.command,
+            c.argument,
+            c.target
+        ]))?;
+        Ok(verdict(&reply))
+    }
+
+    /// A property's value, read from mpv (waits for the reply).
+    pub fn get_property(&self, name: &str) -> Result<Value> {
+        let reply = self.request(json!(["get_property", name]))?;
+        Ok(reply.get("data").cloned().unwrap_or(Value::Null))
+    }
+
+    /// Sends a command and waits (at most [`REPLY_TIMEOUT`]) for mpv's
+    /// reply: `{"request_id": n, "error": "success", "data": ...}`.
+    pub fn request(&self, command: Value) -> Result<Value> {
+        let id = self.next_request.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = channel();
+        self.replies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, tx);
+        let sent = self.send(&command, id);
+        let reply = sent.and_then(|()| {
+            rx.recv_timeout(REPLY_TIMEOUT)
+                .context("mpv did not reply in time")
+        });
+        self.replies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&id);
+        reply
+    }
+
     /// The position right now, to the millisecond (not throttled like
     /// [`Event::Position`]). None while nothing plays.
     pub fn time_pos(&self) -> Option<f64> {
@@ -221,6 +302,10 @@ impl Player {
 
     fn command(&self, command: Value) -> Result<()> {
         let id = self.next_request.fetch_add(1, Ordering::Relaxed);
+        self.send(&command, id)
+    }
+
+    fn send(&self, command: &Value, id: u64) -> Result<()> {
         let mut line = json!({ "command": command, "request_id": id }).to_string();
         line.push('\n');
         let mut socket = self.socket.lock().unwrap_or_else(|e| e.into_inner());
@@ -260,10 +345,18 @@ fn read_events(
     events: &Sender<Event>,
     last_words: &Mutex<Option<String>>,
     time_pos: &Mutex<Option<f64>>,
+    replies: &Replies,
 ) {
     let mut decoder = Decoder::default();
     for line in BufReader::new(socket).lines() {
         let Ok(line) = line else { break };
+        if let Some(id) = reply_id(&line) {
+            let waiting = replies.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            if let (Some(tx), Ok(value)) = (waiting, serde_json::from_str(&line)) {
+                let _ = tx.send(value);
+            }
+            continue;
+        }
         let event = decoder.decode(&line);
         *time_pos.lock().unwrap_or_else(|e| e.into_inner()) = decoder.time_pos;
         if let Some(event) = event
@@ -276,6 +369,32 @@ fn read_events(
     std::thread::sleep(Duration::from_millis(100));
     let words = last_words.lock().unwrap_or_else(|e| e.into_inner()).take();
     let _ = events.send(Event::Exited(words));
+}
+
+/// The request id of a reply line (`{"request_id":3,"error":...}`); None
+/// for events.
+fn reply_id(line: &str) -> Option<u64> {
+    if !line.contains("\"request_id\"") || line.contains("\"event\"") {
+        return None;
+    }
+    let value: Value = serde_json::from_str(line).ok()?;
+    value.get("event").is_none().then_some(())?;
+    value.get("request_id")?.as_u64()
+}
+
+/// "success", or mpv's error text.
+fn verdict(reply: &Value) -> String {
+    reply
+        .get("error")
+        .and_then(Value::as_str)
+        .unwrap_or("no verdict")
+        .to_string()
+}
+
+/// `@radio:lavfi=graph=%N%<graph>`: mpv's length-prefixed quoting, so the
+/// graph's own `[labels]`, commas and colons pass through untouched.
+pub fn af_value(graph: &str) -> String {
+    format!("@{FILTER_LABEL}:lavfi=graph=%{}%{graph}", graph.len())
 }
 
 fn keep_last_line(stderr: impl std::io::Read, last: &Mutex<Option<String>>) {
@@ -380,7 +499,7 @@ pub fn find_mpv() -> Option<PathBuf> {
     on_path.chain(known).find(|p| is_executable(p))
 }
 
-fn is_executable(path: &Path) -> bool {
+pub fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::metadata(path)
         .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -485,6 +604,21 @@ mod tests {
                 Event::Error("Failed to open https://x/a.mp3.".into()),
                 Event::Ended(End::Failed("loading failed".into())),
             ]
+        );
+    }
+
+    #[test]
+    fn replies_are_told_from_events() {
+        assert_eq!(reply_id(r#"{"request_id":7,"error":"success"}"#), Some(7));
+        assert_eq!(
+            reply_id(r#"{"data":0.5,"request_id":12,"error":"success"}"#),
+            Some(12)
+        );
+        assert_eq!(reply_id(r#"{"event":"idle"}"#), None);
+        assert_eq!(reply_id("junk \"request_id\""), None);
+        assert_eq!(
+            af_value("volume@v=volume=1,asplit[a][b]"),
+            "@radio:lavfi=graph=%30%volume@v=volume=1,asplit[a][b]"
         );
     }
 
