@@ -12,6 +12,7 @@ pub mod jingles;
 pub mod jobs;
 pub mod mouse;
 pub mod mpv;
+pub mod nowline;
 pub mod player_settings;
 pub mod playlist;
 pub mod render;
