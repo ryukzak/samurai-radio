@@ -22,4 +22,4 @@ for f in "$DIR"/*.wav; do
   fi
   scripts/play.sh "$f"
 done
-echo "Done. Pick a favourite with: make pick-ref TAKE=<letter>"
+echo "Done. A pick becomes a station voice as ref/station-<letter>.{wav,txt} (see ref/README.md)."

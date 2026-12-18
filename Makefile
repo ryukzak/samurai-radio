@@ -15,9 +15,6 @@ demo-g3:  ## G3 demo: the station supervisor against a throwaway repo and fake b
 demo-e2e:  ## E2E: a merge into master becomes news on the air (real station.sh, player, writer; stub voice, REAL=1 real voice; silent, ~1 min)
 	@SILENT=1 integration/tests/e2e_merge_news.sh
 
-compare-voice:  ## A/B: V1 pipeline vs V2 with your TUI voice settings (LINE="..." SILENT=1)
-	@integration/compare_voice.sh
-
 jingle:  ## list jingles; NAME=<name>|all plays one; TEXT="..." speaks any text (VOICE=B|D SILENT=1 FRESH=1)
 	@if [ -n "$(TEXT)" ]; then integration/jingle.sh --text "$(TEXT)" --sting $${STING:-chime}; else integration/jingle.sh $(NAME); fi
 
