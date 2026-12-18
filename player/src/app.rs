@@ -80,6 +80,9 @@ pub enum View {
     List,
 }
 
+/// How long a sent seek counts as unfinished if mpv never confirms it.
+pub const SEEK_PATIENCE: Duration = Duration::from_secs(2);
+
 /// How long a "+30s" / "volume 70" note stays on screen.
 pub const FLASH_FOR: Duration = Duration::from_millis(1500);
 
@@ -108,8 +111,9 @@ pub struct App {
     flash: Option<(String, Instant)>,
     /// Where the current load starts (shown until mpv reports a position).
     start_at: f64,
-    /// A seek mpv has not finished yet: the next ←/→ counts from it.
-    pending_seek: Option<f64>,
+    /// A seek mpv has not finished yet, and when it was sent: the next
+    /// ←/→ counts from it. It lapses after [`SEEK_PATIENCE`].
+    pending_seek: Option<(f64, Instant)>,
 }
 
 impl App {
@@ -247,7 +251,7 @@ impl App {
                 }
             }
             Event::Position(s) => {
-                if self.pending_seek.is_none() {
+                if self.pending_seek().is_none() {
                     self.position = *s;
                 }
             }
@@ -371,7 +375,7 @@ impl App {
             self.note("not playing yet");
             return None;
         }
-        let from = self.pending_seek.or(now).unwrap_or(self.position);
+        let from = self.pending_seek().or(now).unwrap_or(self.position);
         let target = playlist::seek_target(from, delta, self.duration);
         let sign = if delta > 0. { "+" } else { "-" };
         let mut text = format!("{sign}{}s", delta.abs() as u64);
@@ -379,9 +383,15 @@ impl App {
             text.push_str(if delta > 0. { " (end)" } else { " (start)" });
         }
         self.note(text);
-        self.pending_seek = Some(target);
+        self.pending_seek = Some((target, Instant::now()));
         self.position = target;
         Some(Command::SeekTo(target))
+    }
+
+    fn pending_seek(&self) -> Option<f64> {
+        self.pending_seek
+            .filter(|(_, sent)| sent.elapsed() < SEEK_PATIENCE)
+            .map(|(target, _)| target)
     }
 
     /// What to save: the episode, where it is, the volume. None for a
@@ -391,7 +401,7 @@ impl App {
             return None;
         }
         let position = if self.loaded {
-            self.pending_seek.or(now).unwrap_or(self.position)
+            self.pending_seek().or(now).unwrap_or(self.position)
         } else {
             self.position
         };
@@ -553,6 +563,11 @@ pub(crate) mod tests {
         );
         assert_eq!(a.flash(Instant::now()), Some("-30s"));
         a.apply(&Event::Playing);
+        // A seek mpv never confirms lapses: positions count again.
+        a.key(Key::Forward, Some(160.8), 10);
+        a.pending_seek = a.pending_seek.map(|(t, at)| (t, at - SEEK_PATIENCE));
+        a.apply(&Event::Position(161.));
+        assert_eq!(a.position, 161.);
         assert_eq!(a.key(Key::Back, Some(20.), 10), Some(Command::SeekTo(0.)));
         assert_eq!(a.flash(Instant::now()), Some("-30s (start)"));
         a.apply(&Event::Playing);
