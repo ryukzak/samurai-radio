@@ -125,8 +125,19 @@ merge_news() {
     if "$RADIO_WRITER_BIN" git-news --help 2>/dev/null | grep -q -- --since-commit; then
       log "merge news: $BRANCH moved $(short "$last") -> $(short "$cur"); writer git-news --since-commit"
       since=$last
-      "$RADIO_WRITER_BIN" git-news --repo "$ROOT" --since-commit "$last" --air-asap \
-        --out-dir "$RADIO_HOME/scripts" ${off:+"$off"} >>"$RADIO_HOME/logs/station-news.log" 2>&1 &
+      # A writer that fails puts last_commit back, so the next start asks again (ST-4). The state is
+      # written first, so the put-back always comes after it.
+      put "$STATE" "{\"last_commit\":\"$cur\",\"last_start\":\"$(now)\",\"news_since\":\"$since\"}"
+      (
+        trap - EXIT INT TERM HUP
+        rc=0
+        "$RADIO_WRITER_BIN" git-news --repo "$ROOT" --since-commit "$last" --air-asap \
+          --out-dir "$RADIO_HOME/scripts" ${off:+"$off"} >>"$RADIO_HOME/logs/station-news.log" 2>&1 || rc=$?
+        if [ "$rc" != 0 ]; then
+          log "merge news: the writer failed (exit $rc; logs/station-news.log): $(short "$last")..$(short "$cur") is tried again on the next start"
+          put "$STATE" "{\"last_commit\":\"$last\",\"last_start\":\"$(now)\"}" || true
+        fi
+      ) &
     else
       e=$(epoch_of "$last_start" || true); h=1
       [ -n "$e" ] && h=$(( ($(date +%s) - e + 3599) / 3600 )) && [ "$h" -lt 1 ] && h=1
@@ -138,7 +149,19 @@ merge_news() {
     PIDS="$PIDS $!"
   fi
   # news_since: the player shows "merge news: writing… / voicing…" on its timeline until the news is voiced.
-  [ -z "$cur" ] || put "$STATE" "{\"last_commit\":\"$cur\",\"last_start\":\"$(now)\"${since:+,\"news_since\":\"$since\"}}"
+  # A start without new merges keeps the news still on its way (asked for in the last 10 minutes), and its
+  # start time (ST-8).
+  e=$(epoch_of "$last_start" || true)
+  if [ -z "$since" ] && [ -n "$last" ] && [ "$cur" = "$last" ] && [ -n "$e" ] \
+    && [ $(($(date +%s) - e)) -lt 600 ]; then
+    since=$(state_field news_since || true)
+    if [ -n "$since" ]; then
+      put "$STATE" "{\"last_commit\":\"$cur\",\"last_start\":\"$last_start\",\"news_since\":\"$since\"}"
+      return 0
+    fi
+  fi
+  [ -n "$since" ] && return 0 # written above, before the writer started
+  [ -z "$cur" ] || put "$STATE" "{\"last_commit\":\"$cur\",\"last_start\":\"$(now)\"}"
 }
 
 # The voice worker, supervised (ST-2): when it exits it is logged, reported in the status and started again

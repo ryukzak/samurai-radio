@@ -59,6 +59,7 @@ if [ "\$1 \${2:-}" = "git-news --help" ]; then
   exit 0
 fi
 echo "writer \$*" >>"$CALLS"
+if [ -f "$FAKE/writer_fails" ]; then echo "boom" >&2; exit 1; fi
 EOF
 cat >"$R/voice/target/release/radio-voice" <<EOF
 #!/bin/sh
@@ -204,6 +205,23 @@ sleep 1
 [ "$(pgrep -f "$R/voice/target/release/radio-voice" | wc -l | tr -d ' ')" = 1 ] || fail "two voice workers after kill -9"
 stop_station
 ok "after kill -9 the next start stopped the leftovers: one player, one voice; quit leaves nothing behind"
+
+# 11. ST-4: the writer fails on the merge news: logged, last_commit put back, the next start asks again.
+rm -f "$FAKE/writer_old"
+: >"$FAKE/writer_fails"
+PREV=$(field last_commit "$H/state/station.json")
+C7=$(merge "track/news")
+start_station NO_BUILD=1
+wait_for "writer failure logged" has "the writer failed" "$H/logs/station.log"
+wait_for "last_commit put back" has "\"last_commit\":\"$PREV\"" "$H/state/station.json"
+stop_station
+rm -f "$FAKE/writer_fails"
+n=$(count "writer git-news --repo $R --since-commit $PREV")
+start_station NO_BUILD=1
+wait_for "news asked again" is_count "writer git-news --repo $R --since-commit $PREV" $((n + 1))
+wait_for "state moved on" has "$C7" "$H/state/station.json"
+stop_station
+ok "writer failed: logged, $(printf '%.9s' "$PREV")..$(printf '%.9s' "$C7") asked again on the next start"
 
 echo "--- station.log (real output)"; cat "$H/logs/station.log"
 echo "--- fake binaries were called with"; cat "$CALLS"
