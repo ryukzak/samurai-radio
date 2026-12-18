@@ -154,9 +154,9 @@ struct Common {
     /// auto (per sentence: Cyrillic -> ru, Spanish markers -> es, else en) | en | ru | es
     #[arg(long, default_value = "auto", value_parser = parse_language)]
     language: lang::Mode,
-    #[arg(long, default_value_t = 0.9)]
+    #[arg(long, default_value_t = 1.0)]
     temperature: f64,
-    #[arg(long, default_value_t = 0.9)]
+    #[arg(long, default_value_t = 0.95)]
     top_p: f64,
     /// Model directory (default: <models>/1.7b-voicedesign or <models>/0.6b-base).
     #[arg(long)]

@@ -4,6 +4,12 @@ WT=${RADIO_WT:-$(dirname "$ROOT")/samurai-radio-wt}
 pick() { for p in "$@"; do [ -x "$p" ] && { echo "$p"; return; }; done; echo "missing binary: $1 (build it: make -C voice build)" >&2; exit 1; }
 VOICE_BIN=$(pick "$ROOT/voice/target/release/radio-voice" "$WT/voice/voice/target/release/radio-voice")
 # Models and the blind takes live in the voice spike folder (gitignored): master's voice/ or the worktree.
+# The voice model is not in git: use $RADIO_VOICE_MODELS, else the first place that has it.
+if [ -z "${RADIO_VOICE_MODELS:-}" ] && [ ! -d "$ROOT/voice/models/0.6b-base" ]; then
+  for _m in "$HOME/.samurai-radio/models" "$WT/voice/voice/models"; do
+    [ -d "$_m/0.6b-base" ] && { RADIO_VOICE_MODELS=$_m; export RADIO_VOICE_MODELS; break; }
+  done
+fi
 VDIR=$ROOT/voice; [ -f "$VDIR/spike/blind/.key.csv" ] || VDIR=$WT/voice/voice
 V=${VOICE:-B}
 SRC=$(awk -F, -v f="take_$V.wav" '$1 == f {print $2}' "$VDIR/spike/blind/.key.csv")
@@ -25,8 +31,8 @@ join_wavs() { _jo=$1; shift; _ji=""; _jn=0; for _jf in "$@"; do _ji="$_ji -i $_j
 # render_jingle TEXT STING(chime|flash|none) OUT.wav : voice + stings, then the AM radio chain.
 render_jingle() {
   _rt=$1; _rs=$2; _ro=$3; w=$(dirname "$_ro")/.work; mkdir -p "$w"; make_stings "$w"
-  "$VOICE_BIN" clone --ref "$REF" --ref-text "$REFTXT" --text "$_rt" --split sentence --seed 7 --out "$w/voice.wav" >/dev/null 2>&1 \
-    || { echo "voice render failed" >&2; return 1; }
+  "$VOICE_BIN" clone --ref "$REF" --ref-text "$REFTXT" --text "$_rt" --split sentence --seed 7 --out "$w/voice.wav" >"$w/voice.log" 2>&1 \
+    || { echo "voice render failed:" >&2; tail -3 "$w/voice.log" >&2; return 1; }
   case $_rs in
     chime) join_wavs "$w/dry.wav" "$w/chime.wav" "$w/gap.wav" "$w/voice.wav" ;;
     flash) join_wavs "$w/dry.wav" "$w/flash.wav" "$w/gap.wav" "$w/voice.wav" "$w/gap.wav" "$w/chime.wav" ;;
