@@ -1,4 +1,4 @@
-.PHONY: validate ci install uninstall build-release demo-install radio station demo-g3 demo-e2e
+.PHONY: validate ci install uninstall build-release demo-install radio station demo-g3 demo-e2e demo-r0
 validate:
 	python3 contracts/validate.py
 
@@ -14,6 +14,15 @@ demo-g3:  ## G3 demo: the station supervisor against a throwaway repo and fake b
 
 demo-e2e:  ## E2E: a merge into master becomes news on the air (real station.sh, player, writer; stub voice, REAL=1 real voice; silent, ~1 min)
 	@SILENT=1 integration/tests/e2e_merge_news.sh
+
+demo-r0:  ## R0/R1 safety net: player air-test golden + screen snapshots, writer prompt/offline goldens, the de-flaked tests, g3 + e2e (silent, offline, ~3 min)
+	@echo "== player: headless air-test golden, TUI snapshots 80x24 + 170x60, pty tests (readiness waits)"
+	@cd player && cargo test --locked -q --test golden_air --test e2e_restart_pty --test p3c_pty
+	@cd player && cargo test --locked -q --lib screen_snapshots
+	@echo "== writer: golden prompts + offline scripts per generator, the de-flaked tests"
+	@cd writer && cargo test --locked -q --test golden --test cal --test t3b --test w3 --test llm --test llm_phrase --test watch
+	@echo "== integration: g3 + e2e"
+	@ci/run.sh integration
 
 compare-voice:  ## A/B: V1 pipeline vs V2 with your TUI voice settings (LINE="..." SILENT=1)
 	@integration/compare_voice.sh

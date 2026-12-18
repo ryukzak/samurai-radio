@@ -187,23 +187,24 @@ fn airs_by_priority_with_the_live_effect_and_fades() {
         between.windows(2).all(|w| w[1] < w[0]),
         "ramps down: {between:?}"
     );
-    // Under the voice the music settles at the duck level and never dips
-    // below it. Not "the first volume line after on_air": on a loaded
-    // machine the last ramp step can be printed after on_air.
+    // Under the voice the music sits at the duck level: the last volume
+    // line from the duck to the unduck says 53.13, and none goes below it.
+    // Whether the last ramp step is printed before or after on_air depends
+    // on the machine's load, so neither order is required.
     let unduck = air
         + run.events[air..]
             .iter()
             .position(|e| e["event"] == "unduck")
             .expect("an unduck after on_air");
-    let under: Vec<f64> = run.events[air..unduck]
+    let levels: Vec<f64> = run.events[duck..unduck]
         .iter()
         .filter(|e| e["event"] == "volume")
         .map(|e| e["music"].as_f64().unwrap())
         .collect();
     assert!(
-        under.last().is_some_and(|v| (v - 53.13).abs() < 0.01)
-            && under.iter().all(|v| *v >= 53.13 - 0.01),
-        "15 % ducked: {under:?}\n{}",
+        levels.last().is_some_and(|v| (v - 53.13).abs() < 0.01)
+            && levels.iter().all(|v| *v >= 53.13 - 0.01),
+        "15 % ducked: {levels:?}\n{}",
         run.dump()
     );
     assert_eq!(run.events[back]["volume"], 100.0);
