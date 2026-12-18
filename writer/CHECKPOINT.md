@@ -1,91 +1,166 @@
-# Writer track: checkpoint T2a "Local git news"
+# Writer track: checkpoint T2b "Git news worker"
 
-Branch `track/writer`. This is the simplest path from local git history to radio news. It needs no setup, no `gh` and no network, except for the `claude` CLI. The T1 GitHub/blog wizard is still in the crate, but this path does not use it.
+Branch `track/writer`. `intro`, `git-news` and `show` work as they did in T2a. This milestone adds a long-running worker that turns new local git events into scripts in the live spool, plus the settings descriptor and the status file that the TUI reads.
 
 ## Try it
 
 ```
-cd writer && make demo-news-text
+cd writer && make demo-t2b
 ```
 
-The demo writes two scripts: the intro jingle and the top news story from the last 7 days of the main repo (`/Users/samurai/src/samurai-radio`). Both are validated against the contract, and then their text is printed.
+The demo runs `radio-writer watch` on the main repo (`/Users/samurai/src/samurai-radio`) for about 2 minutes:
+- It uses a throwaway `RADIO_HOME` (mktemp) and scans every 30 s.
+- The words come from the real `claude` CLI.
+- It makes no commits and changes nothing in the repo. It only prints the status lines, the worker log, `validate.py`, and the scripts it wrote.
+- To change the length, set `DEMO_SECONDS=60`.
 
 ## What was built
 
-- **`radio-writer intro --out-dir DIR [--offline]`**
-  - Writes `station-intro.script.json`, an opening ident of about 8 s.
-  - Kind is `station_id` and priority is 100, so it airs before the news it opens.
-  - Source is `{type: station, title: "Station ident"}`.
-- **`radio-writer git-news --repo PATH [--since 7d] [--max 1] --out-dir DIR [--offline]`**
-  - Reads history with plain `git` subprocess calls: `log`, `for-each-ref`, `reflog`, `worktree list`. It never looks at the working tree or the index, and a test checks that uncommitted files never reach the news.
-  - It finds these events, ranked in this order (bigger and fresher stories score higher within each kind):
-    1. merges into master (first-parent)
-    2. tags
-    3. new branches (from the reflog)
-    4. new worktrees
-    5. batched commits per branch, and commits made straight on master
-  - Writes one script per top story:
-    - merges and tags: `breaking`, 18 s
-    - everything else: `roundup`, 20 s
-  - Source is `{type: git, title: <event summary>}`.
-  - Event ids look like `git-<kind>-<16 hex>` and are stable for the same merge, tag, branch, worktree or batch tip.
-  - The list of events goes to stderr and the written paths go to stdout.
-- **`radio-writer show FILES`** prints the spoken text of script files. The demo uses it.
-- **Words**
-  - The text comes from `claude -p ... --output-format json` with these options:
-    - its own short newsreader system prompt
-    - `--tools ""`, `--max-turns 1`, `--strict-mcp-config`, `--setting-sources ""`, `--no-session-persistence`
-    - run from the temp dir, so no CLAUDE.md is loaded
-  - The demo took about 6 s for two calls.
-  - Claude only sees facts that can be spoken: branch names are made speakable (for example, `track/player` becomes "the player track"), and commit subjects are cleaned (no SHAs, URLs, issue numbers, `scope:` prefixes or markup).
-  - The reply is sanitized: markdown, emoji, hashes and URLs are removed. A reply that is too long is rejected.
-  - With `--offline`, or on any claude failure (including the 90 s timeout), a deterministic template is used, so the commands always work.
-- Every file is written atomically (`.tmp` then rename) and passes `contracts/validate.py`.
+**`radio-writer watch [--repo PATH ...] [--interval 60] [--offline]`** (`src/watch.rs`)
 
-## How it was tested
+*Repos and scanning*
+- With no `--repo` and no `repos` setting, it watches the repo it was started in.
+- Every interval it scans each repo with the T2a collector (`gitlog::Repo::events`), looking back `since_days`.
 
-`make test` passes 7 unit tests, 18 T1 tests and 3 T2a tests. It then runs `intro` and `git-news --offline` on this repo, and `validate.py` reports `4 files checked, 0 errors`.
+*Seen state* (`$RADIO_HOME/state/writer/seen.json`, written atomically)
+- It records every event it announced, batched or dropped, so an event is never announced twice, even across restarts.
+- It also records the commit SHAs that commit batches covered. A branch that keeps growing gets a new batch id with each new tip, and only its new commits are reported.
 
-The T2a tests build a throwaway git repo containing:
-- a `--no-ff` merge of `track/player`
-- a tag
-- `track/voice` checked out in a worktree, with a commit containing a fake SHA
-- an uncommitted "SECRET" file
+*What gets written* (to `$RADIO_HOME/scripts/<id>.script.json`)
+- **Merges and tags:** each gets its own `breaking` script, merges into master first.
+- **Small events** (new branches, worktrees, commit batches) are batched into one `roundup` script, id `git-roundup-<hash of member ids>`. The roundup says one sentence per branch and covers at most 6 branches; anything more waits for the next one.
+- **When a roundup goes out:**
+  - when 3 small events are waiting
+  - when the oldest has waited 10 min
+  - on the first scan after start
+  - otherwise small events wait, so a single commit does not become a jingle every minute.
+- **Rate limit:** at most `max_per_hour` scripts in any rolling hour. The intro does not count. Events over the limit wait; they are not dropped.
+- **Score threshold:** events scoring under `min_score` are marked seen and never announced.
 
-They check that every kind of event is found and the merge ranks first, that ids are stable and unique, and that the text has no `track/`, SHA, `#`, `*` or secret in it. They also check the script against schema v1 and that no `.tmp` files are left behind. All of these tests run offline.
+*Station intro*
+- On startup it writes `station-intro` once, if `intro_on_start` is on.
+- It skips the intro if `station-intro` is already in `scripts/`, `segments/` or `aired/`.
 
-Real output of `make demo-news-text` (Claude CLI, 2026-12-18):
+*Words*
+- The last 3 transcripts in `aired/` are added to the claude prompt ("do NOT reuse their openings, sign-offs or turns of phrase"). If nothing has aired yet, the worker's own last scripts are used instead.
+- If claude fails, or with `--offline` or `use_claude = false`, the T2a templates are used. A roundup template was added.
+
+*Stopping*
+- SIGTERM or SIGINT stops it cleanly, and a running claude call is killed at once.
+- The seen state is saved and the status becomes `stopped`. The exit code is 0.
+
+*Output*
+- stdout: the written script paths.
+- stderr: a timestamped log.
+
+**`radio-writer settings --schema`** (`src/settings.rs`) prints a settings v1 descriptor for track `writer`:
+- `repos`: text, comma separated. `""` means the repo the worker was started in.
+- `since_days`: 2
+- `interval_seconds`: 60
+- `max_per_hour`: 6
+- `min_score`: 20
+- `intro_on_start`: true
+- `target_seconds`: 18
+- `use_claude`: true
+
+The worker reads `$RADIO_HOME/config/writer.toml` and reloads it when its mtime changes (polled every 200 ms):
+- Unknown keys are ignored.
+- Missing or wrongly typed keys take the default.
+- A file that does not parse means defaults, with a log line saying so.
+- Order of precedence: file, then CLI flag, then default.
+
+**Status** (`src/status.rs`): `$RADIO_HOME/status/writer.status.json` per status v1.
+- Rewritten on every state change and at least every 10 s.
+- States: `starting`, `working`, `idle`, `error` (every repo failed to scan), `stopped`.
+- Example `working` message: `"writing: merge of the voice track"`, with `current` set to the script id.
+- Example `idle` message: `"watching 1 repo, 13 events today, 4/6 scripts this hour, 1 waiting, last scan 22 s ago"`.
+- Counters: `repos`, `scans`, `events_today`, `scripts_written`, `scripts_last_hour`, `max_per_hour`, `pending`, `interval_seconds`, `claude_fallbacks`, `last_scan_age_seconds`.
+- `radio-writer status` prints the line.
+
+**Other changes**
+- `GitEvent` now carries the batch's commit `(sha, subject)` pairs.
+- `ask_claude_cancellable` was added.
+- `Gen` now carries the recent transcripts, the cancel flag and the target length.
+- `join_and` now says "a and b" instead of "a, and b".
+- New dependency: `signal-hook 0.3` (already in the local cargo cache).
+
+## How it was tested (real output)
+
+`make test` runs all of these. All are offline and silent; the worker tests set `RADIO_WRITER_CLAUDE=/nonexistent/claude` as well as `--offline`.
 
 ```
-intro written (words by claude)
-git news from /Users/samurai/src/samurai-radio since 7d (11 events):
- -> [ 96] merge    Merge track/player into master (12 commits): Merge track/player: P1 plays MFP + P2 seek, playlist, resume (approved)
-    [ 93] merge    Merge track/voice into master (7 commits): Merge track/voice: V1 local Rust voice (Qwen3-TTS on Candle/Metal) + am_1930s radio chain (approved)
-    [ 50] branch   New branch track/writer
-    [ 50] branch   New branch track/voice
-    [ 50] branch   New branch track/player
-    [ 40] worktree New worktree voice on track/voice
-    [ 40] worktree New worktree writer on track/writer
-    [ 40] worktree New worktree player on track/player
-    [ 23] commits  7 new commit(s) on master
-    [ 22] commits  5 new commit(s) on track/writer
-    [ 20] commits  1 new commit(s) on track/player
-written (words by claude): target/demo-news-text/git-merge-1092ba4a641c8554.script.json
-2 files checked, 0 errors
+test result: ok. 14 passed   (unit: settings parse/descriptor, plan: merges first, rate limit, roundup cap, lone small event waits, commits never repeated)
+test result: ok. 3 passed    (T2a git_news)
+test result: ok. 18 passed   (T1 offline)
+test result: ok. 3 passed    (T2b tests/watch.rs, real worker processes)
+4 files checked, 0 errors    (validate.py target/test-news)
+9 files checked, 0 errors    (validate.py target/test-watch: scripts, status files, settings descriptor)
+```
+
+`tests/watch.rs` uses a temp git repo and a spool under `target/test-watch/`. The worker runs as a real process with `--interval 1`.
+
+`new_merge_gives_exactly_one_script_and_restarts_never_repeat`:
+- **First run:** the intro, one merge (`breaking`), and one roundup holding the 4 small events. 3 scripts in total.
+- **While it runs,** the test merges new work from a side clone into master. This creates no branch, so the merge is the only new event. Exactly 1 new script appears: `git-merge-…`, about "the writer track".
+- **SIGTERM:** exit code 0, status `stopped`, and status v1 shape checked. `validate.py` reports `5 files checked, 0 errors`.
+- **Restart:** the intro script is deleted and an `aired/station-intro.aired.json` is added. After 3 scans no script was written, the existing files' mtimes are unchanged, and the intro is not rewritten. No `.tmp` files are left.
+
+`config_reload_changes_interval_and_rate_limit_holds`:
+- **Start:** `config/writer.toml` holds `max_per_hour = 1`, `intro_on_start = false` and an unknown key. The worker starts with `--interval 3600`. One scan runs, and only the merge is written; the roundup waits.
+- **Reload interval:** the TUI-style tmp + rename write sets `interval_seconds = 1`. The log shows `interval now 1 s`, scans continue every second, and the limit still holds.
+- **Raise the limit:** with `max_per_hour = 5` the waiting roundup goes out.
+- **SIGINT:** exit code 0, status `stopped`, `3 files checked, 0 errors`.
+
+`settings_schema_is_a_writer_descriptor`: the descriptor has 8 keys, and `validate.py` reports `1 files checked, 0 errors`.
+
+Real `make demo-t2b` (2026-12-18, real claude, main repo, 120 s):
+
+```
+status lines (every 5 s, when they change):
+  [  5s] working  writing: merge of the player track
+  [ 10s] working  writing: merge of the writer track
+  [ 15s] working  writing: roundup of 4 branches
+  [ 25s] idle     watching 1 repo, 13 events today, 4/6 scripts this hour, last scan 22 s ago
+  [ 55s] idle     watching 1 repo, 13 events today, 4/6 scripts this hour, 1 waiting, last scan 0 s ago
+  [stop] stopped  stopped after 4 scans, 4 scripts written (updated 0 s ago)
+
+worker log:
+  12:58:19 watching /Users/samurai/src/samurai-radio every 30 s (words: claude)
+  12:58:21 wrote station-intro (station_id, words by claude)
+  12:58:21 scan 1: 13 new event(s): 3 breaking, 10 for a roundup, 0 below score 20, 0 waiting (budget 6)
+  12:58:26 wrote git-merge-1092ba4a641c8554 (breaking, words by claude)
+  12:58:29 wrote git-merge-c6c49ac25212f21c (breaking, words by claude)
+  12:58:32 wrote git-merge-dc8c1aef955f2178 (breaking, words by claude)
+  12:58:43 wrote git-roundup-5e76ee3daadaff54 (roundup, words by claude)
+  12:59:13 scan 2: 1 new event(s): 0 breaking, 0 for a roundup, 0 below score 20, 1 waiting (budget 2)
+  13:00:19 status stopped: stopped after 4 scans, 4 scripts written
+6 files checked, 0 errors
 
 --- station-intro (station_id, ~8.0 s) ---
-Good evening, ladies and gentlemen... this is Samurai Radio, bringing you the very latest news from the Samurai workshop, where this station itself is being built. Stay tuned!
+Good evening, ladies and gentlemen... this is Samurai Radio, bringing you the latest news from the Samurai workshop, where this very station is being built! Stay tuned!
 
 --- git-merge-1092ba4a641c8554 (breaking, ~18.0 s) ---
-Flash! This just in from the Samurai workshop... the player track has joined the main line, twelve changes strong! Our radio can now jump ahead in a song, keep a playlist, and pick up right where you left off. And now... back to the music!
+Flash! This just in from the Samurai workshop... the player track has joined the main line, twelve changes strong! The radio can now play, skip ahead, keep a playlist, and pick up where you left off. And now, ladies and gentlemen... back to the music!
+
+--- git-merge-c6c49ac25212f21c (breaking, ~18.0 s) ---
+Stop the presses, ladies and gentlemen! Word arrives hot from the Samurai workshop... the writer track has landed on the main line, seven changes in all! The radio now gathers fresh news from the workshop and writes its own bulletins. Now, friends... let the band play on!
+
+--- git-merge-dc8c1aef955f2178 (breaking, ~18.0 s) ---
+Hear ye, hear ye, good listeners! Late word from the Samurai workshop... the voice track is on the main line, seven changes in all! The radio now speaks with its own voice, dressed up like an old-time AM set. Strike up the orchestra, maestro!
+
+--- git-roundup-5e76ee3daadaff54 (roundup, ~33.0 s) ---
+Good evening, America! Fresh bulletins from the Samurai workshop... The writer track opened its own workbench, with four changes teaching it to watch the workshop and keep roundups short. The voice track got a workbench too, three changes tuning its chimes and recording reference clips. The player track opened shop with eight changes, and now a jingle replays at the press of a key. The main line logged eleven changes, putting the station behind one front door. And now... the music resumes!
 ```
 
-The offline template for the same merge reads: "Flash! From the Samurai workshop ... The player track has just been merged into the main line, twelve commits in all. ... Among the changes: P1 plays MFP and P2 seek, playlist, resume, and a seek mpv never confirms lapses after 2 s. ... More news as it breaks. Now, back to the music!"
+Each script opens and signs off differently, because the prompt includes the recent transcripts. The "1 waiting" item is a new writer-branch commit made during the run. It waits for company (fewer than 3 small events and under 10 min), as designed.
 
 ## Decisions needed
 
-1. **Where the scripts go.** The demo writes to `writer/target/demo-news-text`, not to `$RADIO_HOME/scripts/`, so nothing reaches the live spool before you approve. Should the next step write to the spool so the voice track can read them?
-2. **Ranking.** A bigger merge outranks a slightly newer one: the player merge (12 commits) beat the newer voice merge (7 commits). Should the newest merge always lead instead?
-3. **No names.** Author names are never sent to Claude or read on air. Do you want them ("Aleksandr reports...")?
-4. **Intro priority.** The intro uses priority 100, so it always airs first. The contract fixture's station id uses 10. Is 100 right for a programme opener?
-5. **Contract proposal (no change made).** A script has no field that marks a programme opener as different from a periodic station id. A `role: "intro"` field, or a convention such as the id `station-intro`, would let the player order a bulletin.
+1. **First start with a backlog.** A fresh spool announces everything in the last `since_days` (default 2). On the main repo that is the intro, 3 merges and 1 roundup in the first 25 s. The alternative is a quiet start: mark the backlog as seen and announce only what happens after the worker starts. Which do you want? A `since_days` of 1 already trims it.
+2. **Contract wording (no change made).**
+   - `contracts/README.md` says `state/` belongs to the player. This milestone asked for `state/writer/`, so the writer now writes `state/writer/seen.json`. The player's file is `state/player.json`, so they do not collide. Please amend the README: "state/<track>/ for other tracks".
+   - `status.v1.schema.json`'s description says `status/<track>.json`, but the README and `validate.py` use `<track>.status.json`. I followed the README: `status/writer.status.json`.
+3. **`repos` default.** The descriptor default is `""`, meaning "the repo the worker was started in", rather than a path baked in when `settings --schema` ran. A TUI that saves defaults would otherwise pin a path. OK?
+4. **Roundup pacing is fixed in code:** 3 items or 10 min, at most 6 branches. Should these become settings?
+5. **Integration (not my folder).** `integration/radio.sh` should start `radio-writer --home "$RADIO_HOME" watch` (from the repo root, with stdout and stderr to `logs/`) next to the library worker. Then the TUI's Station panel picks up `status/writer.status.json`.
+6. **Scripts expire 3 days after writing** (`expires_at`), as in T2a. The intro expires after 365 days.
