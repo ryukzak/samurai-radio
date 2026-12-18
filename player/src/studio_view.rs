@@ -772,6 +772,7 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
                 index: i,
                 entry: row.entry,
                 jingle: row.jingle.clone(),
+                episode: row.episode,
             },
         );
     }
@@ -1480,7 +1481,11 @@ pub(crate) mod tests {
             assert!(full >= 4 && full.abs_diff(empty) <= 1, "{line}");
             // One bar on the whole screen (the timeline's "now" row shows
             // the time too, without a bar).
-            assert_eq!(s.lines().filter(|l| no_vol(l).contains('█')).count(), 1, "one bar");
+            assert_eq!(
+                s.lines().filter(|l| no_vol(l).contains('█')).count(),
+                1,
+                "one bar"
+            );
             assert!(!s.contains("JINGLE ·"), "{s}");
 
             // A jingle airs: the line is the jingle's.
@@ -1497,7 +1502,11 @@ pub(crate) mod tests {
             let (line, under) = now_rows(&s, "JINGLE · NEWS · 0:07 / 0:18");
             assert!(line.contains('█') && line.contains('░'), "{line}");
             assert!(!line.contains("10:00 / 20:00"), "the music line is gone");
-            assert_eq!(s.lines().filter(|l| no_vol(l).contains('█')).count(), 1, "one bar");
+            assert_eq!(
+                s.lines().filter(|l| no_vol(l).contains('█')).count(),
+                1,
+                "one bar"
+            );
             // The headline window: its start, cut to the row.
             assert!(under.contains("Merged: the timeline"), "{under}");
             assert!(!under.contains("oldest first"), "too long to fit: {under}");

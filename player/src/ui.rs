@@ -450,6 +450,7 @@ impl Ui {
                 index,
                 entry,
                 jingle,
+                episode,
             } => {
                 self.focus(Focus::Timeline);
                 self.studio.timeline_pick = Some(Pick { index, entry });
@@ -459,8 +460,14 @@ impl Ui {
                     (None, Some(k)) => self.studio.select(Sel::Jingle(k.clone())),
                     _ => {}
                 }
-                if double && let Some(key) = jingle {
-                    return self.act(Action::AirNow { key });
+                if double {
+                    // Play it now: an episode, else a jingle.
+                    if let Some(i) = episode {
+                        return self.play_episode(i, time_pos);
+                    }
+                    if let Some(key) = jingle {
+                        return self.air_now(key);
+                    }
                 }
             }
             Target::StudioRow(sel) => {
@@ -470,7 +477,7 @@ impl Ui {
                     return match self.studio.selected_jingle(&self.station) {
                         Some(j) => {
                             let key = j.key.clone();
-                            self.act(Action::AirNow { key })
+                            self.air_now(key)
                         }
                         None => vec![],
                     };
@@ -554,6 +561,38 @@ impl Ui {
         vec![]
     }
 
+    /// A double-clicked episode plays now; the one on now resumes if
+    /// it is paused (with the fade), and goes on if it is playing.
+    fn play_episode(&mut self, index: usize, time_pos: Option<f64>) -> Vec<Out> {
+        let app = &self.station.app;
+        if index >= app.episodes.len() {
+            return vec![];
+        }
+        let finished = matches!(
+            app.state,
+            crate::app::State::Ended | crate::app::State::Error(_)
+        );
+        if index == app.current && !finished {
+            if app.paused {
+                return self
+                    .station
+                    .key(Key::PlayPause, time_pos, self.page, Instant::now());
+            }
+            self.station.say("already playing");
+            return vec![];
+        }
+        self.station.app.list.jump_to(index);
+        self.station
+            .key(Key::Enter, time_pos, self.page, Instant::now())
+    }
+
+    /// A double-clicked jingle airs now (with the break-in). One that is
+    /// not voiced yet goes the same way as `Enter`: the station puts it on
+    /// the timeline, says it waits, keeps the music, and airs it once voiced.
+    fn air_now(&mut self, key: String) -> Vec<Out> {
+        self.act(Action::AirNow { key })
+    }
+
     /// A right-click: the menu for the jingle under it (a timeline row or
     /// a studio row); else nothing.
     fn right_click(&mut self, target: Option<Target>, x: u16, y: u16) {
@@ -562,6 +601,7 @@ impl Ui {
                 index,
                 entry,
                 jingle: Some(k),
+                ..
             }) => {
                 self.focus(Focus::Timeline);
                 self.studio.timeline_pick = Some(Pick { index, entry });
@@ -768,6 +808,7 @@ mod tests {
                     index: 0,
                     entry: None,
                     jingle: None,
+                    episode: None,
                 },
             ),
             ("[g news]", Target::StudioKey(KeyCode::Char('g'))),
@@ -897,6 +938,168 @@ mod tests {
         assert!(matches!(r.ui.studio.dialog, Some(Dialog::Menu(_))));
         r.click(1, 58);
         assert_eq!(r.ui.studio.dialog, None);
+    }
+
+    #[test]
+    fn double_click_on_a_timeline_row_plays_it_now() {
+        println!("double-click on timeline rows:");
+        let mut r = rig("dbl-timeline");
+        let plays = |outs: &[Out]| {
+            outs.iter()
+                .any(|o| matches!(o, Out::Music(Command::Play { .. })))
+        };
+        // A single click on a planned episode only picks it.
+        let (x, y) = r.locate("#77 Artist 77 (");
+        let outs = r.click(x, y);
+        assert!(!plays(&outs), "a single click does not play: {outs:?}");
+        assert_eq!(r.ui.station.app.current, 2);
+        // Two clicks more than 400 ms apart: still not a double-click.
+        let outs = r.click(x, y);
+        assert!(!plays(&outs), "{outs:?}");
+        assert_eq!(r.ui.station.app.current, 2);
+        // A double-click plays it.
+        let outs = r.double(x, y);
+        assert!(plays(&outs), "{outs:?}");
+        assert_eq!(r.ui.station.app.episode().number, 77);
+        println!("  -> #77 plays");
+        // The row on now: paused, a double-click resumes it (with the fade).
+        r.ui.station
+            .key(Key::PlayPause, None, r.ui.page, Instant::now());
+        r.ui.station.app.paused = true;
+        let (x, y) = r.locate("▶ #77 Artist 77");
+        let outs = r.double(x + 3, y);
+        assert!(!plays(&outs), "resumed, not restarted: {outs:?}");
+        assert!(
+            outs.iter().any(
+                |o| matches!(o, Out::Log(v) if v["event"] == "fade" && v["direction"] == "in")
+            ),
+            "{outs:?}"
+        );
+        println!("  -> the paused episode on now resumes");
+        // Playing: a double-click on it goes on.
+        r.ui.station.app.paused = false;
+        let outs = r.double(x + 3, y);
+        assert!(outs.is_empty(), "{outs:?}");
+        assert!(says(&r.ui, "already playing"));
+    }
+
+    #[test]
+    fn double_click_on_a_jingle_row_airs_it_or_waits_for_its_voice() {
+        println!("double-click on timeline jingle rows:");
+        let mut r = rig("dbl-jingle");
+        // Not voiced: the hotfix path. It goes on the timeline now, says
+        // it waits, and the music goes on.
+        let (x, y) = r.locate("♪ aside · written by hand · in 12 min");
+        let outs = r.click(x, y);
+        assert!(outs.is_empty());
+        let outs = r.double(x, y);
+        assert!(
+            outs.iter().all(|o| matches!(o, Out::Log(v) if v["event"] == "air_now" && v["waiting"] == "not voiced")),
+            "only the waiting note, nothing touches the music: {outs:?}"
+        );
+        assert!(!outs.is_empty(), "the air_now (waiting) log line");
+        assert!(
+            says(&r.ui, "waiting for written by hand to be voiced"),
+            "{:?}",
+            r.ui.station.log_lines
+        );
+        assert!(r.ui.station.on_air().is_none());
+        assert!(
+            r.ui.station
+                .schedule
+                .entries
+                .iter()
+                .any(|e| e.title == "written by hand" && e.said == "now (when voiced)"),
+            "on the timeline now"
+        );
+        println!("  -> waiting for written by hand to be voiced (on the timeline now)");
+        // Voiced: on air now, with the break-in (the music ducks).
+        let (x, y) = r.locate("♪ station_id · station-id · after this track");
+        assert!(r.click(x, y).is_empty(), "a single click only picks");
+        let outs = r.double(x, y);
+        assert!(says(&r.ui, "air now: station-id"));
+        assert!(
+            outs.iter()
+                .any(|o| matches!(o, Out::Log(v) if v["event"] == "air_now")),
+            "{outs:?}"
+        );
+        println!("  -> air now: station-id ({} outs)", outs.len());
+    }
+
+    #[test]
+    fn a_double_clicked_unvoiced_jingle_airs_once_it_is_voiced() {
+        println!("double-click on a jingle not voiced yet, then its voice lands:");
+        let mut r = rig("dbl-wait");
+        // The station reads the rig's own spool.
+        let seg_dir = r.ui.station.dirs.segments.clone();
+        std::fs::create_dir_all(&seg_dir).unwrap();
+        r.ui.station.spool.segments = seg_dir.clone();
+        r.ui.station.spool.aired = r.home.join("aired");
+        std::fs::create_dir_all(&r.ui.station.spool.aired).unwrap();
+        let (x, y) = r.locate("♪ aside · written by hand · in 12 min");
+        r.click(x, y);
+        let key =
+            r.ui.station
+                .schedule
+                .entries
+                .iter()
+                .find(|e| e.title == "written by hand")
+                .map(|e| e.jingle.clone())
+                .expect("the aside's key");
+        let j = r.ui.studio.find(&key).cloned().expect("the aside");
+        assert!(!j.voiced());
+        let outs = r.double(x, y);
+        assert!(
+            outs.iter()
+                .any(|o| matches!(o, Out::Log(v) if v["waiting"] == "not voiced")),
+            "{outs:?}"
+        );
+        // A while later, still not voiced: the music is untouched.
+        let t0 = Instant::now();
+        let mut out = vec![];
+        for k in 0..100u64 {
+            out.extend(
+                r.ui.station
+                    .tick(t0 + Duration::from_millis(30 * k), Utc::now()),
+            );
+        }
+        assert!(!out.contains(&Out::StaticStart), "{out:?}");
+        assert!(r.ui.station.on_air().is_none());
+        // Its voice lands (what the voice worker writes): it airs.
+        let fx = crate::segments::tests::fixtures();
+        let mut seg: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(fx.join("fx-003-station-id.segment.json")).unwrap(),
+        )
+        .unwrap();
+        seg["id"] = serde_json::json!(j.id);
+        seg["script_id"] = serde_json::json!(j.id);
+        seg["audio"] = serde_json::json!(format!("{}.m4a", j.id));
+        std::fs::copy(
+            fx.join("fx-003-station-id.m4a"),
+            seg_dir.join(format!("{}.m4a", j.id)),
+        )
+        .unwrap();
+        std::fs::write(
+            seg_dir.join(format!("{}.segment.json", j.id)),
+            seg.to_string(),
+        )
+        .unwrap();
+        let mut out = vec![];
+        for k in 100..600u64 {
+            out.extend(
+                r.ui.station
+                    .tick(t0 + Duration::from_millis(30 * k), Utc::now()),
+            );
+            if r.ui.station.on_air().is_some() {
+                break;
+            }
+        }
+        assert!(out.contains(&Out::StaticStart), "the break-in: {out:?}");
+        assert_eq!(
+            r.ui.station.on_air().map(|i| i.id.clone()),
+            Some(j.id.clone())
+        );
+        println!("  -> {} on air once voiced", j.id);
     }
 
     #[test]

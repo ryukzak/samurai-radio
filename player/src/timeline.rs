@@ -41,6 +41,8 @@ pub struct Row {
     pub entry: Option<u64>,
     /// The jingle (its key) this row airs or aired, if known.
     pub jingle: Option<String>,
+    /// The episode (its index in the list) this row plays or played.
+    pub episode: Option<usize>,
 }
 
 impl Row {
@@ -52,7 +54,13 @@ impl Row {
             detail: None,
             entry: None,
             jingle: None,
+            episode: None,
         }
+    }
+
+    fn of_episode(mut self, index: Option<usize>) -> Self {
+        self.episode = index;
+        self
     }
 }
 
@@ -164,11 +172,15 @@ pub fn plan(input: &Input) -> Plan {
                     String::new()
                 };
                 let title = label.split_once(": ").map_or(label.as_str(), |(_, t)| t);
+                let index = (*number > 0)
+                    .then(|| app.episodes.iter().position(|e| e.number == *number))
+                    .flatten();
                 Row::new(
                     Some(*started),
                     Tone::Past,
                     format!("{num}{title} · played {}–{}", clock(*from), clock(*to)),
                 )
+                .of_episode(index)
             }
             Past::Jingle {
                 at,
@@ -241,7 +253,7 @@ pub fn plan(input: &Input) -> Plan {
         if let Some(item) = input.on_air {
             text.push_str(&format!("  ON AIR ♪ {} · {}", item.kind, item.title));
         }
-        rows.push(Row::new(Some(now), Tone::Now, text));
+        rows.push(Row::new(Some(now), Tone::Now, text).of_episode(Some(app.current)));
     }
     if let (Some(item), Some(row)) = (input.on_air, rows.last_mut()) {
         row.jingle = input
@@ -268,6 +280,7 @@ pub fn plan(input: &Input) -> Plan {
                       start_pos: f64,
                       end: DateTime<Local>,
                       ep_number: u32,
+                      ep_index: usize,
                       ep_length: f64,
                       cursor: &mut DateTime<Local>,
                       note: &mut dyn FnMut(DateTime<Local>, &str)| {
@@ -285,16 +298,19 @@ pub fn plan(input: &Input) -> Plan {
             *cursor = back;
             if back < end {
                 let pos = start_pos + (back - start).num_milliseconds() as f64 / 1000.;
-                rows.push(Row::new(
-                    Some(back),
-                    Tone::Music,
-                    format!(
-                        "{}continues from {}, {} left",
-                        number(ep_number),
-                        clock(pos),
-                        clock((ep_length - pos).max(0.))
-                    ),
-                ));
+                rows.push(
+                    Row::new(
+                        Some(back),
+                        Tone::Music,
+                        format!(
+                            "{}continues from {}, {} left",
+                            number(ep_number),
+                            clock(pos),
+                            clock((ep_length - pos).max(0.))
+                        ),
+                    )
+                    .of_episode(Some(ep_index)),
+                );
             }
         }
     };
@@ -306,6 +322,7 @@ pub fn plan(input: &Input) -> Plan {
             position,
             ep_end,
             ep.number,
+            app.current,
             duration,
             &mut cursor,
             &mut note_next,
@@ -327,18 +344,21 @@ pub fn plan(input: &Input) -> Plan {
             let e = &app.episodes[index];
             let length = e.duration_seconds.map(|d| d as f64);
             let start = cursor;
-            rows.push(Row::new(
-                Some(start),
-                Tone::Episode,
-                format!(
-                    "{}{}{}",
-                    number(e.number),
-                    e.title,
-                    length
-                        .map(|l| format!(" ({})", clock(l)))
-                        .unwrap_or_default()
-                ),
-            ));
+            rows.push(
+                Row::new(
+                    Some(start),
+                    Tone::Episode,
+                    format!(
+                        "{}{}{}",
+                        number(e.number),
+                        e.title,
+                        length
+                            .map(|l| format!(" ({})", clock(l)))
+                            .unwrap_or_default()
+                    ),
+                )
+                .of_episode(Some(index)),
+            );
             let Some(length) = length else { break };
             let end = start + secs(length);
             let mut c = start;
@@ -349,6 +369,7 @@ pub fn plan(input: &Input) -> Plan {
                 0.,
                 end,
                 e.number,
+                index,
                 length,
                 &mut c,
                 &mut note_next,

@@ -53,12 +53,13 @@ pub enum Target {
     /// The volume slider `▕█████░░░░░▏`: a click sets it, a drag scrubs
     /// it (its cells are the rectangle less the two edges).
     VolumeBar,
-    /// A timeline row: its index in the plan, the schedule entry and the
-    /// jingle it is about.
+    /// A timeline row: its index in the plan, the schedule entry, the
+    /// jingle and the episode (list index) it is about.
     TimelineRow {
         index: usize,
         entry: Option<u64>,
         jingle: Option<String>,
+        episode: Option<usize>,
     },
     /// A row of the studio's list.
     StudioRow(Sel),
@@ -299,6 +300,7 @@ mod tests {
                     index: 3,
                     entry: Some(7),
                     jingle: None,
+                    episode: None,
                 },
             ),
             (r(0, 0, 100, 50), Target::Cancel),
@@ -320,7 +322,8 @@ mod tests {
             Some(&Target::TimelineRow {
                 index: 3,
                 entry: Some(7),
-                jingle: None
+                jingle: None,
+                episode: None
             })
         );
         assert_eq!(open.wheel_at(3, 5), Some(Wheel::Pane(Pane::Timeline)));
