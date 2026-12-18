@@ -60,7 +60,16 @@ KEYS: space play/pause (fades), ←/→ -30s/+30s, n/b next (older)/previous
       w write your own, e edit, v voice, x delete (or unschedule), esc back.
       Manual first: nothing airs unless you play or schedule it
       (Settings > On air > Air mode). An episode that ends is followed by
-      the next older one.
+      the next older one. tab moves focus: timeline, studio, log.
+MOUSE: click a pane to focus it; the wheel scrolls the timeline, studio,
+      playlist, log and settings. Timeline: click picks a row (the studio
+      shows its text), double-click airs a jingle, right-click opens a menu
+      (play now, voice, edit, reschedule, remove). Studio: click selects,
+      double-click airs, the [g news] .. [x delete] buttons. Header: click
+      or drag the bar to seek, ▶/⏸ toggles, the wheel on vol changes the
+      volume. Settings: tabs, sliders (click or drag), toggles, [Preview].
+      Dialogs: fields and buttons; a click outside cancels. Every key in
+      the bottom bar is clickable. Settings > Screen > Mouse turns it off.
 ENV:  RADIO_HOME (default ~/.samurai-radio): the feed cache is cache/mfp.json,
       the resume point state/player.json, settings config/<track>.toml;
       segments/ is aired, aired/ written.

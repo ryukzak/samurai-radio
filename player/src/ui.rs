@@ -1024,8 +1024,12 @@ mod tests {
         println!("  -> breaking_skips_gap = false (saved)");
         // The mouse setting can turn the mouse off (the wheel scrolls to it).
         let (body, _) = r.find(|t| matches!(t, Target::SettingRow(_)));
+        println!(
+            "  wheel down x30 ({:>3},{:>2}) over the settings",
+            body.x, body.y
+        );
         for _ in 0..30 {
-            r.wheel(body.x, body.y, false);
+            r.event(MouseEventKind::ScrollDown, body.x, body.y);
         }
         assert_eq!(r.ui.form.selected().unwrap().0.key, "mouse");
         let (rect, _) =

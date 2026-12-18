@@ -1,7 +1,7 @@
 # Samurai Radio, track 1: the player.
 CARGO ?= cargo
 
-.PHONY: build test demo-p1 demo-p1-headless demo-p2 demo-p2-headless demo-p3 demo-p3-headless demo-p3b demo-p3b-headless
+.PHONY: build test demo-p1 demo-p1-headless demo-p2 demo-p2-headless demo-p3 demo-p3-headless demo-p3b demo-p3b-headless demo-p3c demo-p3c-headless
 
 build:
 	$(CARGO) build --release
@@ -115,3 +115,27 @@ demo-p3b-headless:
 	echo "--- python3 contracts/validate.py scripts/ segments/ aired/"; \
 	python3 ../contracts/validate.py $$H/scripts $$H/segments $$H/aired; vrc=$$?; \
 	rm -rf $$H; echo "studio test exit $$rc, validate exit $$vrc"; [ $$rc -eq 0 ] && [ $$vrc -eq 0 ]
+
+# P3c "Mouse": the station TUI (as demo-p3b) with mouse capture. Use a
+# 170 x 60 terminal (iTerm2 or Terminal.app) and click around: a pane
+# focuses it; a timeline row picks it (the studio shows its text), a
+# double-click on a jingle airs it, a right-click opens the menu (play now,
+# voice, edit, reschedule, remove); the studio buttons [g news] .. [x delete];
+# the header bar seeks (drag scrubs), ▶/⏸ toggles, the wheel on "vol"
+# changes the volume; the wheel scrolls the timeline, studio, playlist,
+# log and settings; settings tabs, sliders (click or drag), toggles,
+# [Preview]; dialogs: fields, options, [Save]/[Schedule]/[Cancel], a click
+# outside cancels; every key in the bottom bar is clickable.
+# Settings > Screen > Mouse turns it off. make demo-p3c AO=null is silent.
+demo-p3c: demo-p3b
+
+# Silent and offline: the mouse tests with their transcript. Hit-testing
+# from the drawn layout, event injection (click, double-click, right-click,
+# drag, wheel) on a 170 x 60 test buffer, and the real binary in a 170 x 60
+# pseudo-terminal clicked with SGR mouse bytes (capture on, settings open
+# and close, q quits, capture released; mouse = false ignores clicks).
+demo-p3c-headless:
+	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture ui:: mouse:: 2>&1 | grep -v '^$$'
+	@$(CARGO) test --quiet --test p3c_pty -- --test-threads=1 --nocapture 2>&1 | grep -v '^$$'
+	@echo "--- quieter noise (hiss, crackle 0.35) and Breaking news skips the minimum gap:"
+	@$(CARGO) test --lib -- breaking defaults_and_file_values the_player_tab 2>&1 | grep '^test \|test result'
