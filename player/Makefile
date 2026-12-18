@@ -1,7 +1,7 @@
 # Samurai Radio, track 1: the player.
 CARGO ?= cargo
 
-.PHONY: build test demo-p1 demo-p1-headless demo-p2 demo-p2-headless demo-p3 demo-p3-headless demo-p3b demo-p3b-headless demo-p3c demo-p3c-headless demo-p3d demo-p3d-headless demo-pfx demo-pfx-headless
+.PHONY: build test demo-p1 demo-p1-headless demo-p2 demo-p2-headless demo-p3 demo-p3-headless demo-p3b demo-p3b-headless demo-p3c demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-pfx demo-pfx-headless
 
 build:
 	$(CARGO) build --release
@@ -181,6 +181,20 @@ demo-p3d-headless:
 	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture config:: the_writer_tab 2>&1 | grep -v '^$$'
 	@echo "=== the studio flow, validated"
 	@$(MAKE) --no-print-directory demo-p3b-headless 2>&1 | tail -3
+
+# PT: when each jingle was written / voiced (relative under
+# jingle_age_relative_hours, then the clock; "~" = the file's mtime).
+# The helper and render tests, then the studio flow (fake writer/voice,
+# a temp RADIO_HOME, silent) and the ages its headless JSON reports.
+demo-pt:
+	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture written_is_relative a_guessed_time jingle_ages written_and_voiced_times jingle_age 2>&1 | grep -v '^$$'
+	@$(CARGO) build --release --quiet
+	@H=$$(sh demo/p3b-home.sh --no-feed); \
+	RADIO_HOME=$$H RADIO_WRITER_BIN=$$PWD/demo/fake-bin/radio-writer RADIO_VOICE_BIN=$$PWD/demo/fake-bin/radio-voice \
+	  ./target/release/radio-player --headless --studio-test --ao null > $$H/events.jsonl; rc=$$?; \
+	grep '"event":"jingles"' $$H/events.jsonl | tail -1 | tr '{' '\n' | grep '"key"' | \
+	  sed -E 's/.*"created_at":([^,]*),.*"key":"([^"]*)".*"voiced_age":([^,]*),"voiced_at":([^,]*),.*"written_age":([^,}]*).*/\2  written \5 (\1)  voiced \3 (\4)/'; \
+	rm -rf $$H; echo "studio test exit $$rc"; [ $$rc -eq 0 ]
 
 # PFX "Radio break-in": music -> static rises under it -> the music ducks
 # -> the jingle (fx-001, 10.7 s) -> a static tail -> the music returns.
