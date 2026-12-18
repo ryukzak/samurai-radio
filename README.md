@@ -5,7 +5,7 @@
 > Turn it up. Stay tuned.
 
 Built in one day at the [Health Samurai Hackathon 2026](https://www.health-samurai.io/hackathon) by one
-developer directing a team of Claude Code agents. The story is in [docs/HISTORY.md](docs/HISTORY.md).
+developer directing a team of Claude Code agents. The story is in [docs/HISTORY.md](docs/HISTORY.md); what comes next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 A local radio station for your Mac. Music plays most of the time; between tracks, short news
 jingles are read by an original 1930s mid-Atlantic AM-radio announcer, with an old-time radio sound.

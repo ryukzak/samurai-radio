@@ -13,7 +13,7 @@ use ratatui::crossterm::event::{self, Event as TermEvent, KeyCode, KeyEventKind,
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Cell, Gauge, Paragraph, Row, Table};
+use ratatui::widgets::{Block, BorderType, Borders, Cell, Paragraph, Row, Table};
 
 pub use crate::app::{App, State};
 use crate::app::{Key, View};
@@ -21,7 +21,6 @@ use crate::deck::{Deck, Events, PreviewResult};
 use crate::form::{Form, FormKey};
 use crate::mouse::{self, Pane, Target};
 use crate::player_settings::PlayerSettings;
-use crate::settings::FileWatch;
 use crate::station::{Out, Station};
 use crate::studio::Studio;
 use crate::ui::Ui;
@@ -165,7 +164,7 @@ pub fn draw(frame: &mut Frame, station: &mut Station, now: Instant) -> usize {
 
 fn draw_now_playing(frame: &mut Frame, station: &Station, area: Rect, now: Instant) {
     let app = &station.app;
-    let [kicker, title, _, bar, status, error, air] = Layout::vertical([
+    let [kicker, position, headline, _, status, error, air] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(1),
@@ -180,27 +179,8 @@ fn draw_now_playing(frame: &mut Frame, station: &Station, area: Rect, now: Insta
         top.push(Span::styled(format!("   {}", app.place_text()), dim()));
     }
     frame.render_widget(Paragraph::new(Line::from(top)), kicker);
-    frame.render_widget(
-        Paragraph::new(Span::styled(
-            app.now_playing(),
-            Style::default().add_modifier(BOLD),
-        )),
-        title,
-    );
-    mouse::add(
-        bar,
-        Target::Progress {
-            x: bar.x,
-            width: bar.width,
-        },
-    );
-    frame.render_widget(
-        Gauge::default()
-            .gauge_style(Style::default().fg(Color::Red).bg(Color::Black))
-            .ratio(app.ratio())
-            .label(progress_text(app)),
-        bar,
-    );
+    crate::nowline::draw_position(frame, station, position);
+    crate::nowline::draw_headline(frame, station, headline, now);
     frame.render_widget(Paragraph::new(status_line(app, now)), status);
     frame.render_widget(Paragraph::new(air_line(station, now)), air);
     if let Some(e) = &app.last_error {
@@ -436,6 +416,8 @@ pub fn form_key_of(code: KeyCode, editing: bool) -> Option<FormKey> {
         KeyCode::BackTab => FormKey::PrevTab,
         KeyCode::Char('r') => FormKey::Reset,
         KeyCode::Char('v') => FormKey::Preview,
+        // Removes the selected repo on the Writer tab.
+        KeyCode::Char('x') | KeyCode::Delete => FormKey::Char('x'),
         _ => return None,
     })
 }
@@ -522,8 +504,8 @@ pub fn run(
     };
     run_all(station.start(start, Instant::now()), &mut logs)?;
     let (preview_tx, preview_rx) = channel::<PreviewResult>();
-    let player_toml = crate::settings::config_path("player");
-    let mut watch = FileWatch::new(&player_toml);
+    let mut watch = crate::config::Watch::new(&crate::config::path());
+    let mut warned: std::collections::HashSet<String> = Default::default();
     let mut last_watch = Instant::now();
     let studio = Studio::default_dirs(news_repo(&station.settings));
     let home = crate::home::radio_home();
@@ -594,17 +576,13 @@ pub fn run(
             }
             if ui.own_write {
                 ui.own_write = false;
-                watch.changed(&player_toml); // our own write
+                watch.ours(); // our own write
             }
             if last_watch.elapsed() >= WATCH_EVERY {
                 last_watch = Instant::now();
-                if watch.changed(&player_toml) {
-                    ui.form.reload("player");
-                    let outs = ui
-                        .station
-                        .set_settings(PlayerSettings::load(), Instant::now());
+                if watch.poll() {
+                    let outs = ui.reload_config(&mut warned);
                     run_all(outs, &mut logs)?;
-                    ui.studio.repo = news_repo(&ui.station.settings);
                 }
             }
             if ui.station.settings.mouse != mouse_on {
@@ -630,6 +608,9 @@ pub fn run(
             terminal.draw(|f| ui.draw(f, &home))?;
             let wait = if ui.station.busy(now) || ui.studio.jobs.any_running() {
                 RAMP_TICK
+            } else if ui.station.jingle_now().is_some() {
+                // The headline scrolls smoothly.
+                MARQUEE_TICK
             } else {
                 IDLE_TICK
             };
@@ -667,6 +648,8 @@ pub fn run(
 /// Poll timeouts: fast while a volume ramp runs, else a few times a second.
 const RAMP_TICK: Duration = Duration::from_millis(30);
 const IDLE_TICK: Duration = Duration::from_millis(200);
+/// While a jingle airs: its headline moves a column every 1/8 s.
+const MARQUEE_TICK: Duration = Duration::from_millis(60);
 
 /// The terminal height from which the list shows under now playing.
 pub(crate) fn list_fits_from() -> u16 {

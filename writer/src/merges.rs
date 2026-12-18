@@ -398,6 +398,7 @@ pub fn single(g: &Gen, e: &GitEvent, air_asap: bool, now: DateTime<Utc>) -> (Scr
         covers: None,
         air_asap,
         origin: None,
+        title: g.headline(&crate::headline::for_event(e, &who)),
     };
     (s, origin)
 }
@@ -453,6 +454,11 @@ pub fn roundup(
         }),
         air_asap,
         origin: None,
+        title: g.headline(&crate::headline::for_roundup(
+            "Back on a fresh build",
+            events,
+            &crew,
+        )),
     };
     (s, origin)
 }

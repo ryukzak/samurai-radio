@@ -52,15 +52,16 @@ pub fn kinds(s: &WatchSettings) -> Value {
              "target_seconds": [15, 60], "default_seconds": 30, "covers": ["day", "week"],
              "command": "retro --period day|week"},
             {"kind": KIND_ROUTINE, "priority": PRIORITY_ROUTINE, "command": "routine <name>",
-             "routines": ["intro", "closing", "station_id", "time_check", "weather"],
+             "routines": ["intro", "closing", "station_id", "time_check", "weather", "reminder"],
              "routine_details": [
                  routine("intro", 8.0 + 2.0 * langs, "365d", PRIORITY_INTRO, "intro"),
                  routine("closing", 10.0 + 2.0 * langs, "12h", PRIORITY_ROUTINE, "routine closing"),
                  routine("station_id", 6.0, "7d", PRIORITY_ROUTINE, "routine station-id"),
                  routine("time_check", 6.0, "20m", PRIORITY_ROUTINE, "routine time-check"),
                  routine("weather", 20.0, "3h", PRIORITY_ROUTINE, "routine weather"),
-             ],
-             "not_yet": ["reminder"]}
+                 routine("reminder", crate::reminder::TARGET_SECONDS, "at the meeting start",
+                         crate::reminder::PRIORITY_REMINDER, "reminder --next | --uid <uid>"),
+             ]}
         ],
         "languages": s.languages.iter().map(|l| json!({"code": l.code(), "name": l.name()})).collect::<Vec<_>>(),
         "settings": {
@@ -176,7 +177,12 @@ mod tests {
             .map(|k| k["kind"].as_str().unwrap())
             .collect();
         assert_eq!(ks, ["news", "breaking", "retro", "routine"]);
-        assert_eq!(v["kinds"][3]["routines"].as_array().unwrap().len(), 5);
+        assert_eq!(v["kinds"][3]["routines"].as_array().unwrap().len(), 6);
+        assert_eq!(v["kinds"][3]["routines"][5], "reminder");
+        let rem = &v["kinds"][3]["routine_details"][5];
+        assert_eq!(rem["routine"], "reminder");
+        assert_eq!(rem["priority"], crate::reminder::PRIORITY_REMINDER);
+        assert!(v["kinds"][3].get("not_yet").is_none());
         assert_eq!(v["kinds"][1]["priority"], 90);
         assert_eq!(v["languages"][0]["code"], "ru");
     }

@@ -19,11 +19,37 @@ pub const SYSTEM_PROMPT: &str = concat!(
     "You write copy for Samurai Radio, a small station whose announcer \
 is an original 1930s mid-Atlantic AM radio newsreader: brisk, warm, a little theatrical, period \
 phrasing (\"Flash!\", \"ladies and gentlemen\", \"this just in\").",
-    " Reply with ONLY the words to be \
-read aloud: plain English sentences, no markdown, no lists, no emoji, no quotes around the text, \
-no stage directions, no commit hashes, no URLs, no file paths. Use \"...\" for a short pause. \
-Never invent facts beyond the ones given; you may leave details out."
+    " Reply with ONLY a JSON object, no \
+markdown fences, no prose around it: {\"text\": \"...\", \"title\": \"...\"}. \"text\": the words to \
+be read aloud: plain English sentences, no markdown, no lists, no emoji, no quotes around the \
+text, no stage directions, no commit hashes, no URLs, no file paths. Use \"...\" for a short \
+pause. \"title\": a short headline for the station's display, at most 60 characters, plain text, \
+no quotes, no emoji, newspaper-headline style in the station's voice (for example \"Writer desk \
+learns to put fresh news first\" or \"Red skies over codegen: 3 tests down\"); when the facts \
+credit a person, the headline may name them by first name (\"Ivan ships the voice workshop\"). \
+Never invent facts beyond the ones given, in either field; you may leave details out."
 );
+
+/// T3e: split a reply into (words, headline). The reply is `{"text", "title"}` (```json fences
+/// or prose around it tolerated); a reply that is not such an object is all words, no headline
+/// (the older plain-text format: the caller derives the headline).
+pub fn split_reply(raw: &str) -> (String, Option<String>) {
+    let t = raw.trim();
+    if let (Some(a), Some(b)) = (t.find('{'), t.rfind('}'))
+        && a < b
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&t[a..=b])
+        && let Some(text) = v.get("text").and_then(|x| x.as_str())
+    {
+        let title = v
+            .get("title")
+            .and_then(|x| x.as_str())
+            .map(str::trim)
+            .filter(|x| !x.is_empty())
+            .map(String::from);
+        return (text.to_string(), title);
+    }
+    (raw.to_string(), None)
+}
 
 /// Run `claude -p <prompt>` and return `.result`. Any failure (missing binary, timeout,
 /// non-zero exit, `is_error`, bad JSON) is an error; callers fall back to a template.
@@ -244,6 +270,24 @@ mod tests {
         assert!(err.downcast_ref::<ClaudeReported>().is_some());
         assert!(!err.to_string().contains("session_id"));
         assert!(envelope_error(r#"{"is_error":false,"result":"Flash!"}"#).is_none());
+    }
+
+    #[test]
+    fn reply_with_and_without_title() {
+        assert_eq!(
+            split_reply("{\"text\": \"Flash! Hello.\", \"title\": \"Hello wins\"}"),
+            ("Flash! Hello.".into(), Some("Hello wins".into()))
+        );
+        assert_eq!(
+            split_reply("```json\n{\"text\": \"Hi.\\nPHRASE: Ura!\"}\n```"),
+            ("Hi.\nPHRASE: Ura!".into(), None)
+        );
+        // The older plain-text reply: all words, no headline.
+        assert_eq!(
+            split_reply("Flash! The {player} track landed."),
+            ("Flash! The {player} track landed.".into(), None)
+        );
+        assert_eq!(split_reply("{\"title\": \"x\"}").1, None);
     }
 
     #[test]

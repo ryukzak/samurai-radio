@@ -40,7 +40,9 @@ fn local_part(now: DateTime<Utc>) -> DayPart {
     DayPart::of_hour(now.with_timezone(&Local).hour())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn routine_script(
+    g: &Gen,
     id: String,
     r: Routine,
     now: DateTime<Utc>,
@@ -48,6 +50,7 @@ fn routine_script(
     target: f64,
     text: String,
     title: &str,
+    headline: &str,
 ) -> Script {
     let text = news::no_flash(text);
     Script {
@@ -67,6 +70,7 @@ fn routine_script(
         covers: None,
         air_asap: false,
         origin: None,
+        title: g.headline(headline),
     }
 }
 
@@ -126,6 +130,7 @@ pub fn closing_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Origin
     fallback.push_str(" ... This is Samurai Radio, signing off.");
     let (text, origin) = g.text(&prompt, target, fallback, None, &farewells);
     let s = routine_script(
+        g,
         routine_id(Routine::Closing, now),
         Routine::Closing,
         now,
@@ -133,6 +138,7 @@ pub fn closing_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Origin
         target,
         text,
         "Closing",
+        "Samurai Radio signs off for the day",
     );
     (s, origin)
 }
@@ -157,6 +163,7 @@ pub fn station_id(g: &Gen, now: DateTime<Utc>) -> (Script, Origin) {
         &["Samurai Radio"],
     );
     let s = routine_script(
+        g,
         routine_id(Routine::StationId, now),
         Routine::StationId,
         now,
@@ -164,6 +171,7 @@ pub fn station_id(g: &Gen, now: DateTime<Utc>) -> (Script, Origin) {
         target,
         text,
         "Station ident",
+        "You are tuned to Samurai Radio",
     );
     (s, origin)
 }
@@ -223,6 +231,7 @@ pub fn time_check_at(g: &Gen, now: DateTime<Utc>, h: u32, m: u32) -> (Script, Or
         &[t.as_str()],
     );
     let s = routine_script(
+        g,
         routine_id(Routine::TimeCheck, now),
         Routine::TimeCheck,
         now,
@@ -231,6 +240,7 @@ pub fn time_check_at(g: &Gen, now: DateTime<Utc>, h: u32, m: u32) -> (Script, Or
         target,
         text,
         "Time check",
+        &format!("Time check: {t} at Health Samurai"),
     );
     (s, origin)
 }

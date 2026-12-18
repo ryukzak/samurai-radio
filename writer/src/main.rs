@@ -14,6 +14,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+mod desk_cmds;
+
 /// Samurai Radio writer: turns local git history into 1930s radio news scripts.
 const AFTER_HELP: &str = "Generating commands (git-news, intro, routine, retro, polish) take \
 --json-progress (alias --json): stdout is JSON lines {\"event\":\"progress\",\"stage\":\
@@ -119,11 +121,26 @@ enum Cmd {
         offline: bool,
         #[command(flatten)]
         words: WordsFlags,
+        #[command(flatten)]
+        from: desk_cmds::FromFlags,
     },
     /// Polish a hand-written jingle draft with Claude in the station's 1930s announcer style
     /// (keeps every fact, name, number and link; fits the length). Prints JSON
     /// {"text", "notes", "seconds"}; writes nothing. No Claude (or Claude reported an error, e.g. a rate limit): exit 4; a malformed reply: exit 5.
     Polish(PolishFlags),
+    /// W3: the Writer desk's inbox: every item worth a jingle from all config.toml
+    /// [[writer.repos]] (local merges and tags from every clone, GitHub merged PRs and releases,
+    /// CI on the default branch), scored with the parts, with the user's state and the scripts
+    /// and airs that used each one. Cache: $RADIO_HOME/inbox/items.json.
+    Sources(desk_cmds::SourcesFlags),
+    /// W3: the inbox's seen / archived marks ($RADIO_HOME/inbox/state.json).
+    Inbox {
+        #[command(subcommand)]
+        cmd: desk_cmds::InboxCmd,
+    },
+    /// W3: a NEW version of a script (fresh id <base>-v<N+1>, "replaces" = the old id) from its
+    /// inbox items and text; never overwrites. Names and facts are kept, time words restated.
+    Regenerate(desk_cmds::RegenFlags),
     /// Long-running git news worker: scans the repos every interval and writes scripts for new
     /// events to $RADIO_HOME/scripts (settings: $RADIO_HOME/config.toml [writer], re-read within
     /// a second of a change).
@@ -139,6 +156,14 @@ enum Cmd {
         #[arg(long)]
         offline: bool,
     },
+    /// CAL: the coming meetings of the work calendar ([writer.calendar] match) and their
+    /// reminders. Asks macOS for calendar access once. No permission or calendar off: exit 3;
+    /// no matching calendar: exit 2.
+    Calendar(radio_writer::calendar::cli::CalendarArgs),
+    /// CAL: write a calendar reminder script (kind routine, routine reminder) for one meeting
+    /// now: --uid U (its next occurrence) or --next. Never written twice for the same meeting
+    /// and start time (--force rewrites).
+    Reminder(radio_writer::calendar::cli::ReminderArgs),
     /// W1: what the writer can make, for the player's Writer desk: kinds, routines, priorities,
     /// expiries, default lengths, team languages and the settings that shape them (JSON).
     Kinds {
@@ -193,7 +218,12 @@ enum Cmd {
         schema: bool,
     },
     /// Print the spoken text of script files.
-    Show { files: Vec<PathBuf> },
+    Show {
+        files: Vec<PathBuf>,
+        /// T3e: one line per script: id, title (the headline) and the first 60 characters of text.
+        #[arg(long)]
+        brief: bool,
+    },
     /// Six-step wizard that writes [writer.sources] and [[writer.repos]] of $RADIO_HOME/config.toml
     /// (interactive, or --yes with flags); offers the local clones under ~/src of the chosen repos.
     Setup(SetupFlags),
@@ -464,6 +494,9 @@ impl Cmd {
             | Cmd::Retro { words, .. }
             | Cmd::GitNews { words, .. } => words.json_progress,
             Cmd::Polish(f) => f.json_progress,
+            Cmd::Sources(f) => f.json,
+            Cmd::Inbox { cmd } => cmd.json(),
+            Cmd::Regenerate(f) => f.words.json_progress,
             Cmd::Kinds { .. } => true,
             Cmd::Measure { json, .. } => *json,
             _ => false,
@@ -480,6 +513,8 @@ impl Cmd {
                 | Cmd::Retro { .. }
                 | Cmd::GitNews { .. }
                 | Cmd::Polish(_)
+                | Cmd::Sources(_)
+                | Cmd::Regenerate(_)
         )
     }
 }
@@ -489,6 +524,9 @@ impl Cmd {
 fn report(made: &[news::Made], mut extra: serde_json::Value) {
     for m in made {
         eprintln!("written ({}): {}", words_label(m), m.path.display());
+        if let Some(t) = &m.title {
+            eprintln!("  title: {t}");
+        }
         if !progress::json() {
             println!("{}", m.path.display());
         }
@@ -497,6 +535,7 @@ fn report(made: &[news::Made], mut extra: serde_json::Value) {
     let mut v = serde_json::json!({
         "script": first.map(|m| m.path.display().to_string()),
         "id": first.map(|m| m.id.clone()),
+        "title": first.and_then(|m| m.title.clone()),
         "origin": first.map(|m| m.origin),
         "fallback_reason": first.and_then(|m| m.fallback_reason.clone()),
         "scripts": made,
@@ -702,6 +741,18 @@ fn run(cli: Cli) -> Result<()> {
             let m = news::write_fresh(&out_dir, &home, s, origin, g.take_fallback())?;
             report(&[m], serde_json::json!({}));
         }
+        Cmd::Sources(f) => desk_cmds::sources(&home, f)?,
+        Cmd::Inbox { cmd } => desk_cmds::inbox(&home, cmd)?,
+        Cmd::Regenerate(f) => desk_cmds::regenerate(&home, f)?,
+        Cmd::GitNews {
+            out_dir,
+            offline,
+            words,
+            from,
+            ..
+        } if !from.from.is_empty() => {
+            desk_cmds::git_news_from(&home, out_dir, offline, words, from)?
+        }
         Cmd::GitNews {
             repo,
             since_commit: Some(sha),
@@ -844,6 +895,8 @@ fn run(cli: Cli) -> Result<()> {
                 stop,
             )?;
         }
+        Cmd::Calendar(a) => radio_writer::calendar::cli::calendar_cmd(&home, a)?,
+        Cmd::Reminder(a) => radio_writer::calendar::cli::reminder_cmd(&home, a)?,
         Cmd::Status => {
             let p = radio_writer::status::status_path(&home);
             let v: serde_json::Value = serde_json::from_str(
@@ -901,6 +954,15 @@ fn run(cli: Cli) -> Result<()> {
                         gh.github.orgs.join(", "),
                         if gh.blog.enabled { "on" } else { "off" }
                     );
+                    let k = &c.calendar;
+                    println!(
+                        "calendar reminders {}: calendars matching {:?}, {} min before, next {} h, titles {}",
+                        if k.enabled { "on" } else { "off" },
+                        k.matches,
+                        k.lead_minutes,
+                        k.lookahead_hours,
+                        if k.read_titles { "read" } else { "not read" }
+                    );
                     println!(
                         "weather window {} h, languages {}",
                         c.settings.weather_window_hours,
@@ -922,14 +984,28 @@ fn run(cli: Cli) -> Result<()> {
                 serde_json::to_string_pretty(&radio_writer::settings::descriptor())?
             );
         }
-        Cmd::Show { files } => {
+        Cmd::Show { files, brief } => {
             for f in files {
                 let v: serde_json::Value = serde_json::from_str(
                     &std::fs::read_to_string(&f)
                         .with_context(|| format!("read {}", f.display()))?,
                 )?;
+                if brief {
+                    let text = radio_writer::util::one_line(v["text"].as_str().unwrap_or(""));
+                    println!(
+                        "{}\n    title: {}\n    text:  {}",
+                        v["id"].as_str().unwrap_or("?"),
+                        v["title"].as_str().unwrap_or("(none)"),
+                        text.chars().take(60).collect::<String>()
+                    );
+                    continue;
+                }
+                let title = v["title"]
+                    .as_str()
+                    .map(|t| format!("title: {t}\n"))
+                    .unwrap_or_default();
                 println!(
-                    "--- {} ({}, ~{} s) ---\n{}\n",
+                    "--- {} ({}, ~{} s) ---\n{title}{}\n",
                     v["id"].as_str().unwrap_or("?"),
                     v["kind"].as_str().unwrap_or("?"),
                     v["target_seconds"],
@@ -1106,6 +1182,7 @@ fn made_from_file(p: &std::path::Path, origin: news::Origin, why: Option<String>
         words,
         seconds: radio_writer::polish::estimate_seconds(v["text"].as_str().unwrap_or("")),
         target_seconds: v["target_seconds"].as_f64().unwrap_or(0.0),
+        title: v["title"].as_str().map(String::from),
     }
 }
 

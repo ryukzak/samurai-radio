@@ -50,7 +50,7 @@ OPTIONS:
     --resume       headless: resume from and save to the state file, like the
                    TUI (by default headless leaves it alone)
     --air-test     headless: set the min gap to 0 through the settings form
-                   (writes config/player.toml), air what is ready in
+                   (writes [player] in config.toml), air what is ready in
                    segments/, move radio-effect sliders during an
                    am_1930s segment, then check the pause fade out and in;
                    exit 0 only if all of it worked (default 120 s at most)
@@ -72,13 +72,14 @@ MOUSE: click a pane to focus it; the wheel scrolls the timeline, studio,
       playlist, log and settings. Timeline: click picks a row (the studio
       shows its text), double-click airs a jingle, right-click opens a menu
       (play now, voice, edit, reschedule, remove). Studio: click selects,
-      double-click airs, the [g news] .. [x delete] buttons. Header: click
-      or drag the bar to seek, ▶/⏸ toggles, the wheel on vol changes the
+      double-click airs, the [g news] .. [x delete] buttons. NOW: click
+      or drag the bar to seek (the jingle's own while one airs; to the end
+      skips it); header and NOW: ▶/⏸ toggles, the wheel on vol changes the
       volume. Settings: tabs, sliders (click or drag), toggles, [Preview].
       Dialogs: fields and buttons; a click outside cancels. Every key in
       the bottom bar is clickable. Settings > Screen > Mouse turns it off.
 ENV:  RADIO_HOME (default ~/.samurai-radio): the feed cache is cache/mfp.json,
-      the resume point state/player.json, settings config/<track>.toml;
+      the resume point state/player.json, settings config.toml (one table per track);
       segments/ is aired, aired/ written.
       The schedule is kept in state/player-schedule.json; tool output goes
       to logs/<tool>.log.
@@ -348,6 +349,8 @@ fn run(mut args: Args) -> Result<ExitCode> {
         ao: args.ao.clone(),
     };
     let (deck, events) = Deck::start(&options)?;
+    // Creates config.toml (from the old files) before the player reads it.
+    let form = Form::discover();
     let station = Station::new(
         choice.app,
         PlayerSettings::load(),
@@ -371,7 +374,7 @@ fn run(mut args: Args) -> Result<ExitCode> {
         &deck,
         &events,
         station,
-        Form::discover(),
+        form,
         choice.start,
         state_path.as_deref(),
     );

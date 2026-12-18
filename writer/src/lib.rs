@@ -10,14 +10,22 @@
 //! W1: [`progress`] (JSON-lines protocol, exit codes, SIGTERM cancel) and [`desk`] (`kinds`,
 //! `measure`) for the player's Writer desk.
 //!
+//! CAL: [`calendar`] reminders (EventKit behind a trait, `[writer.calendar]`) and the
+//! [`reminder`] jingle.
+//! W3: [`sources`] (the desk's inbox: git, GitHub, CI items with scores, `used_in`, the
+//! `inbox/items.json` cache), [`inbox`] (seen/archived marks) and [`compose`] (`git-news --from`
+//! items, `regenerate`).
+//!
 //! T1: setup wizard + GitHub/blog collectors (kept, not used by T2a).
 //!
 //! Pipeline: collectors (GitHub via the `gh` CLI, blog RSS/Atom) -> [`event::Event`]
 //! -> [`filter::Filters`] (never-announce rules) -> [`score::score`] -> SQLite store.
 
 pub mod blog;
+pub mod calendar;
 pub mod cfgfile;
 pub mod collect;
+pub mod compose;
 pub mod config;
 pub mod desk;
 pub mod event;
@@ -26,6 +34,8 @@ pub mod fixtures;
 pub mod gh;
 pub mod github;
 pub mod gitlog;
+pub mod headline;
+pub mod inbox;
 pub mod lang;
 pub mod llm;
 pub mod merges;
@@ -35,11 +45,13 @@ pub mod people;
 pub mod polish;
 pub mod preview;
 pub mod progress;
+pub mod reminder;
 pub mod retro;
 pub mod routine;
 pub mod score;
 pub mod settings;
 pub mod setup;
+pub mod sources;
 pub mod speak;
 pub mod status;
 pub mod store;

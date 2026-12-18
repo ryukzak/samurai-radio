@@ -6,7 +6,7 @@
 //! Two scripted checks:
 //! - `--seek-test` presses → then ← and reports where each seek landed.
 //! - `--air-test` goes through the settings form (sets the min gap to 0 and
-//!   saves `config/player.toml`), airs what is ready in `segments/`, moves
+//!   saves `[player]` in `config.toml`), airs what is ready in `segments/`, moves
 //!   radio-effect sliders while a segment with `"effect": "am_1930s"`
 //!   plays (mpv's verdict on each filter change is printed), then presses
 //!   space twice to check the pause fade-out and the fade-in.
@@ -267,8 +267,10 @@ pub fn run_until(
         on: plan.air_test,
         ..AirTest::default()
     };
+    let player = player_settings::descriptor();
+    let _ = crate::config::ensure(&crate::home::radio_home(), &[&player]);
     let mut form = Form::new(vec![Tab::ready(
-        player_settings::descriptor(),
+        player,
         &crate::settings::config_path("player"),
         None,
     )]);
@@ -684,31 +686,32 @@ impl StudioTest {
         out: &mut dyn Write,
         carrier: &Carrier<'_>,
     ) -> Result<()> {
-        let voicing = studio.voicing(Instant::now());
+        let progress = studio.progress(Instant::now());
+        let local = chrono::Local::now();
+        let hours = station.settings.jingle_age_relative_hours;
+        let stamp = |t: Option<chrono::DateTime<chrono::Utc>>| t.map(crate::segments::timestamp);
         let list: Vec<Value> = studio
             .list
             .iter()
             .map(|j| {
                 json!({
                     "key": j.key,
-                    "state": crate::timeline::voice_state(Some(j), &voicing, studio.voice_worker().is_some()),
+                    "state": crate::timeline::voice_state(Some(j), &progress),
                     "deletable": j.deletable(),
+                    // When it was written / voiced ("~" in an age: the
+                    // file's mtime, not a stored field).
+                    "created_at": stamp(j.created),
+                    "created_guessed": j.created_guessed,
+                    "written_age": crate::timeline::written_label(j, local, hours),
+                    "voiced_at": stamp(j.voiced_at),
+                    "voiced_guessed": j.voiced_guessed,
+                    "voiced_age": crate::timeline::voiced_label(j, local, hours),
                 })
             })
             .collect();
         (carrier.line)(out, json!({"event": "jingles", "list": list}))?;
-        let plan = crate::timeline::plan(&crate::timeline::Input {
-            now: chrono::Local::now(),
-            history: &station.history,
-            app: &station.app,
-            on_air: station.on_air(),
-            between: station.between_tracks(),
-            schedule: &station.schedule,
-            jingles: &studio.list,
-            voicing: &voicing,
-            auto_voice: studio.voice_worker().is_some(),
-            episodes_ahead: 2,
-        });
+        let plan =
+            crate::studio_view::plan_at(station, studio, Instant::now(), chrono::Local::now(), 2);
         let rows: Vec<String> = plan
             .rows
             .iter()
@@ -718,7 +721,7 @@ impl StudioTest {
                     r.time
                         .map(|t| t.format("%H:%M:%S").to_string())
                         .unwrap_or_default(),
-                    r.text,
+                    r.plain(),
                     r.detail
                         .as_ref()
                         .map(|d| format!(" “{d}”"))
@@ -809,6 +812,7 @@ impl StudioTest {
                         find(studio, &self.news).is_some_and(|j| !j.voiced()),
                     );
                     let write = Action::Write {
+                        slot: None,
                         kind: "aside".into(),
                         text: HAND_TEXT.into(),
                     };
@@ -828,6 +832,7 @@ impl StudioTest {
                     find(studio, &self.news).is_some_and(|j| j.voiced()),
                 );
                 let write = Action::Write {
+                    slot: None,
                     kind: "aside".into(),
                     text: HAND_TEXT.into(),
                 };

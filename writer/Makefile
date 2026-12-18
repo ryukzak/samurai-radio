@@ -11,9 +11,11 @@ FIXTURE_REPOS := HealthSamurai/hyper-fhir-studio,HealthSamurai/aidbox-docs,Healt
 NEWS_REPO ?= $(abspath $(shell git rev-parse --path-format=absolute --git-common-dir)/..)
 NEWS_OUT  ?= target/demo-news-text
 
-.PHONY: build test demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline demo-t1-offline-all fixtures clean
+.PHONY: build test demo-t3e demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline demo-t1-offline-all fixtures clean demo-cal demo-w3
 build:
 	cargo build --release --quiet
+	@# CAL: bind the embedded Info.plist (calendar usage text) to an ad-hoc signature (macOS).
+	@if [ "$$(uname)" = Darwin ]; then codesign -s - -f $(BIN) 2>/dev/null || true; fi
 
 # Offline: replays tests/data and builds throwaway git repos; never calls gh, claude or the network.
 # Then an offline intro + git-news run on this repo, checked by contracts/validate.py.
@@ -26,10 +28,29 @@ test: build
 	python3 ../contracts/validate.py target/test-watch
 	python3 ../contracts/validate.py target/test-t3/routine target/test-t3/retro target/test-t3b/weather-out
 	python3 ../contracts/validate.py target/test-t3c/singles/out target/test-t3c/roundup/out target/test-t3c/when/out
+	python3 ../contracts/validate.py target/test-cal/reminder/scripts target/test-cal/watch/scripts
 	python3 ../contracts/validate.py target/test-t3d/config/scripts target/test-t3d/templates/singles target/test-t3d/templates/merged target/test-t3d/prompt/merged
+	python3 ../contracts/validate.py target/test-t3e/every/scripts target/test-t3e/every/merged target/test-t3e/claude/with-title/scripts target/test-t3e/claude/messy-title/scripts target/test-t3e/claude/no-title/scripts target/test-t3e/claude/plain-text/scripts
 	python3 ../contracts/validate.py target/test-w1/twice/scripts target/test-w1/fresh/scripts target/test-w1/fallback/scripts target/test-w1/settings/scripts
+	python3 ../contracts/validate.py target/test-w3/refresh/home/inbox target/test-w3/mark/home/inbox target/test-w3/used/home/inbox target/test-w3/from/home/inbox target/test-w3/from/home/scripts
 	$(BIN) --home target/test-home retro --period week --repo .. --out-dir target/test-news --offline >/dev/null
 	python3 ../contracts/validate.py target/test-news
+
+# T3e: a headline (script `title`, at most 60 characters) on every jingle, for the player's
+# rolling title line: template headlines from every command on a throwaway repo, a stub claude's
+# {text, title} reply (and the older replies without one), polish's title. Prints id + title +
+# the first 60 characters of text per script. ONLINE=1: the real claude on this repo's last 3
+# merges. Never touches ~/.samurai-radio or the repo.
+demo-t3e: build
+	./demo_t3e.sh $(abspath $(BIN)) $(NEWS_REPO) $(ONLINE)
+# CAL: calendar reminders. Default: a FAKE work calendar (offline, silent): the coming meetings,
+# `reminder --next` twice (written once), the watch worker writing the due reminders once, a
+# moved meeting's reminder retracted. REAL=1: the real work calendar ([writer.calendar] match),
+# the next meetings and one reminder script (words by claude; OFFLINE=1: templates). Throwaway
+# RADIO_HOME; never touches ~/.samurai-radio.
+REAL ?= 0
+demo-cal: build
+	./demo_cal.sh $(abspath $(BIN)) $(REAL) $(OFFLINE)
 
 # T3d: names in the news. A throwaway repo with real-name, email-only and handle-only authors,
 # a Co-authored-by trailer (a person and an AI), a bot and a .mailmap entry: who each story
@@ -39,6 +60,13 @@ test: build
 ONLINE ?= 0
 demo-t3d: build
 	./demo_t3d.sh $(abspath $(BIN)) $(NEWS_REPO) $(ONLINE)
+# W3: the Writer desk's inbox. Offline: a fixture repo with 3 clones and recorded gh replies
+# (stub gh), sources / inbox mark / git-news --from / regenerate, validated. ONLINE=1: the real
+# gh (read-only) on the repos of your config.toml, copied into a temp RADIO_HOME: the top 15.
+# Never touches ~/.samurai-radio or the repo.
+ONLINE ?= 0
+demo-w3: build
+	./demo_w3.sh $(abspath $(BIN)) $(ONLINE)
 
 # W1: ground fixes for the Writer desk, on a throwaway repo (5-day-old merge of 20 commits, 2-hour-old one of 2;
 # one): git-news twice = two files (fresh ids) with the fresh story first, words by the real claude

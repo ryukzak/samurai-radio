@@ -51,6 +51,10 @@ pub enum Out {
     SegmentGraph(String),
     SegmentPause(bool),
     SegmentVolume(f64),
+    /// Seek the playing segment to this position (seconds).
+    SegmentSeek(f64),
+    /// Stop the segment (a skip, after its fade-out).
+    SegmentStop,
     /// Start the radio-static bed on the noise mpv, silent.
     StaticStart,
     /// The static's mpv volume (0–100).
@@ -81,6 +85,78 @@ pub struct OnAir {
     pub entry: Option<u64>,
     /// Between two episodes (the music is stopped, not ducked).
     pub between: bool,
+    /// How it went on air: "air now", "scheduled", "after track", "auto",
+    /// "preview".
+    pub how: String,
+}
+
+/// The jingle on air, as the NOW line shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct JingleNow {
+    /// "news", "breaking", "station_id".
+    pub kind: String,
+    /// The rolling line: the segment's title, else the jingle's title,
+    /// else the first words of its text.
+    pub headline: String,
+    pub position: f64,
+    /// Its length (at least `position`; 0 while unknown).
+    pub duration: f64,
+    /// When it went on air.
+    pub started: Instant,
+}
+
+/// The headline of a jingle on air: the segment's `title`, else the
+/// jingle's own title (not a bare id), else the first words of its text.
+pub fn headline(item: &OnAir) -> String {
+    let segment_title = item.ready.as_ref().and_then(|r| r.segment.title.as_deref());
+    let own = Some(item.title.as_str()).filter(|t| *t != item.id);
+    for t in [segment_title, own].into_iter().flatten() {
+        let t = tidy_title(&t.split_whitespace().collect::<Vec<_>>().join(" "));
+        if !t.is_empty() {
+            return t;
+        }
+    }
+    first_words(&item.transcript, 60)
+}
+
+/// Drops git's repeated merge wording from a title: "Merge track/writer into
+/// master (7 commits): Merge track/writer: T3c merge news" -> "writer: T3c
+/// merge news".
+pub fn tidy_title(t: &str) -> String {
+    let mut t = t.trim();
+    // "Merge track/x into master (N commits): " / "Merge branch 'x' into y: "
+    if let Some((head, tail)) = t.strip_prefix("Merge ").and_then(|r| r.split_once(": "))
+        && head.contains(" into ")
+    {
+        t = tail.trim();
+    }
+    // "Merge track/writer: T3c ..." -> "writer: T3c ..."
+    if let Some(rest) = t.strip_prefix("Merge ") {
+        let rest = rest.strip_prefix("track/").unwrap_or(rest);
+        return rest.trim().to_string();
+    }
+    t.to_string()
+}
+
+/// The first whole words of `text` that fit in `max` characters ("…"
+/// when cut).
+pub fn first_words(text: &str, max: usize) -> String {
+    let mut out = String::new();
+    for word in text.split_whitespace() {
+        let len = out.chars().count() + usize::from(!out.is_empty()) + word.chars().count();
+        if len > max {
+            if out.is_empty() {
+                out = word.chars().take(max).collect();
+            }
+            out.push('…');
+            return out;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
 }
 
 /// Something that happened, for the timeline. Kept across runs in
@@ -102,6 +178,10 @@ pub enum Past {
         title: String,
         seconds: f64,
         completed: bool,
+        /// How it went on air: "air now", "scheduled", "after track",
+        /// "auto" (older history has none).
+        #[serde(default)]
+        how: Option<String>,
     },
     Pause {
         at: DateTime<Local>,
@@ -125,6 +205,14 @@ pub enum Air {
         aired_at: DateTime<Utc>,
         /// The furthest position the segment mpv reported.
         played: f64,
+        /// The segment's position now (moves back on a seek).
+        position: f64,
+        /// The length mpv reported, if it did.
+        length: Option<f64>,
+        /// When it went on air (the headline scrolls from here).
+        started: Instant,
+        /// A skip's fade-out started here.
+        skip: Option<Instant>,
         /// The effect's values on the segment mpv now.
         sound: Option<RadioSound>,
     },
@@ -182,6 +270,9 @@ pub struct Station {
     done: HashSet<String>,
     /// Why the next segment waits ("next jingle 12:05:03"), if one does.
     pub hold: Option<String>,
+    /// "waiting for X to be voiced (v)": a due timed jingle has no audio
+    /// yet (the music plays on). Kept apart so the scan does not clear it.
+    waiting: Option<String>,
     note: Option<(String, Instant)>,
     /// The studio's folders (scripts, library, state).
     pub dirs: Dirs,
@@ -218,6 +309,12 @@ pub struct Station {
 
 /// A played stretch shorter than this, closed by a seek, is not kept.
 pub const MIN_STRETCH_SECONDS: f64 = 3.0;
+/// A skipped jingle fades out this fast.
+pub const SKIP_FADE: Duration = Duration::from_millis(400);
+/// A jingle seek moves this far.
+pub const JINGLE_SEEK: f64 = 5.;
+/// The reason `finish` gets for a skip.
+const SKIPPED: &str = "skipped";
 
 /// How many timeline items are kept (across runs).
 pub const HISTORY_KEEP: usize = 300;
@@ -264,6 +361,7 @@ impl Station {
             reported: HashSet::new(),
             done: HashSet::new(),
             hold: None,
+            waiting: None,
             note: None,
             dirs,
             schedule: Schedule::default(),
@@ -509,6 +607,49 @@ impl Station {
         }
     }
 
+    /// The jingle on air now, for the NOW line (None while music plays or
+    /// the music is still ducking).
+    pub fn jingle_now(&self) -> Option<JingleNow> {
+        let Air::Airing {
+            item,
+            position,
+            length,
+            started,
+            ..
+        } = &self.air
+        else {
+            return None;
+        };
+        let duration = item
+            .ready
+            .as_ref()
+            .map(|r| r.segment.duration_seconds)
+            .filter(|d| *d > 0.)
+            .or(*length)
+            .unwrap_or(0.)
+            .max(*position);
+        Some(JingleNow {
+            kind: item.kind.clone(),
+            headline: headline(item),
+            position: *position,
+            duration,
+            started: *started,
+        })
+    }
+
+    /// A seek inside the jingle on air (a click or drag on its bar); to
+    /// its end skips the rest.
+    pub fn segment_seek(&mut self, target: f64) -> Vec<Out> {
+        let Some(j) = self.jingle_now() else {
+            return vec![];
+        };
+        let target = target.clamp(0., j.duration.max(0.));
+        if let Air::Airing { position, .. } = &mut self.air {
+            *position = target;
+        }
+        vec![Out::SegmentSeek(target)]
+    }
+
     /// The station's latest note, while it is fresh.
     pub fn note(&self, now: Instant) -> Option<&str> {
         self.note
@@ -606,6 +747,7 @@ impl Station {
         let before = self.before();
         // The finished episode's length (apply moves on to the next one).
         let before_duration = self.app.duration;
+        let finished_url = self.app.episode().url.clone();
         let was_loaded = self.app.loaded();
         let command = self.app.apply(event);
         if matches!(event, Event::Playing) && !was_loaded && self.music_since.is_none() {
@@ -625,6 +767,9 @@ impl Station {
                     started,
                 });
             }
+            // Jingles placed before the episode that starts now air here.
+            let starting = self.app.episode().url.clone();
+            self.schedule.reach_boundary(&finished_url, &starting);
             if !self.schedule.after_track().is_empty() {
                 // The next episode waits for the jingles.
                 self.held_music = out.iter().find_map(|o| match o {
@@ -649,6 +794,15 @@ impl Station {
 
     /// A key. `time_pos` is the music's exact position.
     pub fn key(&mut self, key: Key, time_pos: Option<f64>, page: usize, now: Instant) -> Vec<Out> {
+        // While a jingle airs, ←/→ seek inside the jingle.
+        if matches!(key, Key::Forward | Key::Back) && self.jingle_progress().is_some() {
+            let by = if key == Key::Forward {
+                JINGLE_SEEK
+            } else {
+                -JINGLE_SEEK
+            };
+            return self.seek_jingle_by(by);
+        }
         let finished = matches!(self.app.state, State::Ended | State::Error(_));
         if key == Key::PlayPause && !finished {
             return self.play_pause(now);
@@ -656,6 +810,81 @@ impl Station {
         let before = self.before();
         let command = self.app.key(key, time_pos, page);
         self.command_out(command, before, time_pos, now)
+    }
+
+    /// The jingle on air: (position, length, kind badge). None when no
+    /// segment airs (or it is a settings preview).
+    pub fn jingle_progress(&self) -> Option<(f64, f64, String)> {
+        let Air::Airing {
+            item,
+            position: pos,
+            ..
+        } = &self.air
+        else {
+            return None;
+        };
+        let ready = item.ready.as_ref()?;
+        Some((
+            *pos,
+            ready.segment.duration_seconds,
+            ready.segment.info().badge(),
+        ))
+    }
+
+    /// A seek inside the jingle on air, by `delta` seconds.
+    pub fn seek_jingle_by(&mut self, delta: f64) -> Vec<Out> {
+        match self.jingle_progress() {
+            Some((pos, _, _)) => self.seek_jingle_to(pos + delta),
+            None => vec![],
+        }
+    }
+
+    /// A seek inside the jingle on air, to `target` seconds (clamped to
+    /// the jingle; a skip in progress is not moved).
+    pub fn seek_jingle_to(&mut self, target: f64) -> Vec<Out> {
+        let Some((_, length, _)) = self.jingle_progress() else {
+            return vec![];
+        };
+        let to = (target.max(0.).min((length - 0.2).max(0.)) * 100.).round() / 100.;
+        let mut out = vec![];
+        if let Air::Airing {
+            position: pos,
+            skip: None,
+            ..
+        } = &mut self.air
+        {
+            *pos = to;
+            out.push(Out::SegmentSeek(to));
+            let text = format!("jingle seek {}", crate::tui::clock(to));
+            self.log(
+                &mut out,
+                text,
+                json!({"event": "jingle_seek", "to": to, "length": length}),
+            );
+        }
+        out
+    }
+
+    /// Skips the rest of the jingle on air: it fades out, the music comes
+    /// back up, and aired/ records it as skipped where it was cut.
+    pub fn skip_jingle(&mut self, now: Instant) -> Vec<Out> {
+        let mut out = vec![];
+        if let Air::Airing {
+            skip,
+            position: pos,
+            item,
+            ..
+        } = &mut self.air
+            && skip.is_none()
+        {
+            *skip = Some(now);
+            let text = format!("skipping {} at {}", item.id, crate::tui::clock(*pos));
+            let value = json!({"event": "skip", "id": item.id, "at": *pos});
+            self.log(&mut out, text, value);
+        } else {
+            self.say("nothing on air to skip");
+        }
+        out
     }
 
     /// A seek to `target` seconds (a click or drag on the progress bar).
@@ -794,6 +1023,19 @@ impl Station {
             out.push(Out::Music(Command::SetPaused(true)));
             self.log(&mut out, "paused", json!({"event": "fade", "direction": "out", "done": true, "volume": self.sent_volume}));
         }
+        if let Air::Airing {
+            skip: Some(start), ..
+        } = &self.air
+        {
+            let t = now.saturating_duration_since(*start).as_secs_f64() / SKIP_FADE.as_secs_f64();
+            if t >= 1. {
+                out.push(Out::SegmentStop);
+                self.finish(false, Some(SKIPPED.into()), now, &mut out);
+            } else {
+                let v = (f64::from(self.app.volume) * (1. - t) * 100.).round() / 100.;
+                out.push(Out::SegmentVolume(v));
+            }
+        }
         match &self.air {
             Air::Ducking { until, .. } if now >= *until => {
                 let Air::Ducking { item, .. } = std::mem::replace(&mut self.air, Air::Idle) else {
@@ -832,6 +1074,10 @@ impl Station {
                     item,
                     aired_at: utc,
                     played: 0.,
+                    position: 0.,
+                    length: None,
+                    started: now,
+                    skip: None,
                     sound,
                 };
                 self.log(&mut out, text, value);
@@ -874,6 +1120,12 @@ impl Station {
                 } else {
                     self.hold = None;
                 }
+                if self.schedule.due(utc).is_none() {
+                    self.waiting = None;
+                }
+                if self.hold.is_none() {
+                    self.hold = self.waiting.clone();
+                }
             }
             _ => {}
         }
@@ -896,6 +1148,14 @@ impl Station {
             title: j.title.clone(),
             entry,
             between,
+            how: if between {
+                "after track"
+            } else if entry.is_some() {
+                "scheduled"
+            } else {
+                "air now"
+            }
+            .into(),
         })
     }
 
@@ -911,6 +1171,7 @@ impl Station {
             .collect();
         let list = jingles::list(&self.dirs);
         let mut waiting = vec![];
+        self.waiting = None;
         for e in due {
             match list.iter().find(|j| j.key == e.jingle) {
                 None => {
@@ -933,10 +1194,11 @@ impl Station {
             }
         }
         if !waiting.is_empty() {
-            self.hold = Some(format!(
+            self.waiting = Some(format!(
                 "waiting for {} to be voiced (v)",
                 waiting.join(", ")
             ));
+            self.hold = self.waiting.clone();
         }
     }
 
@@ -989,8 +1251,14 @@ impl Station {
     }
 
     /// Enter in the studio: this jingle airs now over the ducked music.
-    pub fn air_now(&mut self, j: &Jingle, now: Instant) -> Vec<Out> {
+    /// One that is still being written or voiced goes on the timeline
+    /// now instead: the music plays on and it airs once it is voiced.
+    pub fn air_now(&mut self, j: &Jingle, now: Instant, utc: DateTime<Utc>) -> Vec<Out> {
         let mut out = vec![];
+        if !j.voiced() {
+            self.air_when_voiced(j, utc, &mut out);
+            return out;
+        }
         if let Some(item) = self.on_air() {
             let text = format!("busy: {} is on air", item.id);
             self.log(
@@ -1008,23 +1276,40 @@ impl Station {
             );
             return out;
         }
-        match Self::item_of(j, None, false) {
-            None => {
-                let text = format!("{} is text only: press v to voice it first", j.title);
-                self.log(
-                    &mut out,
-                    text,
-                    json!({"event": "air_now", "id": j.id, "refused": "text only"}),
-                );
-            }
-            Some(item) => {
-                let mut log = json!({"event": "air_now", "id": item.id, "jingle": j.key});
-                log["library"] = json!(j.origin == jingles::Origin::Library);
-                out.push(Out::Log(log));
-                self.duck_for(item, now, &mut out);
-            }
+        if let Some(item) = Self::item_of(j, None, false) {
+            let mut log = json!({"event": "air_now", "id": item.id, "jingle": j.key});
+            log["library"] = json!(j.origin == jingles::Origin::Library);
+            out.push(Out::Log(log));
+            self.duck_for(item, now, &mut out);
         }
         out
+    }
+
+    /// Air now on a jingle without audio yet: a timed row at `utc` (once),
+    /// so the normal break-in airs it as soon as it is voiced. Nothing
+    /// touches the music meanwhile.
+    fn air_when_voiced(&mut self, j: &Jingle, utc: DateTime<Utc>, out: &mut Vec<Out>) {
+        let queued = self.schedule.timed().into_iter().any(|e| {
+            e.jingle == j.key && matches!(e.when, crate::schedule::When::At { at } if at <= utc)
+        });
+        if !queued {
+            self.schedule.add(
+                &j.key,
+                &j.title,
+                &j.kind,
+                crate::schedule::When::At { at: utc },
+                "now (when voiced)",
+                utc,
+            );
+        }
+        let waiting = format!("waiting for {} to be voiced (v)", j.title);
+        self.waiting = Some(waiting.clone());
+        self.hold = Some(waiting.clone());
+        self.log(
+            out,
+            waiting,
+            json!({"event": "air_now", "id": j.id, "jingle": j.key, "waiting": "not voiced"}),
+        );
     }
 
     /// Reads `segments/` and starts airing the best ready one, if the
@@ -1088,6 +1373,7 @@ impl Station {
                     ready: Some(best),
                     entry: None,
                     between: false,
+                    how: "auto".into(),
                 };
                 self.duck_for(item, now, out);
             }
@@ -1185,6 +1471,7 @@ impl Station {
             title: format!("{track} preview"),
             entry: None,
             between: false,
+            how: "preview".into(),
         };
         self.duck_for(item, now, &mut out);
         out
@@ -1195,8 +1482,17 @@ impl Station {
         let mut out = vec![];
         match event {
             Event::Position(p) => {
-                if let Air::Airing { played, .. } = &mut self.air {
+                if let Air::Airing {
+                    played, position, ..
+                } = &mut self.air
+                {
                     *played = played.max(*p);
+                    *position = *p;
+                }
+            }
+            Event::Duration(d) => {
+                if let Air::Airing { length, .. } = &mut self.air {
+                    *length = Some(*d);
                 }
             }
             Event::Ended(End::Finished) => self.finish(true, None, now, &mut out),
@@ -1217,12 +1513,16 @@ impl Station {
             item,
             aired_at,
             played,
+            position: pos,
             ..
         } = std::mem::replace(&mut self.air, Air::Idle)
         else {
             return;
         };
         self.airing_entry = None;
+        let skipped = error.as_deref() == Some(SKIPPED);
+        // A skip is recorded where it was cut.
+        let played = if skipped { pos } else { played };
         if item.ready.is_some() {
             self.remember(Past::Jingle {
                 at: aired_at.with_timezone(&Local),
@@ -1239,6 +1539,7 @@ impl Station {
                     played
                 },
                 completed,
+                how: Some(item.how.clone()),
             });
         }
         let reason = if self.asap_on_air.take().is_some_and(|id| id == item.id) {
@@ -1256,7 +1557,7 @@ impl Station {
                 } else {
                     played
                 };
-                if completed || played > 0.5 {
+                if completed || skipped || played > 0.5 {
                     match segments::write_aired(
                         &self.spool.aired,
                         &ready.segment,
@@ -1265,7 +1566,13 @@ impl Station {
                         completed,
                     ) {
                         Ok(path) => {
-                            let text = if reason == "asap" {
+                            let text = if skipped {
+                                format!(
+                                    "skipped {} at {}",
+                                    ready.segment.id,
+                                    crate::tui::clock(played)
+                                )
+                            } else if reason == "asap" {
                                 format!("aired {} ({})", ready.segment.id, crate::asap::LABEL)
                             } else {
                                 format!("aired {}", ready.segment.id)
@@ -1534,6 +1841,90 @@ mod tests {
         assert!(!r.done(ms(t0, 999)) && r.done(ms(t0, 1000)));
         assert_eq!(Ramp::hold(0.3, t0).at(t0), 0.3);
         assert!((duck_factor(0.15) - 0.5313).abs() < 1e-3);
+    }
+
+    #[test]
+    fn seek_inside_a_jingle_and_skip_it() {
+        println!("seek inside a jingle, then skip it:");
+        let Rig { mut s, t0, dir } = rig("jingle-seek", &["fx-001-breaking"]);
+        s.tick(t0, at(NOW));
+        let out = s.tick(ms(t0, 700), at(NOW));
+        assert_eq!(logs(&out), ["on_air"]);
+        s.segment_event(&Event::Position(2.), ms(t0, 2700));
+        let (pos, length, badge) = s.jingle_progress().expect("a jingle airs");
+        println!("  on air: {badge} at {pos} of {length} s (the NOW bar is the jingle's)");
+        assert_eq!((pos, badge.as_str()), (2., "BREAKING"));
+        // → seeks the jingle (not the music): +5 s.
+        let out = s.key(Key::Forward, Some(600.), 10, ms(t0, 2800));
+        println!("  → : {out:?}");
+        assert!(out.contains(&Out::SegmentSeek(7.)), "{out:?}");
+        assert!(
+            !out.iter().any(|o| matches!(o, Out::Music(_))),
+            "the music stays"
+        );
+        // ← twice: back to the start (clamped).
+        s.key(Key::Back, None, 10, ms(t0, 2900));
+        let out = s.key(Key::Back, None, 10, ms(t0, 3000));
+        assert!(out.contains(&Out::SegmentSeek(0.)), "{out:?}");
+        // A click on the bar: 80 % of the jingle.
+        let out = s.seek_jingle_to(0.8 * length);
+        let to = out.iter().find_map(|o| match o {
+            Out::SegmentSeek(t) => Some(*t),
+            _ => None,
+        });
+        println!("  bar click at 80 %: seek to {to:?}");
+        assert!((to.unwrap() - 0.8 * length).abs() < 0.01);
+        // Past the end is clamped inside the jingle.
+        let out = s.seek_jingle_to(999.);
+        assert!(out.contains(&Out::SegmentSeek(((length - 0.2) * 100.).round() / 100.)));
+        s.seek_jingle_to(6.5);
+        s.segment_event(&Event::Position(6.5), ms(t0, 3100));
+        // k: fade out, stop, aired as skipped at 0:06, the music comes back.
+        let out = s.skip_jingle(ms(t0, 3200));
+        assert_eq!(logs(&out), ["skip"]);
+        let out = s.tick(ms(t0, 3400), at(NOW));
+        let fading: Vec<f64> = out
+            .iter()
+            .filter_map(|o| match o {
+                Out::SegmentVolume(v) => Some(*v),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            fading.len() == 1 && fading[0] < 80. && fading[0] > 0.,
+            "{fading:?}"
+        );
+        let out = s.tick(ms(t0, 3700), at(NOW));
+        println!("  skip: {:?}", logs(&out));
+        assert!(out.contains(&Out::SegmentStop), "{out:?}");
+        assert_eq!(logs(&out), ["aired", "unduck"]);
+        assert!(s.jingle_progress().is_none());
+        let aired = std::fs::read_to_string(dir.join("aired/fx-001-breaking.aired.json")).unwrap();
+        println!(
+            "  aired/fx-001-breaking.aired.json: {}",
+            aired.replace('\n', " ")
+        );
+        assert!(
+            aired.contains(r#""completed": false"#) && aired.contains(r#""played_seconds": 6.5"#),
+            "{aired}"
+        );
+        assert!(says(&s, "skipped fx-001-breaking at 0:06"));
+        let Some(Past::Jingle { how, completed, .. }) = s.history.last() else {
+            panic!()
+        };
+        assert_eq!((how.as_deref(), *completed), (Some("auto"), false));
+        // With nothing on air, → seeks the music again.
+        let out = s.key(Key::Forward, Some(600.), 10, ms(t0, 9000));
+        assert!(
+            out.iter()
+                .any(|o| matches!(o, Out::Music(Command::SeekTo(_))))
+        );
+        assert!(s.skip_jingle(ms(t0, 9100)).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn says(s: &Station, text: &str) -> bool {
+        s.log_lines.iter().any(|(_, t)| t.contains(text))
     }
 
     #[test]
@@ -1809,7 +2200,7 @@ mod tests {
         assert!(!dir.join("aired").exists());
         // Enter on it in the studio airs it.
         let j = jingles::find(&s.dirs, "seg:fx-001-breaking").unwrap();
-        let out = s.air_now(&j, ms(t0, 6000));
+        let out = s.air_now(&j, ms(t0, 6000), at(NOW));
         assert_eq!(logs(&out), ["air_now", "duck"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -1897,6 +2288,40 @@ mod tests {
             s.history.first(),
             Some(Past::Music { number: 3, .. })
         ));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_jingle_before_a_later_episode_waits_for_that_boundary() {
+        let Rig { mut s, t0, dir } = manual_rig("before-episode");
+        let now = at(NOW);
+        let len = s.app.episodes.len();
+        let next = crate::playlist::next_index(s.app.current, len);
+        let later = crate::playlist::next_index(next, len);
+        let when = crate::schedule::before_episode(&s.app.episodes[later]);
+        s.schedule
+            .add(library(), "station id", "station_id", when, "before", now);
+        // This track ends: the next one starts at once (not its boundary).
+        s.music_event(&Event::Duration(3847.));
+        s.music_event(&Event::Position(3600.));
+        let out = s.music_event(&Event::Ended(End::Finished));
+        assert!(out.iter().any(|o| matches!(o, Out::Music(_))), "{out:?}");
+        assert!(!s.between_tracks());
+        assert_eq!(s.schedule.after_track().len(), 0);
+        let _ = s.music_event(&Event::Playing);
+        // A long pause and a seek back change nothing: it waits for the end
+        // of this track.
+        let _ = s.tick(ms(t0, 15_000), now + chrono::TimeDelta::seconds(15));
+        s.music_event(&Event::Duration(3000.));
+        s.music_event(&Event::Position(10.));
+        assert!(s.schedule.due(now + chrono::TimeDelta::hours(5)).is_none());
+        let out = s.music_event(&Event::Ended(End::Finished));
+        assert!(
+            !out.iter().any(|o| matches!(o, Out::Music(_))),
+            "the episode it was placed before waits for it"
+        );
+        assert_eq!(logs(&out), ["between_tracks"]);
+        assert_eq!(s.schedule.after_track().len(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2022,6 +2447,80 @@ mod tests {
         assert_eq!(s.music_volume(ms(t0, 5000)), 80., "not stuck ducked");
         assert_eq!(s.static_volume(ms(t0, 5000)), 0.);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_jingle_on_air_has_a_headline_a_position_and_seeks() {
+        let Rig { mut s, t0, dir } = rig_with("jingle-now", &[]);
+        assert_eq!(s.jingle_now(), None);
+        assert_eq!(s.segment_seek(3.), vec![], "nothing on air");
+        s.preview("voice", fixtures().join("fx-003-station-id.m4a"), true, t0);
+        run(&mut s, t0, 30, 2600);
+        let j = s.jingle_now().expect("on air");
+        // A preview has no segment: its own title is the headline.
+        assert_eq!(j.headline, "voice preview");
+        s.segment_event(&Event::Duration(9.5), ms(t0, 2700));
+        s.segment_event(&Event::Position(4.), ms(t0, 2800));
+        let j = s.jingle_now().unwrap();
+        assert_eq!((j.position, j.duration), (4., 9.5));
+        // A seek back moves the position, not the furthest point played.
+        assert_eq!(s.segment_seek(1.), vec![Out::SegmentSeek(1.)]);
+        assert_eq!(s.jingle_now().unwrap().position, 1.);
+        // Past the end: to the end (mpv ends it: a skip).
+        assert_eq!(s.segment_seek(99.), vec![Out::SegmentSeek(9.5)]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn merge_titles_lose_the_repeated_merge_wording() {
+        assert_eq!(
+            tidy_title(
+                "Merge track/writer into master (7 commits): Merge track/writer: T3c merge news (verified)"
+            ),
+            "writer: T3c merge news (verified)"
+        );
+        assert_eq!(
+            tidy_title("Merge track/voice: V2d stings"),
+            "voice: V2d stings"
+        );
+        assert_eq!(
+            tidy_title("Writer desk learns to rank"),
+            "Writer desk learns to rank"
+        );
+        assert_eq!(
+            tidy_title("Merge pull request #12: fix"),
+            "pull request #12: fix"
+        );
+    }
+
+    #[test]
+    fn headlines_fall_back_from_the_segment_title_to_the_first_words() {
+        let item = |title: &str, id: &str, text: &str| OnAir {
+            id: id.into(),
+            kind: "news".into(),
+            transcript: text.into(),
+            audio: "x.wav".into(),
+            effect: true,
+            ready: None,
+            title: title.into(),
+            entry: None,
+            between: false,
+            how: "air now".into(),
+        };
+        assert_eq!(
+            headline(&item("  Weather   now ", "id", "t")),
+            "Weather now"
+        );
+        // A bare id is no headline: the first words of the text.
+        let long =
+            "Good evening, ladies and gentlemen, this is Samurai Radio with the news of the hour";
+        let h = headline(&item("id-1", "id-1", long));
+        assert_eq!(
+            h,
+            "Good evening, ladies and gentlemen, this is Samurai Radio…"
+        );
+        assert_eq!(first_words("Добрый вечер", 60), "Добрый вечер");
+        assert_eq!(first_words("Supercalifragilistic", 5), "Super…");
     }
 
     #[test]
@@ -2311,6 +2810,293 @@ mod tests {
             Some("back on air after update abcdef0")
         );
         assert_eq!(next.banner(ms(t0, 10_000)), None, "for 10 s");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    // HOTFIX: a jingle placed at the current position that is still being
+    // written or voiced never stops, ducks or mutes the music; it airs
+    // with the normal break-in once its audio exists.
+
+    /// A text-only jingle (a script, no segment yet), as g/i/w leave it.
+    fn text_only(s: &Station) -> Jingle {
+        let (id, _) =
+            jingles::write_script(&s.dirs, "aside", "Still being voiced.", at(NOW)).unwrap();
+        jingles::find(&s.dirs, &format!("script:{id}")).unwrap()
+    }
+
+    /// The voice finished `j`: its segment and audio appear (tmp + rename).
+    fn voice_done(s: &Station, j: &Jingle) {
+        let seg_dir = &s.spool.segments;
+        let mut seg: Value = serde_json::from_slice(
+            &std::fs::read(fixtures().join("fx-003-station-id.segment.json")).unwrap(),
+        )
+        .unwrap();
+        seg["id"] = json!(j.id);
+        seg["script_id"] = json!(j.id);
+        seg["audio"] = json!(format!("{}.m4a", j.id));
+        std::fs::copy(
+            fixtures().join("fx-003-station-id.m4a"),
+            seg_dir.join(format!("{}.m4a", j.id)),
+        )
+        .unwrap();
+        std::fs::write(
+            seg_dir.join(format!("{}.segment.json", j.id)),
+            seg.to_string(),
+        )
+        .unwrap();
+    }
+
+    /// Nothing touched the music: no static, no duck, no pause, no stop,
+    /// and its volume stayed at the listener's 80.
+    fn music_untouched(out: &[Out]) {
+        assert!(statics(out).is_empty(), "no static: {:?}", statics(out));
+        assert!(
+            !logs(out).iter().any(|l| l == "duck" || l == "on_air"),
+            "{:?}",
+            logs(out)
+        );
+        assert!(volumes(out).iter().all(|v| *v == 80.), "{:?}", volumes(out));
+        assert!(
+            !out.iter()
+                .any(|o| matches!(o, Out::Music(Command::SetPaused(true) | Command::Quit))),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn hotfix_a_timed_jingle_still_voicing_keeps_the_music_then_airs_when_voiced() {
+        let Rig { mut s, t0, dir } = manual_rig("hotfix-timed");
+        s.settings.transition.on = true;
+        let j = text_only(&s);
+        // Scheduled at the current position (due now), not voiced yet.
+        s.schedule.add(
+            &j.key,
+            &j.title,
+            &j.kind,
+            crate::schedule::When::At { at: at(NOW) },
+            "now",
+            at(NOW),
+        );
+        // The fake voice takes 10 s: the music plays on at full level.
+        let out = run(&mut s, t0, 0, 10_000);
+        music_untouched(&out);
+        assert_eq!(s.air, Air::Idle);
+        assert_eq!(s.music_volume(ms(t0, 10_000)), 80.);
+        assert!(!s.user_paused());
+        assert!(
+            s.hold
+                .as_deref()
+                .is_some_and(|h| h.contains("waiting for") && h.contains("to be voiced")),
+            "{:?}",
+            s.hold
+        );
+        assert_eq!(s.schedule.entries.len(), 1, "it still waits");
+        // Voiced: the normal break-in airs it at once.
+        voice_done(&s, &j);
+        let out = run(&mut s, t0, 10_030, 13_000);
+        let l = logs(&out);
+        assert!(l.contains(&"duck".to_string()), "{l:?}");
+        assert!(l.contains(&"on_air".to_string()), "{l:?}");
+        assert!(out.contains(&Out::StaticStart));
+        assert_eq!(s.on_air().unwrap().id, j.id);
+        assert!(s.hold.is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn hotfix_after_this_track_still_voicing_starts_the_next_track_then_airs_at_the_next_end() {
+        let Rig { mut s, t0, dir } = manual_rig("hotfix-between");
+        s.settings.transition.on = true;
+        let j = text_only(&s);
+        s.schedule.add(
+            &j.key,
+            &j.title,
+            &j.kind,
+            crate::schedule::When::AfterTrack,
+            "after this track",
+            at(NOW),
+        );
+        s.music_event(&Event::Duration(3847.));
+        s.music_event(&Event::Position(3846.));
+        let mut out = s.music_event(&Event::Ended(End::Finished));
+        out.extend(s.tick(ms(t0, 30), at(NOW)));
+        // The next track starts at once: no silent wait, no static.
+        assert!(
+            out.iter().any(
+                |o| matches!(o, Out::Music(Command::Play { url, .. }) if url.ends_with("/2.mp3"))
+            ),
+            "{out:?}"
+        );
+        assert!(statics(&out).is_empty(), "{:?}", statics(&out));
+        assert!(!s.between_tracks());
+        s.music_event(&Event::Playing);
+        let out = run(&mut s, t0, 60, 10_000);
+        music_untouched(&out);
+        assert_eq!(s.schedule.entries.len(), 1, "it waits for the next end");
+        // Voiced during the next track: it does not cut in, it airs at
+        // that track's end.
+        voice_done(&s, &j);
+        let out = run(&mut s, t0, 10_030, 13_000);
+        music_untouched(&out);
+        s.music_event(&Event::Duration(3000.));
+        s.music_event(&Event::Position(2999.));
+        let out = s.music_event(&Event::Ended(End::Finished));
+        assert!(
+            !out.iter().any(|o| matches!(o, Out::Music(_))),
+            "the next one waits"
+        );
+        let out = run(&mut s, t0, 13_030, 15_000);
+        assert!(
+            logs(&out).contains(&"on_air".to_string()),
+            "{:?}",
+            logs(&out)
+        );
+        assert_eq!(s.on_air().unwrap().id, j.id);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn hotfix_air_now_on_a_jingle_still_voicing_keeps_the_music() {
+        let Rig { mut s, t0, dir } = manual_rig("hotfix-air-now");
+        s.settings.transition.on = true;
+        let j = text_only(&s);
+        let mut out = s.air_now(&j, ms(t0, 0), at(NOW));
+        assert_eq!(logs(&out), ["air_now"]);
+        assert!(
+            !out.iter()
+                .any(|o| matches!(o, Out::Log(v) if v.get("refused").is_some())),
+            "not refused: it waits for its voice"
+        );
+        // Enter again: still one row.
+        out.extend(s.air_now(&j, ms(t0, 10), at(NOW)));
+        assert_eq!(s.schedule.entries.len(), 1);
+        assert_eq!(s.schedule.entries[0].jingle, j.key);
+        out.extend(run(&mut s, t0, 30, 10_000));
+        music_untouched(&out);
+        assert_eq!(s.air, Air::Idle);
+        assert_eq!(s.music_volume(ms(t0, 10_000)), 80.);
+        assert_eq!(
+            s.hold.as_deref(),
+            Some(format!("waiting for {} to be voiced (v)", j.title).as_str())
+        );
+        // Voiced: the break-in airs it, and the row is gone.
+        voice_done(&s, &j);
+        let out = run(&mut s, t0, 10_030, 13_000);
+        assert!(
+            logs(&out).contains(&"on_air".to_string()),
+            "{:?}",
+            logs(&out)
+        );
+        assert!(out.contains(&Out::StaticStart));
+        assert_eq!(s.on_air().unwrap().id, j.id);
+        assert!(s.schedule.entries.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn hotfix_auto_mode_airs_a_waiting_timed_jingle_once_when_voiced() {
+        let Rig { mut s, t0, dir } = rig_with("hotfix-auto", &[]);
+        assert_eq!(s.settings.air_mode, AirMode::Auto);
+        let j = text_only(&s);
+        s.schedule.add(
+            &j.key,
+            &j.title,
+            &j.kind,
+            crate::schedule::When::At { at: at(NOW) },
+            "now",
+            at(NOW),
+        );
+        let out = run(&mut s, t0, 0, 10_000);
+        music_untouched(&out);
+        voice_done(&s, &j);
+        let out = run(&mut s, t0, 10_030, 13_000);
+        assert!(
+            logs(&out).contains(&"on_air".to_string()),
+            "{:?}",
+            logs(&out)
+        );
+        assert!(s.schedule.entries.is_empty(), "aired as the scheduled row");
+        s.segment_event(&Event::Ended(End::Finished), ms(t0, 20_000));
+        let out = run(&mut s, t0, 20_030, 40_000);
+        assert!(
+            !logs(&out).contains(&"on_air".to_string()),
+            "aired once: {:?}",
+            logs(&out)
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The whole path through the studio, in real time: the fake voice
+    /// (demo/fake-bin) takes 10 s; Enter (air now) on the jingle while it
+    /// voices. The music is not touched until the audio exists, then the
+    /// normal break-in airs it.
+    #[test]
+    fn hotfix_air_now_while_the_fake_voice_renders_for_10_s() {
+        use crate::jobs::{JobKind, Jobs, render_args};
+        use crate::studio::{Action, Studio};
+        let Rig { mut s, dir, .. } = manual_rig("hotfix-e2e");
+        s.settings.transition.on = true;
+        let fake =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("demo/fake-bin/radio-voice");
+        let voice = dir.join("radio-voice");
+        std::fs::write(
+            &voice,
+            format!(
+                "#!/bin/sh\nFAKE_VOICE_SLEEP=10 exec '{}' \"$@\"\n",
+                fake.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&voice, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let mut studio = Studio::new(
+            s.dirs.clone(),
+            Jobs::new(dir.join("logs"), s.dirs.scripts.clone()),
+            None,
+        );
+        let j = text_only(&s);
+        studio.refresh();
+        let script = j.script.clone().unwrap();
+        studio
+            .jobs
+            .start_bin(
+                JobKind::Render(j.id.clone()),
+                voice,
+                render_args(&script, &s.spool.segments),
+            )
+            .unwrap();
+        let t0 = Instant::now();
+        let (outs, log) = studio.act(
+            Action::AirNow { key: j.key.clone() },
+            &mut s,
+            Instant::now(),
+            Utc::now(),
+        );
+        assert_eq!(log["ok"], true, "{log}");
+        assert!(
+            log["message"].as_str().unwrap().starts_with("waiting for"),
+            "{log}"
+        );
+        let mut before = outs;
+        let mut aired_after = None;
+        while t0.elapsed() < Duration::from_secs(25) {
+            studio.tick(&mut s, Instant::now());
+            let out = s.tick(Instant::now(), Utc::now());
+            if out.contains(&Out::StaticStart) || logs(&out).contains(&"duck".to_string()) {
+                aired_after = Some(t0.elapsed());
+                break;
+            }
+            before.extend(out);
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let aired_after = aired_after.expect("it aired once voiced");
+        println!(
+            "break-in {:.1} s after Enter (the fake voice takes 10 s)",
+            aired_after.as_secs_f64()
+        );
+        assert!(aired_after >= Duration::from_secs(9), "{aired_after:?}");
+        music_untouched(&before);
+        assert!(jingles::find(&s.dirs, &j.key).is_some_and(|x| x.voiced()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

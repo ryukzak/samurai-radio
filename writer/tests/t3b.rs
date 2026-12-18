@@ -126,10 +126,24 @@ fn migration_from_the_old_files_is_self_documented() {
     let lines: Vec<&str> = text.lines().collect();
     for s in d["settings"].as_array().unwrap() {
         let k = s["key"].as_str().unwrap();
-        let i = lines
-            .iter()
-            .position(|l| l.starts_with(&format!("{k} = ")) || l.starts_with(&format!("# {k} = ")))
-            .unwrap_or_else(|| panic!("{k} missing"));
+        // CAL: `calendar.<name>` keys are listed in their [writer.calendar] table.
+        let (from, k) = match k.rsplit_once('.') {
+            Some((_, n)) => (
+                lines
+                    .iter()
+                    .position(|l| *l == "[writer.calendar]")
+                    .expect("[writer.calendar]"),
+                n,
+            ),
+            None => (0, k),
+        };
+        let i = from
+            + lines[from..]
+                .iter()
+                .position(|l| {
+                    l.starts_with(&format!("{k} = ")) || l.starts_with(&format!("# {k} = "))
+                })
+                .unwrap_or_else(|| panic!("{k} missing"));
         let c = lines[i - 1];
         assert!(
             c.starts_with(&format!("# {}: ", s["label"].as_str().unwrap()))

@@ -214,6 +214,8 @@ pub struct WriterConfig {
     /// `[writer.sources]` as the old writer.toml struct (its `github.repos` stays as written:
     /// use [`WriterConfig::collectors`] for the collectors).
     pub sources: Config,
+    /// CAL: `[writer.calendar]`.
+    pub calendar: crate::calendar::CalendarCfg,
 }
 
 impl WriterConfig {
@@ -222,6 +224,7 @@ impl WriterConfig {
             settings: base.clone(),
             repos: vec![],
             sources: Config::default(),
+            calendar: Default::default(),
         }
     }
 
@@ -375,6 +378,9 @@ pub fn parse(text: &str, base: &WatchSettings) -> Result<(WriterConfig, Vec<Stri
     }
     if let Some(src) = w.get("sources") {
         cfg.sources = sources_of(src, &mut warnings)?;
+    }
+    if let Some(c) = w.get("calendar") {
+        cfg.calendar = crate::calendar::config::from_value(c, &mut warnings)?;
     }
     Ok((cfg, warnings))
 }
@@ -588,6 +594,9 @@ pub fn render_writer(live: &toml::Table, repos: &[RepoEntry], sources: Option<&C
     let mut s = String::from("[writer]\n");
     for d in desc["settings"].as_array().into_iter().flatten() {
         let k = d["key"].as_str().unwrap_or("");
+        if k.contains('.') {
+            continue; // a sub-table's key (calendar.*): rendered with its table below
+        }
         s.push_str(&key_comment(d));
         s.push('\n');
         match live.get(k) {
@@ -620,6 +629,8 @@ pub fn render_writer(live: &toml::Table, repos: &[RepoEntry], sources: Option<&C
             "# [writer.sources.*]: GitHub orgs watched for new repos, event types, filters, blog feed;\n# written by `radio-writer setup`.\n",
         ),
     }
+    s.push('\n');
+    s.push_str(&crate::calendar::config::section_text());
     s
 }
 
