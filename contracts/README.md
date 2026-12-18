@@ -34,13 +34,27 @@ All settings live in ONE file: `$RADIO_HOME/config.toml`, with one table per tra
 hiss = 0.55
 
 [writer]          # keys from `radio-writer settings --schema`
-repos = ""
+languages = "ru,es"
 
-[writer.sources.github]  # GitHub / blog collectors: the old top-level writer.toml's tables, moved here
+# The repos the news comes from: one entry per repo. `github` gives GitHub news (merged PRs, releases,
+# first contributions); `path` gives local git news (worktrees, branches, commits, merges). Either or both.
+[[writer.repos]]
+github = "HealthSamurai/sansara"
+path = "~/src/sansara"
+
+[[writer.repos]]
+github = "atomic-ehr/codegen"
+
+[[writer.repos]]
+path = "~/src/samurai-radio"
+
+[writer.sources]  # the rest of the old top-level writer.toml: orgs to watch for new repos, events, filters, blog
 orgs = ["HealthSamurai"]
 
 [voice]           # keys from `radio-voice settings --schema`
 speed = 1.05
+```
+
 ```
 
 - Each track prints a descriptor with `<binary> settings --schema` (`settings.v1.schema.json`); the TUI
@@ -57,7 +71,7 @@ speed = 1.05
   commented-out defaults (`# speed = 1.05`), each with its comment. When the TUI sets a key that has no
   comment yet, it adds one; it never rewrites a comment the user edited.
 - Migration: when `config.toml` does not exist, the first program to start creates it from the old
-  `config/<track>.toml` files and the top-level `writer.toml` (its tables under `[writer.sources]`), then renames those to
+  `config/<track>.toml` files and the top-level `writer.toml`: its `github.repos` and the old `[writer] repos` paths become `[[writer.repos]]` entries (a path whose `origin` remote is on GitHub is joined with that repo's entry), the other tables go under `[writer.sources]`, then renames those to
   `*.migrated`. Fixture: `fixtures/settings/voice.settings.json`, `fixtures/config/config.toml`.
 
 Live radio effect: a segment may set `"effect": "am_1930s"`, meaning its audio is dry speech and the

@@ -8,13 +8,25 @@ hiss = 0.55
 # duck_level = 15
 
 [writer]
-repos = ""
+# Team languages: comma separated ru, es; the intro greets each, news now and then ends with a phrase (default "ru,es").
 languages = "ru,es"
+
+# The repos the news comes from, one entry each. github = GitHub news (merged PRs, releases, first
+# contributions); path = local git news (worktrees, branches, commits, merges). Either or both.
+[[writer.repos]]
+github = "HealthSamurai/sansara"
+path = "~/src/sansara"
+
+[[writer.repos]]
+github = "atomic-ehr/codegen"
+
+[[writer.repos]]
+path = "~/src/samurai-radio"
 
 # GitHub / blog collectors: the tables of the old top-level writer.toml, moved under [writer.sources].
 [writer.sources.github]
+# Orgs to watch for brand-new repos (the repos above are listed separately).
 orgs = ["HealthSamurai"]
-repos = ["HealthSamurai/aidbox-docs"]
 
 [writer.sources.events]
 releases = true
