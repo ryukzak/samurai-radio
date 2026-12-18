@@ -1,6 +1,6 @@
 [package]
 name = "radio-voice"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2024"
 description = "Samurai Radio voice track: local Qwen3-TTS (Candle/Metal) + 1930s AM radio chain"
 license = "BSD-3-Clause"
