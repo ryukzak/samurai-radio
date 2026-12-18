@@ -23,5 +23,8 @@ demo-%:
 ci:  ## run every CI check locally before pushing
 	@ci/run.sh all
 
+demo-ci:  ## CI milestone demo: the full local CI run (same as make ci)
+	@ci/run.sh all
+
 ci-%:  ## one part: ci-player|ci-writer|ci-voice|ci-contracts|ci-shell|ci-actions|ci-hygiene|ci-secrets
 	@ci/run.sh $*
