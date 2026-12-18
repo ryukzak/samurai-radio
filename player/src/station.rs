@@ -752,7 +752,10 @@ impl Station {
                 }
                 out.push(Out::SegmentPlay {
                     path: item.audio.clone(),
-                    graph: sound.as_ref().map(RadioSound::graph),
+                    graph: jingle_graph(
+                        sound.as_ref().map(RadioSound::graph),
+                        self.settings.jingle_gain_db,
+                    ),
                     volume: f64::from(self.app.volume),
                 });
                 if let Some(n) = item.entry {
@@ -1356,6 +1359,18 @@ impl Station {
     }
 }
 
+/// The jingle's filter graph: its live radio sound (if any), then the extra
+/// loudness with a limiter so the boosted peaks stay clean.
+pub fn jingle_graph(sound: Option<String>, gain_db: f64) -> Option<String> {
+    let boost = (gain_db > 0.).then(|| {
+        format!("volume={gain_db:.1}dB,alimiter=limit=0.95:attack=5:release=50:level=disabled")
+    });
+    match (sound, boost) {
+        (Some(s), Some(b)) => Some(format!("{s},{b}")),
+        (s, b) => s.or(b),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1477,7 +1492,12 @@ mod tests {
         });
         let (path, graph, volume) = play.expect("plays");
         assert!(path.ends_with("fx-001-breaking.m4a"));
-        assert_eq!((graph, volume), (None, 80.), "no effect asked");
+        assert_eq!(
+            (graph, volume),
+            (jingle_graph(None, 6.), 80.),
+            "no effect asked: only the jingle boost"
+        );
+        assert_eq!(jingle_graph(None, 0.), None, "0 dB: as rendered");
         assert_eq!(logs(&out), ["on_air"]);
         assert!((s.music_volume(ms(t0, 700)) - 80. * duck_factor(0.15)).abs() < 1e-9);
         // Nothing new starts while on air.

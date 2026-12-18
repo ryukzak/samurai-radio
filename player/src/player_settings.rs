@@ -154,6 +154,16 @@ pub fn descriptor() -> Descriptor {
             "group": ON_AIR, "type": "bool", "default": true, "live": true,
             "help": "A breaking segment airs without waiting out the min gap (it still counts toward the hourly cap).",
         }),
+        number(
+            "jingle_gain_db",
+            "Jingle loudness",
+            ON_AIR,
+            6.,
+            (0., 12., 1.),
+            Some("dB"),
+            true,
+            "Extra loudness for jingles over the music, with a limiter so peaks do not distort (0 = as rendered).",
+        ),
         whole(number(
             "asap_delay_seconds",
             "Merge news delay",
@@ -286,6 +296,8 @@ pub struct PlayerSettings {
     pub breaking_skips_gap: bool,
     /// The music's level under a jingle, 0–1.
     pub duck_level: f64,
+    /// Extra jingle loudness in dB (a limiter keeps the peaks clean).
+    pub jingle_gain_db: f64,
     pub fade_seconds: f64,
     /// Merge news (air_asap) is scheduled this long after it is voiced.
     pub asap_delay_seconds: f64,
@@ -363,6 +375,7 @@ impl PlayerSettings {
                 .and_then(|s| c.value(s).as_bool())
                 .unwrap_or(true),
             duck_level: n("duck_level") / 100.,
+            jingle_gain_db: n("jingle_gain_db"),
             fade_seconds: n("fade_seconds"),
             asap_delay_seconds: n("asap_delay_seconds"),
             air_mode: match text("air_mode").as_str() {
