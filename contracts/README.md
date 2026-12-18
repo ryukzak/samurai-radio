@@ -11,3 +11,14 @@ Validate: `python3 contracts/validate.py [DIR ...]` (needs `jsonschema`).
 A contract change needs the user's approval and bumps `v`.
 
 Reserved, not contracts: `state/` belongs to the player (resume file) and `cache/` to whichever track writes it. Other tracks never write there.
+
+## Settings (v1)
+
+Every setting is changed from the station TUI. Each track prints a descriptor with
+`<binary> settings --schema` (`settings.v1.schema.json`); the TUI draws a generic form from it and writes
+`$RADIO_HOME/config/<track>.toml` (tmp + rename). Only the TUI writes `config/`; each track reads only its
+own file and reloads it on change. Fixture: `fixtures/settings/voice.settings.json`.
+
+Live radio effect: a segment may set `"effect": "am_1930s"`, meaning its audio is dry speech and the
+player applies the 1930s radio chain live (mpv lavfi), using the "Radio sound" group of `config/player.toml`
+(hiss, crackle, hum, band, saturation, echo, wow/flutter). Changes are heard immediately.

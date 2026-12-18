@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "samurai-radio/settings.v1",
+  "title": "Settings descriptor v1",
+  "description": "Printed by `<track-binary> settings --schema`. The TUI draws a generic form from it and writes $RADIO_HOME/config/<track>.toml (tmp + rename) with keys from `settings[].key`. The owning track reloads that file when it changes; unknown keys are ignored, missing keys take `default`.",
+  "type": "object",
+  "required": ["v", "track", "title", "settings"],
+  "additionalProperties": false,
+  "properties": {
+    "v": { "const": 1 },
+    "track": { "enum": ["player", "writer", "voice"] },
+    "title": { "type": "string", "minLength": 1 },
+    "preview": {
+      "description": "Optional command (argv) the TUI runs to preview the current values; it prints the path of an audio file to play over ducked music.",
+      "type": "array", "items": { "type": "string" }, "minItems": 1
+    },
+    "settings": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["key", "label", "type", "default", "help"],
+        "additionalProperties": false,
+        "properties": {
+          "key": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?$" },
+          "label": { "type": "string", "minLength": 1 },
+          "group": { "type": "string" },
+          "type": { "enum": ["number", "bool", "choice", "text"] },
+          "default": {},
+          "min": { "type": "number" },
+          "max": { "type": "number" },
+          "step": { "type": "number", "exclusiveMinimum": 0 },
+          "unit": { "type": "string" },
+          "choices": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+          "live": { "type": "boolean", "description": "true if a change is heard immediately (e.g. the player's live radio effect); false if it applies from the next rendered jingle." },
+          "help": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}
