@@ -3,11 +3,13 @@
 pub mod app;
 pub mod effect;
 pub mod feed;
+pub mod form;
 pub mod headless;
 pub mod home;
 pub mod mpv;
 pub mod player_settings;
 pub mod playlist;
+pub mod segments;
 pub mod settings;
 pub mod state;
 pub mod tui;
