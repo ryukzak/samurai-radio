@@ -7,9 +7,13 @@ use anyhow::{Context as _, Result, bail};
 use serde_json::json;
 
 use radio_player::app::App;
+use radio_player::deck::Deck;
+use radio_player::form::Form;
+use radio_player::player_settings::PlayerSettings;
+use radio_player::station::{Spool, Station};
 use radio_player::feed::{self, Catalog};
 use radio_player::headless::{self, Plan};
-use radio_player::mpv::{self, Options, Player};
+use radio_player::mpv::{self, Options};
 use radio_player::state::{self, Saved};
 use radio_player::tui;
 
@@ -19,8 +23,8 @@ radio-player — Samurai Radio (plays music for programming through mpv)
 USAGE:
     radio-player settings --schema     print the player's settings descriptor
     radio-player [--episode N] [--start-at S] [--fresh] [--url URL] [--ao NAME]
-    radio-player --headless [--seconds N] [--seek-test] [--resume] [--episode N]
-                 [--start-at S] [--url URL] [--ao NAME]
+    radio-player --headless [--seconds N] [--seek-test | --air-test] [--resume]
+                 [--episode N] [--start-at S] [--url URL] [--ao NAME]
 
 OPTIONS:
     --episode N    play episode N instead of resuming (or the newest)
@@ -37,12 +41,21 @@ OPTIONS:
                    each landed; exit 0 only if both are within 2 s of target
     --resume       headless: resume from and save to the state file, like the
                    TUI (by default headless leaves it alone)
+    --air-test     headless: set the min gap to 0 through the settings form
+                   (writes config/player.toml), air what is ready in
+                   segments/, move radio-effect sliders during an
+                   am_1930s segment, then check the pause fade out and in;
+                   exit 0 only if all of it worked (default 120 s at most)
 
-KEYS: space play/pause, ←/→ -30s/+30s, n/p next (older)/previous (newer),
+KEYS: s settings (↑/↓ choose, ←/→ change, enter toggle/edit, r default,
+      v preview, tab next track, s/esc back), space play/pause (fades), ←/→ -30s/+30s, n/p next (older)/previous (newer),
       +/- volume, l or tab list, ↑/↓ home/end select, enter play, c current,
       q quit. An episode that ends is followed by the next older one.
 ENV:  RADIO_HOME (default ~/.samurai-radio): the feed cache is cache/mfp.json,
-      the resume point state/player.json.
+      the resume point state/player.json, settings config/<track>.toml;
+      segments/ is aired, aired/ written.
+      RADIO_WRITER_BIN, RADIO_VOICE_BIN: the other tracks' binaries (else
+      radio-writer / radio-voice on PATH) for their settings tabs.
 ";
 
 #[derive(Debug, Default)]
@@ -56,6 +69,7 @@ struct Args {
     start_at: Option<f64>,
     fresh: bool,
     seek_test: bool,
+    air_test: bool,
     resume: bool,
 }
 
@@ -95,6 +109,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Option<Args>> {
             "--mpv" => args.mpv = Some(PathBuf::from(value("--mpv")?)),
             "--fresh" => args.fresh = true,
             "--seek-test" => args.seek_test = true,
+            "--air-test" => args.air_test = true,
             "--resume" => args.resume = true,
             other => {
                 if let Some(ao) = other.strip_prefix("--ao=") {
@@ -108,11 +123,15 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Option<Args>> {
     for (set, flag) in [
         (args.seconds.is_some(), "--seconds"),
         (args.seek_test, "--seek-test"),
+        (args.air_test, "--air-test"),
         (args.resume, "--resume"),
     ] {
         if set && !args.headless {
             bail!("{flag} only goes with --headless");
         }
+    }
+    if args.seek_test && args.air_test {
+        bail!("--seek-test and --air-test do not go together");
     }
     Ok(Some(args))
 }
@@ -191,11 +210,18 @@ fn run(args: Args) -> Result<ExitCode> {
             }
             None => json!({}),
         };
-        let default_seconds = if args.seek_test { 60. } else { 10. };
+        let default_seconds = if args.air_test {
+            120.
+        } else if args.seek_test {
+            60.
+        } else {
+            10.
+        };
         let plan = Plan {
             seconds: args.seconds.unwrap_or(default_seconds),
             start: choice.start,
             seek_test: args.seek_test,
+            air_test: args.air_test,
             state_path: state_path.filter(|_| choice.catalog.is_some()),
             about,
         };
@@ -211,15 +237,22 @@ fn run(args: Args) -> Result<ExitCode> {
         mpv,
         ao: args.ao.clone(),
     };
-    let (player, events) = Player::start(&options)?;
-    let result = tui::run(
-        &player,
-        &events,
+    let (deck, events) = Deck::start(&options)?;
+    let station = Station::new(
         choice.app,
+        PlayerSettings::load(),
+        Spool::default_dirs(),
+        std::time::Instant::now(),
+    );
+    let result = tui::run(
+        &deck,
+        &events,
+        station,
+        Form::discover(),
         choice.start,
         state_path.as_deref(),
     );
-    drop(player); // quits mpv before we return
+    drop(deck); // quits both mpvs before we return
     result.map(|()| ExitCode::SUCCESS)
 }
 

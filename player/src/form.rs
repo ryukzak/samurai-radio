@@ -175,6 +175,20 @@ impl Form {
         self.note = Some((text.into(), Instant::now()));
     }
 
+    /// Shows a note (a preview's progress, an mpv complaint).
+    pub fn say_now(&mut self, text: impl Into<String>) {
+        self.say(text);
+    }
+
+    /// Looks again for tracks that were not installed.
+    pub fn rediscover_missing(&mut self) {
+        for t in &mut self.tabs {
+            if !t.installed() {
+                *t = Tab::discover(&t.track.clone());
+            }
+        }
+    }
+
     /// The selected setting and its value.
     pub fn selected(&self) -> Option<(&Setting, SettingValue)> {
         let Source::Ready {
