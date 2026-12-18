@@ -34,7 +34,8 @@ fn add_segment(home: &Path, id: &str, effect: bool) {
     std::fs::create_dir_all(&dir).unwrap();
     let src = fixtures().join("segments");
     let mut json: Value =
-        serde_json::from_slice(&std::fs::read(src.join(format!("{id}.segment.json"))).unwrap()).unwrap();
+        serde_json::from_slice(&std::fs::read(src.join(format!("{id}.segment.json"))).unwrap())
+            .unwrap();
     if effect {
         json["effect"] = json!("am_1930s");
     }
@@ -116,15 +117,31 @@ fn headless(home: &Path, args: &[&str]) -> Run {
 
 #[test]
 fn the_settings_descriptor_is_printed_and_valid() {
-    let out = Command::new(BIN).args(["settings", "--schema"]).output().unwrap();
+    let out = Command::new(BIN)
+        .args(["settings", "--schema"])
+        .output()
+        .unwrap();
     assert!(out.status.success());
     let text = String::from_utf8(out.stdout).unwrap();
     let d = radio_player::settings::Descriptor::parse(&text).unwrap();
-    assert_eq!((d.v, d.track.as_str(), d.title.as_str()), (1, "player", "Player"));
+    assert_eq!(
+        (d.v, d.track.as_str(), d.title.as_str()),
+        (1, "player", "Player")
+    );
     let keys: Vec<&str> = d.settings.iter().map(|s| s.key.as_str()).collect();
     for k in [
-        "hiss", "crackle", "hum", "low_cut", "high_cut", "saturation", "echo", "wow",
-        "min_gap_minutes", "max_per_hour", "duck_level", "fade_seconds",
+        "hiss",
+        "crackle",
+        "hum",
+        "low_cut",
+        "high_cut",
+        "saturation",
+        "echo",
+        "wow",
+        "min_gap_minutes",
+        "max_per_hour",
+        "duck_level",
+        "fade_seconds",
     ] {
         assert!(keys.contains(&k), "{k} missing");
     }
@@ -156,7 +173,12 @@ fn airs_by_priority_with_the_live_effect_and_fades() {
     // Priority 90 before priority 10; the expired one never on air.
     let on_air = run.named("on_air");
     let ids: Vec<&str> = on_air.iter().map(|e| e["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["fx-001-breaking", "fx-003-station-id"], "{}", run.dump());
+    assert_eq!(
+        ids,
+        ["fx-001-breaking", "fx-003-station-id"],
+        "{}",
+        run.dump()
+    );
     assert_eq!(on_air[0]["effect"], "am_1930s");
     assert_eq!(on_air[1]["effect"], "none");
     assert_eq!(run.first("skipped")["id"], "fx-004-expired");
@@ -172,8 +194,14 @@ fn airs_by_priority_with_the_live_effect_and_fades() {
         .filter(|e| e["event"] == "volume")
         .map(|e| e["music"].as_f64().unwrap())
         .collect();
-    assert!(between.windows(2).all(|w| w[1] < w[0]), "ramps down: {between:?}");
-    assert!((run.events[air + 1]["music"].as_f64().unwrap() - 53.13).abs() < 0.01, "15 % ducked");
+    assert!(
+        between.windows(2).all(|w| w[1] < w[0]),
+        "ramps down: {between:?}"
+    );
+    assert!(
+        (run.events[air + 1]["music"].as_f64().unwrap() - 53.13).abs() < 0.01,
+        "15 % ducked"
+    );
     assert_eq!(run.events[back]["volume"], 100.0);
 
     // The effect: the graph set, then live commands, then a rebuild; mpv
@@ -181,13 +209,26 @@ fn airs_by_priority_with_the_live_effect_and_fades() {
     let filters = run.named("filter");
     let ops: Vec<&str> = filters.iter().map(|f| f["op"].as_str().unwrap()).collect();
     assert_eq!(ops[0], "set");
-    assert!(ops.contains(&"command") && ops.contains(&"rebuild"), "{ops:?}");
-    assert!(filters.iter().all(|f| f["mpv"] == "success"), "{}", run.dump());
+    assert!(
+        ops.contains(&"command") && ops.contains(&"rebuild"),
+        "{ops:?}"
+    );
+    assert!(
+        filters.iter().all(|f| f["mpv"] == "success"),
+        "{}",
+        run.dump()
+    );
     let targets: Vec<&str> = filters
         .iter()
         .filter_map(|f| f["target"].as_str())
         .collect();
-    for t in ["highpass@lc1", "highpass@lc2", "volume@drive", "acrusher@grit", "amix@mix"] {
+    for t in [
+        "highpass@lc1",
+        "highpass@lc2",
+        "volume@drive",
+        "acrusher@grit",
+        "amix@mix",
+    ] {
         assert!(targets.contains(&t), "{t} not commanded: {targets:?}");
     }
     let readbacks = run.named("filter_readback");
@@ -196,11 +237,18 @@ fn airs_by_priority_with_the_live_effect_and_fades() {
     assert_eq!(last["vibrato"], "vibrato=f=0.6:d=0");
     // All live changes happened while the effect segment was on air.
     let ended = run.index(|e| e["event"] == "aired" && e["id"] == "fx-001-breaking");
-    let last_filter = run.events.iter().rposition(|e| e["event"] == "filter" && e["op"] == "rebuild").unwrap();
+    let last_filter = run
+        .events
+        .iter()
+        .rposition(|e| e["event"] == "filter" && e["op"] == "rebuild")
+        .unwrap();
     assert!(air < last_filter && last_filter < ended);
 
     // aired/ files: complete, in contract shape.
-    for (id, kind, played) in [("fx-001-breaking", "breaking", 10.7), ("fx-003-station-id", "station_id", 2.95)] {
+    for (id, kind, played) in [
+        ("fx-001-breaking", "breaking", 10.7),
+        ("fx-003-station-id", "station_id", 2.95),
+    ] {
         let a: Value = serde_json::from_slice(
             &std::fs::read(home.join(format!("aired/{id}.aired.json"))).unwrap(),
         )
@@ -236,14 +284,20 @@ fn airs_by_priority_with_the_live_effect_and_fades() {
 
 /// A feed cache, fetched "now": #3 and #2 are missing files, #1 plays.
 fn broken_feed(home: &Path, broken: &[u32]) {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
     let episodes: Vec<Value> = [3u32, 2, 1]
         .iter()
         .map(|&n| {
             let url = if broken.contains(&n) {
                 home.join(format!("missing-{n}.mp3")).display().to_string()
             } else {
-                fixtures().join("segments/fx-003-station-id.m4a").display().to_string()
+                fixtures()
+                    .join("segments/fx-003-station-id.m4a")
+                    .display()
+                    .to_string()
             };
             json!({"number": n, "title": format!("Fixture {n}"), "url": url,
                    "length_bytes": 0, "duration_seconds": 3})
@@ -261,16 +315,92 @@ fn episodes_that_fail_are_skipped_and_three_in_a_row_stop() {
     let run = headless(&home, &["--episode", "3", "--seconds", "2"]);
     let advances = run.named("advance");
     assert!(advances.len() >= 2, "{}", run.dump());
-    assert_eq!((advances[0]["from"].as_u64(), advances[0]["to"].as_u64()), (Some(3), Some(2)));
-    assert_eq!((advances[1]["from"].as_u64(), advances[1]["to"].as_u64()), (Some(2), Some(1)));
+    assert_eq!(
+        (advances[0]["from"].as_u64(), advances[0]["to"].as_u64()),
+        (Some(3), Some(2))
+    );
+    assert_eq!(
+        (advances[1]["from"].as_u64(), advances[1]["to"].as_u64()),
+        (Some(2), Some(1))
+    );
     assert!(run.ok, "#1 played: {}", run.dump());
 
     let home2 = self::home("skip-all");
     broken_feed(&home2, &[3, 2, 1]);
     let run = headless(&home2, &["--episode", "3", "--seconds", "15"]);
     assert_eq!(run.named("advance").len(), 2, "{}", run.dump());
-    assert_eq!(run.first("summary")["stopped_by"], "ended", "{}", run.dump());
+    assert_eq!(
+        run.first("summary")["stopped_by"],
+        "ended",
+        "{}",
+        run.dump()
+    );
     assert!(!run.ok);
     std::fs::remove_dir_all(&home).unwrap();
     std::fs::remove_dir_all(&home2).unwrap();
+}
+
+/// Renders `fx-002-roundup.m4a` through a graph with mpv (`--ao=pcm`, no
+/// sound) and returns (rms dBFS, peak 0–1) of the 16-bit result.
+fn render(graph: Option<&str>, out: &Path) -> (f64, f64) {
+    let mpv = radio_player::mpv::find_mpv().expect("mpv");
+    let mut cmd = Command::new(mpv);
+    cmd.args([
+        "--no-config",
+        "--no-video",
+        "--really-quiet",
+        "--ao=pcm",
+        "--audio-format=s16",
+    ])
+    .arg(format!("--ao-pcm-file={}", out.display()));
+    if let Some(g) = graph {
+        cmd.arg(format!("--af={}", radio_player::mpv::af_value(g)));
+    }
+    let status = cmd
+        .arg(fixtures().join("segments/fx-002-roundup.m4a"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let bytes = std::fs::read(out).unwrap();
+    let samples: Vec<f64> = bytes[44..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| f64::from(i16::from_le_bytes(*c)) / 32768.)
+        .collect();
+    let rms = (samples.iter().map(|s| s * s).sum::<f64>() / samples.len() as f64).sqrt();
+    let peak = samples.iter().fold(0f64, |m, s| m.max(s.abs()));
+    (20. * rms.log10(), peak)
+}
+
+#[test]
+fn the_radio_graph_renders_at_a_sane_level_at_both_extremes() {
+    use radio_player::player_settings::PlayerSettings;
+    let home = home("render");
+    let (dry, _) = render(None, &home.join("dry.wav"));
+    let mut sound = PlayerSettings::default().radio;
+    let (rms, peak) = render(Some(&sound.graph()), &home.join("default.wav"));
+    assert!(
+        (rms - dry).abs() < 9.,
+        "default {rms:.1} dB vs dry {dry:.1} dB"
+    );
+    assert!(peak <= 0.9, "the limiter holds: {peak}");
+    sound.hiss = 1.;
+    sound.crackle = 1.;
+    sound.hum = 1.;
+    sound.saturation = 1.;
+    sound.echo = 1.;
+    sound.wow = 1.;
+    sound.low_cut = 500.;
+    sound.high_cut = 2500.;
+    let (rms_hot, peak_hot) = render(Some(&sound.graph()), &home.join("hot.wav"));
+    assert!(
+        (rms_hot - dry).abs() < 12.,
+        "extreme {rms_hot:.1} dB vs dry {dry:.1} dB"
+    );
+    assert!(peak_hot <= 0.9, "{peak_hot}");
+    eprintln!(
+        "dry {dry:.1} dB, default {rms:.1} dB peak {peak:.2}, extreme {rms_hot:.1} dB peak {peak_hot:.2}"
+    );
+    std::fs::remove_dir_all(&home).unwrap();
 }

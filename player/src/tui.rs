@@ -219,12 +219,22 @@ fn status_line(app: &App, now: Instant) -> Line<'static> {
 fn air_line(station: &Station, now: Instant) -> Line<'static> {
     if let Some(item) = station.on_air() {
         let mut spans = vec![
-            Span::styled(" ON AIR ", Style::default().fg(Color::White).bg(Color::Red).add_modifier(BOLD)),
+            Span::styled(
+                " ON AIR ",
+                Style::default()
+                    .fg(Color::White)
+                    .bg(Color::Red)
+                    .add_modifier(BOLD),
+            ),
             Span::raw(format!(" {} · {}", item.kind, item.id)),
         ];
         if item.effect {
             spans.push(Span::styled(" · 1930s radio effect", dim()));
         }
+        spans.push(Span::styled(
+            format!(" · music at {:.0} %", station.settings.duck_level * 100.),
+            dim(),
+        ));
         return Line::from(spans);
     }
     let text = station
@@ -250,7 +260,10 @@ pub fn now_line(station: &Station, now: Instant) -> Line<'static> {
         line.spans.push(Span::raw("   "));
         line.spans.push(Span::styled(
             format!(" ON AIR {} ", item.id),
-            Style::default().fg(Color::White).bg(Color::Red).add_modifier(BOLD),
+            Style::default()
+                .fg(Color::White)
+                .bg(Color::Red)
+                .add_modifier(BOLD),
         ));
     }
     line
@@ -465,7 +478,11 @@ pub fn run(
                 }
                 Screen::Settings => settings_view::draw(f, &form, &station, Instant::now()),
             })?;
-            let wait = if station.busy(now) { RAMP_TICK } else { IDLE_TICK };
+            let wait = if station.busy(now) {
+                RAMP_TICK
+            } else {
+                IDLE_TICK
+            };
             if !event::poll(wait)? {
                 continue;
             }
@@ -475,7 +492,8 @@ pub fn run(
             if press.kind != KeyEventKind::Press {
                 continue;
             }
-            let ctrl_c = press.code == KeyCode::Char('c') && press.modifiers.contains(KeyModifiers::CONTROL);
+            let ctrl_c =
+                press.code == KeyCode::Char('c') && press.modifiers.contains(KeyModifiers::CONTROL);
             if screen == Screen::Settings && !ctrl_c {
                 if let Some(k) = form_key_of(press.code, form.editing.is_some()) {
                     match form.key(k) {
@@ -484,7 +502,10 @@ pub fn run(
                             if track == "player"
                                 && let Some(config) = form.config("player")
                             {
-                                let new = PlayerSettings::from_config(&player_settings::descriptor(), config);
+                                let new = PlayerSettings::from_config(
+                                    &player_settings::descriptor(),
+                                    config,
+                                );
                                 let outs = station.set_settings(new, Instant::now());
                                 run_all(outs, &mut logs)?;
                                 watch.changed(&player_toml); // our own write
@@ -526,7 +547,12 @@ pub fn run(
             if screen == Screen::Settings
                 && !matches!(
                     key,
-                    Key::Quit | Key::PlayPause | Key::VolumeUp | Key::VolumeDown | Key::Next | Key::Previous
+                    Key::Quit
+                        | Key::PlayPause
+                        | Key::VolumeUp
+                        | Key::VolumeDown
+                        | Key::Next
+                        | Key::Previous
                 )
             {
                 continue;

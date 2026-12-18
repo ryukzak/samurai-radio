@@ -114,10 +114,7 @@ fn read_segment(path: &Path) -> Result<Option<Ready>> {
     let expires = DateTime::parse_from_rfc3339(&segment.expires_at)
         .context("expires_at is not a date-time")?
         .with_timezone(&Utc);
-    let audio_path = path
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join(&segment.audio);
+    let audio_path = path.parent().unwrap_or(Path::new(".")).join(&segment.audio);
     if !audio_path.is_file() {
         return Ok(None);
     }
@@ -143,7 +140,10 @@ pub fn latest_effect_audio(dir: &Path) -> Option<PathBuf> {
         .filter_map(|p| {
             let modified = std::fs::metadata(&p).and_then(|m| m.modified()).ok()?;
             let ready = read_segment(&p).ok()??;
-            ready.segment.wants_radio_effect().then_some((modified, ready.audio_path))
+            ready
+                .segment
+                .wants_radio_effect()
+                .then_some((modified, ready.audio_path))
         })
         .max_by_key(|(modified, _)| *modified)
         .map(|(_, audio)| audio)
@@ -278,7 +278,10 @@ pub(crate) mod tests {
     fn fixtures_in_priority_order_and_the_expired_one_left_out() {
         let s = scan(&fixtures(), at("2026-12-18T12:00:00Z"), &HashSet::new());
         let ids: Vec<&str> = s.ready.iter().map(|r| r.segment.id.as_str()).collect();
-        assert_eq!(ids, ["fx-001-breaking", "fx-002-roundup", "fx-003-station-id"]);
+        assert_eq!(
+            ids,
+            ["fx-001-breaking", "fx-002-roundup", "fx-003-station-id"]
+        );
         assert_eq!(s.expired, ["fx-004-expired"]);
         assert!(s.broken.is_empty());
         assert!(s.ready[0].audio_path.ends_with("fx-001-breaking.m4a"));
@@ -313,8 +316,15 @@ pub(crate) mod tests {
         let s = scan(&dir, now, &HashSet::new());
         assert_eq!(s.ready.len(), 1);
         assert!(s.ready[0].segment.wants_radio_effect());
-        assert_eq!(latest_effect_audio(&dir), Some(dir.join("fx-003-station-id.m4a")));
-        assert_eq!(latest_effect_audio(&fixtures()), None, "no fixture asks for it");
+        assert_eq!(
+            latest_effect_audio(&dir),
+            Some(dir.join("fx-003-station-id.m4a"))
+        );
+        assert_eq!(
+            latest_effect_audio(&fixtures()),
+            None,
+            "no fixture asks for it"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -327,7 +337,10 @@ pub(crate) mod tests {
         let path = write_aired(&dir, &seg, at("2026-12-18T12:00:00.5Z"), 2.9504, true).unwrap();
         assert!(path.ends_with("fx-003-station-id.aired.json"));
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains(r#""aired_at": "2026-12-18T12:00:00.500Z""#), "{text}");
+        assert!(
+            text.contains(r#""aired_at": "2026-12-18T12:00:00.500Z""#),
+            "{text}"
+        );
         assert!(text.contains(r#""played_seconds": 2.95"#), "{text}");
         let log = read_aired(&dir);
         assert!(log.ids.contains("fx-003-station-id"));
@@ -341,13 +354,17 @@ pub(crate) mod tests {
         );
         assert_eq!(policy.check(&log, at("2026-12-18T12:05:04Z")), Ok(()));
         let mut busy = log.clone();
-        busy.airings.push((at("2026-12-18T11:30:00Z"), at("2026-12-18T11:30:10Z")));
+        busy.airings
+            .push((at("2026-12-18T11:30:00Z"), at("2026-12-18T11:30:10Z")));
         assert_eq!(
             policy.check(&busy, at("2026-12-18T12:20:00Z")),
             Err(Hold::HourFull)
         );
         assert_eq!(policy.check(&busy, at("2026-12-18T12:31:00Z")), Ok(()));
-        assert_eq!(policy.check(&AiredLog::default(), at("2026-12-18T12:00:00Z")), Ok(()));
+        assert_eq!(
+            policy.check(&AiredLog::default(), at("2026-12-18T12:00:00Z")),
+            Ok(())
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

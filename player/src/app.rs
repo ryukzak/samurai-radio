@@ -527,7 +527,10 @@ pub(crate) mod tests {
         a.apply(&Event::Error("Failed to open x".into()));
         let skip = a.apply(&Event::Ended(End::Failed("loading failed".into())));
         assert!(matches!(skip, Some(Command::Play { .. })), "skipped");
-        assert_eq!(a.flash(Instant::now()), Some("#80 failed (Failed to open x), skipped"));
+        assert_eq!(
+            a.flash(Instant::now()),
+            Some("#80 failed (Failed to open x), skipped")
+        );
         assert_eq!(a.current, 1);
         a.apply(&Event::Loading);
         assert_eq!(a.state, State::Loading);
@@ -737,7 +740,10 @@ pub(crate) mod tests {
             .into();
         assert_eq!(
             ord,
-            ["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "80th", "101st", "111th"]
+            [
+                "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "80th",
+                "101st", "111th"
+            ]
         );
         let mut a = App::new(episodes(80), 2, String::new(), 100);
         assert_eq!(a.place_text(), "#78 · 3rd newest of 80");

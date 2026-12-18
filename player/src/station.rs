@@ -105,7 +105,10 @@ pub struct OnAir {
 pub enum Air {
     Idle,
     /// The music is going down; the segment starts at `until`.
-    Ducking { item: OnAir, until: Instant },
+    Ducking {
+        item: OnAir,
+        until: Instant,
+    },
     Airing {
         item: OnAir,
         aired_at: DateTime<Utc>,
@@ -115,7 +118,9 @@ pub enum Air {
         sound: Option<RadioSound>,
     },
     /// The music is coming back up.
-    Restoring { until: Instant },
+    Restoring {
+        until: Instant,
+    },
 }
 
 /// The spool folders.
@@ -245,9 +250,7 @@ impl Station {
         let settled = self.duck.done(now) && self.fade.done(now);
         let send = match self.sent_volume {
             None => true,
-            Some(sent) => {
-                force || (sent - v).abs() >= VOLUME_STEP || (settled && sent != v)
-            }
+            Some(sent) => force || (sent - v).abs() >= VOLUME_STEP || (settled && sent != v),
         };
         if send {
             self.sent_volume = Some(v);
@@ -306,7 +309,11 @@ impl Station {
             if airing {
                 out.push(Out::SegmentPause(false));
             }
-            self.log(&mut out, "fade in", json!({"event": "fade", "direction": "in", "seconds": seconds, "from": 0.0}));
+            self.log(
+                &mut out,
+                "fade in",
+                json!({"event": "fade", "direction": "in", "seconds": seconds, "from": 0.0}),
+            );
         } else {
             if let Air::Ducking { .. } = self.air {
                 // Not yet on: it airs later.
@@ -369,7 +376,11 @@ impl Station {
                 self.air = Air::Idle;
                 self.next_scan = now;
                 self.volume_out(now, true, &mut out);
-                self.log(&mut out, "music back", json!({"event": "music_back", "volume": self.sent_volume}));
+                self.log(
+                    &mut out,
+                    "music back",
+                    json!({"event": "music_back", "volume": self.sent_volume}),
+                );
             }
             Air::Idle if now >= self.next_scan => {
                 self.next_scan = now + SCAN_EVERY;
@@ -391,13 +402,21 @@ impl Station {
         for id in found.expired {
             if self.reported.insert(id.clone()) {
                 let text = format!("skipped {id}: expired");
-                self.log(out, text, json!({"event": "skipped", "id": id, "reason": "expired"}));
+                self.log(
+                    out,
+                    text,
+                    json!({"event": "skipped", "id": id, "reason": "expired"}),
+                );
             }
         }
         for (path, why) in found.broken {
             let key = path.display().to_string();
             if self.reported.insert(key.clone()) {
-                self.log(out, format!("bad segment {key}"), json!({"event": "skipped", "file": key, "reason": why}));
+                self.log(
+                    out,
+                    format!("bad segment {key}"),
+                    json!({"event": "skipped", "file": key, "reason": why}),
+                );
             }
         }
         let Some(best) = found.ready.into_iter().next() else {
@@ -461,7 +480,11 @@ impl Station {
     pub fn preview(&mut self, track: &str, audio: PathBuf, effect: bool, now: Instant) -> Vec<Out> {
         let mut out = vec![];
         if !matches!(self.air, Air::Idle) {
-            self.log(&mut out, "busy: something is on air", json!({"event": "preview", "track": track, "refused": "on air"}));
+            self.log(
+                &mut out,
+                "busy: something is on air",
+                json!({"event": "preview", "track": track, "refused": "on air"}),
+            );
             return out;
         }
         let item = OnAir {
@@ -517,16 +540,26 @@ impl Station {
                     played
                 };
                 if completed || played > 0.5 {
-                    match segments::write_aired(&self.spool.aired, &ready.segment, aired_at, played, completed) {
+                    match segments::write_aired(
+                        &self.spool.aired,
+                        &ready.segment,
+                        aired_at,
+                        played,
+                        completed,
+                    ) {
                         Ok(path) => {
                             let text = format!("aired {}", ready.segment.id);
-                            self.log(out, text, json!({
-                                "event": "aired",
-                                "id": ready.segment.id,
-                                "file": path.display().to_string(),
-                                "played_seconds": round2(played),
-                                "completed": completed,
-                            }));
+                            self.log(
+                                out,
+                                text,
+                                json!({
+                                    "event": "aired",
+                                    "id": ready.segment.id,
+                                    "file": path.display().to_string(),
+                                    "played_seconds": round2(played),
+                                    "completed": completed,
+                                }),
+                            );
                         }
                         Err(e) => {
                             let text = format!("aired/ not written: {e:#}");
@@ -536,18 +569,32 @@ impl Station {
                 } else {
                     let why = error.unwrap_or_else(|| "it did not play".into());
                     let text = format!("could not air {}: {why}", ready.segment.id);
-                    self.log(out, text, json!({"event": "skipped", "id": ready.segment.id, "reason": why}));
+                    self.log(
+                        out,
+                        text,
+                        json!({"event": "skipped", "id": ready.segment.id, "reason": why}),
+                    );
                 }
             }
             None => {
                 let text = format!("{} done", item.id);
-                self.log(out, text, json!({"event": "preview_done", "id": item.id, "error": error}));
+                self.log(
+                    out,
+                    text,
+                    json!({"event": "preview_done", "id": item.id, "error": error}),
+                );
             }
         }
         let length = self.duck_length();
         self.duck = Ramp::new(self.duck.at(now), 1., now, length);
-        self.air = Air::Restoring { until: now + length };
-        self.log(out, "music coming back", json!({"event": "unduck", "seconds": round2(length.as_secs_f64())}));
+        self.air = Air::Restoring {
+            until: now + length,
+        };
+        self.log(
+            out,
+            "music coming back",
+            json!({"event": "unduck", "seconds": round2(length.as_secs_f64())}),
+        );
     }
 
     /// New player settings (the settings screen saved, or the file
@@ -604,17 +651,28 @@ mod tests {
         std::fs::create_dir_all(&seg_dir).unwrap();
         for id in segments {
             for ext in ["segment.json", "m4a"] {
-                std::fs::copy(fixtures().join(format!("{id}.{ext}")), seg_dir.join(format!("{id}.{ext}"))).unwrap();
+                std::fs::copy(
+                    fixtures().join(format!("{id}.{ext}")),
+                    seg_dir.join(format!("{id}.{ext}")),
+                )
+                .unwrap();
             }
         }
         let t0 = Instant::now();
-        let mut settings = PlayerSettings::default();
-        settings.min_gap_minutes = 0.;
+        let settings = PlayerSettings {
+            min_gap_minutes: 0.,
+            ..PlayerSettings::default()
+        };
         let spool = Spool {
             segments: seg_dir,
             aired: dir.join("aired"),
         };
-        let mut s = Station::new(App::new(episodes(3), 0, String::new(), 80), settings, spool, t0);
+        let mut s = Station::new(
+            App::new(episodes(3), 0, String::new(), 80),
+            settings,
+            spool,
+            t0,
+        );
         s.start(0., t0);
         s.music_event(&Event::Paused(false));
         s.music_event(&Event::Playing);
@@ -659,10 +717,15 @@ mod tests {
 
     #[test]
     fn airs_by_priority_ducks_and_writes_aired() {
-        let Rig { mut s, t0, dir } = rig("airs", &["fx-003-station-id", "fx-001-breaking", "fx-004-expired"]);
+        let Rig { mut s, t0, dir } = rig(
+            "airs",
+            &["fx-003-station-id", "fx-001-breaking", "fx-004-expired"],
+        );
         let out = s.tick(t0, at(NOW));
         assert_eq!(logs(&out), ["skipped", "duck"]);
-        let Air::Ducking { item, .. } = &s.air else { panic!("{:?}", s.air) };
+        let Air::Ducking { item, .. } = &s.air else {
+            panic!("{:?}", s.air)
+        };
         assert_eq!(item.id, "fx-001-breaking", "priority 90 first");
         // Halfway down, then down.
         let out = s.tick(ms(t0, 350), at(NOW));
@@ -670,7 +733,11 @@ mod tests {
         assert!(v.len() == 1 && v[0] < 80. && v[0] > 42., "{v:?}");
         let out = s.tick(ms(t0, 700), at(NOW));
         let play = out.iter().find_map(|o| match o {
-            Out::SegmentPlay { path, graph, volume } => Some((path.clone(), graph.clone(), *volume)),
+            Out::SegmentPlay {
+                path,
+                graph,
+                volume,
+            } => Some((path.clone(), graph.clone(), *volume)),
             _ => None,
         });
         let (path, graph, volume) = play.expect("plays");
@@ -684,7 +751,10 @@ mod tests {
         let out = s.segment_event(&Event::Ended(End::Finished), ms(t0, 11000));
         assert_eq!(logs(&out), ["aired", "unduck"]);
         let aired = std::fs::read_to_string(dir.join("aired/fx-001-breaking.aired.json")).unwrap();
-        assert!(aired.contains(r#""completed": true"#) && aired.contains(r#""played_seconds": 10.7"#), "{aired}");
+        assert!(
+            aired.contains(r#""completed": true"#) && aired.contains(r#""played_seconds": 10.7"#),
+            "{aired}"
+        );
         let out = s.tick(ms(t0, 11000 + 700), at(NOW));
         assert_eq!(logs(&out), ["music_back"]);
         assert_eq!(volumes(&out), [80.]);
@@ -711,18 +781,27 @@ mod tests {
         assert_eq!(s.hold, None);
         std::fs::remove_dir_all(dir.join("aired")).unwrap();
         std::fs::create_dir_all(dir.join("aired")).unwrap();
-        let mut log = std::fs::read_to_string(fixtures().join("../aired/fx-003-station-id.aired.json")).unwrap();
+        let mut log =
+            std::fs::read_to_string(fixtures().join("../aired/fx-003-station-id.aired.json"))
+                .unwrap();
         log = log.replace("fx-003-station-id\"", "fx-099-old\"");
         std::fs::write(dir.join("aired/fx-099-old.aired.json"), log).unwrap();
         // Aired 10:05:00 for 3.1 s: free from 10:10:03.1.
         assert!(logs(&s.tick(ms(t0, 1000), at("2026-12-18T10:08:00Z"))).is_empty());
-        assert!(s.hold.as_deref().unwrap().contains("min gap"), "{:?}", s.hold);
+        assert!(
+            s.hold.as_deref().unwrap().contains("min gap"),
+            "{:?}",
+            s.hold
+        );
         // Paused: nothing airs either.
         s.music_event(&Event::Paused(true));
         assert!(logs(&s.tick(ms(t0, 2000), at("2026-12-18T10:20:00Z"))).is_empty());
         assert_eq!(s.hold.as_deref(), Some("paused"));
         s.music_event(&Event::Paused(false));
-        assert_eq!(logs(&s.tick(ms(t0, 3000), at("2026-12-18T10:20:00Z"))), ["duck"]);
+        assert_eq!(
+            logs(&s.tick(ms(t0, 3000), at("2026-12-18T10:20:00Z"))),
+            ["duck"]
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -733,7 +812,11 @@ mod tests {
             .unwrap()
             .replace("\"transcript\"", "\"effect\": \"am_1930s\", \"transcript\"");
         std::fs::write(dir.join("segments/fx-003-station-id.segment.json"), json).unwrap();
-        std::fs::copy(fixtures().join("fx-003-station-id.m4a"), dir.join("segments/fx-003-station-id.m4a")).unwrap();
+        std::fs::copy(
+            fixtures().join("fx-003-station-id.m4a"),
+            dir.join("segments/fx-003-station-id.m4a"),
+        )
+        .unwrap();
         s.tick(t0, at(NOW));
         let out = s.tick(ms(t0, 700), at(NOW));
         let graph = out.iter().find_map(|o| match o {
@@ -749,8 +832,14 @@ mod tests {
             other => panic!("{other:?}"),
         }
         new.radio.wow = 0.;
-        assert!(matches!(&s.set_settings(new.clone(), ms(t0, 1100))[..], [Out::SegmentGraph(_)]));
-        assert!(s.set_settings(new.clone(), ms(t0, 1200)).is_empty(), "no change");
+        assert!(matches!(
+            &s.set_settings(new.clone(), ms(t0, 1100))[..],
+            [Out::SegmentGraph(_)]
+        ));
+        assert!(
+            s.set_settings(new.clone(), ms(t0, 1200)).is_empty(),
+            "no change"
+        );
         // The duck level follows at once.
         new.duck_level = 0.6;
         s.set_settings(new, ms(t0, 1300));
@@ -759,8 +848,12 @@ mod tests {
         s.segment_event(&Event::Position(1.2), ms(t0, 1700));
         let out = s.shutdown(ms(t0, 1800));
         assert_eq!(logs(&out), ["aired", "unduck"]);
-        let aired = std::fs::read_to_string(dir.join("aired/fx-003-station-id.aired.json")).unwrap();
-        assert!(aired.contains(r#""completed": false"#) && aired.contains(r#""played_seconds": 1.2"#), "{aired}");
+        let aired =
+            std::fs::read_to_string(dir.join("aired/fx-003-station-id.aired.json")).unwrap();
+        assert!(
+            aired.contains(r#""completed": false"#) && aired.contains(r#""played_seconds": 1.2"#),
+            "{aired}"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -770,7 +863,10 @@ mod tests {
         s.tick(t0, at(NOW));
         let out = s.key(Key::PlayPause, None, 10, t0);
         assert_eq!(logs(&out), ["fade"]);
-        assert!(!out.contains(&Out::Music(Command::SetPaused(true))), "not yet");
+        assert!(
+            !out.contains(&Out::Music(Command::SetPaused(true))),
+            "not yet"
+        );
         let v = volumes(&s.tick(ms(t0, 350), at(NOW)));
         assert_eq!(v, [40.]);
         let out = s.tick(ms(t0, 700), at(NOW));
@@ -779,7 +875,10 @@ mod tests {
         s.music_event(&Event::Paused(true));
         // Resume: volume 0 first, then unpause, then up over 0.7 s.
         let out = s.key(Key::PlayPause, None, 10, ms(t0, 2000));
-        assert_eq!(&out[..2], [Out::MusicVolume(0.), Out::Music(Command::SetPaused(false))]);
+        assert_eq!(
+            &out[..2],
+            [Out::MusicVolume(0.), Out::Music(Command::SetPaused(false))]
+        );
         s.music_event(&Event::Paused(false));
         assert_eq!(volumes(&s.tick(ms(t0, 2350), at(NOW))), [40.]);
         assert_eq!(volumes(&s.tick(ms(t0, 2700), at(NOW))), [80.]);

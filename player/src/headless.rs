@@ -184,16 +184,24 @@ struct Carrier<'a> {
 impl Carrier<'_> {
     /// Prints the station's logs, mpv's verdicts and the music volume when
     /// it moved by 10 or settled.
-    fn carry(&mut self, outs: Vec<Out>, station: &Station, air: &mut AirTest, out: &mut dyn Write) -> Result<()> {
+    fn carry(
+        &mut self,
+        outs: Vec<Out>,
+        station: &Station,
+        air: &mut AirTest,
+        out: &mut dyn Write,
+    ) -> Result<()> {
         for o in &outs {
             self.deck.run(o, &mut self.logs)?;
             match o {
                 Out::Log(v) => {
                     match v["event"].as_str() {
-                        Some("aired") => air.aired.push(v["id"].as_str().unwrap_or_default().into()),
-                        Some("skipped") if v["reason"] == "expired" => {
-                            air.expired.push(v["id"].as_str().unwrap_or_default().into())
+                        Some("aired") => {
+                            air.aired.push(v["id"].as_str().unwrap_or_default().into())
                         }
+                        Some("skipped") if v["reason"] == "expired" => air
+                            .expired
+                            .push(v["id"].as_str().unwrap_or_default().into()),
                         Some("on_air") if v["effect"] == "am_1930s" => {
                             air.effect_since = Some(Instant::now())
                         }
@@ -254,7 +262,10 @@ pub fn run(options: &Options, app: App, plan: &Plan, out: &mut impl Write) -> Re
         for l in saved {
             line(out, l)?;
         }
-        line(out, json!({"event": "settings_file", "file": path.display().to_string(), "toml": text}))?;
+        line(
+            out,
+            json!({"event": "settings_file", "file": path.display().to_string(), "toml": text}),
+        )?;
     }
     let settings = PlayerSettings::load();
     let (deck, events) = Deck::start(options)?;
@@ -375,7 +386,10 @@ pub fn run(options: &Options, app: App, plan: &Plan, out: &mut impl Write) -> Re
                 carrier.carry(outs, &station, &mut air, out)?;
             }
             let wait = until.saturating_duration_since(Instant::now());
-            let event = match events.music.recv_timeout(wait.min(Duration::from_millis(10))) {
+            let event = match events
+                .music
+                .recv_timeout(wait.min(Duration::from_millis(10)))
+            {
                 Ok(event) => event,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     if Instant::now() >= until {
@@ -464,8 +478,9 @@ pub fn run(options: &Options, app: App, plan: &Plan, out: &mut impl Write) -> Re
     // Report mpv's exit, so a reader can see it did not outlive us.
     if !exited {
         let wait_until = Instant::now() + Duration::from_secs(3);
-        while let Ok(event) =
-            events.music.recv_timeout(wait_until.saturating_duration_since(Instant::now()))
+        while let Ok(event) = events
+            .music
+            .recv_timeout(wait_until.saturating_duration_since(Instant::now()))
         {
             if let Event::Exited(_) = event {
                 line(out, event.to_json())?;
@@ -544,7 +559,11 @@ fn air_step(
         let outs = station.set_settings(new, now);
         carrier.carry(outs, station, air, out)?;
         // What mpv has now (after the wow rebuild).
-        let af = carrier.deck.segment.get_property("af").unwrap_or(Value::Null);
+        let af = carrier
+            .deck
+            .segment
+            .get_property("af")
+            .unwrap_or(Value::Null);
         let graph = af[0]["params"]["graph"].as_str().unwrap_or_default();
         let find = |needle: &str| {
             graph
@@ -581,7 +600,10 @@ fn air_step(
             let outs = station.key(Key::PlayPause, None, 1, now);
             carrier.carry(outs, station, air, out)?;
         }
-        1 if air.paused_at.is_some_and(|t| t.elapsed() >= Duration::from_millis(500)) => {
+        1 if air
+            .paused_at
+            .is_some_and(|t| t.elapsed() >= Duration::from_millis(500)) =>
+        {
             air.fade_out_ok = air.min_volume == Some(0.) && station.app.paused;
             air.pause_step = 2;
             (carrier.line)(out, json!({"event": "key", "key": "space"}))?;
@@ -591,7 +613,10 @@ fn air_step(
         2 if !station.busy(now) && !station.app.paused => {
             let v = station.music_volume(now);
             air.fade_in_ok = (v - f64::from(station.app.volume)).abs() < 1e-6;
-            (carrier.line)(out, json!({"event": "volume", "music": v, "fade_in_done": true}))?;
+            (carrier.line)(
+                out,
+                json!({"event": "volume", "music": v, "fade_in_done": true}),
+            )?;
             air.pause_step = 3;
         }
         _ => {}

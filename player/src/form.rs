@@ -118,9 +118,15 @@ pub enum FormKey {
 pub enum FormOut {
     Nothing,
     /// A value of `track` was saved (the player reloads its own).
-    Changed { track: String, key: String },
+    Changed {
+        track: String,
+        key: String,
+    },
     /// Run this preview command and play the audio it prints.
-    Preview { track: String, argv: Vec<String> },
+    Preview {
+        track: String,
+        argv: Vec<String>,
+    },
     /// The player's own preview: replay a dry segment through the live
     /// radio effect, to tune it by ear.
     PreviewEffect,
@@ -219,10 +225,7 @@ impl Form {
             if t.track != track {
                 continue;
             }
-            if let Source::Ready {
-                config, broken, ..
-            } = &mut t.source
-            {
+            if let Source::Ready { config, broken, .. } = &mut t.source {
                 match Config::load(&config.path) {
                     Ok(c) => {
                         *config = c;
@@ -449,7 +452,10 @@ pub(crate) mod tests {
         assert_eq!(f.note(Instant::now()), Some("Band low cut = 500 Hz"));
         f.key(FormKey::Reset);
         assert!(!file(&dir, "player").contains("low_cut"));
-        assert_eq!(f.note(Instant::now()), Some("Band low cut = 300 Hz (default)"));
+        assert_eq!(
+            f.note(Instant::now()),
+            Some("Band low cut = 300 Hz (default)")
+        );
         assert_eq!(f.key(FormKey::Enter), FormOut::Nothing, "enter on a number");
         // The last row stays the last.
         for _ in 0..30 {

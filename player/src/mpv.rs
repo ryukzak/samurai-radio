@@ -11,6 +11,7 @@
 //! decoder follow it; this version uses std channels and plays plain URLs
 //! and files (no yt-dlp).
 
+use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::Shutdown;
 use std::os::fd::OwnedFd;
@@ -19,7 +20,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -351,7 +351,10 @@ fn read_events(
     for line in BufReader::new(socket).lines() {
         let Ok(line) = line else { break };
         if let Some(id) = reply_id(&line) {
-            let waiting = replies.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            let waiting = replies
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&id);
             if let (Some(tx), Ok(value)) = (waiting, serde_json::from_str(&line)) {
                 let _ = tx.send(value);
             }

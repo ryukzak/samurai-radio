@@ -54,7 +54,9 @@ fn the_voice_tab_comes_from_its_binary_and_the_writer_is_not_installed() {
         "speed = 1.1\n"
     );
     match form.key(FormKey::Preview) {
-        FormOut::Preview { argv, .. } => assert_eq!(argv, [fake.display().to_string(), "preview".into()]),
+        FormOut::Preview { argv, .. } => {
+            assert_eq!(argv, [fake.display().to_string(), "preview".into()])
+        }
         other => panic!("{other:?}"),
     }
     // A binary that prints junk is reported, not trusted.

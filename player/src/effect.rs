@@ -52,7 +52,11 @@ pub enum Change {
 fn f(x: f64) -> String {
     let s = format!("{x:.5}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s.is_empty() || s == "-" { "0".into() } else { s.to_string() }
+    if s.is_empty() || s == "-" {
+        "0".into()
+    } else {
+        s.to_string()
+    }
 }
 
 impl RadioSound {
@@ -185,7 +189,9 @@ mod tests {
         let mut new = old.clone();
         new.hiss = 1.;
         new.low_cut = 400.;
-        let Change::Commands(c) = old.change_to(&new) else { panic!() };
+        let Change::Commands(c) = old.change_to(&new) else {
+            panic!()
+        };
         let shown: Vec<String> = c
             .iter()
             .map(|c| format!("{} {} {}", c.target, c.command, c.argument))
@@ -200,7 +206,9 @@ mod tests {
         );
         let mut sat = old.clone();
         sat.saturation = 0.;
-        let Change::Commands(c) = old.change_to(&sat) else { panic!() };
+        let Change::Commands(c) = old.change_to(&sat) else {
+            panic!()
+        };
         assert_eq!(c.len(), 3);
         assert_eq!(c[0].argument, "1");
         let mut wow = old.clone();

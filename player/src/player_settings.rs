@@ -40,30 +40,126 @@ pub fn descriptor() -> Descriptor {
         s
     };
     let settings = vec![
-        number("hiss", "Hiss", RADIO_SOUND, 0.5, (0., 1., 0.05), None, true,
-            "Pink tube-radio hiss under the voice (400 Hz to 5 kHz)."),
-        number("crackle", "Crackle", RADIO_SOUND, 0.5, (0., 1., 0.05), None, true,
-            "Random dust pops, like a worn transcription disc."),
-        number("hum", "Hum", RADIO_SOUND, 0.2, (0., 1., 0.05), None, true,
-            "A faint 60 Hz mains hum."),
-        whole(number("low_cut", "Band low cut", RADIO_SOUND, 300., (200., 500., 10.), Some("Hz"), true,
-            "Voice below this is cut (two stacked high-passes). Higher sounds thinner.")),
-        whole(number("high_cut", "Band high cut", RADIO_SOUND, 3400., (2500., 5000., 100.), Some("Hz"), true,
-            "Voice above this is cut (two stacked low-passes). Lower sounds more muffled.")),
-        number("saturation", "Saturation", RADIO_SOUND, 0.5, (0., 1., 0.05), None, true,
-            "Tube drive and grit: soft clipping plus a little bit-crush."),
-        number("echo", "Echo", RADIO_SOUND, 0.5, (0., 1., 0.05), None, true,
-            "Small boxy room: two short reflections (23 and 37 ms)."),
-        number("wow", "Wow and flutter", RADIO_SOUND, 0.3, (0., 1., 0.05), None, true,
-            "Slow pitch wobble (0.6 Hz). 0 turns it off if it sounds seasick."),
-        whole(number("min_gap_minutes", "Min gap between jingles", ON_AIR, 5., (0., 60., 1.), Some("min"), false,
-            "No jingle airs sooner than this after the last one ended.")),
-        whole(number("max_per_hour", "Max jingles per hour", ON_AIR, 8., (1., 30., 1.), None, false,
-            "Counted over the last 60 minutes from aired/.")),
-        whole(number("duck_level", "Music under a jingle", ON_AIR, 15., (0., 60., 5.), Some("%"), true,
-            "How loud the music stays under a jingle, in % of its loudness (15 % is about -16 dB).")),
-        number("fade_seconds", "Fade time", PLAYBACK, 0.7, (0., 3., 0.1), Some("s"), false,
-            "Space fades out this long before pausing, and back in on resume. Ducking uses it too."),
+        number(
+            "hiss",
+            "Hiss",
+            RADIO_SOUND,
+            0.5,
+            (0., 1., 0.05),
+            None,
+            true,
+            "Pink tube-radio hiss under the voice (400 Hz to 5 kHz).",
+        ),
+        number(
+            "crackle",
+            "Crackle",
+            RADIO_SOUND,
+            0.5,
+            (0., 1., 0.05),
+            None,
+            true,
+            "Random dust pops, like a worn transcription disc.",
+        ),
+        number(
+            "hum",
+            "Hum",
+            RADIO_SOUND,
+            0.2,
+            (0., 1., 0.05),
+            None,
+            true,
+            "A faint 60 Hz mains hum.",
+        ),
+        whole(number(
+            "low_cut",
+            "Band low cut",
+            RADIO_SOUND,
+            300.,
+            (200., 500., 10.),
+            Some("Hz"),
+            true,
+            "Voice below this is cut (two stacked high-passes). Higher sounds thinner.",
+        )),
+        whole(number(
+            "high_cut",
+            "Band high cut",
+            RADIO_SOUND,
+            3400.,
+            (2500., 5000., 100.),
+            Some("Hz"),
+            true,
+            "Voice above this is cut (two stacked low-passes). Lower sounds more muffled.",
+        )),
+        number(
+            "saturation",
+            "Saturation",
+            RADIO_SOUND,
+            0.5,
+            (0., 1., 0.05),
+            None,
+            true,
+            "Tube drive and grit: soft clipping plus a little bit-crush.",
+        ),
+        number(
+            "echo",
+            "Echo",
+            RADIO_SOUND,
+            0.5,
+            (0., 1., 0.05),
+            None,
+            true,
+            "Small boxy room: two short reflections (23 and 37 ms).",
+        ),
+        number(
+            "wow",
+            "Wow and flutter",
+            RADIO_SOUND,
+            0.3,
+            (0., 1., 0.05),
+            None,
+            true,
+            "Slow pitch wobble (0.6 Hz). 0 turns it off if it sounds seasick.",
+        ),
+        whole(number(
+            "min_gap_minutes",
+            "Min gap between jingles",
+            ON_AIR,
+            5.,
+            (0., 60., 1.),
+            Some("min"),
+            false,
+            "No jingle airs sooner than this after the last one ended.",
+        )),
+        whole(number(
+            "max_per_hour",
+            "Max jingles per hour",
+            ON_AIR,
+            8.,
+            (1., 30., 1.),
+            None,
+            false,
+            "Counted over the last 60 minutes from aired/.",
+        )),
+        whole(number(
+            "duck_level",
+            "Music under a jingle",
+            ON_AIR,
+            15.,
+            (0., 60., 5.),
+            Some("%"),
+            true,
+            "How loud the music stays under a jingle, in % of its loudness (15 % is about -16 dB).",
+        )),
+        number(
+            "fade_seconds",
+            "Fade time",
+            PLAYBACK,
+            0.7,
+            (0., 3., 0.1),
+            Some("s"),
+            false,
+            "Space fades out this long before pausing, and back in on resume. Ducking uses it too.",
+        ),
     ];
     let d: Descriptor = serde_json::from_value(json!({
         "v": 1,
@@ -89,10 +185,13 @@ pub struct PlayerSettings {
 
 impl Default for PlayerSettings {
     fn default() -> Self {
-        Self::from_config(&descriptor(), &Config {
-            path: Default::default(),
-            table: Default::default(),
-        })
+        Self::from_config(
+            &descriptor(),
+            &Config {
+                path: Default::default(),
+                table: Default::default(),
+            },
+        )
     }
 }
 
@@ -148,18 +247,31 @@ mod tests {
             .collect();
         assert_eq!(
             radio,
-            ["hiss", "crackle", "hum", "low_cut", "high_cut", "saturation", "echo", "wow"]
+            [
+                "hiss",
+                "crackle",
+                "hum",
+                "low_cut",
+                "high_cut",
+                "saturation",
+                "echo",
+                "wow"
+            ]
         );
-        assert!(d
-            .settings
-            .iter()
-            .filter(|s| s.group.as_deref() == Some(RADIO_SOUND))
-            .all(|s| s.live == Some(true)));
+        assert!(
+            d.settings
+                .iter()
+                .filter(|s| s.group.as_deref() == Some(RADIO_SOUND))
+                .all(|s| s.live == Some(true))
+        );
         let low = d.get("low_cut").unwrap();
         assert_eq!((low.min, low.max), (Some(200.), Some(500.)));
         let high = d.get("high_cut").unwrap();
         assert_eq!((high.min, high.max), (Some(2500.), Some(5000.)));
-        assert!(json.contains(r#""default": 300,"#), "integers stay integers");
+        assert!(
+            json.contains(r#""default": 300,"#),
+            "integers stay integers"
+        );
     }
 
     #[test]
@@ -172,7 +284,10 @@ mod tests {
         table.insert("hiss".into(), toml::Value::Float(0.9));
         table.insert("duck_level".into(), toml::Value::Integer(40));
         table.insert("low_cut".into(), toml::Value::Integer(9000));
-        let c = Config { path: Default::default(), table };
+        let c = Config {
+            path: Default::default(),
+            table,
+        };
         let s = PlayerSettings::from_config(&descriptor(), &c);
         assert_eq!(s.radio.hiss, 0.9);
         assert_eq!(s.duck_level, 0.4);

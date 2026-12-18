@@ -205,7 +205,7 @@ impl Setting {
 
     /// A value from the file, if it has the right type (numbers are kept
     /// within min/max, a choice must be one of the choices).
-    fn from_toml(&self, v: &toml::Value) -> Option<SettingValue> {
+    fn read_toml(&self, v: &toml::Value) -> Option<SettingValue> {
         match (self.kind, v) {
             (Kind::Number, toml::Value::Float(f)) if f.is_finite() => {
                 Some(SettingValue::Number(self.clamp(*f)))
@@ -347,14 +347,14 @@ impl Config {
     /// The setting's value: the file's if it fits, else the default.
     pub fn value(&self, setting: &Setting) -> SettingValue {
         self.raw(&setting.key)
-            .and_then(|v| setting.from_toml(v))
+            .and_then(|v| setting.read_toml(v))
             .unwrap_or_else(|| setting.default_value())
     }
 
     /// True if the file sets this key (to a fitting value).
     pub fn is_set(&self, setting: &Setting) -> bool {
         self.raw(&setting.key)
-            .and_then(|v| setting.from_toml(v))
+            .and_then(|v| setting.read_toml(v))
             .is_some()
     }
 
@@ -491,9 +491,7 @@ pub struct FileWatch {
 
 impl FileWatch {
     pub fn new(path: &Path) -> Self {
-        Self {
-            seen: stamp(path),
-        }
+        Self { seen: stamp(path) }
     }
 
     /// True once each time the file differs from the last look.
@@ -534,7 +532,10 @@ pub(crate) mod tests {
     fn the_voice_fixture_parses_and_groups() {
         let d = Descriptor::parse(&voice_fixture()).unwrap();
         assert_eq!(d.track, "voice");
-        assert_eq!(d.preview.as_deref(), Some(&["radio-voice".to_string(), "preview".into()][..]));
+        assert_eq!(
+            d.preview.as_deref(),
+            Some(&["radio-voice".to_string(), "preview".into()][..])
+        );
         let groups: Vec<_> = d.groups().into_iter().map(|(g, l)| (g, l.len())).collect();
         assert_eq!(groups, [("Delivery".to_string(), 1), ("Timing".into(), 4)]);
         assert_eq!(d.screen_order(), [0, 1, 2, 3, 4]);
@@ -549,7 +550,10 @@ pub(crate) mod tests {
             (r#""key": "speed""#, r#""key": "Speed""#),
             (r#""default": 1.08"#, r#""default": "fast""#),
             (r#""step": 0.02"#, r#""step": 0"#),
-            (r#""help": "Tempo change with pitch kept.""#, r#""help": "x", "extra": 1"#),
+            (
+                r#""help": "Tempo change with pitch kept.""#,
+                r#""help": "x", "extra": 1"#,
+            ),
         ] {
             let bad = good.replacen(from, to, 1);
             assert_ne!(bad, good, "{from}");
@@ -626,7 +630,10 @@ pub(crate) mod tests {
         assert!(text.contains("knob = true"), "{text}");
         // Out of range in the file: kept within min/max.
         std::fs::write(&path, "speed = 9\n").unwrap();
-        assert_eq!(Config::load(&path).unwrap().value(speed), SettingValue::Number(1.3));
+        assert_eq!(
+            Config::load(&path).unwrap().value(speed),
+            SettingValue::Number(1.3)
+        );
         let mut c = Config::load(&path).unwrap();
         c.reset(speed);
         assert_eq!(c.value(speed), SettingValue::Number(1.08));
@@ -646,8 +653,14 @@ pub(crate) mod tests {
         c.set(s, &SettingValue::Number(0.9));
         c.save().unwrap();
         let text = std::fs::read_to_string(dir.join("x.toml")).unwrap();
-        assert!(text.contains("[delivery]") && text.contains("speed = 0.9"), "{text}");
-        assert_eq!(Config::load(&dir.join("x.toml")).unwrap().value(s), SettingValue::Number(0.9));
+        assert!(
+            text.contains("[delivery]") && text.contains("speed = 0.9"),
+            "{text}"
+        );
+        assert_eq!(
+            Config::load(&dir.join("x.toml")).unwrap().value(s),
+            SettingValue::Number(0.9)
+        );
         c.reset(s);
         assert!(c.table.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
@@ -657,8 +670,14 @@ pub(crate) mod tests {
     fn integer_defaults_are_written_as_integers() {
         let mut s = Descriptor::parse(&voice_fixture()).unwrap().settings[0].clone();
         s.default = serde_json::json!(8);
-        assert_eq!(s.to_toml(&SettingValue::Number(9.)), toml::Value::Integer(9));
-        assert_eq!(s.to_toml(&SettingValue::Number(9.5)), toml::Value::Float(9.5));
+        assert_eq!(
+            s.to_toml(&SettingValue::Number(9.)),
+            toml::Value::Integer(9)
+        );
+        assert_eq!(
+            s.to_toml(&SettingValue::Number(9.5)),
+            toml::Value::Float(9.5)
+        );
     }
 
     #[test]
@@ -669,7 +688,10 @@ pub(crate) mod tests {
             .join("../contracts/fixtures/settings/voice.settings.json");
         std::fs::write(
             &fake,
-            format!("#!/bin/sh\n[ \"$1 $2\" = \"settings --schema\" ] || exit 3\ncat '{}'\n", fixture.display()),
+            format!(
+                "#!/bin/sh\n[ \"$1 $2\" = \"settings --schema\" ] || exit 3\ncat '{}'\n",
+                fixture.display()
+            ),
         )
         .unwrap();
         use std::os::unix::fs::PermissionsExt as _;

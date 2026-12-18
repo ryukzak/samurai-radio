@@ -136,7 +136,11 @@ mod tests {
         let dir = crate::settings::tests::temp_dir("preview");
         let audio = dir.join("p.m4a");
         std::fs::write(&audio, b"x").unwrap();
-        let ok = vec!["/bin/sh".into(), "-c".into(), format!("echo rendering; echo '{}'; echo", audio.display())];
+        let ok = vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            format!("echo rendering; echo '{}'; echo", audio.display()),
+        ];
         assert_eq!(run_preview(&ok), Ok(audio.clone()));
         let missing = vec!["/bin/echo".into(), "/nope/x.wav".into()];
         assert!(run_preview(&missing).unwrap_err().contains("not a file"));
@@ -144,7 +148,10 @@ mod tests {
         assert!(run_preview(&failing).unwrap_err().contains("failed"));
         let (tx, rx) = std::sync::mpsc::channel();
         spawn_preview("voice".into(), ok, tx);
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), ("voice".into(), Ok(audio)));
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            ("voice".into(), Ok(audio))
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

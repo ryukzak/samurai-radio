@@ -24,7 +24,11 @@ fn dim() -> Style {
 /// `━━━━━━━●─────────────`: where `n` sits between min and max.
 pub fn slider(s: &Setting, n: f64) -> String {
     let (min, max) = (s.min.unwrap_or(0.), s.max.unwrap_or(1.));
-    let t = if max > min { ((n - min) / (max - min)).clamp(0., 1.) } else { 0. };
+    let t = if max > min {
+        ((n - min) / (max - min)).clamp(0., 1.)
+    } else {
+        0.
+    };
     let at = (t * (SLIDER - 1) as f64).round() as usize;
     (0..SLIDER)
         .map(|i| match i.cmp(&at) {
@@ -124,7 +128,11 @@ pub fn draw(frame: &mut Frame, form: &Form, station: &Station, now: Instant) {
                 if !lines.is_empty() {
                     lines.push(Line::from(""));
                 }
-                let title = if group.is_empty() { "General".into() } else { group };
+                let title = if group.is_empty() {
+                    "General".into()
+                } else {
+                    group
+                };
                 lines.push(Line::from(Span::styled(
                     title,
                     Style::default().fg(Color::Red).add_modifier(BOLD),
@@ -151,7 +159,10 @@ pub fn draw(frame: &mut Frame, form: &Form, station: &Station, now: Instant) {
                     let marker = if is_selected { "▸ " } else { "  " };
                     lines.push(Line::from(vec![
                         Span::styled(format!("{marker}{:<26}", s.label), row_style),
-                        Span::styled(format!(" {:<width$} ", control(s, &v, editing), width = SLIDER), row_style),
+                        Span::styled(
+                            format!(" {:<width$} ", control(s, &v, editing), width = SLIDER),
+                            row_style,
+                        ),
                         Span::styled(format!("{:<10}", s.show(&v)), value_style),
                         Span::styled(
                             if s.live == Some(true) { " live" } else { "" },
@@ -169,7 +180,13 @@ pub fn draw(frame: &mut Frame, form: &Form, station: &Station, now: Instant) {
                     .min(lines.len() - height)
             };
             frame.render_widget(
-                Paragraph::new(lines.into_iter().skip(offset).take(height).collect::<Vec<_>>()),
+                Paragraph::new(
+                    lines
+                        .into_iter()
+                        .skip(offset)
+                        .take(height)
+                        .collect::<Vec<_>>(),
+                ),
                 body,
             );
             if let Some(i) = selected {
@@ -203,7 +220,10 @@ pub fn draw(frame: &mut Frame, form: &Form, station: &Station, now: Instant) {
         frame.render_widget(
             Paragraph::new(Span::styled(
                 n.to_string(),
-                Style::default().fg(Color::Black).bg(Color::Yellow).add_modifier(BOLD),
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Yellow)
+                    .add_modifier(BOLD),
             )),
             note,
         );
@@ -231,7 +251,11 @@ pub fn draw(frame: &mut Frame, form: &Form, station: &Station, now: Instant) {
                 key("r"),
                 Span::raw(" default  "),
                 key("v"),
-                Span::raw(if form.current_tab().track == "player" { " hear the radio sound  " } else { " preview  " }),
+                Span::raw(if form.current_tab().track == "player" {
+                    " hear the radio sound  "
+                } else {
+                    " preview  "
+                }),
                 key("tab"),
                 Span::raw(" next track"),
             ]),
@@ -258,7 +282,11 @@ fn draw_tabs(frame: &mut Frame, form: &Form, area: Rect) {
         if !tab.installed() {
             text = format!(" {} (not installed) ", tab.title());
         }
-        let mut style = if tab.installed() { Style::default() } else { dim() };
+        let mut style = if tab.installed() {
+            Style::default()
+        } else {
+            dim()
+        };
         if i == form.tab {
             style = Style::default()
                 .fg(Color::Black)
@@ -282,7 +310,9 @@ mod tests {
 
     pub(crate) fn screen_of(form: &Form, station: &Station, w: u16, h: u16) -> String {
         let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
-        terminal.draw(|f| draw(f, form, station, Instant::now())).unwrap();
+        terminal
+            .draw(|f| draw(f, form, station, Instant::now()))
+            .unwrap();
         terminal
             .backend()
             .buffer()
@@ -352,7 +382,15 @@ mod tests {
             form.key(FormKey::Down);
         }
         let s = screen_of(&form, &station(), 100, 30);
-        for part in ["Delivery", "Talking speed", "1.08 x", "Timing", "▸ Intro and outro stings", "[x]", "on"] {
+        for part in [
+            "Delivery",
+            "Talking speed",
+            "1.08 x",
+            "Timing",
+            "▸ Intro and outro stings",
+            "[x]",
+            "on",
+        ] {
             assert!(s.contains(part), "missing {part:?} in\n{s}");
         }
         std::fs::remove_dir_all(dir).unwrap();

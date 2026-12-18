@@ -8,13 +8,13 @@ use serde_json::json;
 
 use radio_player::app::App;
 use radio_player::deck::Deck;
-use radio_player::form::Form;
-use radio_player::player_settings::PlayerSettings;
-use radio_player::station::{Spool, Station};
 use radio_player::feed::{self, Catalog};
+use radio_player::form::Form;
 use radio_player::headless::{self, Plan};
 use radio_player::mpv::{self, Options};
+use radio_player::player_settings::PlayerSettings;
 use radio_player::state::{self, Saved};
+use radio_player::station::{Spool, Station};
 use radio_player::tui;
 
 const USAGE: &str = "\
