@@ -1,4 +1,75 @@
 # Samurai Radio
 
-A local radio station for Health Samurai: great tunes, fresh news, a little office gossip.
-See `CLAUDE.md` for how the three tracks fit together and `contracts/` for the file formats.
+A local radio station for your Mac. Music plays most of the time; between tracks, short news
+jingles are read by an original 1930s mid-Atlantic AM-radio announcer, with an old-time radio sound.
+The news is written by an LLM from sources you choose (your local git history, GitHub activity,
+a blog feed). Everything runs on your machine: the voice is rendered locally (Qwen3-TTS on
+Candle/Metal, in Rust), and the writer uses the Claude Code CLI you are already signed in to.
+No paid APIs.
+
+The announcer voice is original: it was designed from a text description, not cloned from a real
+person or a character.
+
+## How it fits together
+
+Three tracks, each a standalone Rust crate in its own folder. They never import each other's
+code; they talk only through JSON files in a spool folder (`$RADIO_HOME`, default
+`~/.samurai-radio/`). The file formats are versioned JSON Schemas in [`contracts/`](contracts/).
+
+| Folder               | Track      | Reads                 | Writes                    |
+|----------------------|------------|-----------------------|---------------------------|
+| [`player/`](player/) | TUI player | `segments/`           | `aired/`                  |
+| [`writer/`](writer/) | news text  | sources, `aired/`     | `scripts/`                |
+| [`voice/`](voice/)   | voice      | `scripts/`            | `segments/` (+ audio)     |
+
+Files are written as `<name>.tmp` and then renamed, so a reader never sees a half-written file.
+[`integration/`](integration/) holds the shell glue that starts the station and joins the tracks.
+
+## Requirements
+
+- macOS on Apple Silicon (arm64). The voice uses Metal; the player is tested on macOS.
+- [Rust](https://rustup.rs/) stable, 1.85 or newer (edition 2024).
+- `mpv` and `ffmpeg`: `brew install mpv ffmpeg`.
+- For the writer: the [Claude Code CLI](https://docs.claude.com/en/docs/claude-code) (`claude`),
+  signed in. Optional: `gh` (GitHub CLI, signed in) for GitHub news.
+- Voice model weights (Apache-2.0, downloaded from Hugging Face, never committed):
+  - `make -C voice models-base`: Qwen3-TTS 0.6B Base + speech tokenizer, about 2.5 GB.
+    This is what the station uses to speak.
+  - `make -C voice models-design`: Qwen3-TTS 1.7B VoiceDesign + speech tokenizer, about 4.5 GB.
+    Only needed to design a new voice.
+
+  The fetch script refuses to run if the download would leave less than 5 GB free.
+- For development only: `python3` with `jsonschema` (`pip install jsonschema`) for
+  `contracts/validate.py`.
+
+## Run it
+
+```sh
+make radio                         # the station: one TUI; starts background workers, stops them on quit
+make jingle                        # list the predefined jingles
+make jingle NAME=intro             # play one (NAME=all for all); SILENT=1 for no sound
+make jingle TEXT="Extra, extra!"   # the announcer reads any text
+make demo-news                     # intro + a news jingle from this repo's git history (OFFLINE=1: no LLM)
+```
+
+`VOICE=B|D` picks the announcer take. Each track also has its own `make demo-<step>` targets
+(see each track's `Makefile` and `CHECKPOINT.md`).
+
+## Development
+
+```sh
+make ci            # every CI check locally: fmt, clippy -D warnings, build, test, cargo-deny,
+                   # contracts, shellcheck, actionlint, publishing hygiene, gitleaks
+make ci-player     # one crate (also ci-writer, ci-voice, ci-contracts, ci-shell, ci-hygiene ...)
+make validate      # validate contracts/fixtures against the schemas
+```
+
+CI runs the same checks on GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how the tracks and contracts work, and
+[ci/KNOWN_ISSUES.md](ci/KNOWN_ISSUES.md) for checks that currently fail.
+
+## License
+
+Not chosen yet; see [ci/PUBLISHING.md](ci/PUBLISHING.md). Music is streamed from its publisher
+and never redistributed by this project. Model weights are downloaded by each user from Hugging
+Face under their own license (Apache-2.0).
