@@ -10,9 +10,23 @@ use std::time::Instant;
 
 /// Default models folder: `$RADIO_VOICE_MODELS`, else `voice/models/` next to Cargo.toml.
 pub fn default_models_dir() -> PathBuf {
-    std::env::var_os("RADIO_VOICE_MODELS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("models"))
+    if let Some(dir) = std::env::var_os("RADIO_VOICE_MODELS") {
+        return PathBuf::from(dir);
+    }
+    // The weights are not in git: use the first place that has them. `samurai-radio models`
+    // downloads into ~/.samurai-radio/models; a dev checkout may have its own voice/models.
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("models");
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let candidates = [
+        Some(build.clone()),
+        std::env::var_os("RADIO_HOME").map(|h| PathBuf::from(h).join("models")),
+        home.map(|h| h.join(".samurai-radio/models")),
+    ];
+    candidates
+        .into_iter()
+        .flatten()
+        .find(|d| d.join(CLONE_MODEL).is_dir())
+        .unwrap_or(build)
 }
 
 pub const DESIGN_MODEL: &str = "1.7b-voicedesign";
