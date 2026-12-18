@@ -143,13 +143,8 @@ impl Asap {
         if found.is_empty() {
             return vec![];
         }
-        found.sort_by(|a, b| {
-            let (ra, rb) = (a.ready.as_ref().unwrap(), b.ready.as_ref().unwrap());
-            rb.segment
-                .priority
-                .cmp(&ra.segment.priority)
-                .then(ra.segment.id.cmp(&rb.segment.id))
-        });
+        // History order: the writer writes the oldest merge first.
+        found.sort_by_key(|j| (history_key(j), j.key.clone()));
         let length = |key: &str| {
             list.iter()
                 .find(|j| j.key == key)
@@ -180,6 +175,7 @@ impl Asap {
                 at,
             });
         }
+        resequence(schedule, &list, now);
         self.save();
         done
     }
@@ -193,6 +189,52 @@ impl Asap {
         let changed = rows != self.placeholders;
         self.placeholders = rows;
         changed
+    }
+}
+
+/// When the writer wrote the script: its file time (ns), else its created_at.
+fn history_key(j: &jingles::Jingle) -> Option<std::time::SystemTime> {
+    j.script
+        .as_deref()
+        .and_then(|p| std::fs::metadata(p).ok()?.modified().ok())
+        .or_else(|| j.created.map(std::time::SystemTime::from))
+}
+
+/// Merge news that is not on air yet keeps the history order of its merges:
+/// a story voiced late moves before newer ones; the first planned time stays.
+fn resequence(schedule: &mut Schedule, list: &[jingles::Jingle], now: DateTime<Utc>) {
+    let length = |key: &str| {
+        list.iter()
+            .find(|j| j.key == key)
+            .and_then(|j| j.duration())
+            .unwrap_or(0.)
+    };
+    let mut pending: Vec<(usize, DateTime<Utc>)> = schedule
+        .entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| is_asap_entry(e))
+        .filter_map(|(i, e)| match e.when {
+            When::At { at } if at > now => Some((i, at)),
+            _ => None,
+        })
+        .collect();
+    if pending.len() < 2 {
+        return;
+    }
+    let start = pending.iter().map(|(_, at)| *at).min().expect("two");
+    pending.sort_by_key(|(i, at)| {
+        let key = &schedule.entries[*i].jingle;
+        (
+            list.iter().find(|j| &j.key == key).and_then(history_key),
+            *at,
+        )
+    });
+    let mut at = start;
+    for (i, _) in pending {
+        schedule.entries[i].when = When::At { at };
+        let secs = length(&schedule.entries[i].jingle) + GAP_SECONDS;
+        at += TimeDelta::milliseconds((secs.max(0.) * 1000.) as i64);
     }
 }
 
@@ -260,7 +302,18 @@ pub fn placeholders(dirs: &Dirs, started: DateTime<Utc>, now: DateTime<Utc>) -> 
             .as_str()
             .or_else(|| s["sources"][0]["title"].as_str())
             .unwrap_or(id);
-        rows.push(format!("merge news: voicing… {title}"));
+        let worker = dirs
+            .scripts
+            .parent()
+            .and_then(|h| crate::studio::VoiceWorker::read(h, now));
+        match worker {
+            Some(w) if w.current.as_deref() == Some(id) => rows.push(format!(
+                "merge news: 🎙 voicing now {} s · {title}",
+                w.seconds
+            )),
+            Some(_) => rows.push(format!("merge news: in voice queue · {title}")),
+            None => rows.push(format!("merge news: voicing… {title}")),
+        }
     }
     if !any && now - asked < WRITING_FOR {
         rows.push("merge news: writing…".into());
@@ -359,11 +412,14 @@ mod tests {
     }
 
     #[test]
-    fn several_air_one_after_the_other_by_priority() {
+    fn several_air_one_after_the_other_in_history_order() {
+        // Written in merge order (oldest first): that order airs, not priority.
         let (home, dirs) = seed("asap-several");
-        voiced(&dirs, "news-low", 60, "segment");
         voiced(&dirs, "news-high", 95, "script");
+        std::thread::sleep(std::time::Duration::from_millis(20));
         voiced(&dirs, "news-mid", 80, "segment");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        voiced(&dirs, "news-low", 60, "segment");
         let mut a = Asap::default();
         let mut s = Schedule::default();
         let t = now();
