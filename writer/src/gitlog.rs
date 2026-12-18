@@ -34,7 +34,8 @@ impl GitKind {
     fn base_score(self) -> u32 {
         match self {
             GitKind::Merge => 90,
-            GitKind::Tag => 75,
+            // A release is as big as a merge: breaking news by default (breaking_score 85).
+            GitKind::Tag => 88,
             GitKind::NewBranch => 50,
             GitKind::Worktree => 40,
             GitKind::Commits => 20,

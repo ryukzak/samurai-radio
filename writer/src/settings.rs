@@ -31,7 +31,19 @@ pub struct WatchSettings {
     pub roundup_max_wait_minutes: u32,
     /// Most branches in one roundup; the rest wait for the next one.
     pub roundup_max_branches: usize,
+    /// T3: git events scoring at least this are `breaking` (priority 90), the rest `news` (50).
+    pub breaking_score: u32,
+    /// T3: the weather routine: city name as spoken, and its coordinates (None = not configured).
+    pub weather_city: String,
+    pub weather_lat: Option<f64>,
+    pub weather_lon: Option<f64>,
+    /// T3: when the daily retro is due (local "HH:MM"); used by later automation only.
+    pub retro_daily_at: String,
+    /// T3: weekday of the weekly retro (mon..sun); used by later automation only.
+    pub retro_weekly_day: String,
 }
+
+pub const WEEKDAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
 impl Default for WatchSettings {
     fn default() -> Self {
@@ -50,6 +62,12 @@ impl Default for WatchSettings {
             roundup_min_events: 3,
             roundup_max_wait_minutes: 10,
             roundup_max_branches: 6,
+            breaking_score: crate::news::DEFAULT_BREAKING_SCORE,
+            weather_city: String::new(),
+            weather_lat: None,
+            weather_lon: None,
+            retro_daily_at: "17:30".into(),
+            retro_weekly_day: "fri".into(),
         }
     }
 }
@@ -76,7 +94,7 @@ pub fn descriptor() -> Value {
             { "key": "max_per_hour", "label": "Most jingles per hour", "group": "Schedule", "type": "number", "default": d.max_per_hour,
               "min": 1, "max": 30, "step": 1, "live": false, "help": "Rate limit on news scripts (the station intro does not count). Extra news waits for the next hour." },
             { "key": "min_score", "label": "Newsworthiness threshold", "group": "Schedule", "type": "number", "default": d.min_score,
-              "min": 0, "max": 100, "step": 5, "live": false, "help": "Events scoring below this are never announced. Merges score about 90, tags 75, new branches 50, worktrees 40, commit batches 20 to 30." },
+              "min": 0, "max": 100, "step": 5, "live": false, "help": "Events scoring below this are never announced. Merges score about 90, tags 88, new branches 50, worktrees 40, commit batches 20 to 30." },
             { "key": "intro_on_start", "label": "Station intro on start", "group": "Programme", "type": "bool", "default": d.intro_on_start,
               "live": false, "help": "Write the opening ident once when the worker starts, unless it is already queued or aired." },
             { "key": "target_seconds", "label": "News length", "group": "Programme", "type": "number", "default": d.target_seconds,
@@ -94,7 +112,19 @@ pub fn descriptor() -> Value {
             { "key": "roundup_max_wait_minutes", "label": "Roundup waits at most", "group": "Schedule", "type": "number", "default": d.roundup_max_wait_minutes,
               "min": 0, "max": 240, "step": 1, "unit": "min", "live": false, "help": "A roundup goes out anyway once its oldest small event has waited this long." },
             { "key": "roundup_max_branches", "label": "Branches per roundup", "group": "Schedule", "type": "number", "default": d.roundup_max_branches,
-              "min": 1, "max": 12, "step": 1, "live": false, "help": "Most branches one roundup talks about; the rest wait for the next roundup." }
+              "min": 1, "max": 12, "step": 1, "live": false, "help": "Most branches one roundup talks about; the rest wait for the next roundup." },
+            { "key": "breaking_score", "label": "Breaking news from score", "group": "Jingle kinds", "type": "number", "default": d.breaking_score,
+              "min": 0, "max": 101, "step": 1, "live": false, "help": "Git events scoring at least this are breaking news (priority 90, airs first); the rest are plain news (priority 50). 85 = fresh merges into the main branch and release tags. 101 = never breaking." },
+            { "key": "weather_city", "label": "Weather city", "group": "Routine", "type": "text", "default": "",
+              "live": false, "help": "City name the announcer says in the weather report, e.g. Barcelona." },
+            { "key": "weather_lat", "label": "Weather latitude", "group": "Routine", "type": "text", "default": "",
+              "live": false, "help": "Latitude for the weather report (Open-Meteo, free, no key), e.g. 41.39. Empty = no weather report." },
+            { "key": "weather_lon", "label": "Weather longitude", "group": "Routine", "type": "text", "default": "",
+              "live": false, "help": "Longitude for the weather report, e.g. 2.17. Empty = no weather report." },
+            { "key": "retro_daily_at", "label": "Daily retro at", "group": "Retro", "type": "text", "default": d.retro_daily_at,
+              "live": false, "help": "Local time (HH:MM) of the look back at the day. Not automatic yet: run `radio-writer retro --period day` from the studio." },
+            { "key": "retro_weekly_day", "label": "Weekly retro on", "group": "Retro", "type": "choice", "default": d.retro_weekly_day,
+              "choices": WEEKDAYS, "live": false, "help": "Day of the look back at the week (at the daily retro time). Not automatic yet: run `radio-writer retro --period week`." }
         ]
     })
 }
@@ -178,7 +208,46 @@ pub fn parse(text: &str, base: &WatchSettings) -> Result<WatchSettings, String> 
     if let Some(n) = num(&t, "roundup_max_branches") {
         s.roundup_max_branches = n.round().clamp(1.0, 100.0) as usize;
     }
+    if let Some(n) = num(&t, "breaking_score") {
+        s.breaking_score = n.round().clamp(0.0, 101.0) as u32;
+    }
+    if let Some(v) = t.get("weather_city").and_then(|v| v.as_str()) {
+        s.weather_city = v.trim().to_string();
+    }
+    if t.contains_key("weather_lat") {
+        s.weather_lat = coord(&t, "weather_lat", 90.0);
+    }
+    if t.contains_key("weather_lon") {
+        s.weather_lon = coord(&t, "weather_lon", 180.0);
+    }
+    if let Some(v) = t.get("retro_daily_at").and_then(|v| v.as_str())
+        && parse_hhmm(v).is_some()
+    {
+        s.retro_daily_at = v.trim().to_string();
+    }
+    if let Some(v) = t.get("retro_weekly_day").and_then(|v| v.as_str()) {
+        let v = v.trim().to_ascii_lowercase();
+        if let Some(d) = WEEKDAYS.iter().find(|d| v.starts_with(**d)) {
+            s.retro_weekly_day = d.to_string();
+        }
+    }
     Ok(s)
+}
+
+/// A coordinate given as a number or a text ("41.39"); empty, unparsable or out of range = None.
+fn coord(t: &toml::Table, key: &str, limit: f64) -> Option<f64> {
+    let v = match t.get(key)? {
+        toml::Value::String(s) => s.trim().replace(',', ".").parse::<f64>().ok()?,
+        _ => num(t, key)?,
+    };
+    (v.is_finite() && v.abs() <= limit).then_some(v)
+}
+
+/// "17:30" -> (17, 30).
+pub fn parse_hhmm(s: &str) -> Option<(u32, u32)> {
+    let (h, m) = s.trim().split_once(':')?;
+    let (h, m) = (h.parse::<u32>().ok()?, m.parse::<u32>().ok()?);
+    (h < 24 && m < 60).then_some((h, m))
 }
 
 fn expand_home(p: &str) -> PathBuf {
@@ -305,6 +374,39 @@ mod tests {
     }
 
     #[test]
+    fn t3_keys() {
+        let d = WatchSettings::default();
+        assert_eq!(d.breaking_score, 85);
+        assert_eq!((d.weather_lat, d.weather_lon), (None, None));
+        assert_eq!(
+            (d.retro_daily_at.as_str(), d.retro_weekly_day.as_str()),
+            ("17:30", "fri")
+        );
+        let s = parse(
+            "breaking_score = 200\nweather_city = \" Barcelona \"\nweather_lat = \"41.39\"\nweather_lon = 2.17\nretro_daily_at = \"18:05\"\nretro_weekly_day = \"Thursday\"\n",
+            &d,
+        )
+        .unwrap();
+        assert_eq!(s.breaking_score, 101, "clamped");
+        assert_eq!(s.weather_city, "Barcelona");
+        assert_eq!((s.weather_lat, s.weather_lon), (Some(41.39), Some(2.17)));
+        assert_eq!(
+            (s.retro_daily_at.as_str(), s.retro_weekly_day.as_str()),
+            ("18:05", "thu")
+        );
+        let s = parse(
+            "weather_lat = \"\"\nweather_lon = \"far\"\nretro_daily_at = \"25:00\"\nretro_weekly_day = \"someday\"\n",
+            &d,
+        )
+        .unwrap();
+        assert_eq!((s.weather_lat, s.weather_lon), (None, None));
+        assert_eq!(
+            (s.retro_daily_at.as_str(), s.retro_weekly_day.as_str()),
+            ("17:30", "fri")
+        );
+    }
+
+    #[test]
     fn descriptor_keys_match_the_parser() {
         let d = descriptor();
         let keys: Vec<&str> = d["settings"]
@@ -328,6 +430,12 @@ mod tests {
             "roundup_min_events",
             "roundup_max_wait_minutes",
             "roundup_max_branches",
+            "breaking_score",
+            "weather_city",
+            "weather_lat",
+            "weather_lon",
+            "retro_daily_at",
+            "retro_weekly_day",
         ] {
             assert!(keys.contains(&k), "{k} missing");
         }

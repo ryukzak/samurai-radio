@@ -167,6 +167,7 @@ impl WordsFlags {
                 .phrase_chance
                 .unwrap_or(s.phrase_chance)
                 .clamp(0.0, 1.0),
+            breaking_score: s.breaking_score,
             ..Default::default()
         }
     }

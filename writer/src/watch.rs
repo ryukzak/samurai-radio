@@ -3,8 +3,9 @@
 //! Every `interval_seconds` it scans the local repos with the T2a collector ([`gitlog`]), keeps
 //! the events it already handled in `$RADIO_HOME/state/writer/seen.json` (never re-announces one,
 //! across restarts), and writes `scripts/<id>.script.json` for NEW newsworthy events:
-//! merges and tags get their own `breaking` script (merges first); small events (new branches,
-//! worktrees, commit batches) wait a little and go out together as one `roundup` (pacing:
+//! merges and tags get their own script (merges first): `breaking` when the event scores at least
+//! `breaking_score`, else `news`; small events (new branches, worktrees, commit batches) wait a
+//! little and go out together as one `news` roundup (pacing:
 //! `roundup_min_events`, `roundup_max_wait_minutes`, `roundup_max_branches`). At most
 //! `max_per_hour` scripts per hour; events under `min_score` are never announced. With
 //! `quiet_start` (default) a first start without saved state marks what already happened as seen
@@ -163,7 +164,7 @@ pub fn fresh(events: Vec<GitEvent>, seen: &Seen, now: DateTime<Utc>) -> Vec<GitE
 
 #[derive(Debug, Default)]
 pub struct Plan {
-    /// One `breaking` script each, in this order (merges first).
+    /// One script each (`breaking` or `news` by score), in this order (merges first).
     pub singles: Vec<GitEvent>,
     /// One `roundup` script for all of these (empty = none this time).
     pub roundup: Vec<GitEvent>,
@@ -527,6 +528,7 @@ impl Worker {
             target_seconds: Some(self.cfg.target_seconds),
             languages: self.cfg.languages.clone(),
             phrase_chance: self.cfg.phrase_chance,
+            breaking_score: self.cfg.breaking_score,
         }
     }
 
@@ -734,7 +736,7 @@ impl Worker {
         let acting = p.singles.len() + p.roundup.len() + p.dropped.len();
         if acting > 0 || p.held.len() != self.last_held {
             log(&format!(
-                "scan {}: {n_fresh} new event(s): {} breaking, {} for a roundup, {} below score {}, {} waiting (budget {budget})",
+                "scan {}: {n_fresh} new event(s): {} on their own, {} for a roundup, {} below score {}, {} waiting (budget {budget})",
                 self.scans,
                 p.singles.len(),
                 p.roundup.len(),
