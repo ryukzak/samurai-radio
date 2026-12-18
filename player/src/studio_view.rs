@@ -28,7 +28,6 @@ use crate::schedule::When;
 use crate::station::Station;
 use crate::studio::{Dialog, Field, Focus, Menu, Sel, Studio};
 use crate::timeline::{self, Plan, Tone};
-use crate::tui::clock;
 
 /// From this many columns the wide screen is drawn.
 pub const WIDE_FROM: u16 = 120;
