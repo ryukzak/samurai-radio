@@ -435,6 +435,8 @@ pub fn form_key_of(code: KeyCode, editing: bool) -> Option<FormKey> {
         KeyCode::BackTab => FormKey::PrevTab,
         KeyCode::Char('r') => FormKey::Reset,
         KeyCode::Char('v') => FormKey::Preview,
+        // Removes the selected repo on the Writer tab.
+        KeyCode::Char('x') | KeyCode::Delete => FormKey::Char('x'),
         _ => return None,
     })
 }

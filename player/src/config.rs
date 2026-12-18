@@ -296,7 +296,9 @@ pub fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension(format!("toml.{}.tmp", std::process::id()));
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("toml.{}-{n}.tmp", std::process::id()));
     std::fs::write(&tmp, bytes).with_context(|| format!("cannot write {}", tmp.display()))?;
     std::fs::rename(&tmp, path).with_context(|| format!("cannot write {}", path.display()))
 }
@@ -618,7 +620,9 @@ pub fn ensure(home: &Path, descriptors: &[&Descriptor]) -> Result<Ensured> {
         }
     }
     std::fs::create_dir_all(home)?;
-    let tmp = home.join(format!("{FILE}.{}.new", std::process::id()));
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = home.join(format!("{FILE}.{}-{n}.new", std::process::id()));
     std::fs::write(&tmp, &text).with_context(|| format!("cannot write {}", tmp.display()))?;
     // link(2) fails when the target exists: only one program creates it.
     let linked = std::fs::hard_link(&tmp, &path);
@@ -743,6 +747,180 @@ pub fn misfit(s: &Setting, v: &toml::Value) -> Option<String> {
         ));
     }
     None
+}
+
+/// One entry of `[[writer.repos]]`: a GitHub repo, its local clones, or
+/// both.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Repo {
+    pub github: Option<String>,
+    pub paths: Vec<String>,
+}
+
+impl Repo {
+    /// The entries of the writer's table (`repos`).
+    pub fn list(writer: &toml::Table) -> Vec<Repo> {
+        let Some(toml::Value::Array(a)) = writer.get("repos") else {
+            return vec![];
+        };
+        a.iter()
+            .filter_map(|v| v.as_table())
+            .map(|t| Repo {
+                github: t.get("github").and_then(|v| v.as_str()).map(str::to_string),
+                paths: match t.get("paths") {
+                    Some(toml::Value::Array(p)) => p
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect(),
+                    Some(toml::Value::String(p)) => vec![p.clone()],
+                    _ => vec![],
+                },
+            })
+            .collect()
+    }
+
+    /// `owner/name: ~/src/a, ~/src/b-*` (the text the editor shows).
+    pub fn text(&self) -> String {
+        match (&self.github, self.paths.is_empty()) {
+            (Some(g), true) => g.clone(),
+            (Some(g), false) => format!("{g}: {}", self.paths.join(", ")),
+            (None, _) => format!(": {}", self.paths.join(", ")),
+        }
+    }
+
+    /// Reads [`Repo::text`] back: `owner/name`, `owner/name: paths`,
+    /// `: paths`, or just paths (they start with `/`, `~` or `.`). None
+    /// when empty or when the GitHub name is not `owner/name`.
+    pub fn parse(text: &str) -> Result<Option<Repo>> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Ok(None);
+        }
+        let is_path = |t: &str| t.starts_with(['/', '~', '.']);
+        let (github, paths) = match text.split_once(':') {
+            Some((g, p)) if !is_path(g.trim()) => (g.trim(), p),
+            _ if is_path(text) => ("", text),
+            _ => (text, ""),
+        };
+        let github = github.trim();
+        let paths: Vec<String> = paths
+            .split(',')
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect();
+        if !github.is_empty() {
+            let parts: Vec<&str> = github.split('/').collect();
+            if parts.len() != 2
+                || parts
+                    .iter()
+                    .any(|p| p.is_empty() || p.contains(char::is_whitespace))
+            {
+                bail!("\"{github}\" is not owner/name");
+            }
+        }
+        if github.is_empty() && paths.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Repo {
+            github: (!github.is_empty()).then(|| github.to_string()),
+            paths,
+        }))
+    }
+}
+
+/// Changes `[[writer.repos]]` entry `index` (index = the count: a new
+/// entry at the end; None: removed), format-preserving: the other entries,
+/// comments and tables stay as they are.
+pub fn edit_repo(text: &str, index: usize, repo: Option<&Repo>) -> Result<String> {
+    use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
+    let mut doc: DocumentMut = text.parse().context("config.toml is not valid TOML")?;
+    if doc.get("writer").is_none() {
+        let mut t = Table::new();
+        t.set_implicit(true);
+        doc.insert("writer", Item::Table(t));
+    }
+    let writer = doc["writer"]
+        .as_table_mut()
+        .context("[writer] is not a table")?;
+    if writer.get("repos").is_none() {
+        writer.insert("repos", Item::ArrayOfTables(ArrayOfTables::new()));
+    }
+    let aot = writer["repos"]
+        .as_array_of_tables_mut()
+        .context("writer.repos is not a list of [[writer.repos]]")?;
+    let count = aot.len();
+    match repo {
+        None if index < count => {
+            aot.remove(index);
+        }
+        None => bail!("no repo {index}"),
+        Some(r) => {
+            if index > count {
+                bail!("no repo {index}");
+            }
+            if index == count {
+                aot.push(Table::new());
+            }
+            let t = aot.get_mut(index).context("the entry")?;
+            let set = |t: &mut Table, key: &str, v: Option<toml_edit::Value>| match v {
+                None => {
+                    t.remove(key);
+                }
+                Some(mut v) => match t.get_mut(key).and_then(|i| i.as_value_mut()) {
+                    Some(old) => {
+                        let same = old.to_string().trim() == v.to_string().trim();
+                        if !same {
+                            *v.decor_mut() = old.decor().clone();
+                            *old = v;
+                        }
+                    }
+                    None => {
+                        t.insert(key, value(v));
+                    }
+                },
+            };
+            set(t, "github", r.github.as_deref().map(|g| g.into()));
+            let paths = (!r.paths.is_empty()).then(|| {
+                let mut a = Array::new();
+                for p in &r.paths {
+                    a.push(p.as_str());
+                }
+                toml_edit::Value::Array(a)
+            });
+            set(t, "paths", paths);
+        }
+    }
+    let out = doc.to_string();
+    // Nothing but writer.repos may change.
+    let strip = |t: &str| -> Result<toml::Table> {
+        let mut all: toml::Table = if t.trim().is_empty() {
+            toml::Table::new()
+        } else {
+            t.parse()?
+        };
+        if let Some(toml::Value::Table(w)) = all.get_mut("writer") {
+            w.remove("repos");
+            if w.is_empty() {
+                all.remove("writer");
+            }
+        }
+        Ok(all)
+    };
+    if strip(text)? != strip(&out).context("the edit broke config.toml")? {
+        bail!("the edit would change more than writer.repos");
+    }
+    Ok(out)
+}
+
+/// [`edit_repo`] on the file (tmp + rename).
+pub fn save_repo(path: &Path, index: usize, repo: Option<&Repo>) -> Result<()> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+    };
+    let out = edit_repo(&text, index, repo)?;
+    write_file(path, out.as_bytes())
 }
 
 #[cfg(test)]
@@ -1099,5 +1277,64 @@ mod tests {
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn the_repos_list_edits_in_place() {
+        let fixture = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../contracts/fixtures/config/config.toml"),
+        )
+        .unwrap();
+        let writer = track_table(&fixture, "writer").unwrap();
+        let repos = Repo::list(&writer);
+        assert_eq!(
+            repos[0].text(),
+            "HealthSamurai/sansara: ~/src/sansara, ~/src/sansara-*"
+        );
+        assert_eq!(repos[1].text(), "atomic-ehr/codegen");
+        // Add a local path to the 2nd, add a new one, remove the 3rd.
+        let mut r = repos[1].clone();
+        r.paths.push("~/src/codegen".into());
+        let out = edit_repo(&fixture, 1, Some(&r)).unwrap();
+        let new = Repo::parse("~/src/notes").unwrap().unwrap();
+        let out = edit_repo(&out, repos.len(), Some(&new)).unwrap();
+        let out = edit_repo(&out, 2, None).unwrap();
+        println!("{out}");
+        let got = Repo::list(&track_table(&out, "writer").unwrap());
+        let texts: Vec<String> = got.iter().map(Repo::text).collect();
+        assert_eq!(
+            texts,
+            [
+                "HealthSamurai/sansara: ~/src/sansara, ~/src/sansara-*",
+                "atomic-ehr/codegen: ~/src/codegen",
+                ": ~/src/notes"
+            ]
+        );
+        // The hand-written comments stay.
+        assert!(out.contains(
+            "paths = [\"~/src/sansara\", \"~/src/sansara-*\"]   # every local clone; globs allowed"
+        ));
+        assert!(out.contains("# The repos the news comes from, one entry each."));
+        assert!(out.contains("[writer.sources.github]"));
+        // Text in the editor.
+        assert_eq!(
+            Repo::parse("a/b").unwrap().unwrap().github.as_deref(),
+            Some("a/b")
+        );
+        assert_eq!(
+            Repo::parse(": ~/x, ~/y").unwrap().unwrap().paths,
+            ["~/x", "~/y"]
+        );
+        assert!(Repo::parse("just-a-name").is_err());
+        assert_eq!(Repo::parse("  ").unwrap(), None);
+        // A file without repos gets the list.
+        let out = edit_repo(
+            "[player]\nhiss = 0.5\n",
+            0,
+            Some(&Repo::parse("a/b").unwrap().unwrap()),
+        )
+        .unwrap();
+        assert!(out.contains("[[writer.repos]]\ngithub = \"a/b\""), "{out}");
+        assert!(out.starts_with("[player]\nhiss = 0.5\n"), "{out}");
     }
 }

@@ -172,6 +172,8 @@ impl Ui {
         match out {
             FormOut::Nothing => vec![],
             FormOut::Changed { track, .. } => {
+                // One file for every track: any save is our own write.
+                self.own_write = true;
                 if track == "player"
                     && let Some(config) = self.form.config("player")
                 {
@@ -1959,5 +1961,108 @@ mod tests {
             .format("%H:%M")
             .to_string();
         assert_eq!((choice, clock), (2, want), "5 min before the event");
+    }
+
+    #[test]
+    fn the_writer_tab_edits_the_repos_list() {
+        println!("writer tab: repos list ([[writer.repos]]):");
+        let mut r = rig("repos");
+        let fixture = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../contracts/fixtures/config/config.toml"),
+        )
+        .unwrap();
+        std::fs::write(r.home.join("config.toml"), &fixture).unwrap();
+        // A writer that describes one setting (languages).
+        let mut d =
+            crate::settings::Descriptor::parse(&crate::settings::tests::voice_fixture()).unwrap();
+        d.track = "writer".into();
+        d.settings.truncate(1);
+        d.settings[0].key = "languages".into();
+        d.settings[0].label = "Team languages".into();
+        d.settings[0].kind = crate::settings::Kind::Text;
+        d.settings[0].min = None;
+        d.settings[0].max = None;
+        d.settings[0].unit = None;
+        d.settings[0].default = serde_json::json!("ru,es");
+        d.check().unwrap();
+        r.ui.form.tabs[1] = crate::form::Tab::ready(d, &r.home.join("config.toml"), None);
+        r.press(KeyCode::Char('s'));
+        r.press(KeyCode::Tab);
+        let screen = r.draw();
+        for l in screen
+            .lines()
+            .filter(|l| l.contains("Repos") || l.contains("/s") || l.contains("add a repo"))
+        {
+            println!("  |{}", l.trim_end());
+        }
+        assert!(screen.contains("HealthSamurai/sansara"), "{screen}");
+        assert!(screen.contains("~/src/sansara, ~/src/sansara-*"));
+        assert!(screen.contains("[+] add a repo"));
+        // Click [+], type, enter: a new entry at the end of the list.
+        let (x, y) = r.locate("[+] add a repo");
+        r.click(x, y);
+        r.press(KeyCode::Enter);
+        for c in "healthsamurai/aidbox: ~/src/aidbox".chars() {
+            r.press(KeyCode::Char(c));
+        }
+        let screen = r.draw();
+        assert!(
+            screen.contains("healthsamurai/aidbox: ~/src/aidbox▏"),
+            "{screen}"
+        );
+        r.press(KeyCode::Enter);
+        let text = std::fs::read_to_string(r.home.join("config.toml")).unwrap();
+        assert!(
+            text.contains(
+                "[[writer.repos]]\ngithub = \"healthsamurai/aidbox\"\npaths = [\"~/src/aidbox\"]"
+            ),
+            "{text}"
+        );
+        println!("  -> added healthsamurai/aidbox: ~/src/aidbox");
+        // Edit the 2nd (atomic-ehr/codegen): give it a local clone.
+        let (x, y) = r.locate("atomic-ehr/codegen");
+        r.click(x, y);
+        r.press(KeyCode::Enter);
+        for c in ": ~/src/codegen".chars() {
+            r.press(KeyCode::Char(c));
+        }
+        r.press(KeyCode::Enter);
+        // Remove the 3rd (ryukzak/samurai-radio).
+        let (x, y) = r.locate("ryukzak/samurai-radio");
+        r.click(x, y);
+        r.press(KeyCode::Char('x'));
+        let text = std::fs::read_to_string(r.home.join("config.toml")).unwrap();
+        let repos =
+            crate::config::Repo::list(&crate::config::track_table(&text, "writer").unwrap());
+        let got: Vec<String> = repos.iter().map(|r| r.text()).collect();
+        println!("  -> {got:?}");
+        assert_eq!(
+            got,
+            [
+                "HealthSamurai/sansara: ~/src/sansara, ~/src/sansara-*",
+                "atomic-ehr/codegen: ~/src/codegen",
+                "healthsamurai/aidbox: ~/src/aidbox"
+            ]
+        );
+        // Everything else in the file is as it was (comments included).
+        assert!(text.contains("# every local clone; globs allowed"));
+        assert!(text.contains("[writer.sources.blog]"));
+        assert_eq!(
+            crate::config::track_table(&text, "voice").unwrap(),
+            crate::config::track_table(&fixture, "voice").unwrap()
+        );
+        // A bad name is refused and stays in the editor.
+        let (x, y) = r.locate("[+] add a repo");
+        r.click(x, y);
+        r.press(KeyCode::Enter);
+        for c in "not-a-repo".chars() {
+            r.press(KeyCode::Char(c));
+        }
+        r.press(KeyCode::Enter);
+        assert!(r.ui.form.editing.is_some());
+        let screen = r.draw();
+        assert!(screen.contains("is not owner/name"), "{screen}");
+        println!("  -> \"not-a-repo\" refused: not owner/name");
     }
 }

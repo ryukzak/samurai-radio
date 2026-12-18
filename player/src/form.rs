@@ -145,6 +145,9 @@ pub struct Form {
     note: Option<(String, Instant)>,
     /// "config.toml: reloaded 14:32:05", or what is wrong with it.
     pub file_status: Option<(String, bool)>,
+    /// While typing a repo of the Writer tab: its place in the list (the
+    /// list's length: a new one).
+    pub editing_repo: Option<usize>,
 }
 
 impl Form {
@@ -156,6 +159,7 @@ impl Form {
             editing: None,
             note: None,
             file_status: None,
+            editing_repo: None,
         }
     }
 
@@ -327,14 +331,87 @@ impl Form {
 
     fn rows(&self) -> usize {
         match &self.current_tab().source {
-            Source::Ready { descriptor, .. } => descriptor.settings.len(),
+            Source::Ready { descriptor, .. } => {
+                descriptor.settings.len() + self.repos().map_or(0, |r| r.len() + 1)
+            }
             Source::Missing(_) => 0,
+        }
+    }
+
+    /// The Writer tab's repos list (`[[writer.repos]]`), when it is open.
+    pub fn repos(&self) -> Option<Vec<crate::config::Repo>> {
+        let tab = self.current_tab();
+        match &tab.source {
+            Source::Ready { config, .. } if tab.track == "writer" => {
+                Some(crate::config::Repo::list(&config.table))
+            }
+            _ => None,
+        }
+    }
+
+    /// The selected repo (its place; the list's length: the "add" row).
+    pub fn selected_repo(&self) -> Option<usize> {
+        let Source::Ready { descriptor, .. } = &self.current_tab().source else {
+            return None;
+        };
+        let n = self.repos()?.len();
+        let i = self.row.checked_sub(descriptor.settings.len())?;
+        (i <= n).then_some(i)
+    }
+
+    /// Saves repo `i` (None: removes it) into config.toml and re-reads the
+    /// Writer tab.
+    fn save_repo(&mut self, i: usize, repo: Option<crate::config::Repo>) -> FormOut {
+        let Some(config) = self.config("writer") else {
+            return FormOut::Nothing;
+        };
+        let path = config.path.clone();
+        let count = self.repos().map_or(0, |r| r.len());
+        if repo.is_none() && i >= count {
+            return FormOut::Nothing;
+        }
+        match crate::config::save_repo(&path, i, repo.as_ref()) {
+            Ok(()) => {
+                self.reload("writer");
+                self.say(match &repo {
+                    Some(r) if i == count => format!("repo added: {}", r.text()),
+                    Some(r) => format!("repo saved: {}", r.text()),
+                    None => "repo removed".into(),
+                });
+                // The selection stays on the list.
+                self.row = self.row.min(self.rows().saturating_sub(1));
+                FormOut::Changed {
+                    track: "writer".into(),
+                    key: "repos".into(),
+                }
+            }
+            Err(e) => {
+                self.say(format!("not saved: {e:#}"));
+                FormOut::Nothing
+            }
         }
     }
 
     pub fn key(&mut self, key: FormKey) -> FormOut {
         if self.editing.is_some() {
             return self.edit_key(key);
+        }
+        if let Some(i) = self.selected_repo() {
+            let repos = self.repos().unwrap_or_default();
+            match key {
+                FormKey::Enter => {
+                    self.editing = Some(repos.get(i).map(|r| r.text()).unwrap_or_default());
+                    self.editing_repo = Some(i);
+                    return FormOut::Nothing;
+                }
+                FormKey::Reset | FormKey::Char('x') if i < repos.len() => {
+                    return self.save_repo(i, None);
+                }
+                FormKey::Left | FormKey::Right | FormKey::Reset | FormKey::Char(_) => {
+                    return FormOut::Nothing;
+                }
+                _ => {}
+            }
         }
         match key {
             FormKey::Up => self.row = self.row.saturating_sub(1),
@@ -447,9 +524,23 @@ impl Form {
             FormKey::Backspace => {
                 text.pop();
             }
-            FormKey::Cancel => self.editing = None,
+            FormKey::Cancel => {
+                self.editing = None;
+                self.editing_repo = None;
+            }
             FormKey::Enter => {
                 let text = self.editing.take().unwrap_or_default();
+                if let Some(i) = self.editing_repo.take() {
+                    return match crate::config::Repo::parse(&text) {
+                        Ok(repo) => self.save_repo(i, repo),
+                        Err(e) => {
+                            self.say(format!("not saved: {e:#}"));
+                            self.editing = Some(text);
+                            self.editing_repo = Some(i);
+                            FormOut::Nothing
+                        }
+                    };
+                }
                 return self.save(Some(SettingValue::Text(text)));
             }
             _ => {}
