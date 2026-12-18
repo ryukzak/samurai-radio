@@ -1,7 +1,7 @@
 # Samurai Radio, track 1: the player.
 CARGO ?= cargo
 
-.PHONY: build test demo-roll demo-pfx demo-pfx-headless demo-p1 demo-p1-headless demo-p2 demo-p2-headless demo-p3 demo-p3-headless demo-p3b demo-p3b-headless demo-p3c demo-p3c-headless demo-hotfix demo-small demo-small-headless
+.PHONY: build test demo-roll demo-pfx demo-pfx-headless demo-p1 demo-p1-headless demo-p2 demo-p2-headless demo-p3 demo-p3-headless demo-p3b demo-p3b-headless demo-p3c demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
 
 build:
 	$(CARGO) build --release
@@ -144,6 +144,62 @@ demo-p3c-headless:
 	@$(CARGO) test --quiet --test p3c_pty -- --test-threads=1 --nocapture 2>&1 | grep -v '^$$'
 	@echo "--- quieter noise (hiss, crackle 0.35) and Breaking news skips the minimum gap:"
 	@$(CARGO) test --lib -- breaking defaults_and_file_values the_player_tab 2>&1 | grep '^test \|test result'
+
+# P3d "Timeline manages jingles" + one config.toml. The station TUI (as
+# demo-p3b) in a throwaway RADIO_HOME made by demo/p3d-home.sh: config.toml
+# is the contract fixture (hiss 0.55, repos list), aired/ has two past
+# jingles (one skipped). Try: the timeline shows past jingles dimmed (↑ to
+# them: the studio shows their text); kind badges everywhere; g news,
+# i routine menu, r retro (today | this week); a or [+] on a timeline row
+# writes a NEW jingle for that slot (kind menu, then writing… voicing…
+# ready); [ ] move ±1 min, { } ±5 min, drag a row onto another; R
+# regenerates the text, o listens, k skips the airing jingle, ←/→ seek
+# ±5 s inside it; h hides aired, f cycles the kind filter; s settings:
+# Writer tab has the repos list (enter edit, x remove). Edit
+# $$RADIO_HOME/config.toml in an editor while it runs: within a second the
+# LOG says "config.toml: reloaded" (bad TOML: the error, last values kept).
+# make demo-p3d AO=null is silent.
+demo-p3d:
+	@$(CARGO) build --release --quiet
+	@H=$$(sh demo/p3d-home.sh); top=$$(git rev-parse --show-toplevel); \
+	for t in writer voice; do \
+	  T=$$(echo $$t | tr a-z A-Z); \
+	  if [ -n "$$(eval echo \$${RADIO_$${T}_BIN:-})" ] || command -v radio-$$t >/dev/null || [ -x "$$top/$$t/target/release/radio-$$t" ]; then \
+	    echo "$$t: the real radio-$$t"; \
+	  else export RADIO_$${T}_BIN=$$PWD/demo/fake-bin/radio-$$t; echo "$$t: not built, using the stand-in demo/fake-bin/radio-$$t"; fi; \
+	done; echo "RADIO_HOME=$$H (edit $$H/config.toml while it runs)"; sleep 1; \
+	RADIO_HOME=$$H ./target/release/radio-player $(if $(AO),--ao $(AO)); \
+	echo "RADIO_HOME was $$H"; for d in scripts segments aired state state/replaced logs; do echo "$$d/:"; ls $$H/$$d 2>/dev/null; done; \
+	echo "(rm -rf $$H when done)"
+
+# Silent and offline: the P3d tests with their transcript (fake writer and
+# voice, temp RADIO_HOME only; ~/.samurai-radio is never touched), then the
+# studio flow of demo-p3b-headless validated against contracts/.
+demo-p3d-headless:
+	@echo "=== kinds, badges, timeline (aired rows, slots, clock-only times)"
+	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture kind:: timeline:: 2>&1 | grep -v '^$$'
+	@echo "=== jingle seek (±5 s) and skip (fade, aired as skipped)"
+	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture seek_inside_a_jingle_and_skip_it 2>&1 | grep -v '^$$'
+	@echo "=== the timeline manages jingles (regenerate, move, add at a slot, keys act on the ▸ row, drag, older writer, marks, filter, suggestions, when written)"
+	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture regenerate_replaces move_a_planned add_a_jingle_at timeline_keys_act_on_the_picked_row on_a_music_row_the_jingle_keys_refuse jingle_keys_refuse_while_the_log a_pending_pick_survives two_overlapping_writes a_jingle_before_a_later_episode schedule:: an_older_writer drag_a_jingle the_studio_marks kind_badges schedule_suggestions written_is_relative the_wide_screen_at_170 2>&1 | grep -v '^$$'
+	@echo "=== config.toml: self-documenting, in-place edits, live reload, bad edits, migration, race, repos list"
+	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture config:: the_writer_tab 2>&1 | grep -v '^$$'
+	@echo "=== the studio flow, validated"
+	@$(MAKE) --no-print-directory demo-p3b-headless 2>&1 | tail -3
+
+# PT: when each jingle was written / voiced (relative under
+# jingle_age_relative_hours, then the clock; "~" = the file's mtime).
+# The helper and render tests, then the studio flow (fake writer/voice,
+# a temp RADIO_HOME, silent) and the ages its headless JSON reports.
+demo-pt:
+	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture written_is_relative a_guessed_time jingle_ages written_and_voiced_times jingle_age 2>&1 | grep -v '^$$'
+	@$(CARGO) build --release --quiet
+	@H=$$(sh demo/p3b-home.sh --no-feed); \
+	RADIO_HOME=$$H RADIO_WRITER_BIN=$$PWD/demo/fake-bin/radio-writer RADIO_VOICE_BIN=$$PWD/demo/fake-bin/radio-voice \
+	  ./target/release/radio-player --headless --studio-test --ao null > $$H/events.jsonl; rc=$$?; \
+	grep '"event":"jingles"' $$H/events.jsonl | tail -1 | tr '{' '\n' | grep '"key"' | \
+	  sed -E 's/.*"created_at":([^,]*),.*"key":"([^"]*)".*"voiced_age":([^,]*),"voiced_at":([^,]*),.*"written_age":([^,}]*).*/\2  written \5 (\1)  voiced \3 (\4)/'; \
+	rm -rf $$H; echo "studio test exit $$rc"; [ $$rc -eq 0 ]
 
 # PFX "Radio break-in": music -> static rises under it -> the music ducks
 # -> the jingle (fx-001, 10.7 s) -> a static tail -> the music returns.

@@ -47,7 +47,7 @@ OPTIONS:
     --resume       headless: resume from and save to the state file, like the
                    TUI (by default headless leaves it alone)
     --air-test     headless: set the min gap to 0 through the settings form
-                   (writes config/player.toml), air what is ready in
+                   (writes [player] in config.toml), air what is ready in
                    segments/, move radio-effect sliders during an
                    am_1930s segment, then check the pause fade out and in;
                    exit 0 only if all of it worked (default 120 s at most)
@@ -78,7 +78,7 @@ MOUSE: click a pane to focus it; the wheel scrolls the timeline, studio,
       Dialogs: fields and buttons; a click outside cancels. Every key in
       the bottom bar is clickable. Settings > Screen > Mouse turns it off.
 ENV:  RADIO_HOME (default ~/.samurai-radio): the feed cache is cache/mfp.json,
-      the resume point state/player.json, settings config/<track>.toml;
+      the resume point state/player.json, settings config.toml (one table per track);
       segments/ is aired, aired/ written.
       The schedule is kept in state/player-schedule.json; tool output goes
       to logs/<tool>.log.
@@ -328,6 +328,8 @@ fn run(mut args: Args) -> Result<ExitCode> {
         ao: args.ao.clone(),
     };
     let (deck, events) = Deck::start(&options)?;
+    // Creates config.toml (from the old files) before the player reads it.
+    let form = Form::discover();
     let station = Station::new(
         choice.app,
         PlayerSettings::load(),
@@ -345,7 +347,7 @@ fn run(mut args: Args) -> Result<ExitCode> {
         &deck,
         &events,
         station,
-        Form::discover(),
+        form,
         choice.start,
         state_path.as_deref(),
     );

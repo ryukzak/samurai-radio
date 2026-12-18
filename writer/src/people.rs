@@ -614,7 +614,11 @@ mod tests {
         let mut best = HashMap::new();
         best.insert(s("nino.beridze@example.com"), s("Nino Beridze"));
         let raw = vec![
-            (s("nino.beridze@example.com"), s("nino.beridze@example.com"), 2),
+            (
+                s("nino.beridze@example.com"),
+                s("nino.beridze@example.com"),
+                2,
+            ),
             (s("Ivan Petrov"), s("ivan@example.com"), 1),
             (s("Nino Beridze"), s("nino.beridze@example.com"), 1),
             (

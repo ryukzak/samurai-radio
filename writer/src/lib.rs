@@ -12,6 +12,9 @@
 //!
 //! CAL: [`calendar`] reminders (EventKit behind a trait, `[writer.calendar]`) and the
 //! [`reminder`] jingle.
+//! W3: [`sources`] (the desk's inbox: git, GitHub, CI items with scores, `used_in`, the
+//! `inbox/items.json` cache), [`inbox`] (seen/archived marks) and [`compose`] (`git-news --from`
+//! items, `regenerate`).
 //!
 //! T1: setup wizard + GitHub/blog collectors (kept, not used by T2a).
 //!
@@ -22,6 +25,7 @@ pub mod blog;
 pub mod calendar;
 pub mod cfgfile;
 pub mod collect;
+pub mod compose;
 pub mod config;
 pub mod desk;
 pub mod event;
@@ -31,6 +35,7 @@ pub mod gh;
 pub mod github;
 pub mod gitlog;
 pub mod headline;
+pub mod inbox;
 pub mod lang;
 pub mod llm;
 pub mod merges;
@@ -46,6 +51,7 @@ pub mod routine;
 pub mod score;
 pub mod settings;
 pub mod setup;
+pub mod sources;
 pub mod speak;
 pub mod status;
 pub mod store;

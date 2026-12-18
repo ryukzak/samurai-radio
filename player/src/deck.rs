@@ -158,6 +158,7 @@ impl Deck {
             Out::SegmentPause(p) => self.segment.set_paused(*p)?,
             Out::SegmentVolume(v) => self.segment.set_volume_f(*v)?,
             Out::SegmentSeek(t) => self.segment.seek_to(*t)?,
+            Out::SegmentStop => self.segment.stop()?,
             // The static's commands never wait for mpv's reply, so the
             // loop never stalls (not even on an mpv still starting); mpv
             // runs them in order. `af` reads back the graph it took.

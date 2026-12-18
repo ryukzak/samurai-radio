@@ -65,6 +65,8 @@ pub struct Queue {
     pub failed: HashMap<String, String>,
     /// The automatic worker is running.
     pub worker: bool,
+    /// The worker's state is `working` (the header badge shows only then).
+    pub working: bool,
 }
 
 impl Queue {
@@ -93,7 +95,7 @@ impl Queue {
         // worker found nothing it will voice: the scripts left are ones it
         // skips (failed before, not voiceable) or newer than its last look,
         // so nothing is shown as queued and the badge hides.
-        let busy = worker.is_some_and(|w| w.current.is_some());
+        let busy = worker.is_some_and(|w| w.working);
         let mut waiting: Vec<&Jingle> = if busy {
             list.iter()
                 .filter(|j| j.origin == Origin::Script && !j.voiced())
@@ -115,20 +117,22 @@ impl Queue {
             estimate: worker.and_then(|w| w.last_render_s).or(own_estimate),
             failed,
             worker: worker.is_some(),
+            working: worker.is_some_and(|w| w.working),
         }
     }
 
     pub fn label(&self, j: &Jingle) -> Label {
-        if let Some(seconds) = j.duration() {
-            return Label::Voiced {
-                seconds,
-                library: j.origin == Origin::Library,
-            };
-        }
+        // Being voiced again (R) wins over the old audio.
         if let Some(s) = self.voicing.get(&j.id) {
             return Label::Voicing {
                 seconds: *s,
                 estimate: self.estimate,
+            };
+        }
+        if let Some(seconds) = j.duration() {
+            return Label::Voiced {
+                seconds,
+                library: j.origin == Origin::Library,
             };
         }
         if let Some(why) = self.failed.get(&j.id) {
@@ -140,8 +144,13 @@ impl Queue {
         }
     }
 
-    /// "🎙 voicing 1 · 2 waiting" while the voice works; None when idle.
+    /// "🎙 voicing 1 · 2 waiting" while the worker's state is `working`;
+    /// None when it is idle, stopped or absent (a `v` render shows in its
+    /// row only).
     pub fn badge(&self) -> Option<String> {
+        if !self.working {
+            return None;
+        }
         match (self.voicing.len(), self.waiting.len()) {
             (0, 0) => None,
             (0, w) => Some(format!("🎙 {w} waiting")),
@@ -165,9 +174,15 @@ mod tests {
             origin: Origin::Script,
             id: id.into(),
             kind: "aside".into(),
+            info: crate::kind::KindInfo::of("aside"),
+            hand: false,
+            sources: vec![],
             title: id.into(),
             text: "text".into(),
             created: Some(t0 + chrono::TimeDelta::minutes(created_min)),
+            created_guessed: false,
+            voiced_at: None,
+            voiced_guessed: false,
             priority,
             expires: Some(t0 + chrono::TimeDelta::hours(6)),
             script: Some(PathBuf::from(format!("{id}.script.json"))),
@@ -184,6 +199,7 @@ mod tests {
 
     fn worker(current: Option<&str>) -> VoiceWorker {
         VoiceWorker {
+            working: current.is_some(),
             current: current.map(String::from),
             seconds: 14,
             queue: 2,
@@ -235,7 +251,13 @@ mod tests {
         let voicing = HashMap::from([("b".to_string(), 3)]);
         let q = Queue::new(&list, voicing, None, &HashMap::new(), Some(12.2), now());
         assert_eq!(q.label(&list[1]).text(), "⠸ voicing 3 s (≈12 s)");
-        assert_eq!(q.badge().as_deref(), Some("🎙 voicing 1"));
+        assert_eq!(q.badge(), None, "no worker working: no badge");
+        // An idle worker while a `v` render runs: still no badge.
+        let mut w = worker(None);
+        w.last_render_s = None;
+        let voicing = HashMap::from([("b".to_string(), 3)]);
+        let q = Queue::new(&list, voicing, Some(&w), &HashMap::new(), None, now());
+        assert_eq!(q.badge(), None, "idle worker: no badge");
         // An idle worker with nothing to do: no badge.
         let mut w = worker(None);
         w.last_render_s = None;

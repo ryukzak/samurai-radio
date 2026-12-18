@@ -1,0 +1,18 @@
+#!/bin/sh
+# Stub `gh` for the W3 tests and demo: answers from recorded JSON in $GH_DATA
+# (<owner>__<name>.<pr|release|run|repo>.json); logs every call to $GH_LOG.
+# Only read-only commands exist here: auth status, repo view, pr/release/run list.
+[ -n "$GH_LOG" ] && echo "gh $*" >> "$GH_LOG"
+case "$1 $2" in
+  "auth status")
+    if [ -f "$GH_DATA/signed-out" ]; then echo "You are not logged into any GitHub hosts." >&2; exit 1; fi
+    exit 0 ;;
+  "repo view") repo=$3; what=repo ;;
+  "pr list") repo=$4; what=pr ;;
+  "release list") repo=$4; what=release ;;
+  "run list") repo=$4; what=run ;;
+  *) echo "stub gh: unsupported: $*" >&2; exit 1 ;;
+esac
+f="$GH_DATA/$(echo "$repo" | sed 's#/#__#').$what.json"
+[ -f "$f" ] || { echo "HTTP 404: Not Found ($repo)" >&2; exit 1; }
+cat "$f"

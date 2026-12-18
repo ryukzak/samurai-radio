@@ -25,7 +25,7 @@ for id in fx-001-breaking fx-002-roundup fx-003-station-id fx-004-expired; do
 done
 if [ -n "${1:-}" ]; then
   # P3 shows automatic airing: since P3b the default is manual.
-  printf 'air_mode = "auto"\nmin_gap_minutes = %s\n' "$1" > "$home/config/player.toml"
+  printf '[player]\nair_mode = "auto"\nmin_gap_minutes = %s\n' "$1" > "$home/config.toml"
 fi
 for f in cache/mfp.json state/player.json; do
   if [ -f "$HOME/.samurai-radio/$f" ]; then

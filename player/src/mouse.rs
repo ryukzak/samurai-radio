@@ -60,6 +60,8 @@ pub enum Target {
         entry: Option<u64>,
         jingle: Option<String>,
         episode: Option<usize>,
+        /// The row's identity ([`crate::timeline::Row::id`]).
+        id: String,
     },
     /// A row of the studio's list.
     StudioRow(Sel),
@@ -91,6 +93,8 @@ pub enum Target {
     PickerMinutes(bool),
     /// A context menu's item `i`.
     MenuItem(usize),
+    /// The [+] on timeline row `i`: add a jingle at its place.
+    AddAt(usize),
 }
 
 /// The clickable rectangles of one drawn screen, bottom first.
@@ -125,7 +129,7 @@ impl Hits {
                 Target::Cancel => return None,
                 Target::Volume | Target::VolumeBar => Wheel::Volume,
                 Target::Pane(p) => Wheel::Pane(*p),
-                Target::TimelineRow { .. } => Wheel::Pane(Pane::Timeline),
+                Target::TimelineRow { .. } | Target::AddAt(_) => Wheel::Pane(Pane::Timeline),
                 Target::StudioRow(_) => Wheel::Pane(Pane::Studio),
                 Target::PlaylistRow(_) => Wheel::Pane(Pane::Playlist),
                 Target::SettingRow(_) | Target::Slider { .. } | Target::SettingToggle(_) => {
@@ -301,6 +305,7 @@ mod tests {
                     entry: Some(7),
                     jingle: None,
                     episode: None,
+                    id: "entry:7".into(),
                 },
             ),
             (r(0, 0, 100, 50), Target::Cancel),
@@ -323,7 +328,8 @@ mod tests {
                 index: 3,
                 entry: Some(7),
                 jingle: None,
-                episode: None
+                episode: None,
+                id: "entry:7".into(),
             })
         );
         assert_eq!(open.wheel_at(3, 5), Some(Wheel::Pane(Pane::Timeline)));

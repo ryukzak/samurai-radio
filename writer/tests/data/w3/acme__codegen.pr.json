@@ -1,0 +1,12 @@
+[
+  {"number": 233, "title": "TS: emit enums for bound value sets", "author": {"login": "alice-dev", "name": "Alice Smith", "is_bot": false},
+   "mergedAt": "2026-12-18T12:30:00Z", "mergeCommit": {"oid": "@SHA_PR@"}, "url": "https://github.com/acme/codegen/pull/233",
+   "additions": 412, "deletions": 96, "changedFiles": 9, "headRefName": "feature/enums",
+   "body": "Fixes #198. Bound value sets now become TypeScript enums, so editors complete the codes."},
+  {"number": 234, "title": "Bump serde from 1.0.1 to 1.0.2", "author": {"login": "app/dependabot", "is_bot": true},
+   "mergedAt": "2026-12-18T13:00:00Z", "mergeCommit": {"oid": "1111111111111111111111111111111111111111"}, "url": "https://github.com/acme/codegen/pull/234",
+   "additions": 2, "deletions": 2, "changedFiles": 1, "headRefName": "dependabot/cargo/serde", "body": ""},
+  {"number": 100, "title": "An old one", "author": {"login": "bob"},
+   "mergedAt": "2026-11-28T10:00:00Z", "mergeCommit": {"oid": "2222222222222222222222222222222222222222"}, "url": "https://github.com/acme/codegen/pull/100",
+   "additions": 10, "deletions": 1, "changedFiles": 1, "headRefName": "old", "body": "old"}
+]
