@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::{DateTime, Local, TimeDelta};
+use chrono::{DateTime, Local, TimeDelta, Utc};
 
 use crate::app::App;
 use crate::jingles::{self, Jingle, Origin};
@@ -119,6 +119,8 @@ pub struct Input<'a> {
     pub pending: &'a [PendingRow],
     /// How many episodes after this one to plan.
     pub episodes_ahead: usize,
+    /// Jingle ages are relative under this many hours (player setting).
+    pub age_hours: f64,
 }
 
 /// The rows, and the index of the row that is on now.
@@ -207,9 +209,9 @@ fn item_row(at: DateTime<Local>, item: Item, input: &Input) -> (Row, f64, String
                 .map(|j| j.info.clone())
                 .unwrap_or_else(|| KindInfo::of(&e.kind));
             let mut text = format!("{} · {}", e.title, voice_state(j, input.progress));
-            // When it was written (relative under 4 hours).
-            if let Some(c) = j.and_then(|j| j.created) {
-                text.push_str(&format!(" · ✎ {}", written(c, input.now)));
+            // When it was written (relative under the setting's hours).
+            if let Some(w) = j.and_then(|j| written_label(j, input.now, input.age_hours)) {
+                text.push_str(&format!(" · ✎ {w}"));
             }
             let mut row = Row::new(Some(at), Tone::Jingle, text);
             row.badge = Some((info.badge(), info.kind));
@@ -579,24 +581,65 @@ pub fn relative(at: DateTime<Local>, now: DateTime<Local>) -> String {
     }
 }
 
-/// When a jingle was written (generated): relative while it is fresh
-/// (under 4 hours: "just now", "12 min ago", "2 h 05 min ago"), then the
-/// clock time ("09:12"), with the date when it was another day
-/// ("Dec 17 09:12").
-pub fn written(created: DateTime<chrono::Utc>, now: DateTime<Local>) -> String {
-    let at = created.with_timezone(&Local);
-    let secs = (now - at).num_seconds().max(0);
+/// The default for the `jingle_age_relative_hours` player setting.
+pub const AGE_RELATIVE_HOURS: f64 = 4.;
+
+/// How long ago a jingle was written or voiced: relative while it is
+/// fresh (under `relative_hours`: "just now", "12 min ago",
+/// "2 h 05 min ago"; a time in the future is "just now"), then the clock
+/// time ([`clock_time`]: "09:12", "yesterday 18:30", "Tue 09:10",
+/// "Dec 8 09:10"). Computed at draw time, so it stays live.
+pub fn written(at: DateTime<Utc>, now: DateTime<Local>, relative_hours: f64) -> String {
+    let secs = (now.with_timezone(&Utc) - at).num_seconds().max(0);
     if secs < 60 {
         "just now".into()
-    } else if secs < 3600 {
+    } else if (secs as f64) < relative_hours * 3600. && secs < 3600 {
         format!("{} min ago", secs / 60)
-    } else if secs < 4 * 3600 {
+    } else if (secs as f64) < relative_hours * 3600. {
         format!("{} h {:02} min ago", secs / 3600, secs % 3600 / 60)
-    } else if at.date_naive() == now.date_naive() {
-        at.format("%H:%M").to_string()
     } else {
-        at.format("%b %-d %H:%M").to_string()
+        clock_time(at, now)
     }
+}
+
+/// The clock time of `at`: "09:12" today, "yesterday 18:30", "Tue 09:10"
+/// within the week, "Dec 8 09:10" before that (or on a later day).
+pub fn clock_time(at: DateTime<Utc>, now: DateTime<Local>) -> String {
+    let at = at.with_timezone(&Local);
+    match (now.date_naive() - at.date_naive()).num_days() {
+        0 => at.format("%H:%M").to_string(),
+        1 => at.format("yesterday %H:%M").to_string(),
+        2..=6 => at.format("%a %H:%M").to_string(),
+        _ => at.format("%b %-d %H:%M").to_string(),
+    }
+}
+
+/// "~" when a time is only a guess (a segment file's mtime, for segments
+/// written before `created_at` / `voiced_at`).
+pub fn guess_mark(guessed: bool) -> &'static str {
+    if guessed { "~" } else { "" }
+}
+
+/// A jingle's written age, "~" marking a guess ("~25 min ago").
+pub fn written_label(j: &Jingle, now: DateTime<Local>, relative_hours: f64) -> Option<String> {
+    j.created.map(|c| {
+        format!(
+            "{}{}",
+            guess_mark(j.created_guessed),
+            written(c, now, relative_hours)
+        )
+    })
+}
+
+/// A jingle's voiced age, "~" marking a guess.
+pub fn voiced_label(j: &Jingle, now: DateTime<Local>, relative_hours: f64) -> Option<String> {
+    j.voiced_at.map(|v| {
+        format!(
+            "{}{}",
+            guess_mark(j.voiced_guessed),
+            written(v, now, relative_hours)
+        )
+    })
 }
 
 #[cfg(test)]
@@ -610,21 +653,49 @@ mod tests {
     #[test]
     fn written_is_relative_under_four_hours() {
         use chrono::TimeZone;
+        // A Friday.
         let now = Local.with_ymd_and_hms(2026, 12, 18, 15, 0, 0).unwrap();
-        let ago = |s: i64| written((now - TimeDelta::seconds(s)).with_timezone(&Utc), now);
-        println!("jingle written (now 15:00):");
+        let ago =
+            |s: i64, h: f64| written((now - TimeDelta::seconds(s)).with_timezone(&Utc), now, h);
+        println!("jingle written (now Fri 15:00):");
         for (s, want) in [
             (-20, "just now"),
-            (40, "just now"),
+            (-2 * 86400, "just now"),
+            (0, "just now"),
+            (59, "just now"),
+            (5 * 60, "5 min ago"),
             (12 * 60 + 30, "12 min ago"),
             (3600 + 5 * 60, "1 h 05 min ago"),
+            (3600 + 20 * 60, "1 h 20 min ago"),
             (4 * 3600 - 60, "3 h 59 min ago"),
             (4 * 3600, "11:00"),
-            (16 * 3600, "Dec 17 23:00"),
+            (15 * 3600, "00:00"),
+            (16 * 3600, "yesterday 23:00"),
+            (20 * 3600 + 30 * 60, "yesterday 18:30"),
+            (3 * 86400 + 5 * 3600 + 50 * 60, "Tue 09:10"),
+            (10 * 86400, "Dec 8 15:00"),
         ] {
-            println!("  {s:>6} s before: {}", ago(s));
-            assert_eq!(ago(s), want);
+            println!("  {s:>7} s before: {}", ago(s, 4.));
+            assert_eq!(ago(s, 4.), want, "{s} s");
         }
+        // The setting moves the switch to the clock.
+        assert_eq!(ago(5 * 3600, 6.), "5 h 00 min ago");
+        assert_eq!(ago(5 * 60, 0.), "14:55");
+        assert_eq!(ago(30, 0.), "just now");
+    }
+
+    #[test]
+    fn a_guessed_time_is_marked() {
+        let now = Local::now();
+        let mut j = jingle("seg:old", "news", "old", "Old news.");
+        assert_eq!(written_label(&j, now, 4.), None);
+        j.created = Some(now.with_timezone(&Utc) - TimeDelta::minutes(25));
+        assert_eq!(written_label(&j, now, 4.).unwrap(), "25 min ago");
+        j.created_guessed = true;
+        assert_eq!(written_label(&j, now, 4.).unwrap(), "~25 min ago");
+        j.voiced_at = Some(now.with_timezone(&Utc) - TimeDelta::minutes(3));
+        j.voiced_guessed = true;
+        assert_eq!(voiced_label(&j, now, 4.).unwrap(), "~3 min ago");
     }
 
     fn texts(p: &Plan) -> Vec<String> {
@@ -659,6 +730,9 @@ mod tests {
             title: title.into(),
             text: text.into(),
             created: None,
+            created_guessed: false,
+            voiced_at: None,
+            voiced_guessed: false,
             script: None,
             segment_json: None,
             ready: None,
@@ -723,6 +797,7 @@ mod tests {
             progress: &progress,
             pending: &[],
             episodes_ahead: 2,
+            age_hours: AGE_RELATIVE_HOURS,
         };
         let p = plan(&input);
         let t = texts(&p);
@@ -821,6 +896,7 @@ mod tests {
             progress: &progress,
             pending: &[],
             episodes_ahead: 0,
+            age_hours: AGE_RELATIVE_HOURS,
         });
         let t = texts(&p);
         assert!(

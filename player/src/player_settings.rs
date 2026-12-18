@@ -179,6 +179,16 @@ pub fn descriptor() -> Descriptor {
             "default": "", "live": true,
             "help": "The git repo g reads for news (radio-writer git-news --repo). Empty: the git top level of the folder the player was started in.",
         }),
+        whole(number(
+            "jingle_age_relative_hours",
+            "Jingle age: relative for",
+            STUDIO,
+            crate::timeline::AGE_RELATIVE_HOURS,
+            (0., 48., 1.),
+            Some("h"),
+            true,
+            "When a jingle was written or voiced shows as \"25 min ago\" for this long, then as the clock time (\"14:05\", \"yesterday 18:30\", \"Tue 09:10\"). 0: always the clock time. \"~\" marks a time taken from the file (older segments).",
+        )),
         json!({
             "key": "transition", "label": "Radio break-in", "group": TRANSITION, "type": "bool",
             "default": true, "live": true,
@@ -282,6 +292,9 @@ pub struct PlayerSettings {
     pub news_repo: String,
     /// Mouse capture in the TUI.
     pub mouse: bool,
+    /// Jingle ages read "25 min ago" under this many hours, then the
+    /// clock time.
+    pub jingle_age_relative_hours: f64,
     /// The radio break-in (PFX).
     pub transition: Transition,
 }
@@ -359,6 +372,7 @@ impl PlayerSettings {
             },
             news_repo: text("news_repo").trim().to_string(),
             mouse: flag("mouse", true),
+            jingle_age_relative_hours: n("jingle_age_relative_hours"),
             transition: Transition {
                 on: flag("transition", true),
                 static_in: n("static_in_seconds"),
@@ -448,6 +462,7 @@ mod tests {
             "breaking news skips the gap by default"
         );
         assert!(s.mouse, "the mouse is on by default");
+        assert_eq!(s.jingle_age_relative_hours, 4., "ages relative for 4 h");
         assert_eq!(s.transition, Transition::default(), "the break-in, on");
         let mut table = toml::Table::new();
         table.insert("hiss".into(), toml::Value::Float(0.9));
@@ -457,6 +472,7 @@ mod tests {
         table.insert("transition".into(), toml::Value::Boolean(false));
         table.insert("static_in_seconds".into(), toml::Value::Float(2.5));
         table.insert("tuning_sweep".into(), toml::Value::Boolean(true));
+        table.insert("jingle_age_relative_hours".into(), toml::Value::Integer(12));
         let c = Config {
             path: Default::default(),
             track: "player".into(),
@@ -469,5 +485,6 @@ mod tests {
         assert!(!s.breaking_skips_gap);
         assert!(!s.transition.on && s.transition.tuning_sweep);
         assert_eq!(s.transition.static_in, 2.5);
+        assert_eq!(s.jingle_age_relative_hours, 12.);
     }
 }
