@@ -10,6 +10,7 @@ pub mod headless;
 pub mod home;
 pub mod jingles;
 pub mod jobs;
+pub mod lock;
 pub mod mouse;
 pub mod mpv;
 pub mod player_settings;

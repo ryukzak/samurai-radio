@@ -19,6 +19,9 @@ use radio_player::state::{self, Saved};
 use radio_player::station::{Spool, Station};
 use radio_player::tui;
 
+/// Exit code when another player already holds this RADIO_HOME (AIR-3).
+const LOCKED_EXIT: u8 = 3;
+
 const USAGE: &str = "\
 radio-player — Samurai Radio (plays music for programming through mpv)
 
@@ -256,6 +259,26 @@ fn studio_tone() -> Result<PathBuf> {
 }
 
 fn run(mut args: Args) -> Result<ExitCode> {
+    // One on-air player per RADIO_HOME (AIR-3). Taken before anything reads
+    // the restart marker, so a refused second player leaves it alone.
+    let _lock = if args.headless {
+        None
+    } else {
+        let path = radio_player::lock::default_path();
+        match radio_player::lock::take(&path)
+            .with_context(|| format!("cannot lock {}", path.display()))?
+        {
+            Ok(lock) => Some(lock),
+            Err(pid) => {
+                let who = pid.map_or_else(String::new, |p| format!(" (pid {p})"));
+                eprintln!(
+                    "radio-player: another player is already on air on {}{who}; quit it first",
+                    radio_player::home::radio_home().display()
+                );
+                return Ok(ExitCode::from(LOCKED_EXIT));
+            }
+        }
+    };
     if args.studio_test && args.url.is_none() {
         args.url = Some(studio_tone()?.display().to_string());
     }
