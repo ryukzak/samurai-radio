@@ -456,9 +456,9 @@ impl Station {
         self.log(out, text, value);
     }
 
-    /// A settings preview: the audio the track's preview printed airs over
-    /// ducked music (no aired file).
-    pub fn preview(&mut self, track: &str, audio: PathBuf, now: Instant) -> Vec<Out> {
+    /// A settings preview: the audio airs over ducked music (no aired
+    /// file); `effect` plays it through the live radio effect.
+    pub fn preview(&mut self, track: &str, audio: PathBuf, effect: bool, now: Instant) -> Vec<Out> {
         let mut out = vec![];
         if !matches!(self.air, Air::Idle) {
             self.log(&mut out, "busy: something is on air", json!({"event": "preview", "track": track, "refused": "on air"}));
@@ -469,7 +469,7 @@ impl Station {
             kind: "preview".into(),
             transcript: String::new(),
             audio,
-            effect: false,
+            effect,
             ready: None,
         };
         self.duck_for(item, now, &mut out);
@@ -804,9 +804,9 @@ mod tests {
     #[test]
     fn previews_duck_and_write_nothing() {
         let Rig { mut s, t0, dir } = rig("preview", &[]);
-        let out = s.preview("voice", fixtures().join("fx-003-station-id.m4a"), t0);
+        let out = s.preview("voice", fixtures().join("fx-003-station-id.m4a"), false, t0);
         assert_eq!(logs(&out), ["duck"]);
-        let out = s.preview("voice", fixtures().join("fx-003-station-id.m4a"), t0);
+        let out = s.preview("voice", fixtures().join("fx-003-station-id.m4a"), true, t0);
         assert_eq!(logs(&out), ["preview"], "busy");
         s.tick(ms(t0, 700), at(NOW));
         assert_eq!(s.on_air().unwrap().kind, "preview");

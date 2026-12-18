@@ -128,6 +128,27 @@ fn read_segment(path: &Path) -> Result<Option<Ready>> {
     }))
 }
 
+/// The audio of the newest segment in `dir` that asks for the radio
+/// effect (aired or not, expired or not): what the player's settings
+/// preview replays.
+pub fn latest_effect_audio(dir: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(SEGMENT_SUFFIX))
+        })
+        .filter_map(|p| {
+            let modified = std::fs::metadata(&p).and_then(|m| m.modified()).ok()?;
+            let ready = read_segment(&p).ok()??;
+            ready.segment.wants_radio_effect().then_some((modified, ready.audio_path))
+        })
+        .max_by_key(|(modified, _)| *modified)
+        .map(|(_, audio)| audio)
+}
+
 /// What `aired/` says: which ids aired, and when each airing ended.
 #[derive(Debug, Default, Clone)]
 pub struct AiredLog {
@@ -292,6 +313,8 @@ pub(crate) mod tests {
         let s = scan(&dir, now, &HashSet::new());
         assert_eq!(s.ready.len(), 1);
         assert!(s.ready[0].segment.wants_radio_effect());
+        assert_eq!(latest_effect_audio(&dir), Some(dir.join("fx-003-station-id.m4a")));
+        assert_eq!(latest_effect_audio(&fixtures()), None, "no fixture asks for it");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

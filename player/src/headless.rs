@@ -136,8 +136,9 @@ impl AirTest {
     }
 }
 
-/// Moves the selection to `key` and presses `k` `times`; returns a
-/// "settings_saved" line for each save.
+/// Moves the selection to `key` and presses `k` `times`, like a listener
+/// on the settings screen; returns one "settings_saved" line (the value
+/// after the last save, and how many saves) if anything was saved.
 fn press(form: &mut Form, key: &str, k: FormKey, times: usize) -> Vec<Value> {
     form.row = 0;
     while form.selected().is_some_and(|(s, _)| s.key != key) {
@@ -147,21 +148,27 @@ fn press(form: &mut Form, key: &str, k: FormKey, times: usize) -> Vec<Value> {
             break;
         }
     }
-    let mut lines = vec![];
+    let before = form.selected().map(|(_, v)| v.to_json());
+    let mut saves = 0;
+    let mut last = None;
     for _ in 0..times {
-        if let FormOut::Changed { track, key } = form.key(k) {
-            let (_, value) = form.selected().expect("a selected setting");
-            let config = form.config(&track).expect("a config");
-            lines.push(json!({
-                "event": "settings_saved",
-                "track": track,
-                "key": key,
-                "value": value.to_json(),
-                "file": config.path.display().to_string(),
-            }));
+        if let FormOut::Changed { track, .. } = form.key(k) {
+            saves += 1;
+            last = Some(track);
         }
     }
-    lines
+    let Some(track) = last else { return vec![] };
+    let (_, value) = form.selected().expect("a selected setting");
+    let config = form.config(&track).expect("a config");
+    vec![json!({
+        "event": "settings_saved",
+        "track": track,
+        "key": key,
+        "from": before,
+        "value": value.to_json(),
+        "saves": saves,
+        "file": config.path.display().to_string(),
+    })]
 }
 
 type Line<'a> = dyn Fn(&mut dyn Write, Value) -> Result<()> + 'a;

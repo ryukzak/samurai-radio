@@ -121,6 +121,9 @@ pub enum FormOut {
     Changed { track: String, key: String },
     /// Run this preview command and play the audio it prints.
     Preview { track: String, argv: Vec<String> },
+    /// The player's own preview: replay a dry segment through the live
+    /// radio effect, to tune it by ear.
+    PreviewEffect,
 }
 
 pub const NOTE_FOR: Duration = Duration::from_millis(2500);
@@ -284,6 +287,9 @@ impl Form {
             FormKey::Reset => return self.save(None),
             FormKey::Preview => {
                 let tab = self.current_tab();
+                if tab.track == "player" {
+                    return FormOut::PreviewEffect;
+                }
                 if let Source::Ready {
                     descriptor, bin, ..
                 } = &tab.source
@@ -482,8 +488,7 @@ pub(crate) mod tests {
         f.key(FormKey::PrevTab);
         f.key(FormKey::PrevTab);
         assert_eq!(f.current_tab().track, "player");
-        assert_eq!(f.key(FormKey::Preview), FormOut::Nothing);
-        assert_eq!(f.note(Instant::now()), Some("Player has no preview"));
+        assert_eq!(f.key(FormKey::Preview), FormOut::PreviewEffect);
         f.key(FormKey::PrevTab);
         assert_eq!(f.current_tab().track, "voice", "wraps");
         std::fs::remove_dir_all(dir).unwrap();

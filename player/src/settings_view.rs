@@ -231,7 +231,7 @@ pub fn draw(frame: &mut Frame, form: &Form, station: &Station, now: Instant) {
                 key("r"),
                 Span::raw(" default  "),
                 key("v"),
-                Span::raw(" preview  "),
+                Span::raw(if form.current_tab().track == "player" { " hear the radio sound  " } else { " preview  " }),
                 key("tab"),
                 Span::raw(" next track"),
             ]),

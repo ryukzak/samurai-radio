@@ -61,7 +61,7 @@ pub fn descriptor() -> Descriptor {
         whole(number("max_per_hour", "Max jingles per hour", ON_AIR, 8., (1., 30., 1.), None, false,
             "Counted over the last 60 minutes from aired/.")),
         whole(number("duck_level", "Music under a jingle", ON_AIR, 15., (0., 60., 5.), Some("%"), true,
-            "How loud the music stays while a jingle airs, in % of its volume.")),
+            "How loud the music stays under a jingle, in % of its loudness (15 % is about -16 dB).")),
         number("fade_seconds", "Fade time", PLAYBACK, 0.7, (0., 3., 0.1), Some("s"), false,
             "Space fades out this long before pausing, and back in on resume. Ducking uses it too."),
     ];

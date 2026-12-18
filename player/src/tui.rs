@@ -429,7 +429,7 @@ pub fn run(
             }
             while let Ok((track, result)) = preview_rx.try_recv() {
                 let outs = match result {
-                    Ok(path) => station.preview(&track, path, Instant::now()),
+                    Ok(path) => station.preview(&track, path, false, Instant::now()),
                     Err(why) => {
                         form.say_now(format!("preview failed: {why}"));
                         vec![]
@@ -493,6 +493,17 @@ pub fn run(
                         FormOut::Preview { track, argv } => {
                             form.say_now(format!("rendering a {track} preview..."));
                             spawn_preview(track, argv, preview_tx.clone());
+                        }
+                        FormOut::PreviewEffect => {
+                            match crate::segments::latest_effect_audio(&station.spool.segments) {
+                                Some(audio) => {
+                                    let outs = station.preview("player", audio, true, Instant::now());
+                                    run_all(outs, &mut logs)?;
+                                }
+                                None => form.say_now(
+                                    "no am_1930s segment in segments/ to preview the radio sound with",
+                                ),
+                            }
                         }
                     }
                     continue;
