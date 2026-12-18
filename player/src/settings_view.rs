@@ -245,6 +245,18 @@ pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, n
                                 ),
                                 if is_selected { style } else { dim() },
                             ),
+                            // Is each local path a git repo?
+                            match r.check() {
+                                Ok(ok) if ok.is_empty() => Span::raw(""),
+                                Ok(ok) => Span::styled(
+                                    format!("  {ok}"),
+                                    Style::default().fg(Color::Green),
+                                ),
+                                Err(why) => Span::styled(
+                                    format!("  ✗ {why}"),
+                                    Style::default().fg(Color::Red),
+                                ),
+                            },
                         ],
                         (None, None) => vec![Span::styled(
                             format!("{marker}[+] add a repo (owner/name: ~/src/clone, …)"),

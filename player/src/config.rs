@@ -749,6 +749,65 @@ pub fn misfit(s: &Setting, v: &toml::Value) -> Option<String> {
     None
 }
 
+/// The folders a repos path names: `~/` is the home folder, and `*` / `?`
+/// in the last part match names in its parent (sorted).
+pub fn expand_path(p: &str) -> Vec<PathBuf> {
+    let p = match p.strip_prefix("~/") {
+        Some(rest) => std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default()
+            .join(rest),
+        None if p == "~" => std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default(),
+        None => PathBuf::from(p),
+    };
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    if !name.contains(['*', '?']) {
+        return if p.is_dir() { vec![p] } else { vec![] };
+    }
+    let Some(parent) = p.parent() else {
+        return vec![];
+    };
+    let mut out: Vec<PathBuf> = std::fs::read_dir(parent)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| wildcard(&name, &e.file_name().to_string_lossy()))
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    out.sort();
+    out
+}
+
+/// `*` (any run) and `?` (one character) matching.
+fn wildcard(pattern: &str, name: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let n: Vec<char> = name.chars().collect();
+    let (mut i, mut j, mut star, mut mark) = (0, 0, None, 0);
+    while j < n.len() {
+        if i < p.len() && (p[i] == '?' || p[i] == n[j]) {
+            i += 1;
+            j += 1;
+        } else if i < p.len() && p[i] == '*' {
+            star = Some(i);
+            mark = j;
+            i += 1;
+        } else if let Some(s) = star {
+            i = s + 1;
+            mark += 1;
+            j = mark;
+        } else {
+            return false;
+        }
+    }
+    p[i..].iter().all(|&c| c == '*')
+}
+
 /// One entry of `[[writer.repos]]`: a GitHub repo, its local clones, or
 /// both.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -786,6 +845,30 @@ impl Repo {
             (Some(g), false) => format!("{g}: {}", self.paths.join(", ")),
             (None, _) => format!(": {}", self.paths.join(", ")),
         }
+    }
+
+    /// Checks the local paths (`~` and `*`/`?` in the last part expanded):
+    /// Ok("2 git clones") when every path finds at least one git repo,
+    /// Err("not a git repo: ~/src/x") for the first that does not. Ok("")
+    /// for a GitHub-only entry.
+    pub fn check(&self) -> std::result::Result<String, String> {
+        let mut found = 0;
+        for p in &self.paths {
+            let hits = expand_path(p);
+            if hits.is_empty() {
+                return Err(format!("nothing at {p}"));
+            }
+            let git: Vec<&PathBuf> = hits.iter().filter(|h| h.join(".git").exists()).collect();
+            if git.is_empty() {
+                return Err(format!("not a git repo: {p}"));
+            }
+            found += git.len();
+        }
+        Ok(match found {
+            0 => String::new(),
+            1 => "git repo ✓".into(),
+            n => format!("{n} git clones ✓"),
+        })
     }
 
     /// Reads [`Repo::text`] back: `owner/name`, `owner/name: paths`,
@@ -1278,6 +1361,54 @@ mod tests {
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn repo_paths_are_checked_for_git() {
+        println!("repos: is each path a git repo?");
+        let dir = temp_dir("config-git-check");
+        for d in ["sansara", "sansara-2", "sansara-3", "notes"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        for d in ["sansara", "sansara-2", "sansara-3"] {
+            std::fs::create_dir_all(dir.join(d).join(".git")).unwrap();
+        }
+        let at = |p: &str| format!("{}/{p}", dir.display());
+        let cases = [
+            (vec![at("sansara")], Ok("git repo ✓".to_string())),
+            (
+                vec![at("sansara"), at("sansara-*")],
+                Ok("3 git clones ✓".to_string()),
+            ),
+            (vec![at("sansara-?")], Ok("2 git clones ✓".to_string())),
+            (
+                vec![at("notes")],
+                Err(format!("not a git repo: {}", at("notes"))),
+            ),
+            (
+                vec![at("gone-*")],
+                Err(format!("nothing at {}", at("gone-*"))),
+            ),
+            (vec![], Ok(String::new())),
+        ];
+        for (paths, want) in cases {
+            let r = Repo {
+                github: Some("a/b".into()),
+                paths: paths.clone(),
+            };
+            let got = r.check();
+            println!(
+                "  {:?} -> {got:?}",
+                paths
+                    .iter()
+                    .map(|p| p.replace(&dir.display().to_string(), "<tmp>"))
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(got, want);
+        }
+        assert!(wildcard("sansara-*", "sansara-12") && !wildcard("sansara-*", "sansara"));
+        assert!(wildcard("*", "") && wildcard("a?c*", "abcde") && !wildcard("a?c", "ac"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

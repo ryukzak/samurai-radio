@@ -376,9 +376,15 @@ impl Form {
         match crate::config::save_repo(&path, i, repo.as_ref()) {
             Ok(()) => {
                 self.reload("writer");
+                // Saved either way; a path that is not a git repo is said.
+                let check = |r: &crate::config::Repo| match r.check() {
+                    Ok(ok) if ok.is_empty() => String::new(),
+                    Ok(ok) => format!(" ({ok})"),
+                    Err(why) => format!(" (✗ {why})"),
+                };
                 self.say(match &repo {
-                    Some(r) if i == count => format!("repo added: {}", r.text()),
-                    Some(r) => format!("repo saved: {}", r.text()),
+                    Some(r) if i == count => format!("repo added: {}{}", r.text(), check(r)),
+                    Some(r) => format!("repo saved: {}{}", r.text(), check(r)),
                     None => "repo removed".into(),
                 });
                 // The selection stays on the list.
