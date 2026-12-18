@@ -127,6 +127,16 @@ impl Schedule {
         Some(e)
     }
 
+    /// Moves entry `n` to a new time (the plan re-plans at once).
+    pub fn set_when(&mut self, n: u64, when: When, said: &str) -> Option<Entry> {
+        let e = self.entries.iter_mut().find(|e| e.n == n)?;
+        e.when = when;
+        e.said = said.into();
+        let e = e.clone();
+        self.save();
+        Some(e)
+    }
+
     /// Drops every entry for this jingle (it was deleted).
     pub fn forget(&mut self, jingle: &str) -> usize {
         let before = self.entries.len();

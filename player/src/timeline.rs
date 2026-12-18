@@ -1,18 +1,22 @@
-//! The programme as one chronological list: what played (dimmed), what is
-//! on now, and the plan, computed from durations. A timed jingle
+//! The programme as one chronological list: what played (dimmed: the
+//! music from the player's history, every jingle airing from `aired/`),
+//! what is on now, and the plan, computed from durations. A timed jingle
 //! interrupts the music at its time (the music goes on under it); an
 //! "after this track" jingle airs between this episode and the next. A
 //! pause or a seek changes `now` and the position, so every planned time
-//! below moves with it.
+//! below moves with it. Rows show clock times only: a schedule stores an
+//! absolute time, and "in N min" is computed live where it is shown.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Local, TimeDelta};
 
 use crate::app::App;
 use crate::jingles::{self, Jingle, Origin};
+use crate::kind::{Kind, KindInfo};
 use crate::playlist;
 use crate::schedule::{Entry, Schedule, When};
+use crate::segments::AiredRec;
 use crate::station::{OnAir, Past};
 use crate::tui::clock;
 
@@ -34,6 +38,8 @@ pub enum Tone {
 pub struct Row {
     pub time: Option<DateTime<Local>>,
     pub tone: Tone,
+    /// The kind badge ("ROUTINE·intro") and its kind (for its colour).
+    pub badge: Option<(String, Kind)>,
     pub text: String,
     /// A second line (a jingle's first line of text).
     pub detail: Option<String>,
@@ -41,6 +47,13 @@ pub struct Row {
     pub entry: Option<u64>,
     /// The jingle (its key) this row airs or aired, if known.
     pub jingle: Option<String>,
+    /// A jingle being written for this place (its index in the studio's
+    /// pending list).
+    pub pending: Option<usize>,
+    /// Where a jingle added at this row lands (None: a past row).
+    pub slot: Option<When>,
+    /// An aired row: its full transcript and the airing's header.
+    pub aired: Option<(String, String)>,
 }
 
 impl Row {
@@ -48,25 +61,60 @@ impl Row {
         Self {
             time,
             tone,
+            badge: None,
             text: text.into(),
             detail: None,
             entry: None,
             jingle: None,
+            pending: None,
+            slot: None,
+            aired: None,
         }
     }
+
+    /// The badge and the text, as one string (tests, headless).
+    pub fn plain(&self) -> String {
+        match &self.badge {
+            Some((b, _)) => format!("{b} {}", self.text),
+            None => self.text.clone(),
+        }
+    }
+}
+
+/// A jingle the writer is writing for a place in the timeline.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PendingRow {
+    pub when: When,
+    pub info: KindInfo,
+    /// "writing 4 s", "failed: ..."
+    pub state: String,
+}
+
+/// What runs for each script: being written again, voiced, or failed.
+#[derive(Clone, Debug, Default)]
+pub struct Progress {
+    /// Script ids being voiced, with seconds so far.
+    pub voicing: HashMap<String, u64>,
+    /// Script ids being written again (regenerate).
+    pub writing: HashSet<String>,
+    /// Script ids whose last job failed, and why.
+    pub failed: HashMap<String, String>,
 }
 
 pub struct Input<'a> {
     pub now: DateTime<Local>,
     pub history: &'a [Past],
+    /// Every airing from `aired/` (this run and earlier ones).
+    pub aired: &'a [AiredRec],
     pub app: &'a App,
     pub on_air: Option<&'a OnAir>,
     /// "After this track" jingles are airing (the episode has ended).
     pub between: bool,
     pub schedule: &'a Schedule,
     pub jingles: &'a [Jingle],
-    /// Script ids being voiced, with seconds so far.
-    pub voicing: &'a HashMap<String, u64>,
+    pub progress: &'a Progress,
+    /// Jingles being written for a place.
+    pub pending: &'a [PendingRow],
     /// How many episodes after this one to plan.
     pub episodes_ahead: usize,
 }
@@ -75,31 +123,39 @@ pub struct Input<'a> {
 pub struct Plan {
     pub rows: Vec<Row>,
     pub current: usize,
-    /// When the next planned jingle airs, and its title.
-    pub next_jingle: Option<(DateTime<Local>, String)>,
+    /// When the next planned jingle airs, its badge and title.
+    pub next_jingle: Option<(DateTime<Local>, String, String)>,
+    /// When the next episode starts, and its label.
+    pub next_episode: Option<(DateTime<Local>, String)>,
 }
 
 fn secs(d: f64) -> TimeDelta {
     TimeDelta::milliseconds((d.max(0.) * 1000.) as i64)
 }
 
-/// "voiced 0:11", "voicing 12 s", "text only - press v".
-pub fn voice_state(j: Option<&Jingle>, voicing: &HashMap<String, u64>) -> String {
+/// "ready 0:11", "voicing 12 s", "writing…", "failed", "text only".
+pub fn voice_state(j: Option<&Jingle>, progress: &Progress) -> String {
     let Some(j) = j else {
         return "missing".into();
     };
+    if progress.writing.contains(&j.id) {
+        return "writing…".into();
+    }
+    if let Some(s) = progress.voicing.get(&j.id) {
+        return format!("voicing… {s} s");
+    }
     if let Some(d) = j.duration() {
         let lib = if j.origin == Origin::Library {
             " (library)"
         } else {
             ""
         };
-        return format!("voiced {}{lib}", clock(d));
+        return format!("ready {}{lib}", clock(d));
     }
-    match voicing.get(&j.id) {
-        Some(s) => format!("voicing {s} s"),
-        None => "text only - press v".into(),
+    if progress.failed.contains_key(&j.id) {
+        return "failed (see LOG)".into();
     }
+    "text only - press v".into()
 }
 
 /// How long a jingle takes: its audio, else an estimate from its text.
@@ -112,25 +168,87 @@ fn length_of(j: Option<&Jingle>) -> f64 {
     }
 }
 
-fn jingle_row(at: DateTime<Local>, e: &Entry, input: &Input) -> Row {
-    let j = input.jingles.iter().find(|j| j.key == e.jingle);
-    let mut row = Row::new(
-        Some(at),
-        Tone::Jingle,
-        format!(
-            "♪ {} · {} · {} · {}",
-            e.kind,
-            e.title,
-            e.said,
-            voice_state(j, input.voicing)
-        ),
-    );
-    row.detail = j
-        .map(|j| j.first_line().to_string())
-        .filter(|l| !l.is_empty());
-    row.entry = Some(e.n);
-    row.jingle = Some(e.jingle.clone());
-    row
+/// The first `n` words of a text, with "…" when there are more.
+pub fn first_words(text: &str, n: usize) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut s = words.iter().take(n).copied().collect::<Vec<_>>().join(" ");
+    if words.len() > n {
+        s.push('…');
+    }
+    s
+}
+
+/// A planned item: a schedule entry or a jingle being written.
+#[derive(Clone, Copy)]
+enum Item<'a> {
+    Entry(&'a Entry),
+    Pending(usize, &'a PendingRow),
+}
+
+impl Item<'_> {
+    fn when(&self) -> &When {
+        match self {
+            Item::Entry(e) => &e.when,
+            Item::Pending(_, p) => &p.when,
+        }
+    }
+}
+
+fn item_row(at: DateTime<Local>, item: Item, input: &Input) -> (Row, f64, String) {
+    match item {
+        Item::Entry(e) => {
+            let j = input.jingles.iter().find(|j| j.key == e.jingle);
+            let info = j.map(|j| j.info.clone()).unwrap_or_else(|| KindInfo::of(&e.kind));
+            let mut row = Row::new(
+                Some(at),
+                Tone::Jingle,
+                format!("{} · {}", e.title, voice_state(j, input.progress)),
+            );
+            row.badge = Some((info.badge(), info.kind));
+            row.detail = j
+                .map(|j| j.first_line().to_string())
+                .filter(|l| !l.is_empty());
+            row.entry = Some(e.n);
+            row.jingle = Some(e.jingle.clone());
+            row.slot = Some(e.when.clone());
+            (row, length_of(j), info.badge())
+        }
+        Item::Pending(i, p) => {
+            let mut row = Row::new(Some(at), Tone::Jingle, p.state.clone());
+            row.badge = Some((p.info.badge(), p.info.kind));
+            row.pending = Some(i);
+            row.slot = Some(p.when.clone());
+            (row, 0., p.info.badge())
+        }
+    }
+}
+
+fn item_title(item: Item) -> String {
+    match item {
+        Item::Entry(e) => e.title.clone(),
+        Item::Pending(_, p) => p.state.clone(),
+    }
+}
+
+/// How an airing went: "skipped at 0:07", "air now", "scheduled",
+/// "after track", "auto".
+fn how_aired(a: &AiredRec, history: &[Past]) -> String {
+    if !a.completed {
+        return format!("skipped at {}", clock(a.played));
+    }
+    let how = history.iter().find_map(|p| match p {
+        Past::Jingle { at, id, how, .. }
+            if *id == a.id
+                && (at.with_timezone(&chrono::Utc) - a.aired_at)
+                    .num_milliseconds()
+                    .abs()
+                    < 2000 =>
+        {
+            how.clone()
+        }
+        _ => None,
+    });
+    how.unwrap_or_else(|| "aired".into())
 }
 
 pub fn plan(input: &Input) -> Plan {
@@ -138,7 +256,7 @@ pub fn plan(input: &Input) -> Plan {
     let app = input.app;
     let mut rows = vec![];
     for p in input.history {
-        rows.push(match p {
+        match p {
             Past::Music {
                 number,
                 label,
@@ -152,42 +270,50 @@ pub fn plan(input: &Input) -> Plan {
                     String::new()
                 };
                 let title = label.split_once(": ").map_or(label.as_str(), |(_, t)| t);
-                Row::new(
+                rows.push(Row::new(
                     Some(*started),
                     Tone::Past,
                     format!("{num}{title} · played {}–{}", clock(*from), clock(*to)),
-                )
+                ));
             }
-            Past::Jingle {
-                at,
-                id,
-                kind,
-                title,
-                seconds,
-                completed,
-            } => {
-                let mut r = Row::new(
-                    Some(*at),
-                    Tone::Past,
-                    format!(
-                        "♪ aired {kind} · {title} · {}{}",
-                        clock(*seconds),
-                        if *completed { "" } else { " (cut short)" }
-                    ),
-                );
-                r.jingle = input
-                    .jingles
-                    .iter()
-                    .find(|j| j.id == *id)
-                    .map(|j| j.key.clone());
-                r
-            }
-            Past::Pause { at, seconds } => Row::new(
+            // Jingle airings come from aired/ (below): every airing, from
+            // this run and earlier ones.
+            Past::Jingle { .. } => {}
+            Past::Pause { at, seconds } => rows.push(Row::new(
                 Some(*at),
                 Tone::Past,
                 format!("paused {}", minutes_text(*seconds)),
+            )),
+        }
+    }
+    for a in input.aired {
+        let j = input
+            .jingles
+            .iter()
+            .find(|j| j.id == a.script_id || j.id == a.id);
+        let info = j.map(|j| j.info.clone()).unwrap_or_else(|| KindInfo::of(&a.kind));
+        let mut r = Row::new(
+            Some(a.aired_at.with_timezone(&Local)),
+            Tone::Past,
+            format!(
+                "“{}” · {} · {}",
+                first_words(&a.transcript, 6),
+                how_aired(a, input.history),
+                clock(a.played)
             ),
-        });
+        );
+        r.badge = Some((info.badge(), info.kind));
+        r.jingle = j.map(|j| j.key.clone());
+        r.aired = Some((
+            format!(
+                "{} · aired {} · {}",
+                info.badge(),
+                a.aired_at.with_timezone(&Local).format("%H:%M:%S"),
+                how_aired(a, input.history)
+            ),
+            a.transcript.clone(),
+        ));
+        rows.push(r);
     }
 
     // Oldest first (an episode is noted when it ends, after the jingles
@@ -208,10 +334,22 @@ pub fn plan(input: &Input) -> Plan {
     };
     let ep = app.episode();
     let title = ep.title.clone();
+    let on_air_badge = |item: &OnAir| {
+        let info = item
+            .ready
+            .as_ref()
+            .map(|r| r.segment.info())
+            .unwrap_or_else(|| KindInfo::of(&item.kind));
+        if item.ready.is_some() {
+            info.badge()
+        } else {
+            "PREVIEW".into()
+        }
+    };
     if input.between {
         let mut r = Row::new(Some(now), Tone::Now, "between tracks".to_string());
         if let Some(item) = input.on_air {
-            r.text = format!("ON AIR ♪ {} · {}", item.kind, item.title);
+            r.text = format!("ON AIR ♪ {} · {}", on_air_badge(item), item.title);
         }
         rows.push(r);
     } else {
@@ -227,53 +365,72 @@ pub fn plan(input: &Input) -> Plan {
             clock(duration)
         );
         if let Some(item) = input.on_air {
-            text.push_str(&format!("  ON AIR ♪ {} · {}", item.kind, item.title));
+            text.push_str(&format!("  ON AIR ♪ {} · {}", on_air_badge(item), item.title));
         }
-        rows.push(Row::new(Some(now), Tone::Now, text));
+        let mut r = Row::new(Some(now), Tone::Now, text);
+        r.slot = Some(When::At {
+            at: (now + TimeDelta::minutes(1)).with_timezone(&chrono::Utc),
+        });
+        rows.push(r);
     }
     if let (Some(item), Some(row)) = (input.on_air, rows.last_mut()) {
         row.jingle = input
             .jingles
             .iter()
-            .find(|j| j.id == item.id)
+            .find(|j| j.id == item.id || item.ready.as_ref().is_some_and(|r| r.segment.script_id == j.id))
             .map(|j| j.key.clone());
     }
 
-    // The plan.
-    let mut timed: Vec<&Entry> = input.schedule.timed();
-    let mut next_jingle: Option<(DateTime<Local>, String)> = None;
-    let mut note_next = |at: DateTime<Local>, title: &str| {
-        if next_jingle.as_ref().is_none_or(|(t, _)| at < *t) {
-            next_jingle = Some((at, title.to_string()));
+    // The plan: schedule entries and jingles being written.
+    let mut items: Vec<Item> = input.schedule.entries.iter().map(Item::Entry).collect();
+    items.extend(input.pending.iter().enumerate().map(|(i, p)| Item::Pending(i, p)));
+    let mut timed: Vec<Item> = items
+        .iter()
+        .copied()
+        .filter(|i| matches!(i.when(), When::At { .. }))
+        .collect();
+    timed.sort_by_key(|i| match i.when() {
+        When::At { at } => *at,
+        When::AfterTrack => chrono::DateTime::<chrono::Utc>::MAX_UTC,
+    });
+    let after: Vec<Item> = items
+        .iter()
+        .copied()
+        .filter(|i| matches!(i.when(), When::AfterTrack))
+        .collect();
+    let mut next_jingle: Option<(DateTime<Local>, String, String)> = None;
+    let mut note_next = |at: DateTime<Local>, badge: &str, title: &str| {
+        if next_jingle.as_ref().is_none_or(|(t, _, _)| at < *t) {
+            next_jingle = Some((at, badge.to_string(), title.to_string()));
         }
     };
     let ep_end = if input.between { now } else { now + secs(left) };
     // Timed jingles inside this episode: the music goes on under them.
     let mut cursor = now;
     let in_episode = |rows: &mut Vec<Row>,
-                      timed: &mut Vec<&Entry>,
+                      timed: &mut Vec<Item>,
                       start: DateTime<Local>,
                       start_pos: f64,
                       end: DateTime<Local>,
                       ep_number: u32,
                       ep_length: f64,
                       cursor: &mut DateTime<Local>,
-                      note: &mut dyn FnMut(DateTime<Local>, &str)| {
-        while let Some(e) = timed.first().copied() {
-            let When::At { at } = e.when else { break };
+                      note: &mut dyn FnMut(DateTime<Local>, &str, &str)| {
+        while let Some(item) = timed.first().copied() {
+            let When::At { at } = item.when() else { break };
             let at = at.with_timezone(&Local).max(*cursor);
             if at >= end {
                 break;
             }
             timed.remove(0);
-            note(at, &e.title);
-            rows.push(jingle_row(at, e, input));
-            let j = input.jingles.iter().find(|j| j.key == e.jingle);
-            let back = at + secs(length_of(j));
+            let (row, length, badge) = item_row(at, item, input);
+            note(at, &badge, &item_title(item));
+            rows.push(row);
+            let back = at + secs(length);
             *cursor = back;
             if back < end {
                 let pos = start_pos + (back - start).num_milliseconds() as f64 / 1000.;
-                rows.push(Row::new(
+                let mut r = Row::new(
                     Some(back),
                     Tone::Music,
                     format!(
@@ -282,7 +439,11 @@ pub fn plan(input: &Input) -> Plan {
                         clock(pos),
                         clock((ep_length - pos).max(0.))
                     ),
-                ));
+                );
+                r.slot = Some(When::At {
+                    at: back.with_timezone(&chrono::Utc),
+                });
+                rows.push(r);
             }
         }
     };
@@ -301,32 +462,43 @@ pub fn plan(input: &Input) -> Plan {
     }
     // After this track.
     cursor = ep_end;
-    for e in input.schedule.after_track() {
-        let j = input.jingles.iter().find(|j| j.key == e.jingle);
-        note_next(cursor, &e.title);
-        rows.push(jingle_row(cursor, e, input));
-        cursor += secs(length_of(j));
+    for item in after {
+        let (row, length, badge) = item_row(cursor, item, input);
+        note_next(cursor, &badge, &item_title(item));
+        rows.push(row);
+        cursor += secs(length);
     }
     // The next episodes.
+    let mut next_episode = None;
     if !app.single_url {
         let mut index = app.current;
-        for _ in 0..input.episodes_ahead {
+        for k in 0..input.episodes_ahead {
             index = playlist::next_index(index, app.episodes.len());
             let e = &app.episodes[index];
             let length = e.duration_seconds.map(|d| d as f64);
             let start = cursor;
-            rows.push(Row::new(
+            let label = format!("{}{}", number(e.number), e.title);
+            if k == 0 {
+                next_episode = Some((start, label.clone()));
+            }
+            let mut r = Row::new(
                 Some(start),
                 Tone::Episode,
                 format!(
-                    "{}{}{}",
-                    number(e.number),
-                    e.title,
+                    "{label}{}",
                     length
                         .map(|l| format!(" ({})", clock(l)))
                         .unwrap_or_default()
                 ),
-            ));
+            );
+            r.slot = Some(if k == 0 {
+                When::AfterTrack
+            } else {
+                When::At {
+                    at: start.with_timezone(&chrono::Utc),
+                }
+            });
+            rows.push(r);
             let Some(length) = length else { break };
             let end = start + secs(length);
             let mut c = start;
@@ -345,17 +517,19 @@ pub fn plan(input: &Input) -> Plan {
         }
     }
     // Timed jingles past the plan.
-    for e in timed {
-        if let When::At { at } = e.when {
+    for item in timed {
+        if let When::At { at } = item.when() {
             let at = at.with_timezone(&Local).max(now);
-            note_next(at, &e.title);
-            rows.push(jingle_row(at, e, input));
+            let (row, _, badge) = item_row(at, item, input);
+            note_next(at, &badge, &item_title(item));
+            rows.push(row);
         }
     }
     Plan {
         rows,
         current,
         next_jingle,
+        next_episode,
     }
 }
 
@@ -365,6 +539,18 @@ pub fn minutes_text(seconds: f64) -> String {
         format!("{} min", (seconds / 60.).round() as u64)
     } else {
         format!("{} s", seconds.round() as u64)
+    }
+}
+
+/// "in 40 s", "in 12 min", "now": how far `at` is from `now` (live).
+pub fn relative(at: DateTime<Local>, now: DateTime<Local>) -> String {
+    let secs = (at - now).num_seconds();
+    if secs <= 0 {
+        "now".into()
+    } else if secs < 60 {
+        format!("in {secs} s")
+    } else {
+        format!("in {} min", (secs + 30) / 60)
     }
 }
 
@@ -385,10 +571,33 @@ mod tests {
                     r.time
                         .map(|t| t.format("%H:%M").to_string())
                         .unwrap_or_default(),
-                    r.text
+                    r.plain()
                 )
             })
             .collect()
+    }
+
+    fn jingle(key: &str, kind: &str, title: &str, text: &str) -> Jingle {
+        let (origin, id) = key.split_once(':').unwrap();
+        Jingle {
+            key: key.into(),
+            origin: if origin == "lib" {
+                Origin::Library
+            } else {
+                Origin::Script
+            },
+            id: id.into(),
+            kind: kind.into(),
+            info: KindInfo::of(kind),
+            hand: false,
+            sources: vec![],
+            title: title.into(),
+            text: text.into(),
+            created: None,
+            script: None,
+            segment_json: None,
+            ready: None,
+        }
     }
 
     #[test]
@@ -409,49 +618,35 @@ mod tests {
             "after this track",
             now_utc,
         );
+        // Stored "in 10 min" a while ago: the row shows the clock only.
         schedule.add(
             "script:x",
             "hand",
             "aside",
             in_minutes(10, now_utc),
             "in 10 min",
-            now_utc,
+            now_utc - TimeDelta::minutes(3),
         );
-        let lib = Jingle {
-            key: "lib:lib-weather-B".into(),
-            origin: Origin::Library,
-            id: "lib-weather-B".into(),
-            kind: "station_id".into(),
-            title: "weather".into(),
-            text: "And now the weather.".into(),
-            created: None,
-            script: None,
-            segment_json: None,
-            ready: None,
-        };
-        let text_only = Jingle {
-            key: "script:x".into(),
-            origin: Origin::Script,
-            id: "x".into(),
-            title: "hand".into(),
-            text: "Добрый вечер, ¡amigos!\nsecond line".into(),
-            ..lib.clone()
-        };
         let history = vec![Past::Pause {
             at: now - TimeDelta::minutes(5),
             seconds: 180.,
         }];
-        let jingles = vec![lib, text_only];
-        let voicing = HashMap::new();
+        let jingles = vec![
+            jingle("lib:lib-weather-B", "station_id", "weather", "And now the weather."),
+            jingle("script:x", "aside", "hand", "Добрый вечер, ¡amigos!\nsecond line"),
+        ];
+        let progress = Progress::default();
         let input = Input {
             now,
             history: &history,
+            aired: &[],
             app: &app,
             on_air: None,
             between: false,
             schedule: &schedule,
             jingles: &jingles,
-            voicing: &voicing,
+            progress: &progress,
+            pending: &[],
             episodes_ahead: 2,
         };
         let p = plan(&input);
@@ -463,9 +658,10 @@ mod tests {
             "{t:?}"
         );
         assert!(
-            t[2].contains("♪ aside · hand · in 10 min · text only - press v"),
-            "{t:?}"
+            t[2].ends_with("NEWS hand · text only - press v"),
+            "aside = news, no stale 'in 10 min': {t:?}"
         );
+        assert!(!t.iter().any(|r| r.contains("in 10 min")), "{t:?}");
         assert_eq!(p.rows[2].detail.as_deref(), Some("Добрый вечер, ¡amigos!"));
         // 10 min in + about 3 s of jingle: 40:03 into the episode.
         assert!(
@@ -473,16 +669,98 @@ mod tests {
             "{t:?}"
         );
         assert!(
-            t[4].contains("♪ station_id · weather · after this track · text only"),
+            t[4].ends_with("ROUTINE·station id weather · text only - press v"),
             "{t:?}"
         );
         assert!(t[5].contains("#79 Artist 79 (1:01:19)"), "{t:?}");
         assert!(t[6].contains("#78 Artist 78 (1:01:18)"), "{t:?}");
         assert_eq!(t.len(), 7);
-        let (at, title) = p.next_jingle.unwrap();
-        assert_eq!(title, "hand");
+        let (at, badge, title) = p.next_jingle.unwrap();
+        assert_eq!((badge.as_str(), title.as_str()), ("NEWS", "hand"));
         assert_eq!((at - now).num_minutes(), 10);
+        assert_eq!(relative(at, now), "in 10 min");
+        let (ep_at, ep) = p.next_episode.unwrap();
+        assert_eq!(ep, "#79 Artist 79");
         // The episode starts after the jingle: 30 min left + 3 s.
         assert_eq!((p.rows[5].time.unwrap() - now).num_seconds(), 1803);
+        assert_eq!(ep_at, p.rows[5].time.unwrap());
+        // Places to add a jingle: now, the music after a jingle, the next
+        // episode (= after this track), not the past.
+        assert_eq!(p.rows[0].slot, None);
+        assert!(matches!(p.rows[1].slot, Some(When::At { .. })));
+        assert_eq!(p.rows[4].slot, Some(When::AfterTrack));
+        assert_eq!(p.rows[5].slot, Some(When::AfterTrack));
+        assert!(matches!(p.rows[6].slot, Some(When::At { .. })));
+    }
+
+    #[test]
+    fn aired_rows_show_badge_words_and_how() {
+        let app = App::new(episodes(3), 0, String::new(), 100);
+        let now_utc = Utc::now();
+        let now = now_utc.with_timezone(&Local);
+        let at1 = now_utc - TimeDelta::minutes(20);
+        let at2 = now_utc - TimeDelta::minutes(10);
+        let aired = vec![
+            AiredRec {
+                id: "fx-006-routine-intro-seg".into(),
+                script_id: "fx-006-routine-intro".into(),
+                kind: "station_id".into(),
+                aired_at: at1,
+                played: 14.2,
+                completed: true,
+                transcript: "Good morning, ladies and gentlemen! Доброе утро, друзья!".into(),
+            },
+            AiredRec {
+                id: "fx-007-news-seg".into(),
+                script_id: "fx-007-news".into(),
+                kind: "roundup".into(),
+                aired_at: at2,
+                played: 7.4,
+                completed: false,
+                transcript: "From the wire: the player team merged".into(),
+            },
+        ];
+        let history = vec![Past::Jingle {
+            at: at1.with_timezone(&Local),
+            id: "fx-006-routine-intro-seg".into(),
+            kind: "routine".into(),
+            title: "intro".into(),
+            seconds: 14.2,
+            completed: true,
+            how: Some("after track".into()),
+        }];
+        let mut intro = jingle("script:fx-006-routine-intro", "routine", "intro", "x");
+        intro.info.routine = Some("intro".into());
+        let jingles = vec![intro];
+        let schedule = Schedule::default();
+        let progress = Progress::default();
+        let p = plan(&Input {
+            now,
+            history: &history,
+            aired: &aired,
+            app: &app,
+            on_air: None,
+            between: false,
+            schedule: &schedule,
+            jingles: &jingles,
+            progress: &progress,
+            pending: &[],
+            episodes_ahead: 0,
+        });
+        let t = texts(&p);
+        assert!(
+            t[0].ends_with("ROUTINE·intro “Good morning, ladies and gentlemen! Доброе…” · after track · 0:14"),
+            "{t:?}"
+        );
+        assert!(
+            t[1].ends_with("NEWS “From the wire: the player team…” · skipped at 0:07 · 0:07"),
+            "the legacy aired kind reads as news: {t:?}"
+        );
+        assert_eq!(p.rows[0].jingle.as_deref(), Some("script:fx-006-routine-intro"));
+        assert_eq!(p.rows[0].tone, Tone::Past);
+        let (head, text) = p.rows[1].aired.clone().unwrap();
+        assert!(head.starts_with("NEWS · aired "), "{head}");
+        assert_eq!(text, "From the wire: the player team merged");
+        assert_eq!(p.current, 2);
     }
 }
