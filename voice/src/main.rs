@@ -12,6 +12,7 @@ mod status;
 mod stings;
 mod text;
 mod tts;
+mod voices;
 mod watch;
 
 use anyhow::{Context, Result, bail};

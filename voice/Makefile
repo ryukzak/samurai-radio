@@ -4,7 +4,8 @@ BIN := ./target/release/radio-voice
 LINE ?= Good evening, ladies and gentlemen! This is Samurai Radio, and the news is hot off the wire.
 
 .PHONY: build test models-design models-base spike spike-design spike-s5 spike-blind \
-        demo-v1 demo-v1-radio demo-v2 demo-v2b demo-v2c demo-v2d preview pick-ref clean-spike
+        demo-v1 demo-v1-radio demo-v2 demo-v2b demo-v2c demo-v2d preview pick-ref clean-spike \
+        spike-female listen-female
 
 build:
 	cargo build --release
@@ -81,5 +82,19 @@ preview: build
 pick-ref:
 	scripts/pick_ref.sh $(TAKE)
 
+# VF: female voice round. 3 original descriptions (texts/f*.desc) x 2 seeds, each also voiced on
+# air (fx-007 through the clone + render path), shuffled into spike/blind-f/ (key in .key.csv).
+spike-female: build
+	scripts/spike_female.sh
+
+# Blind listening for VF: the six dry takes A..F, then the same letters as they would air.
+# SILENT=1 decodes through mpv --ao=null.
+MPV_OUT = $(if $(filter 1,$(SILENT)),--ao=null --really-quiet,)
+listen-female:
+	@test -f spike/blind-f/all.wav || { echo "no blind set yet: make spike-female"; exit 1; }
+	@grep '^Order' spike/blind-f/README.md || true
+	@echo "== dry takes A..F (1 s gaps)"; mpv --no-video $(MPV_OUT) spike/blind-f/all.wav
+	@echo "== on air A..F (fx-007 news, cloned, baked 1930s sound)"; mpv --no-video $(MPV_OUT) spike/blind-f/all_radio.wav
+
 clean-spike:
-	rm -rf spike/takes spike/blind spike/demo spike/logs spike/*.wav
+	rm -rf spike/takes spike/blind spike/takes-f spike/blind-f spike/demo spike/logs spike/*.wav

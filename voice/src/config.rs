@@ -3,12 +3,10 @@
 
 use crate::script::{Family, Kind, Routine, Script};
 use crate::stings::Choice;
+use crate::voices;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
-
-/// Station voices shipped in `voice/ref/` (`station-<X>.wav` + `.txt`).
-pub const VOICES: &[&str] = &["B", "D"];
 
 /// Effective voice settings. Missing keys take the default, bad values are reported and
 /// replaced by the default, numbers are clamped to the descriptor's range.
@@ -37,7 +35,7 @@ impl Default for Config {
     fn default() -> Self {
         // speed 1.05 and 0.22 s sentence pauses are what the jingles the user liked were made with.
         Config {
-            voice: "B".into(),
+            voice: voices::DEFAULT.into(),
             language: "auto".into(),
             speed: 1.05,
             intro_silence: 0.2,
@@ -219,6 +217,11 @@ impl Config {
 
     /// Parse TOML text. Never fails: returns the config plus human warnings for anything ignored.
     pub fn parse(text: &str) -> (Config, Vec<String>) {
+        Config::parse_with(text, &voices::available())
+    }
+
+    /// `parse` with the `voice` choices given (`voices::available()` scans `voice/ref/`).
+    pub fn parse_with(text: &str, voice_choices: &[String]) -> (Config, Vec<String>) {
         let mut c = Config::default();
         let mut warn = Vec::new();
         let table: toml::Table = match toml::from_str(text) {
@@ -233,9 +236,9 @@ impl Config {
         };
         if let Some(v) = table.get("voice") {
             match v.as_str() {
-                Some(s) if VOICES.contains(&s) => c.voice = s.to_string(),
+                Some(s) if voice_choices.iter().any(|x| x == s) => c.voice = s.to_string(),
                 _ => warn.push(format!(
-                    "voice = {v} is not one of {VOICES:?}; using {}",
+                    "voice = {v} is not one of {voice_choices:?}; using {}",
                     c.voice
                 )),
             }
@@ -307,8 +310,8 @@ impl Config {
         let d = Config::default();
         let mut settings = vec![json!({
             "key": "voice", "label": "Station voice", "group": "Delivery", "type": "choice",
-            "default": d.voice, "choices": VOICES, "live": false,
-            "help": "Which station reference to clone: B (station voice) or D (alternative)."
+            "default": d.voice, "choices": voices::available(), "live": false,
+            "help": "Which station reference to clone. B is the station voice, D the alternative; any voice/ref/station-<NAME>.wav + .txt pair shows up here as NAME."
         })];
         settings.push(json!({
             "key": "language", "label": "Language", "group": "Delivery", "type": "choice",
@@ -470,6 +473,15 @@ mod tests {
         let (c, w) = Config::parse("speed = = 1");
         assert_eq!(c, Config::default());
         assert_eq!(w.len(), 1);
+    }
+
+    #[test]
+    fn dropped_in_reference_becomes_a_voice_choice() {
+        let choices: Vec<String> = ["B", "D", "F1"].iter().map(|s| s.to_string()).collect();
+        let (c, w) = Config::parse_with("voice = \"F1\"", &choices);
+        assert_eq!((c.voice.as_str(), w.len()), ("F1", 0));
+        let (c, w) = Config::parse_with("voice = \"F2\"", &choices);
+        assert_eq!((c.voice.as_str(), w.len()), ("B", 1));
     }
 
     #[test]
