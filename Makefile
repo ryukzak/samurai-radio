@@ -1,4 +1,4 @@
-.PHONY: validate ci
+.PHONY: validate ci install uninstall build-release demo-install
 validate:
 	python3 contracts/validate.py
 
@@ -31,3 +31,41 @@ demo-ci:  ## CI milestone demo: the full local CI run (same as make ci)
 
 ci-%:  ## one part: ci-player|ci-writer|ci-voice|ci-contracts|ci-shell|ci-actions|ci-hygiene|ci-secrets
 	@ci/run.sh $*
+
+# Install (also what the Homebrew formula runs): the three crates --release, the `samurai-radio`
+# launcher, and its data. Models are not installed: `samurai-radio models` downloads them (~2.5 GB).
+#   make install PREFIX=$$HOME/.local      (default /usr/local; DESTDIR for staging)
+#   make uninstall PREFIX=...              (leaves ~/.samurai-radio alone)
+# Respects CARGO_TARGET_DIR (one shared target dir for the three crates).
+PREFIX ?= /usr/local
+DESTDIR ?=
+CARGO ?= cargo
+VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' player/Cargo.toml | head -n 1)
+I_BIN = $(DESTDIR)$(PREFIX)/bin
+I_LIBEXEC = $(DESTDIR)$(PREFIX)/libexec/samurai-radio
+I_SHARE = $(DESTDIR)$(PREFIX)/share/samurai-radio
+
+build-release:  ## cargo build --locked --release for player, writer, voice
+	@for c in player writer voice; do \
+	  echo "== cargo build --release ($$c)"; (cd $$c && $(CARGO) build --locked --release) || exit 1; \
+	done
+
+install: build-release  ## install samurai-radio into PREFIX (bin/, libexec/samurai-radio/, share/samurai-radio/)
+	install -d "$(I_BIN)" "$(I_LIBEXEC)" "$(I_SHARE)/lib" "$(I_SHARE)/jingles" "$(I_SHARE)/ref"
+	@for c in player writer voice; do \
+	  t="$${CARGO_TARGET_DIR:-$$c/target}"; case $$t in /*) ;; *) [ -n "$$CARGO_TARGET_DIR" ] && t="$$c/$$t";; esac; \
+	  echo "install radio-$$c"; install -m 755 "$$t/release/radio-$$c" "$(I_LIBEXEC)/radio-$$c" || exit 1; \
+	done
+	sed 's/@VERSION@/$(VERSION)/' packaging/samurai-radio.sh > "$(I_BIN)/samurai-radio.tmp"
+	chmod 755 "$(I_BIN)/samurai-radio.tmp" && mv "$(I_BIN)/samurai-radio.tmp" "$(I_BIN)/samurai-radio"
+	install -m 644 packaging/station.sh "$(I_SHARE)/lib/station.sh"
+	install -m 644 integration/jingles/*.txt "$(I_SHARE)/jingles/"
+	install -m 644 voice/ref/station-*.wav voice/ref/station-*.txt voice/ref/README.md "$(I_SHARE)/ref/"
+	@echo "installed samurai-radio $(VERSION) into $(DESTDIR)$(PREFIX). Next: samurai-radio doctor"
+
+demo-install:  ## packaging milestone demo: install into a temp prefix, run samurai-radio from outside the repo (SILENT=1)
+	@packaging/demo_install.sh
+
+uninstall:  ## remove what make install put into PREFIX
+	rm -f "$(I_BIN)/samurai-radio"
+	rm -rf "$(I_LIBEXEC)" "$(I_SHARE)"
