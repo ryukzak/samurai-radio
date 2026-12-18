@@ -175,8 +175,8 @@ demo-p3d-headless:
 	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture kind:: timeline:: 2>&1 | grep -v '^$$'
 	@echo "=== jingle seek (±5 s) and skip (fade, aired as skipped)"
 	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture seek_inside_a_jingle_and_skip_it 2>&1 | grep -v '^$$'
-	@echo "=== the timeline manages jingles (regenerate, move, add at a slot, drag, older writer, marks, filter, suggestions, when written)"
-	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture regenerate_replaces move_a_planned add_a_jingle_at an_older_writer drag_a_jingle the_studio_marks kind_badges schedule_suggestions written_is_relative the_wide_screen_at_170 2>&1 | grep -v '^$$'
+	@echo "=== the timeline manages jingles (regenerate, move, add at a slot, keys act on the ▸ row, drag, older writer, marks, filter, suggestions, when written)"
+	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture regenerate_replaces move_a_planned add_a_jingle_at timeline_keys_act_on_the_picked_row an_older_writer drag_a_jingle the_studio_marks kind_badges schedule_suggestions written_is_relative the_wide_screen_at_170 2>&1 | grep -v '^$$'
 	@echo "=== config.toml: self-documenting, in-place edits, live reload, bad edits, migration, race, repos list"
 	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture config:: the_writer_tab 2>&1 | grep -v '^$$'
 	@echo "=== the studio flow, validated"

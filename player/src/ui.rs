@@ -1884,7 +1884,12 @@ mod tests {
         let d = (at - t0).num_seconds();
         assert!((59..=61).contains(&d), "A moved {d} s");
         assert_eq!(r.entry_of("script:time-check-").when, b_when, "B stays");
-        println!("  ]: {}", r.row_of(a.n).plain());
+        println!(
+            "  ]: A {} -> {}, the time check stays {:?}",
+            t0.with_timezone(&chrono::Local).format("%H:%M:%S"),
+            at.with_timezone(&chrono::Local).format("%H:%M:%S"),
+            b_when
+        );
         // x removes A, not the new jingle.
         r.press(KeyCode::Char('x'));
         let left: Vec<u64> = r.ui.station.schedule.entries.iter().map(|e| e.n).collect();
