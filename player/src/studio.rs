@@ -277,6 +277,14 @@ pub struct Studio {
     next_refresh: Instant,
     confirm_delete: Option<(String, Instant)>,
     pending_note: Option<String>,
+    /// Script ids whose last voicing failed, with why.
+    pub voice_failed: HashMap<String, String>,
+    /// How long our own last `v` render took.
+    last_render_s: Option<f64>,
+    /// The worker's script and failure count when we last looked.
+    worker_seen: Option<(Option<String>, u64)>,
+    /// Jingles that became voiced since the last tick (key, title).
+    became_voiced: Vec<(String, String)>,
 }
 
 /// What a key did.
@@ -304,6 +312,10 @@ impl Studio {
             next_refresh: Instant::now(),
             confirm_delete: None,
             pending_note: None,
+            voice_failed: HashMap::new(),
+            last_render_s: None,
+            worker_seen: None,
+            became_voiced: vec![],
         };
         s.refresh();
         s
@@ -313,10 +325,62 @@ impl Studio {
         Self::new(Dirs::default_dirs(), Jobs::default_dirs(), repo)
     }
 
-    /// Reads the folders again.
+    /// Reads the folders again (and notes the jingles that became voiced).
     pub fn refresh(&mut self) {
-        self.list = jingles::list(&self.dirs);
+        let list = jingles::list(&self.dirs);
+        for j in list.iter().filter(|j| j.voiced()) {
+            if self.list.iter().any(|o| o.key == j.key && !o.voiced()) {
+                self.became_voiced.push((j.key.clone(), j.title.clone()));
+            }
+        }
+        self.list = list;
         self.next_refresh = Instant::now() + REFRESH_EVERY;
+    }
+
+    /// The voice's work for the screen: who is voicing, who waits.
+    pub fn voice_queue(&self, now: Instant) -> crate::voicing::Queue {
+        let worker = self.voice_worker();
+        let mut voicing: HashMap<String, u64> = self
+            .jobs
+            .rendering()
+            .into_iter()
+            .map(|(id, since)| (id, now.saturating_duration_since(since).as_secs()))
+            .collect();
+        if let Some(w) = &worker
+            && let Some(id) = &w.current
+        {
+            voicing.entry(id.clone()).or_insert(w.seconds);
+        }
+        crate::voicing::Queue::new(
+            &self.list,
+            voicing,
+            worker.as_ref(),
+            &self.voice_failed,
+            self.last_render_s,
+            chrono::Utc::now(),
+        )
+    }
+
+    /// The worker moved off a script without voicing it and counted a
+    /// failure: that script failed.
+    fn watch_worker(&mut self) {
+        let worker = self.voice_worker();
+        let seen = worker.as_ref().map(|w| (w.current.clone(), w.failed_today));
+        if let (Some((Some(was), failed_before)), Some((now_on, failed_now))) =
+            (&self.worker_seen, &seen)
+            && now_on.as_ref() != Some(was)
+            && failed_now > failed_before
+            && self
+                .find(&format!("script:{was}"))
+                .is_some_and(|j| !j.voiced())
+        {
+            self.voice_failed
+                .insert(was.clone(), "see the voice log".into());
+        }
+        if let Some((Some(id), _)) = &seen {
+            self.voice_failed.remove(id);
+        }
+        self.worker_seen = seen;
     }
 
     pub fn find(&self, key: &str) -> Option<&Jingle> {
@@ -371,23 +435,6 @@ impl Studio {
         self.selected = Some(rows[to].clone());
     }
 
-    /// Script ids being voiced, with seconds so far.
-    pub fn voicing(&self, now: Instant) -> HashMap<String, u64> {
-        let mut map: HashMap<String, u64> = self
-            .jobs
-            .rendering()
-            .into_iter()
-            .map(|(id, since)| (id, now.saturating_duration_since(since).as_secs()))
-            .collect();
-        if let Some((id, seconds)) = self
-            .voice_worker()
-            .and_then(|w| w.current.map(|id| (id, w.seconds)))
-        {
-            map.entry(id).or_insert(seconds);
-        }
-        map
-    }
-
     /// The automatic voice worker (`radio-voice watch`), when it is running:
     /// every text-only script is in its queue.
     pub fn voice_worker(&self) -> Option<VoiceWorker> {
@@ -402,6 +449,18 @@ impl Studio {
         if !done.is_empty() || now >= self.next_refresh {
             self.refresh();
         }
+        for d in &done {
+            if let JobKind::Render(id) = &d.kind {
+                if d.ok {
+                    self.voice_failed.remove(id);
+                    self.last_render_s = Some(d.seconds);
+                } else if !d.no_render {
+                    let why = d.message.split_once(": ").map_or(&*d.message, |(_, w)| w);
+                    self.voice_failed.insert(id.clone(), why.to_string());
+                }
+            }
+        }
+        self.watch_worker();
         for d in done {
             logs.push(json!({
                 "event": "job_done",
@@ -412,6 +471,11 @@ impl Studio {
                 "no_render": d.no_render,
             }));
             station.say(d.message);
+        }
+        for (key, title) in std::mem::take(&mut self.became_voiced) {
+            let text = format!("ready to air: {title}");
+            logs.push(json!({"event": "ready_to_air", "jingle": key, "title": title}));
+            station.say(text);
         }
         logs
     }
@@ -906,6 +970,10 @@ pub struct VoiceWorker {
     pub seconds: u64,
     /// Scripts waiting after it.
     pub queue: u64,
+    /// How long its last render took (counters.last_render_s).
+    pub last_render_s: Option<f64>,
+    /// Scripts it could not voice today (counters.failed_today).
+    pub failed_today: u64,
 }
 
 impl VoiceWorker {
@@ -934,6 +1002,8 @@ impl VoiceWorker {
                 .map(String::from),
             seconds,
             queue: v["counters"]["queue"].as_u64().unwrap_or(0),
+            last_render_s: v["counters"]["last_render_s"].as_f64(),
+            failed_today: v["counters"]["failed_today"].as_u64().unwrap_or(0),
         })
     }
 }
@@ -955,14 +1025,16 @@ mod voice_worker_tests {
             .with_timezone(&chrono::Utc);
         write(
             &home,
-            r#"{"v":1,"track":"voice","state":"working","message":"rendering fx-007-news (16 s), 1 queued","updated_at":"2026-12-18T13:00:00Z","counters":{"queue":1},"current":"fx-007-news"}"#,
+            r#"{"v":1,"track":"voice","state":"working","message":"rendering fx-007-news (16 s), 1 queued","updated_at":"2026-12-18T13:00:00Z","counters":{"queue":1,"last_render_s":34.6,"failed_today":2},"current":"fx-007-news"}"#,
         );
         assert_eq!(
             VoiceWorker::read(&home, now),
             Some(VoiceWorker {
                 current: Some("fx-007-news".into()),
                 seconds: 16,
-                queue: 1
+                queue: 1,
+                last_render_s: Some(34.6),
+                failed_today: 2,
             })
         );
         let later = now + chrono::TimeDelta::seconds(120);

@@ -76,6 +76,11 @@ pub struct Jingle {
     pub title: String,
     pub text: String,
     pub created: Option<DateTime<Utc>>,
+    /// The script's priority (higher is voiced and aired first); 0 for
+    /// segments and the library.
+    pub priority: u64,
+    /// When the script expires (the voice skips it after that).
+    pub expires: Option<DateTime<Utc>>,
     pub script: Option<PathBuf>,
     pub segment_json: Option<PathBuf>,
     /// Ready to air (its audio is there).
@@ -115,6 +120,10 @@ struct ScriptFile {
     kind: String,
     #[serde(default)]
     created_at: Option<String>,
+    #[serde(default)]
+    priority: u64,
+    #[serde(default)]
+    expires_at: Option<String>,
     text: String,
     #[serde(default)]
     sources: Vec<Value>,
@@ -202,6 +211,8 @@ pub fn list(dirs: &Dirs) -> Vec<Jingle> {
             kind: s.kind,
             text: s.text,
             created: parse_time(s.created_at.as_deref()),
+            priority: s.priority,
+            expires: parse_time(s.expires_at.as_deref()),
             script: Some(path),
             segment_json,
             ready,
@@ -221,6 +232,8 @@ pub fn list(dirs: &Dirs) -> Vec<Jingle> {
             kind: v["kind"].as_str().unwrap_or("aside").to_string(),
             text: v["transcript"].as_str().unwrap_or_default().to_string(),
             created: None,
+            priority: 0,
+            expires: None,
             script: None,
             ready: segments::read_segment(&path).ok().flatten(),
             segment_json: Some(path),
@@ -239,6 +252,8 @@ pub fn list(dirs: &Dirs) -> Vec<Jingle> {
             kind: ready.segment.kind.clone(),
             text: ready.segment.transcript.clone(),
             created: None,
+            priority: 0,
+            expires: None,
             script: None,
             segment_json: Some(path),
             ready: Some(ready),

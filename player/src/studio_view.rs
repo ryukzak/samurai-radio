@@ -69,11 +69,6 @@ pub fn fit(s: &str, width: usize) -> String {
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-fn spinner(now: Instant, since: Instant) -> &'static str {
-    let tick = now.saturating_duration_since(since).as_millis() / 100;
-    SPINNER[tick as usize % SPINNER.len()]
-}
-
 fn panel(title: &str, focused: bool) -> Block<'static> {
     let style = if focused {
         Style::default().fg(Color::Yellow)
@@ -148,7 +143,7 @@ pub struct View<'a> {
 
 /// Plans the timeline for the screen.
 pub fn plan_of(station: &Station, studio: &Studio, view: &View) -> Plan {
-    let voicing = studio.voicing(view.now);
+    let voice = studio.voice_queue(view.now);
     let mut plan = timeline::plan(&timeline::Input {
         now: view.local,
         history: &station.history,
@@ -157,8 +152,7 @@ pub fn plan_of(station: &Station, studio: &Studio, view: &View) -> Plan {
         between: station.between_tracks(),
         schedule: &station.schedule,
         jingles: &studio.list,
-        voicing: &voicing,
-        auto_voice: studio.voice_worker().is_some(),
+        voice: &voice,
         episodes_ahead: 3,
     });
     timeline::add_placeholders(&mut plan, &station.asap.placeholders);
@@ -175,7 +169,8 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
     ])
     .areas(frame.area());
     mouse::add(header, Target::Pane(Pane::Header));
-    draw_header(frame, station, view, header);
+    let badge = studio.voice_queue(view.now).badge();
+    draw_header(frame, station, view, badge, header);
     let [left, right] =
         Layout::horizontal([Constraint::Length(LEFT_COLUMNS), Constraint::Min(0)]).areas(body);
     // Left: NOW, TIMELINE, then STATION and LOG; right: the JINGLE STUDIO.
@@ -523,7 +518,13 @@ fn wrapped_height(text: &str, width: usize) -> usize {
         .sum()
 }
 
-fn draw_header(frame: &mut Frame, station: &Station, view: &View, area: Rect) {
+fn draw_header(
+    frame: &mut Frame,
+    station: &Station,
+    view: &View,
+    voice_badge: Option<String>,
+    area: Rect,
+) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Double)
@@ -588,6 +589,20 @@ fn draw_header(frame: &mut Frame, station: &Station, view: &View, area: Rect) {
                     .add_modifier(BOLD),
             ),
             None,
+        ));
+    }
+    // "🎙 voicing 1 · 2 waiting" while the voice works.
+    if let Some(badge) = voice_badge {
+        left.push((Span::raw("   "), None));
+        left.push((
+            Span::styled(
+                format!(" {badge} "),
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Yellow)
+                    .add_modifier(BOLD),
+            ),
+            Some(Target::Pane(Pane::Studio)),
         ));
     }
     if let Some(next) = next_text(station) {
@@ -779,41 +794,19 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
     frame.render_widget(Paragraph::new(lines).scroll((top, 0)), inner);
 }
 
-/// "voiced 0:11", "⠋ voicing 4 s", "text only - press v".
-fn state_of(j: &Jingle, studio: &Studio, now: Instant) -> (String, Style) {
-    if let Some(d) = j.duration() {
-        return (
-            format!("voiced {}", clock(d)),
-            Style::default().fg(Color::Green),
-        );
-    }
-    let worker = studio.voice_worker();
-    match studio.jobs.rendering().get(&j.id) {
-        Some(since) => (
-            format!(
-                "{} voicing {} s",
-                spinner(now, *since),
-                now.saturating_duration_since(*since).as_secs()
-            ),
-            Style::default().fg(Color::Yellow),
-        ),
-        None if worker.as_ref().and_then(|w| w.current.as_deref()) == Some(j.id.as_str()) => (
-            format!(
-                "{} voicing {} s",
-                SPINNER[(std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_millis() / 100) as usize)
-                    % SPINNER.len()],
-                worker.map_or(0, |w| w.seconds)
-            ),
-            Style::default().fg(Color::Yellow),
-        ),
-        None if worker.is_some() => ("⏳ in voice queue".into(), Style::default().fg(Color::Cyan)),
-        None => (
-            "text only - press v".into(),
-            Style::default().fg(Color::Magenta),
-        ),
-    }
+/// "voiced 0:11", "⠋ voicing 4 s (≈35 s)", "queued #2", "voice failed:
+/// ...", "text only - press v", with its colour.
+fn state_of(j: &Jingle, voice: &crate::voicing::Queue) -> (String, Style) {
+    use crate::voicing::Label;
+    let label = voice.label(j);
+    let color = match label {
+        Label::Voiced { .. } => Color::Green,
+        Label::Voicing { .. } => Color::Yellow,
+        Label::Queued(_) => Color::Cyan,
+        Label::Failed(_) => Color::Red,
+        Label::TextOnly => Color::Magenta,
+    };
+    (label.text(), Style::default().fg(color))
 }
 
 /// The studio panel: schedule, jingles, the selected text, key hints.
@@ -843,6 +836,7 @@ pub fn draw_studio(
     .horizontal_margin(1)
     .areas(inner);
     let width = inner.width.saturating_sub(2) as usize;
+    let voice = studio.voice_queue(now);
     let index = studio.index(station);
     let rows = studio.rows(station);
     let selected = index.and_then(|i| rows.get(i).cloned());
@@ -890,7 +884,7 @@ pub fn draw_studio(
         };
         let j = studio.find(&e.jingle);
         let (state, _) = j
-            .map(|j| state_of(j, studio, now))
+            .map(|j| state_of(j, &voice))
             .unwrap_or(("missing".into(), dim()));
         let text = format!(
             "{}{} · {} · {} · {}",
@@ -926,7 +920,7 @@ pub fn draw_studio(
         Some(i) if i >= visible => i + 1 - visible,
         _ => 0,
     };
-    let state_w = 22;
+    let state_w = 32;
     let kind_w = 11;
     let title_w = width.saturating_sub(state_w + kind_w + 3);
     let mut lines = vec![];
@@ -946,7 +940,7 @@ pub fn draw_studio(
             Target::StudioRow(Sel::Jingle(j.key.clone())),
         );
         let on = sel_jingle == Some(i);
-        let (state, state_style) = state_of(j, studio, now);
+        let (state, state_style) = state_of(j, &voice);
         let mut title = j.title.clone();
         if j.origin == Origin::Library {
             title.push_str(" (library)");

@@ -1026,6 +1026,170 @@ mod tests {
         println!("  -> air now: station-id ({} outs)", outs.len());
     }
 
+    /// The contract's voice status fixture, made fresh and pointed at
+    /// `current` (None: idle).
+    fn voice_status(home: &Path, current: Option<&str>, last: f64, failed: u64) {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../contracts/fixtures/status/voice.status.json");
+        let mut v: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(fixture).unwrap()).unwrap();
+        v["updated_at"] =
+            serde_json::json!(Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+        v["counters"]["last_render_s"] = serde_json::json!(last);
+        v["counters"]["failed_today"] = serde_json::json!(failed);
+        match current {
+            Some(id) => {
+                v["state"] = serde_json::json!("working");
+                v["current"] = serde_json::json!(id);
+                v["message"] = serde_json::json!(format!("rendering {id} (14 s), 1 queued"));
+            }
+            None => {
+                v["state"] = serde_json::json!("idle");
+                v.as_object_mut().unwrap().remove("current");
+                v["message"] = serde_json::json!("watching scripts/, 3 rendered today");
+            }
+        }
+        std::fs::create_dir_all(home.join("status")).unwrap();
+        std::fs::write(home.join("status/voice.status.json"), v.to_string()).unwrap();
+    }
+
+    #[test]
+    fn the_voice_queue_shows_in_the_header_studio_and_timeline() {
+        println!("the voice queue (status/voice.status.json):");
+        let mut r = rig("voice-queue");
+        let screen = r.draw();
+        assert!(!screen.contains("🎙"), "no worker: no badge");
+        // A breaking script: higher priority, so the worker takes it
+        // first though it is newer.
+        let dirs = r.ui.studio.dirs.clone();
+        crate::jingles::write_script(
+            &dirs,
+            "breaking",
+            "A second one.",
+            Utc::now() + chrono::TimeDelta::seconds(5),
+        )
+        .unwrap();
+        r.ui.studio.refresh();
+        let id_of = |r: &Rig, kind: &str| {
+            r.ui.studio
+                .list
+                .iter()
+                .find(|j| j.script.is_some() && j.kind == kind)
+                .unwrap()
+                .id
+                .clone()
+        };
+        let (breaking, aside) = (id_of(&r, "breaking"), id_of(&r, "aside"));
+        // The worker is idle but both wait: queued #1 (breaking) and #2.
+        voice_status(&r.home, None, 34.6, 0);
+        let screen = r.draw();
+        assert!(screen.contains(" 🎙 2 waiting "), "{screen}");
+        assert!(screen.contains("breaking   written by hand"), "{screen}");
+        for want in [
+            "queued #1",
+            "queued #2",
+            "♪ aside · written by hand · in 12 min · queued #2",
+        ] {
+            assert!(screen.contains(want), "{want}:\n{screen}");
+        }
+        println!("  idle worker -> badge \"🎙 2 waiting\", queued #1 (breaking) / #2 (aside)");
+        // It voices the breaking one: voicing with the estimate.
+        voice_status(&r.home, Some(&breaking), 34.6, 0);
+        r.ui.studio.tick(&mut r.ui.station, Instant::now());
+        let screen = r.draw();
+        for want in [
+            " 🎙 voicing 1 · 1 waiting ",
+            "⠼ voicing 14 s (≈35 s)",
+            "♪ aside · written by hand · in 12 min · queued #1",
+        ] {
+            assert!(screen.contains(want), "{want}:\n{screen}");
+        }
+        println!(
+            "  working -> \"🎙 voicing 1 · 1 waiting\", ⠼ voicing 14 s (≈35 s), aside queued #1"
+        );
+        // It fails: the worker moves on to the aside and counts a failure.
+        voice_status(&r.home, Some(&aside), 34.6, 1);
+        r.ui.studio.tick(&mut r.ui.station, Instant::now());
+        let screen = r.draw();
+        for want in [
+            "voice failed: see the voice log",
+            " 🎙 voicing 1 ",
+            "♪ aside · written by hand · in 12 min · ⠼ voicing 14 s (≈35 s)",
+        ] {
+            assert!(screen.contains(want), "{want}:\n{screen}");
+        }
+        println!("  breaking failed -> voice failed: ...; aside voicing");
+        // The aside is voiced: ready to air, logged once.
+        crate::jingles::tests::voice(&dirs, &aside);
+        voice_status(&r.home, None, 30.0, 1);
+        let logs =
+            r.ui.studio
+                .tick(&mut r.ui.station, Instant::now() + Duration::from_secs(5));
+        assert!(
+            logs.iter()
+                .any(|l| l["event"] == "ready_to_air" && l["jingle"] == format!("script:{aside}")),
+            "{logs:?}"
+        );
+        assert!(
+            says(&r.ui, "ready to air: written by hand"),
+            "{:?}",
+            r.ui.station.log_lines
+        );
+        let logs =
+            r.ui.studio
+                .tick(&mut r.ui.station, Instant::now() + Duration::from_secs(10));
+        assert!(!logs.iter().any(|l| l["event"] == "ready_to_air"), "once");
+        let screen = r.draw();
+        for want in [
+            "♪ aside · written by hand · in 12 min · voiced 0:02",
+            "ready to air: written by hand",
+            "voice failed: see the voice log",
+        ] {
+            assert!(screen.contains(want), "{want}:\n{screen}");
+        }
+        assert!(
+            !screen.contains("🎙"),
+            "only a failed one is left: no badge\n{screen}"
+        );
+        println!("  voiced -> LOG \"ready to air: written by hand\", badge gone");
+    }
+
+    #[test]
+    fn a_failed_v_render_shows_why() {
+        let mut r = rig("voice-failed");
+        let id =
+            r.ui.studio
+                .list
+                .iter()
+                .find(|j| j.script.is_some())
+                .unwrap()
+                .id
+                .clone();
+        let bin = r.home.join("failing-voice");
+        std::fs::write(&bin, "#!/bin/sh\necho 'error: out of memory' >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        r.ui.studio.jobs.render_available = Some(true);
+        r.ui.studio
+            .jobs
+            .start_bin(crate::jobs::JobKind::Render(id), bin, vec![])
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while !r.ui.studio.jobs.rendering().is_empty() && Instant::now() < until {
+            r.ui.studio.tick(&mut r.ui.station, Instant::now());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let screen = r.draw();
+        assert!(
+            screen.contains("♪ aside · written by hand · in 12 min · voice failed: error: o"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("voice failed: error: out of memory"),
+            "{screen}"
+        );
+    }
+
     #[test]
     fn a_double_clicked_unvoiced_jingle_airs_once_it_is_voiced() {
         println!("double-click on a jingle not voiced yet, then its voice lands:");

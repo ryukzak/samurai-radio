@@ -5,16 +5,15 @@
 //! pause or a seek changes `now` and the position, so every planned time
 //! below moves with it.
 
-use std::collections::HashMap;
-
 use chrono::{DateTime, Local, TimeDelta};
 
 use crate::app::App;
-use crate::jingles::{self, Jingle, Origin};
+use crate::jingles::{self, Jingle};
 use crate::playlist;
 use crate::schedule::{Entry, Schedule, When};
 use crate::station::{OnAir, Past};
 use crate::tui::clock;
+use crate::voicing::Queue;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -73,10 +72,8 @@ pub struct Input<'a> {
     pub between: bool,
     pub schedule: &'a Schedule,
     pub jingles: &'a [Jingle],
-    /// Script ids being voiced, with seconds so far.
-    pub voicing: &'a HashMap<String, u64>,
-    /// The automatic voice worker is running: text-only jingles are queued, not waiting for v.
-    pub auto_voice: bool,
+    /// The voice's work: what is voiced, voicing, queued or failed.
+    pub voice: &'a Queue,
     /// How many episodes after this one to plan.
     pub episodes_ahead: usize,
 }
@@ -93,23 +90,12 @@ fn secs(d: f64) -> TimeDelta {
     TimeDelta::milliseconds((d.max(0.) * 1000.) as i64)
 }
 
-/// "voiced 0:11", "voicing 12 s", "in voice queue", "text only - press v".
-pub fn voice_state(j: Option<&Jingle>, voicing: &HashMap<String, u64>, auto: bool) -> String {
-    let Some(j) = j else {
-        return "missing".into();
-    };
-    if let Some(d) = j.duration() {
-        let lib = if j.origin == Origin::Library {
-            " (library)"
-        } else {
-            ""
-        };
-        return format!("voiced {}{lib}", clock(d));
-    }
-    match voicing.get(&j.id) {
-        Some(s) => format!("voicing {s} s"),
-        None if auto => "in voice queue".into(),
-        None => "text only - press v".into(),
+/// "voiced 0:11", "⠋ voicing 12 s (≈35 s)", "queued #2", "voice failed:
+/// ...", "text only - press v".
+pub fn voice_state(j: Option<&Jingle>, voice: &Queue) -> String {
+    match j {
+        Some(j) => voice.label(j).text(),
+        None => "missing".into(),
     }
 }
 
@@ -133,7 +119,7 @@ fn jingle_row(at: DateTime<Local>, e: &Entry, input: &Input) -> Row {
             e.kind,
             e.title,
             e.said,
-            voice_state(j, input.voicing, input.auto_voice)
+            voice_state(j, input.voice)
         ),
     );
     row.detail = j
@@ -405,6 +391,7 @@ pub fn minutes_text(seconds: f64) -> String {
 mod tests {
     use super::*;
     use crate::app::tests::episodes;
+    use crate::jingles::Origin;
     use crate::mpv::Event;
     use crate::schedule::in_minutes;
     use chrono::Utc;
@@ -458,6 +445,8 @@ mod tests {
             title: "weather".into(),
             text: "And now the weather.".into(),
             created: None,
+            priority: 0,
+            expires: None,
             script: None,
             segment_json: None,
             ready: None,
@@ -475,7 +464,7 @@ mod tests {
             seconds: 180.,
         }];
         let jingles = vec![lib, text_only];
-        let voicing = HashMap::new();
+        let voice = Queue::default();
         let input = Input {
             now,
             history: &history,
@@ -484,8 +473,7 @@ mod tests {
             between: false,
             schedule: &schedule,
             jingles: &jingles,
-            voicing: &voicing,
-            auto_voice: false,
+            voice: &voice,
             episodes_ahead: 2,
         };
         let p = plan(&input);
@@ -513,6 +501,12 @@ mod tests {
         assert!(t[5].contains("#79 Artist 79 (1:01:19)"), "{t:?}");
         assert!(t[6].contains("#78 Artist 78 (1:01:18)"), "{t:?}");
         assert_eq!(t.len(), 7);
+        // The rows about episodes know which (a double-click plays it).
+        let episodes: Vec<Option<usize>> = p.rows.iter().map(|r| r.episode).collect();
+        assert_eq!(
+            episodes,
+            [None, Some(0), None, Some(0), None, Some(1), Some(2)]
+        );
         let (at, title) = p.next_jingle.unwrap();
         assert_eq!(title, "hand");
         assert_eq!((at - now).num_minutes(), 10);
@@ -524,7 +518,10 @@ mod tests {
     fn merge_news_placeholders_come_right_after_now() {
         let a = App::new(episodes(3), 0, String::new(), 100);
         let schedule = Schedule::default();
-        let voicing = HashMap::new();
+        let voice = Queue {
+            worker: true,
+            ..Queue::default()
+        };
         let mut p = plan(&Input {
             now: Local::now(),
             history: &[],
@@ -533,8 +530,7 @@ mod tests {
             between: false,
             schedule: &schedule,
             jingles: &[],
-            voicing: &voicing,
-            auto_voice: true,
+            voice: &voice,
             episodes_ahead: 1,
         });
         let n = p.rows.len();

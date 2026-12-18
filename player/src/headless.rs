@@ -684,14 +684,14 @@ impl StudioTest {
         out: &mut dyn Write,
         carrier: &Carrier<'_>,
     ) -> Result<()> {
-        let voicing = studio.voicing(Instant::now());
+        let voice = studio.voice_queue(Instant::now());
         let list: Vec<Value> = studio
             .list
             .iter()
             .map(|j| {
                 json!({
                     "key": j.key,
-                    "state": crate::timeline::voice_state(Some(j), &voicing, studio.voice_worker().is_some()),
+                    "state": crate::timeline::voice_state(Some(j), &voice),
                     "deletable": j.deletable(),
                 })
             })
@@ -705,8 +705,7 @@ impl StudioTest {
             between: station.between_tracks(),
             schedule: &station.schedule,
             jingles: &studio.list,
-            voicing: &voicing,
-            auto_voice: studio.voice_worker().is_some(),
+            voice: &voice,
             episodes_ahead: 2,
         });
         let rows: Vec<String> = plan

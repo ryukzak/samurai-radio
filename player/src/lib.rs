@@ -29,3 +29,4 @@ pub mod timeline;
 pub mod transition;
 pub mod tui;
 pub mod ui;
+pub mod voicing;
