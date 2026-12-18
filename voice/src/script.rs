@@ -258,13 +258,18 @@ pub struct Plan {
     pub invalid: Vec<(PathBuf, String)>,
 }
 
-/// Render order: priority (highest first), then the oldest script, then id.
+/// Render order: priority (highest first), then the oldest script, then the file written first
+/// (one batch of merge news shares created_at; the writer writes the oldest merge first, AIR-6),
+/// then id.
 pub fn sort_queue(q: &mut [(PathBuf, Script)]) {
-    q.sort_by(|(_, a), (_, b)| {
-        b.priority
-            .cmp(&a.priority)
-            .then(a.created().cmp(&b.created()))
-            .then(a.id.cmp(&b.id))
+    let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    q.sort_by_cached_key(|(p, s)| {
+        (
+            std::cmp::Reverse(s.priority),
+            s.created(),
+            mtime(p),
+            s.id.clone(),
+        )
     });
 }
 
@@ -441,6 +446,30 @@ mod tests {
         sort_queue(&mut q);
         let ids: Vec<&str> = q.iter().map(|(_, s)| s.id.as_str()).collect();
         assert_eq!(ids, ["c", "a", "b"]);
+    }
+
+    /// AIR-6: a batch with one created_at renders in the order the files were written.
+    #[test]
+    fn same_age_renders_in_file_order() {
+        let h = temp_home("file-order");
+        let base =
+            std::fs::read_to_string(fixtures().join("scripts/fx-003-station-id.script.json"))
+                .unwrap();
+        let t0 = std::time::SystemTime::now();
+        let mk = |id: &str, secs: u64| {
+            let path = h.join(format!("{id}.script.json"));
+            std::fs::write(&path, base.replace("fx-003-station-id", id)).unwrap();
+            let f = std::fs::File::options().write(true).open(&path).unwrap();
+            f.set_modified(t0 + std::time::Duration::from_secs(secs))
+                .unwrap();
+            let j = std::fs::read_to_string(&path).unwrap();
+            (path, Script::parse(&j).unwrap())
+        };
+        let mut q = vec![mk("a-newest", 3), mk("z-oldest", 1), mk("m-middle", 2)];
+        sort_queue(&mut q);
+        let ids: Vec<&str> = q.iter().map(|(_, s)| s.id.as_str()).collect();
+        assert_eq!(ids, ["z-oldest", "m-middle", "a-newest"]);
+        std::fs::remove_dir_all(&h).unwrap();
     }
 
     #[test]
