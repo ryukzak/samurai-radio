@@ -144,6 +144,8 @@ impl Worker {
         }
         // Never reach a real claude, even if --offline regressed.
         cmd.env("RADIO_WRITER_CLAUDE", "/nonexistent/claude");
+        // Never the real calendar (CAL); tests/cal.rs covers the calendar part.
+        cmd.env("RADIO_WRITER_FAKE_CALENDAR", "off");
         for (k, v) in env {
             cmd.env(k, v);
         }
@@ -517,7 +519,13 @@ fn settings_schema_is_a_writer_descriptor() {
         .iter()
         .map(|s| s["key"].as_str().unwrap())
         .collect();
-    assert_eq!(keys.len(), 18, "{keys:?}");
+    // CAL: plus the ten `calendar.*` keys of [writer.calendar].
+    let flat = keys.iter().filter(|k| !k.contains('.')).count();
+    assert_eq!(flat, 18, "{keys:?}");
+    assert_eq!(
+        keys.iter().filter(|k| k.starts_with("calendar.")).count(),
+        10
+    );
     assert!(
         !keys.contains(&"repos"),
         "repos live in [[writer.repos]] now"

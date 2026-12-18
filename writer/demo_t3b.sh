@@ -14,6 +14,8 @@ OFFLINE=${3:-0}
 WINDOW=${4:-6}
 H=$(mktemp -d "${TMPDIR:-/tmp}/radio-t3b.XXXXXX")
 VALIDATE=$(cd "$(dirname "$0")/.." && pwd)/contracts/validate.py
+# CAL: this demo is about config reload; never ask macOS for the real calendar.
+export RADIO_WRITER_FAKE_CALENDAR=off
 off=""
 [ "$OFFLINE" = 1 ] && off="--offline"
 

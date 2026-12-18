@@ -409,6 +409,8 @@ struct Worker {
     last_held: usize,
     /// First start without saved state and `quiet_start`: the first good scan only marks events seen.
     quiet_pending: bool,
+    /// CAL: the calendar's part of the idle line.
+    cal_note: Option<String>,
 }
 
 fn log(msg: &str) {
@@ -432,6 +434,10 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
     let (wcfg, note) = cw.poll().expect("first poll always yields");
     log(&note);
     let cfg = wcfg.settings.clone();
+    // CAL: calendar reminders, every `poll_seconds` (own clock, beside the git scans).
+    let mut cal_cfg = wcfg.calendar.clone();
+    let mut cal = crate::calendar::poller::Poller::new(&args.home, crate::calendar::open_source());
+    let mut next_cal = Utc::now();
     let first_start = !Seen::exists(&args.home);
     let mut w = Worker {
         quiet_pending: first_start,
@@ -455,6 +461,7 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
         current: None,
         last_status: Utc::now(),
         last_held: 0,
+        cal_note: None,
     };
     w.set(
         State::Starting,
@@ -490,6 +497,10 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
         if let Some((wcfg, note)) = cw.poll() {
             log(&note);
             w.config_error = cw.error.clone();
+            if wcfg.calendar != cal_cfg {
+                next_cal = Utc::now();
+            }
+            cal_cfg = wcfg.calendar.clone();
             w.entries = wcfg.repos;
             let cfg = wcfg.settings;
             if cfg.interval_seconds != w.cfg.interval_seconds {
@@ -499,6 +510,11 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
             }
             w.cfg = cfg;
             w.refresh_idle();
+        }
+        let now = Utc::now();
+        if now >= next_cal {
+            w.calendar(&mut cal, &cal_cfg);
+            next_cal = Utc::now() + Duration::seconds(cal_cfg.poll_seconds as i64);
         }
         let now = Utc::now();
         if now >= next_scan {
@@ -681,7 +697,10 @@ impl Worker {
     /// The idle line: "watching 1 repo, 11 events today, last scan 40 s ago".
     fn refresh_idle(&mut self) {
         if let Some(e) = &self.last_error {
-            let msg = format!("error: {e}");
+            let mut msg = format!("error: {e}");
+            if let Some(c) = &self.cal_note {
+                msg.push_str(&format!("; {c}"));
+            }
             self.set(State::Error, msg, None);
             return;
         }
@@ -701,6 +720,9 @@ impl Worker {
         ));
         if !self.seen.pending.is_empty() {
             m.push_str(&format!(", {} waiting", self.seen.pending.len()));
+        }
+        if let Some(c) = &self.cal_note {
+            m.push_str(&format!("; {c}"));
         }
         match self.last_scan {
             Some(t) => m.push_str(&format!(
@@ -870,6 +892,88 @@ impl Worker {
             }
         }
         self.save();
+        self.refresh_idle();
+    }
+
+    /// CAL: one calendar poll: retract the reminders of moved or cancelled meetings, write the
+    /// due ones (once each). Reminders do not count against `max_per_hour` (they are not news).
+    fn calendar(
+        &mut self,
+        cal: &mut crate::calendar::poller::Poller,
+        cfg: &crate::calendar::CalendarCfg,
+    ) {
+        use crate::calendar::plan::system_local;
+        use crate::reminder;
+        if !cfg.enabled {
+            if self.cal_note.take().is_some() {
+                log("calendar: off");
+            }
+            return;
+        }
+        let r = match cal.poll(cfg, Utc::now()) {
+            Ok(r) => r,
+            Err(line) => {
+                if self.cal_note.as_deref() != Some(line.as_str()) {
+                    log(&line);
+                }
+                self.cal_note = Some(line);
+                return;
+            }
+        };
+        for (id, what) in &r.retracted {
+            log(&format!(
+                "calendar: the meeting of {id} moved or was cancelled: reminder {}",
+                match what {
+                    crate::calendar::poller::Retract::Deleted => "deleted (not voiced yet)",
+                    crate::calendar::poller::Retract::Expired => "expired (already voiced)",
+                    crate::calendar::poller::Retract::Nothing => "already aired or gone",
+                }
+            ));
+        }
+        for u in &r.due {
+            if self.stop.load(Ordering::SeqCst) {
+                break;
+            }
+            let at = u.event.starts_at.with_timezone(&Local).format("%H:%M");
+            self.set(
+                State::Working,
+                format!("writing: calendar reminder for {at}"),
+                Some(u.id.clone()),
+            );
+            let g = self.words_gen();
+            let (s, origin) =
+                self.with_heartbeat(|| reminder::script(&g, u, Utc::now(), system_local));
+            if self.stop.load(Ordering::SeqCst) {
+                break;
+            }
+            match reminder::write(&self.home.join("scripts"), &s) {
+                Ok(p) => {
+                    if origin == Origin::Template && !self.offline && self.cfg.use_claude {
+                        self.claude_fallbacks += 1;
+                    }
+                    log(&format!(
+                        "wrote {} (calendar reminder for {at}, airs from {}, {})",
+                        s.id,
+                        u.remind_at.with_timezone(&Local).format("%H:%M"),
+                        if origin == Origin::Claude {
+                            "words by claude"
+                        } else {
+                            "template words"
+                        }
+                    ));
+                    println!("{}", p.display());
+                    cal.written(u, Utc::now());
+                }
+                Err(e) => log(&format!("write {} failed: {e:#}", s.id)),
+            }
+        }
+        let note = format!(
+            "calendar: {} meeting(s) ahead, {} reminder(s) written",
+            r.upcoming, cal.written
+        );
+        if self.cal_note.as_deref() != Some(note.as_str()) {
+            self.cal_note = Some(note);
+        }
         self.refresh_idle();
     }
 

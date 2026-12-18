@@ -139,6 +139,14 @@ enum Cmd {
         #[arg(long)]
         offline: bool,
     },
+    /// CAL: the coming meetings of the work calendar ([writer.calendar] match) and their
+    /// reminders. Asks macOS for calendar access once. No permission or calendar off: exit 3;
+    /// no matching calendar: exit 2.
+    Calendar(radio_writer::calendar::cli::CalendarArgs),
+    /// CAL: write a calendar reminder script (kind routine, routine reminder) for one meeting
+    /// now: --uid U (its next occurrence) or --next. Never written twice for the same meeting
+    /// and start time (--force rewrites).
+    Reminder(radio_writer::calendar::cli::ReminderArgs),
     /// W1: what the writer can make, for the player's Writer desk: kinds, routines, priorities,
     /// expiries, default lengths, team languages and the settings that shape them (JSON).
     Kinds {
@@ -850,6 +858,8 @@ fn run(cli: Cli) -> Result<()> {
                 stop,
             )?;
         }
+        Cmd::Calendar(a) => radio_writer::calendar::cli::calendar_cmd(&home, a)?,
+        Cmd::Reminder(a) => radio_writer::calendar::cli::reminder_cmd(&home, a)?,
         Cmd::Status => {
             let p = radio_writer::status::status_path(&home);
             let v: serde_json::Value = serde_json::from_str(
@@ -906,6 +916,15 @@ fn run(cli: Cli) -> Result<()> {
                         "sources: orgs [{}], blog {}",
                         gh.github.orgs.join(", "),
                         if gh.blog.enabled { "on" } else { "off" }
+                    );
+                    let k = &c.calendar;
+                    println!(
+                        "calendar reminders {}: calendars matching {:?}, {} min before, next {} h, titles {}",
+                        if k.enabled { "on" } else { "off" },
+                        k.matches,
+                        k.lead_minutes,
+                        k.lookahead_hours,
+                        if k.read_titles { "read" } else { "not read" }
                     );
                     println!(
                         "weather window {} h, languages {}",

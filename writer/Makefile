@@ -11,9 +11,11 @@ FIXTURE_REPOS := HealthSamurai/hyper-fhir-studio,HealthSamurai/aidbox-docs,Healt
 NEWS_REPO ?= $(abspath $(shell git rev-parse --path-format=absolute --git-common-dir)/..)
 NEWS_OUT  ?= target/demo-news-text
 
-.PHONY: build test demo-t3e demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline demo-t1-offline-all fixtures clean
+.PHONY: build test demo-t3e demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline demo-t1-offline-all fixtures clean demo-cal
 build:
 	cargo build --release --quiet
+	@# CAL: bind the embedded Info.plist (calendar usage text) to an ad-hoc signature (macOS).
+	@if [ "$$(uname)" = Darwin ]; then codesign -s - -f $(BIN) 2>/dev/null || true; fi
 
 # Offline: replays tests/data and builds throwaway git repos; never calls gh, claude or the network.
 # Then an offline intro + git-news run on this repo, checked by contracts/validate.py.
@@ -26,6 +28,7 @@ test: build
 	python3 ../contracts/validate.py target/test-watch
 	python3 ../contracts/validate.py target/test-t3/routine target/test-t3/retro target/test-t3b/weather-out
 	python3 ../contracts/validate.py target/test-t3c/singles/out target/test-t3c/roundup/out target/test-t3c/when/out
+	python3 ../contracts/validate.py target/test-cal/reminder/scripts target/test-cal/watch/scripts
 	python3 ../contracts/validate.py target/test-t3d/config/scripts target/test-t3d/templates/singles target/test-t3d/templates/merged target/test-t3d/prompt/merged
 	python3 ../contracts/validate.py target/test-t3e/every/scripts target/test-t3e/every/merged target/test-t3e/claude/with-title/scripts target/test-t3e/claude/messy-title/scripts target/test-t3e/claude/no-title/scripts target/test-t3e/claude/plain-text/scripts
 	python3 ../contracts/validate.py target/test-w1/twice/scripts target/test-w1/fresh/scripts target/test-w1/fallback/scripts target/test-w1/settings/scripts
@@ -39,6 +42,14 @@ test: build
 # merges. Never touches ~/.samurai-radio or the repo.
 demo-t3e: build
 	./demo_t3e.sh $(abspath $(BIN)) $(NEWS_REPO) $(ONLINE)
+# CAL: calendar reminders. Default: a FAKE work calendar (offline, silent): the coming meetings,
+# `reminder --next` twice (written once), the watch worker writing the due reminders once, a
+# moved meeting's reminder retracted. REAL=1: the real work calendar ([writer.calendar] match),
+# the next meetings and one reminder script (words by claude; OFFLINE=1: templates). Throwaway
+# RADIO_HOME; never touches ~/.samurai-radio.
+REAL ?= 0
+demo-cal: build
+	./demo_cal.sh $(abspath $(BIN)) $(REAL) $(OFFLINE)
 
 # T3d: names in the news. A throwaway repo with real-name, email-only and handle-only authors,
 # a Co-authored-by trailer (a person and an AI), a bot and a .mailmap entry: who each story
