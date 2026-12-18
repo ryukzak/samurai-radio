@@ -13,8 +13,23 @@ yanked = "deny"
 # under candle in voice/, `fxhash` under inquire in writer/) are out of the tracks' hands;
 # they show up in ci/KNOWN_ISSUES.md instead of failing every build.
 unmaintained = "workspace"
-# Every ignored advisory needs an id, a reason and a link to ci/KNOWN_ISSUES.md.
-ignore = []
+# Every ignored advisory needs an id, a reason and an entry in ci/KNOWN_ISSUES.md.
+ignore = [
+    # chrono (direct dep of all three crates): an "unmaintained" notice, not a vulnerability.
+    # No maintained drop-in yet; tracked for replacement in ci/KNOWN_ISSUES.md.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained notice, not a vulnerability; tracked for replacement (ci/KNOWN_ISSUES.md)" },
+    # zip 7.4.0 (newest semver-compatible with candle-core 0.9.2's `zip = "^7.2.0"`) pulled in by
+    # candle-core for .npz/.pth (pickle) loading. voice/ loads safetensors only and never opens or
+    # extracts a zip archive, let alone an untrusted one. DROP these when candle-core moves to a fixed zip.
+    { id = "RUSTSEC-2026-0367", reason = "zip SUID/SGID bits kept on extract: zip via candle-core (voice): candle reads .npz/.pth only; we load safetensors only and never unzip untrusted input. Drop when candle-core requires a fixed zip." },
+    { id = "RUSTSEC-2026-0368", reason = "zip extract: symlink targets outside dest: zip via candle-core (voice): candle reads .npz/.pth only; we load safetensors only and never unzip untrusted input. Drop when candle-core requires a fixed zip." },
+    { id = "RUSTSEC-2026-0369", reason = "zip extract: permissions through symlinks: zip via candle-core (voice): candle reads .npz/.pth only; we load safetensors only and never unzip untrusted input. Drop when candle-core requires a fixed zip." },
+    { id = "RUSTSEC-2026-0429", reason = "zip extract: abort on large symlink entry: zip via candle-core (voice): candle reads .npz/.pth only; we load safetensors only and never unzip untrusted input. Drop when candle-core requires a fixed zip." },
+    { id = "RUSTSEC-2026-0545", reason = "zip AES entries without MAC check: zip via candle-core (voice): candle reads .npz/.pth only; we load safetensors only and never unzip untrusted input. Drop when candle-core requires a fixed zip." },
+    { id = "RUSTSEC-2026-0546", reason = "zip extract: absolute/chained symlinks: zip via candle-core (voice): candle reads .npz/.pth only; we load safetensors only and never unzip untrusted input. Drop when candle-core requires a fixed zip." },
+    { id = "RUSTSEC-2026-0547", reason = "zip legacy decoders preallocate declared size: zip via candle-core (voice): candle reads .npz/.pth only; we load safetensors only and never unzip untrusted input. Drop when candle-core requires a fixed zip." },
+    { id = "RUSTSEC-2026-0548", reason = "zip ZipStreamReader local vs central names: zip via candle-core (voice): candle reads .npz/.pth only; we load safetensors only and never unzip untrusted input. Drop when candle-core requires a fixed zip." },
+]
 
 [licenses]
 # Only licenses that the resolved dependency graphs actually need (checked 2026-12-18 with
