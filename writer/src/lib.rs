@@ -39,3 +39,4 @@ pub mod store;
 pub mod util;
 pub mod watch;
 pub mod weather;
+pub mod when;

@@ -10,6 +10,8 @@
 use crate::lang::Lang;
 use crate::llm;
 use crate::speak::{self, WORDS_PER_SECOND};
+use crate::when::Clock;
+use chrono::{DateTime, Utc};
 use regex::Regex;
 use serde::Serialize;
 use std::sync::LazyLock;
@@ -45,6 +47,10 @@ pub struct Request {
     pub target_seconds: f64,
     /// Team languages: phrases in them are kept and spelled right.
     pub languages: Vec<Lang>,
+    /// The moment of polishing and the when-words rule ([`crate::when`]).
+    pub clock: Clock,
+    /// When the draft was written (an existing script's `created_at`), if known.
+    pub written_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -189,6 +195,23 @@ pub fn prompt(r: &Request) -> String {
                 .join(", ")
         ));
     }
+    p.push_str(&format!(
+        "\nTime: it is now {}.",
+        r.clock.stamp(r.clock.now)
+    ));
+    if let Some(w) = r.written_at {
+        p.push_str(&format!(
+            " The draft was written at {}; its time words were right then: keep their meaning \
+             as of that moment.",
+            r.clock.stamp(w)
+        ));
+    }
+    p.push_str(&format!(
+        " Keep every mention of WHEN something happened (\"twenty minutes ago\", \"at half past \
+         nine this morning\", \"yesterday evening\"), with the same meaning; never invent one. \
+         The station's rule for those words: {}",
+        r.clock.rule()
+    ));
     if !r.languages.is_empty() {
         let names: Vec<String> = r.languages.iter().map(|l| l.name().to_string()).collect();
         p.push_str(&format!(

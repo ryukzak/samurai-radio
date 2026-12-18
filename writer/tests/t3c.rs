@@ -485,3 +485,198 @@ fn polish_malformed_reply_exits_5() {
         assert_eq!(err.trim().lines().count(), 1, "{err}");
     }
 }
+
+// ------------------------------------------------------------------ when-words (user ask: "add
+// to the jingle the time, if less than 4 hours -- relative")
+
+/// `merge` with the merge commit (and its branch commit) dated `date` (RFC 3339).
+fn merge_at(repo: &Path, name: &str, what: &str, date: &str) {
+    let g = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_DATE", date)
+            .env("GIT_COMMITTER_DATE", date)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    g(&["checkout", "-q", "-b", &format!("track/{name}")]);
+    std::fs::write(repo.join(name), what).unwrap();
+    g(&["add", name]);
+    g(&["commit", "-q", "-m", &format!("{name}: {what}")]);
+    g(&["checkout", "-q", "master"]);
+    g(&[
+        "merge",
+        "-q",
+        "--no-ff",
+        "-m",
+        &format!("Merge track/{name}: {what}"),
+        &format!("track/{name}"),
+    ]);
+}
+
+fn clock_says(mins_ago: i64) -> (String, String) {
+    use chrono::{Duration, SecondsFormat, Utc};
+    let now = Utc::now();
+    let t = now - Duration::minutes(mins_ago);
+    (
+        t.to_rfc3339_opts(SecondsFormat::Secs, true),
+        radio_writer::when::Clock::local(now, 4.0).say(t),
+    )
+}
+
+#[test]
+fn merge_news_says_when_relative_under_four_hours_absolute_beyond() {
+    let t = dir("when");
+    let (r, base) = repo(&t);
+    // 90 minutes ago, yesterday, and fresh: three singles.
+    let (d90, w90) = clock_says(90);
+    let (dy, wy) = clock_says(26 * 60);
+    assert_eq!(w90, "about an hour and a half ago");
+    assert!(
+        wy.starts_with("yesterday") || wy.starts_with("early yesterday"),
+        "{wy}"
+    );
+    merge_at(&r, "voice", "the announcer on Metal", &dy);
+    merge_at(&r, "player", "seek and resume", &d90);
+    merge(&r, "writer", "merge news");
+    let s = written(&news(&t.join("home"), &r, &base, &t.join("out"), true));
+    assert_eq!(s.len(), 3);
+    let text = |w: &str| -> String {
+        s.iter()
+            .map(|x| x["text"].as_str().unwrap().to_string())
+            .find(|x| x.contains(w))
+            .unwrap_or_else(|| panic!("no script about {w}"))
+    };
+    assert!(
+        text("voice").contains(&format!("main line {wy}")),
+        "{}",
+        text("voice")
+    );
+    assert!(text("player").contains("main line about an hour and a half ago"));
+    assert!(
+        text("writer").contains("main line just a moment ago"),
+        "{}",
+        text("writer")
+    );
+    validate(&t.join("out"));
+
+    // relative_hours = 0 in config.toml: even the fresh one gets a time of day.
+    let t2 = dir("when-absolute");
+    let home = t2.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("config.toml"), "[writer]\nrelative_hours = 0\n").unwrap();
+    let s = written(&news(&home, &r, &base, &t2.join("out"), true));
+    let writer = s
+        .iter()
+        .map(|x| x["text"].as_str().unwrap())
+        .find(|x| x.contains("writer"))
+        .unwrap();
+    assert!(writer.contains("main line at "), "{writer}");
+    assert!(!writer.contains(" ago"), "{writer}");
+}
+
+#[test]
+fn merge_roundup_template_says_when_for_each_item() {
+    let t = dir("when-roundup");
+    let (r, base) = repo(&t);
+    let (d, w) = clock_says(20);
+    assert_eq!(w, "twenty minutes ago");
+    for n in ["a", "b", "c"] {
+        merge_at(&r, n, "work", &d);
+    }
+    merge(&r, "d", "work");
+    let s = written(&news(&t.join("home"), &r, &base, &t.join("out"), false));
+    let text = s[0]["text"].as_str().unwrap();
+    assert_eq!(text.matches("twenty minutes ago").count(), 3, "{text}");
+    assert!(text.contains("just a moment ago"), "{text}");
+}
+
+#[test]
+fn the_claude_prompt_carries_the_event_time_the_writing_time_and_the_rule() {
+    let t = dir("when-prompt");
+    let (r, base) = repo(&t);
+    let (d, _) = clock_says(10);
+    merge_at(&r, "player", "seek and resume", &d);
+    let (bin, log) = stub(
+        &t,
+        &envelope(
+            "Flash! Ladies and gentlemen, the player track was merged just a few minutes ago. \
+             Back to the music!",
+        ),
+    );
+    let o = Command::new(BIN)
+        .arg("--home")
+        .arg(t.join("home"))
+        .args([
+            "git-news",
+            "--repo",
+            r.to_str().unwrap(),
+            "--since-commit",
+            &base,
+            "--out-dir",
+            t.join("out").to_str().unwrap(),
+            "--languages",
+            "",
+        ])
+        .env("RADIO_WRITER_CLAUDE", bin.join("claude"))
+        .output()
+        .unwrap();
+    let s = written(&o);
+    assert_eq!(s.len(), 1);
+    assert!(s[0]["text"].as_str().unwrap().contains("a few minutes ago"));
+    let args = std::fs::read_to_string(&log).unwrap();
+    for want in [
+        "It happened just a few minutes ago (event time ",
+        "this is written at ",
+        "less than four hours before the time of writing",
+        "relative to now",
+        "yesterday evening",
+    ] {
+        assert!(args.contains(want), "{want:?} not in:\n{args}");
+    }
+}
+
+#[test]
+fn polish_keeps_the_when_words_and_knows_when_the_draft_was_written() {
+    let t = dir("polish-when");
+    let (bin, log) = stub(
+        &t,
+        &envelope("{\"text\": \"Flash! The player landed twenty minutes ago.\", \"notes\": \"\"}"),
+    );
+    let o = polish(
+        &t,
+        &bin,
+        &[
+            "--kind",
+            "news",
+            "--text",
+            "player merged twenty minutes ago",
+        ],
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let args = std::fs::read_to_string(&log).unwrap();
+    assert!(args.contains("Time: it is now "), "{args}");
+    assert!(args.contains("Keep every mention of WHEN"), "{args}");
+    assert!(args.contains("less than four hours"), "{args}");
+    assert!(!args.contains("The draft was written at"), "{args}");
+    // An existing script: its created_at is the moment its time words were true.
+    let fx = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../contracts/fixtures/scripts/fx-010-redeploy-news.script.json");
+    let o = polish(&t, &bin, &["--json-in", fx.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let args = std::fs::read_to_string(&log).unwrap();
+    assert!(args.contains("The draft was written at "), "{args}");
+}

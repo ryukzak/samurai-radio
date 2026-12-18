@@ -232,6 +232,7 @@ impl WordsFlags {
                 .unwrap_or(s.phrase_chance)
                 .clamp(0.0, 1.0),
             breaking_score: s.breaking_score,
+            relative_hours: s.relative_hours,
             ..Default::default()
         }
     }
@@ -844,10 +845,14 @@ fn polish_cmd(home: &std::path::Path, f: PolishFlags) -> Result<()> {
         .or_else(|| script.as_ref().and_then(|s| s["target_seconds"].as_f64()))
         .unwrap_or_else(|| polish::default_target(&kind, routine.as_deref()))
         .clamp(3.0, 180.0);
+    let settings = radio_writer::settings::load(home);
     let languages = match &f.language {
         Some(l) => radio_writer::lang::parse_languages(l).0,
-        None => radio_writer::settings::load(home).languages,
+        None => settings.languages,
     };
+    let written_at = field("created_at")
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok())
+        .map(|t| t.with_timezone(&chrono::Utc));
     let req = Request {
         kind,
         routine,
@@ -855,6 +860,8 @@ fn polish_cmd(home: &std::path::Path, f: PolishFlags) -> Result<()> {
         instruction: f.instruction,
         target_seconds: target,
         languages,
+        clock: radio_writer::when::Clock::local(chrono::Utc::now(), settings.relative_hours),
+        written_at,
     };
     match polish::polish(&req) {
         Ok(p) => {

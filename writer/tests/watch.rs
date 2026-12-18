@@ -517,7 +517,7 @@ fn settings_schema_is_a_writer_descriptor() {
         .iter()
         .map(|s| s["key"].as_str().unwrap())
         .collect();
-    assert_eq!(keys.len(), 17, "{keys:?}");
+    assert_eq!(keys.len(), 18, "{keys:?}");
     assert!(
         !keys.contains(&"repos"),
         "repos live in [[writer.repos]] now"
@@ -525,6 +525,7 @@ fn settings_schema_is_a_writer_descriptor() {
     for k in [
         "breaking_score",
         "weather_window_hours",
+        "relative_hours",
         "retro_daily_at",
         "retro_weekly_day",
         "languages",

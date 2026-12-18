@@ -7,6 +7,7 @@ use crate::lang::{self, DayPart, Lang, Pick};
 use crate::llm;
 use crate::speak::{self, WORDS_PER_SECOND};
 use crate::util::write_atomic;
+use crate::when::{self, Clock};
 use anyhow::Result;
 use chrono::{DateTime, Duration, Local, SecondsFormat, Timelike, Utc};
 use serde::Serialize;
@@ -85,6 +86,9 @@ pub struct Gen {
     pub phrase_chance: f64,
     /// Git events scoring at least this are `breaking`; the rest are `news`.
     pub breaking_score: u32,
+    /// T3c: events younger than this many hours are told relative to the writing time ("twenty
+    /// minutes ago"), older ones by the time of day or the day ([`crate::when`]).
+    pub relative_hours: f64,
 }
 
 impl Default for Gen {
@@ -97,11 +101,17 @@ impl Default for Gen {
             languages: vec![],
             phrase_chance: 0.0,
             breaking_score: DEFAULT_BREAKING_SCORE,
+            relative_hours: when::DEFAULT_RELATIVE_HOURS,
         }
     }
 }
 
 impl Gen {
+    /// The writing-time clock for when-words (local time zone).
+    pub fn clock(&self, now: DateTime<Utc>) -> Clock {
+        Clock::local(now, self.relative_hours)
+    }
+
     /// Claude text, or the template when offline / on any failure (reason goes to stderr).
     /// With a `phrase` pick the text ends with that language's phrase (claude's own when it is
     /// usable, else the vetted one). Claude's text must contain every `required` string verbatim.
@@ -326,21 +336,15 @@ pub fn event_facts(e: &GitEvent) -> String {
 }
 
 /// The prompt for one event's bulletin.
-pub fn news_prompt(e: &GitEvent, target: f64, now: DateTime<Utc>, breaking: bool) -> String {
+pub fn news_prompt(e: &GitEvent, target: f64, clock: &Clock, breaking: bool) -> String {
     let facts = event_facts(e);
-    let hours = (now - e.ts).num_hours();
-    let when = if hours < 1 {
-        "within the last hour".to_string()
-    } else if hours < 48 {
-        format!("about {hours} hours ago")
-    } else {
-        format!("{} days ago", hours / 24)
-    };
     format!(
         "Write a {kind} radio news bulletin of at most {words} words ({target} seconds read aloud) \
          about this event in the Samurai workshop's code repository (the workshop is where Samurai \
          Radio itself is being built by its players, voice and writer tracks).\n\
-         Event, {when}: {facts}\n\
+         Event: {facts}\n\
+         {line}\n\
+         {rule}\n\
          Open like a 1930s newsreader (\"Flash!\", \"This just in from the Samurai workshop\"), \
          turn one or two of the changes into plain words a listener understands, and close by \
          handing back to the music.",
@@ -350,6 +354,8 @@ pub fn news_prompt(e: &GitEvent, target: f64, now: DateTime<Utc>, breaking: bool
             "short roundup"
         },
         words = words_for(target),
+        line = clock.line(e.ts),
+        rule = clock.rule(),
     )
 }
 
@@ -376,10 +382,11 @@ pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Origin) {
     let target = g
         .target_seconds
         .unwrap_or(if breaking { 18.0 } else { 20.0 });
+    let clock = g.clock(now);
     let (text, origin) = g.text(
-        &news_prompt(e, target, now, breaking),
+        &news_prompt(e, target, &clock, breaking),
         target,
-        speak::template_news(e),
+        speak::template_news(e, &clock.say(e.ts)),
         g.phrase_for(&e.id),
         &[],
     );
@@ -445,20 +452,23 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Ori
         .take(8)
         .map(|b| format!("{b:02x}"))
         .collect();
-    let facts = speak::roundup_facts(events);
+    let clock = g.clock(now);
+    let facts = speak::roundup_facts(events, &clock);
     let prompt = format!(
         "Write a short radio news roundup of at most {words} words ({target} seconds read aloud) \
          covering these smaller happenings in the Samurai workshop's code repository (the workshop \
          is where Samurai Radio itself is being built by its player, voice and writer tracks):{facts}\n\
+         {rule}\n\
          Open like a 1930s newsreader doing the roundup, give each line one brisk sentence in plain \
          words a listener understands, and close by handing back to the music.",
         words = words_for(target),
+        rule = clock.rule(),
     );
     let id = format!("git-roundup-{hex}");
     let (text, origin) = g.text(
         &prompt,
         target,
-        speak::template_roundup(events),
+        speak::template_roundup(events, &clock),
         g.phrase_for(&id),
         &[],
     );

@@ -16,6 +16,7 @@ use crate::gitlog::{GitEvent, Repo};
 use crate::news::{self, Covers, Gen, KIND_NEWS, Origin, PRIORITY_NEWS, Script, Source, words_for};
 use crate::speak;
 use crate::util::write_atomic;
+use crate::when::Clock;
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -236,20 +237,22 @@ fn priority(air_asap: bool) -> u32 {
 }
 
 /// The prompt for one merge or tag.
-pub fn single_prompt(e: &GitEvent, target: f64) -> String {
+pub fn single_prompt(e: &GitEvent, target: f64, clock: &Clock) -> String {
     format!(
         "Write a radio news bulletin of at most {words} words ({target} seconds read aloud). \
-         {BACK_ON_AIR}:\n{facts}\n\
+         {BACK_ON_AIR}:\n{facts}\n{line}\n{rule}\n\
          Open like a 1930s newsreader announcing that the station is back with something new, \
          turn one or two of the changes into plain words a listener understands, and close by \
          handing back to the music.",
         words = words_for(target),
         facts = news::event_facts(e),
+        line = clock.line(e.ts),
+        rule = clock.rule(),
     )
 }
 
 /// The prompt for a roundup of several merges and tags.
-pub fn roundup_prompt(events: &[GitEvent], target: f64) -> String {
+pub fn roundup_prompt(events: &[GitEvent], target: f64, clock: &Clock) -> String {
     let mut facts = String::new();
     for e in events {
         let hl = speak::highlights(e, 2);
@@ -257,15 +260,17 @@ pub fn roundup_prompt(events: &[GitEvent], target: f64) -> String {
         if !hl.is_empty() {
             facts.push_str(&format!(" (changes: {})", hl.join("; ")));
         }
+        facts.push_str(&format!(" [when: {}]", clock.say(e.ts)));
     }
     format!(
         "Write a short radio news roundup of at most {words} words ({target} seconds read aloud). \
-         {BACK_ON_AIR}, {n} items:{facts}\n\
+         {BACK_ON_AIR}, {n} items:{facts}\n{rule}\n\
          Open like a 1930s newsreader announcing that the station is back with a bundle of news, \
          give each item one brisk sentence in plain words a listener understands, and close by \
          handing back to the music.",
         words = words_for(target),
         n = events.len(),
+        rule = clock.rule(),
     )
 }
 
@@ -273,8 +278,8 @@ fn capital_headline(e: &GitEvent) -> String {
     speak::capital(&speak::headline(e))
 }
 
-fn template_single(e: &GitEvent) -> String {
-    let body = speak::template_news(e);
+fn template_single(e: &GitEvent, clock: &Clock) -> String {
+    let body = speak::template_news(e, &clock.say(e.ts));
     let body = body.strip_prefix("Flash! ").unwrap_or(&body).to_string();
     format!(
         "Welcome back, ladies and gentlemen ... Samurai Radio returns on a fresh build! ... {}",
@@ -282,12 +287,12 @@ fn template_single(e: &GitEvent) -> String {
     )
 }
 
-fn template_roundup(events: &[GitEvent]) -> String {
+fn template_roundup(events: &[GitEvent], clock: &Clock) -> String {
     let items: Vec<String> = events
         .iter()
         .map(|e| match speak::highlights(e, 1).first() {
-            Some(h) => format!("{}, with {h}", speak::headline(e)),
-            None => speak::headline(e),
+            Some(h) => format!("{} {}, with {h}", speak::headline(e), clock.say(e.ts)),
+            None => format!("{} {}", speak::headline(e), clock.say(e.ts)),
         })
         .collect();
     format!(
@@ -308,10 +313,11 @@ fn source(e: &GitEvent) -> Source {
 /// One merge or tag: a `news` script with the watch worker's id for the same item.
 pub fn single(g: &Gen, e: &GitEvent, air_asap: bool, now: DateTime<Utc>) -> (Script, Origin) {
     let target = g.target_seconds.unwrap_or(18.0);
+    let clock = g.clock(now);
     let (text, origin) = g.text(
-        &single_prompt(e, target),
+        &single_prompt(e, target, &clock),
         target,
-        template_single(e),
+        template_single(e, &clock),
         g.phrase_for(&e.id),
         &[],
     );
@@ -356,10 +362,11 @@ pub fn roundup(
     let target = g
         .target_seconds
         .unwrap_or((12.0 + 5.0 * events.len() as f64).min(45.0));
+    let clock = g.clock(now);
     let (text, origin) = g.text(
-        &roundup_prompt(events, target),
+        &roundup_prompt(events, target, &clock),
         target,
-        template_roundup(events),
+        template_roundup(events, &clock),
         g.phrase_for(&id),
         &[],
     );
