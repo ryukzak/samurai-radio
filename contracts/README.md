@@ -28,3 +28,8 @@ player applies the 1930s radio chain live (mpv lavfi), using the "Radio sound" g
 `segments/library/<id>.segment.json` (+ its audio beside it) are predefined jingles. They never air
 automatically: the player lists them in its Jingles panel and airs one only when the user picks it.
 Same segment v1 format; `expires_at` far in the future.
+
+## Worker status (v1)
+
+Each background worker (writer watch, voice watch) rewrites `$RADIO_HOME/status/<track>.status.json`
+(`status.v1.schema.json`) at least every 30 s; the TUI's Station panel reads them. Older than 90 s = stale.
