@@ -291,7 +291,9 @@ fn no_gh_means_git_only_with_a_feed_error() {
     assert_eq!(git["ok"], true);
     for f in feeds.iter().filter(|f| f["source"] != "git") {
         assert_eq!(f["ok"], false);
-        assert_eq!(f["error"], "gh not installed");
+        // CI machines have a real gh on PATH (not signed in there).
+        let e = f["error"].as_str().unwrap_or_default();
+        assert!(e == "gh not installed" || e == "gh not signed in", "{e}");
     }
     assert!(ids(&d).iter().all(|i| i.starts_with("git:")));
     // Unfolded: the PR merge and the tag are git items now.
