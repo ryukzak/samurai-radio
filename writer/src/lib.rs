@@ -20,6 +20,7 @@ pub mod fixtures;
 pub mod gh;
 pub mod gitlog;
 pub mod github;
+pub mod lang;
 pub mod llm;
 pub mod news;
 pub mod paths;

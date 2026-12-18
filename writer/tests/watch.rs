@@ -75,15 +75,26 @@ struct Worker {
 
 impl Worker {
     fn start(home: &Path, repo: &Path, extra: &[&str]) -> Worker {
+        Worker::start_with(home, repo, extra, true, &[("RADIO_WRITER_CLAUDE", "/nonexistent/claude")])
+    }
+
+    /// `offline = false` only with a fake `RADIO_WRITER_CLAUDE` in `env`.
+    fn start_with(home: &Path, repo: &Path, extra: &[&str], offline: bool, env: &[(&str, &str)]) -> Worker {
         let log = std::fs::OpenOptions::new().create(true).append(true).open(home.join("watch.log")).unwrap();
-        let child = Command::new(env!("CARGO_BIN_EXE_radio-writer"))
-            .arg("--home")
-            .arg(home)
-            .args(["watch", "--offline", "--repo"])
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_radio-writer"));
+        cmd.arg("--home").arg(home).arg("watch");
+        if offline {
+            cmd.arg("--offline");
+        }
+        // Never reach a real claude, even if --offline regressed.
+        cmd.env("RADIO_WRITER_CLAUDE", "/nonexistent/claude");
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        let child = cmd
+            .arg("--repo")
             .arg(repo)
             .args(extra)
-            // Never reach a real claude, even if --offline regressed.
-            .env("RADIO_WRITER_CLAUDE", "/nonexistent/claude")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(log)
@@ -179,6 +190,9 @@ fn new_merge_gives_exactly_one_script_and_restarts_never_repeat() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = workshop(tmp.path());
     let home = spool("merge-restart");
+    // This test is about the backlog: quiet start off.
+    std::fs::create_dir_all(home.join("config")).unwrap();
+    std::fs::write(home.join("config/writer.toml"), "quiet_start = false\n").unwrap();
 
     // 1. Backlog: intro, the player merge on its own, small events in one roundup.
     let w = Worker::start(&home, &repo, &["--interval", "1"]);
@@ -251,7 +265,7 @@ fn config_reload_changes_interval_and_rate_limit_holds() {
     let home = spool("config-reload");
     std::fs::create_dir_all(home.join("config")).unwrap();
     // One script per hour: the merge goes out, the roundup waits. Unknown keys are ignored.
-    std::fs::write(home.join("config/writer.toml"), "max_per_hour = 1\nintro_on_start = false\nfuture_key = \"x\"\n").unwrap();
+    std::fs::write(home.join("config/writer.toml"), "max_per_hour = 1\nintro_on_start = false\nquiet_start = false\nfuture_key = \"x\"\n").unwrap();
 
     let w = Worker::start(&home, &repo, &["--interval", "3600"]);
     wait_scans(&home, 0, 1, T);
@@ -308,8 +322,201 @@ fn settings_schema_is_a_writer_descriptor() {
     assert_eq!(d["v"], 1);
     assert_eq!(d["track"], "writer");
     let keys: Vec<&str> = d["settings"].as_array().unwrap().iter().map(|s| s["key"].as_str().unwrap()).collect();
-    assert_eq!(keys.len(), 8, "{keys:?}");
+    assert_eq!(keys.len(), 14, "{keys:?}");
+    for k in ["languages", "phrase_chance", "quiet_start", "roundup_min_events", "roundup_max_wait_minutes", "roundup_max_branches"] {
+        assert!(keys.contains(&k), "{k}: {keys:?}");
+    }
+    let lang = d["settings"].as_array().unwrap().iter().find(|s| s["key"] == "languages").unwrap();
+    assert_eq!(lang["default"], "ru,es");
+    assert_eq!(lang["type"], "text");
     let home = spool("settings");
     std::fs::write(home.join("writer.settings.json"), &out.stdout).unwrap();
+    validate(&home);
+}
+
+/// The offline intro's greetings for the local time (the worker uses the same rule).
+fn greetings_now() -> (&'static str, &'static str, &'static str) {
+    use chrono::Timelike;
+    match chrono::Local::now().hour() {
+        5..=11 => ("Good morning, ladies and gentlemen!", "Доброе утро, друзья!", "¡Buenos días, amigos!"),
+        12..=17 => ("Good afternoon, ladies and gentlemen!", "Добрый день, друзья!", "¡Buenas tardes, amigos!"),
+        _ => ("Good evening, ladies and gentlemen!", "Добрый вечер, друзья!", "¡Buenas noches, amigos!"),
+    }
+}
+
+#[test]
+fn quiet_start_announces_nothing_old_but_a_new_merge() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = workshop(tmp.path());
+    let home = spool("quiet-start");
+
+    // No config file: defaults (quiet_start = true, languages = ru,es). Only the intro is written.
+    let w = Worker::start(&home, &repo, &["--interval", "1"]);
+    wait_scans(&home, 0, 3, T);
+    let first = scripts(&home);
+    assert_eq!(first.iter().collect::<Vec<_>>(), ["station-intro.script.json"], "{first:?}\n{}", log(&home));
+    assert!(log(&home).contains("quiet start: 5 existing event(s) marked as seen"), "{}", log(&home));
+    let intro = read(&home, "station-intro.script.json")["text"].as_str().unwrap().to_string();
+    let (en, ru, es) = greetings_now();
+    let want = format!("{en} {ru} {es} This is Samurai Radio");
+    assert!(intro.starts_with(&want), "{intro}");
+    eprintln!("intro: {intro}");
+
+    // A merge made while it runs is announced, and only that.
+    let before = scans(&home);
+    merge_from_side(tmp.path(), &repo);
+    wait_scans(&home, before, 3, T);
+    let new: Vec<_> = scripts(&home).difference(&first).cloned().collect();
+    assert_eq!(new.len(), 1, "{new:?}\n{}", log(&home));
+    assert!(new[0].starts_with("git-merge-"), "{new:?}");
+    assert!(w.term().success());
+
+    // A restart (state exists now) is not a first start: no quiet-start line again, nothing written.
+    let w = Worker::start(&home, &repo, &["--interval", "1"]);
+    wait_scans(&home, 0, 2, T);
+    assert!(w.term().success());
+    assert_eq!(log(&home).matches("quiet start:").count(), 1);
+    assert_eq!(scripts(&home).len(), 2);
+    validate(&home);
+}
+
+#[test]
+fn roundup_pacing_follows_the_settings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = workshop(tmp.path());
+    let home = spool("pacing");
+    std::fs::create_dir_all(home.join("config")).unwrap();
+    // A new branch with one commit is 2 small events: one branch waits, two branches go out.
+    std::fs::write(home.join("config/writer.toml"), "intro_on_start = false\nroundup_min_events = 3\nroundup_max_wait_minutes = 60\n").unwrap();
+    let new_branch = |name: &str| {
+        git(&repo, &["checkout", "-q", "-b", name]);
+        commit(&repo, &format!("{}.rs", name.replace('/', "-")), &format!("{name}: first steps"));
+        git(&repo, &["checkout", "-q", "master"]);
+    };
+
+    let w = Worker::start(&home, &repo, &["--interval", "1"]);
+    wait_scans(&home, 0, 2, T);
+    assert!(scripts(&home).is_empty(), "quiet start");
+    new_branch("track/alpha");
+    let n = scans(&home);
+    wait_scans(&home, n, 3, T);
+    assert!(scripts(&home).is_empty(), "one branch (2 events) waits for a third event\n{}", log(&home));
+    assert!(status(&home).unwrap()["counters"]["pending"].as_f64().unwrap() >= 1.0);
+
+    new_branch("track/beta");
+    let n = scans(&home);
+    wait_scans(&home, n, 2, T);
+    let s = scripts(&home);
+    assert_eq!(s.len(), 1, "{s:?}\n{}", log(&home));
+    let r = read(&home, s.iter().next().unwrap());
+    assert_eq!(r["kind"], "roundup");
+    let titles = r["sources"].to_string();
+    assert!(titles.contains("alpha") && titles.contains("beta"), "{titles}");
+
+    // roundup_max_wait_minutes = 0: a lone branch goes out at once (the file is reloaded live).
+    std::fs::write(home.join("config/writer.toml"), "intro_on_start = false\nroundup_min_events = 3\nroundup_max_wait_minutes = 0\n").unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    new_branch("track/gamma");
+    let n = scans(&home);
+    wait_scans(&home, n, 2, T);
+    let s2 = scripts(&home);
+    assert_eq!(s2.len(), 2, "{s2:?}\n{}", log(&home));
+    let new: Vec<_> = s2.difference(&s).collect();
+    assert!(read(&home, new[0])["sources"].to_string().contains("gamma"));
+    assert!(w.term().success());
+    validate(&home);
+}
+
+/// A fake `claude` that starts a long-lived grandchild (pid appended to $FAKE_PIDS), takes
+/// $FAKE_SLEEP seconds, then answers like `claude --output-format json`.
+fn fake_claude(dir: &Path) -> PathBuf {
+    let p = dir.join("fake-claude");
+    std::fs::write(
+        &p,
+        "#!/bin/sh\nsleep 300 &\necho $! >> \"$FAKE_PIDS\"\nsleep \"$FAKE_SLEEP\"\n\
+         printf '%s' '{\"type\":\"result\",\"is_error\":false,\"result\":\"Good evening, ladies and gentlemen! This is Samurai Radio, live from the workshop. Stay tuned!\"}'\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    p
+}
+
+fn alive(pid: &str) -> bool {
+    Command::new("kill").args(["-0", pid.trim()]).stderr(Stdio::null()).status().unwrap().success()
+}
+
+fn wait_dead(pid: &str) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(5) {
+        if !alive(pid) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+#[test]
+fn status_heartbeat_during_a_slow_claude_and_group_kill_on_sigterm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = workshop(tmp.path());
+    let home = spool("heartbeat");
+    std::fs::create_dir_all(home.join("config")).unwrap();
+    // English only (the fake's intro has no greetings), every news script plain.
+    std::fs::write(home.join("config/writer.toml"), "languages = \"\"\nphrase_chance = 0\n").unwrap();
+    let fake = fake_claude(tmp.path());
+    let pids = tmp.path().join("pids");
+    let env = [
+        ("RADIO_WRITER_CLAUDE", fake.to_str().unwrap()),
+        ("RADIO_WRITER_STATUS_EVERY", "1"),
+        ("FAKE_PIDS", pids.to_str().unwrap()),
+        ("FAKE_SLEEP", "5"),
+    ];
+    let w = Worker::start_with(&home, &repo, &["--interval", "1"], false, &env);
+
+    // 1. The intro call takes 5 s: the status keeps ticking, state working, current station-intro.
+    let mut stamps = BTreeSet::new();
+    let mut ticking = None;
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(15) && !scripts(&home).contains("station-intro.script.json") {
+        if let Some(s) = status(&home)
+            && s["state"] == "working"
+            && s["current"] == "station-intro"
+        {
+            stamps.insert(s["updated_at"].as_str().unwrap().to_string());
+            if s["message"].as_str().unwrap().ends_with(" s)") {
+                ticking = Some(s["message"].as_str().unwrap().to_string());
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    eprintln!("heartbeat: {} distinct updated_at during the call, last message {ticking:?}", stamps.len());
+    assert!(stamps.len() >= 3, "status not refreshed during the claude call: {stamps:?}\n{}", log(&home));
+    assert!(ticking.is_some_and(|m| m.starts_with("writing: station intro (")));
+    let intro = read(&home, "station-intro.script.json");
+    assert!(intro["text"].as_str().unwrap().contains("live from the workshop"), "claude's words used: {intro}");
+    // The finished call's grandchild did not outlive it.
+    let first_pid = std::fs::read_to_string(&pids).unwrap().lines().next().unwrap().to_string();
+    assert!(wait_dead(&first_pid), "grandchild {first_pid} of a finished call still alive");
+
+    // 2. Quiet start, then a merge: claude is called again; SIGTERM mid-call kills the whole group.
+    wait_scans(&home, 0, 1, T);
+    merge_from_side(tmp.path(), &repo);
+    let start = Instant::now();
+    while std::fs::read_to_string(&pids).unwrap().lines().count() < 2 {
+        assert!(start.elapsed() < T, "no second claude call\n{}", log(&home));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let second_pid = std::fs::read_to_string(&pids).unwrap().lines().nth(1).unwrap().to_string();
+    assert!(alive(&second_pid), "grandchild runs during the call");
+    let t0 = Instant::now();
+    let st = w.term();
+    assert!(st.success());
+    assert!(t0.elapsed() < Duration::from_secs(3), "stop took {:?}", t0.elapsed());
+    assert!(wait_dead(&second_pid), "grandchild {second_pid} survived the cancel");
+    assert_eq!(status(&home).unwrap()["state"], "stopped");
+    assert_eq!(scripts(&home).len(), 1, "the cancelled news was not written");
     validate(&home);
 }

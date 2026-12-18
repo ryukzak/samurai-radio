@@ -1,166 +1,147 @@
-# Writer track: checkpoint T2b "Git news worker"
+# Writer track: checkpoint T2c "languages + pacing"
 
-Branch `track/writer`. `intro`, `git-news` and `show` work as they did in T2a. This milestone adds a long-running worker that turns new local git events into scripts in the live spool, plus the settings descriptor and the status file that the TUI reads.
+Branch `track/writer`. Everything from T2a/T2b still works. This milestone adds greetings and short phrases for the team's Russian and Spanish speakers, a quiet first start, roundup pacing as settings, and the two verifier fixes (status heartbeat during a claude call, process-group kill).
+
+Still manual first: nothing runs unless the user starts `radio-writer watch` (or a one-shot command). With `quiet_start` on (the default), a first start announces nothing that already happened.
 
 ## Try it
 
 ```
-cd writer && make demo-t2b
+cd writer && make demo-t2c
 ```
 
-The demo runs `radio-writer watch` on the main repo (`/Users/samurai/src/samurai-radio`) for about 2 minutes:
-- It uses a throwaway `RADIO_HOME` (mktemp) and scans every 30 s.
-- The words come from the real `claude` CLI.
-- It makes no commits and changes nothing in the repo. It only prints the status lines, the worker log, `validate.py`, and the scripts it wrote.
-- To change the length, set `DEMO_SECONDS=60`.
+It writes an intro and the top 3 news scripts from the main repo (last 30 days) into a throwaway dir, with words from the real `claude` CLI. Then it runs `validate.py` and prints the four texts. `DEMO_PHRASE_CHANCE=1` (the demo default) makes every news script carry its phrase; the setting's default is 0.25. Try `DEMO_PHRASE_CHANCE=0.25` or `DEMO_LANGUAGES=es`. It never touches the repo or `~/.samurai-radio`.
 
 ## What was built
 
-**`radio-writer watch [--repo PATH ...] [--interval 60] [--offline]`** (`src/watch.rs`)
+**New settings** (`src/settings.rs`, in `settings --schema`, now 14 keys; all reloaded from `config/writer.toml`)
 
-*Repos and scanning*
-- With no `--repo` and no `repos` setting, it watches the repo it was started in.
-- Every interval it scans each repo with the T2a collector (`gitlog::Repo::events`), looking back `since_days`.
+| key | type | default | notes |
+|---|---|---|---|
+| `languages` | text | `"ru,es"` | comma separated; `""` = English only; unknown codes ignored |
+| `phrase_chance` | number 0-1 | 0.25 | clamped to 0..1 |
+| `quiet_start` | bool | true | |
+| `roundup_min_events` | number | 3 | |
+| `roundup_max_wait_minutes` | number | 10 | 0 = send at once |
+| `roundup_max_branches` | number | 6 | |
 
-*Seen state* (`$RADIO_HOME/state/writer/seen.json`, written atomically)
-- It records every event it announced, batched or dropped, so an event is never announced twice, even across restarts.
-- It also records the commit SHAs that commit batches covered. A branch that keeps growing gets a new batch id with each new tip, and only its new commits are reported.
+`radio-writer intro` and `git-news` now read `languages` / `phrase_chance` from `$RADIO_HOME/config/writer.toml` too, and take `--languages` and `--phrase-chance` to override.
 
-*What gets written* (to `$RADIO_HOME/scripts/<id>.script.json`)
-- **Merges and tags:** each gets its own `breaking` script, merges into master first.
-- **Small events** (new branches, worktrees, commit batches) are batched into one `roundup` script, id `git-roundup-<hash of member ids>`. The roundup says one sentence per branch and covers at most 6 branches; anything more waits for the next one.
-- **When a roundup goes out:**
-  - when 3 small events are waiting
-  - when the oldest has waited 10 min
-  - on the first scan after start
-  - otherwise small events wait, so a single commit does not become a jingle every minute.
-- **Rate limit:** at most `max_per_hour` scripts in any rolling hour. The intro does not count. Events over the limit wait; they are not dropped.
-- **Score threshold:** events scoring under `min_score` are marked seen and never announced.
+**Intro** (`news::intro`, used by `radio-writer intro` and the watch worker)
+- English opening, then one greeting per configured language in order, then English again.
+- Greetings follow the local hour: 5-11 morning, 12-17 afternoon, otherwise evening.
+  - ru: "Доброе утро, друзья!" / "Добрый день, друзья!" / "Добрый вечер, друзья!"
+  - es: "¡Buenos días, amigos!" / "¡Buenas tardes, amigos!" / "¡Buenas noches, amigos!"
+- Claude writes the English parts and is told to copy the fixed greetings verbatim. If its reply lacks any of them, the template is used. So the foreign words on air are always the vetted ones.
+- Offline template: `Good evening, ladies and gentlemen! Добрый вечер, друзья! ¡Buenas noches, amigos! This is Samurai Radio, bringing you the latest from the workshop. ... Stay tuned!`
+- Length: 8 s plus 2 s per language.
 
-*Station intro*
-- On startup it writes `station-intro` once, if `intro_on_start` is on.
-- It skips the intro if `station-intro` is already in `scripts/`, `segments/` or `aired/`.
+**Phrases** (`src/lang.rs`)
+- `lang::pick(script_id, languages, chance)`: SHA-256 of the id decides whether there is a phrase (probability `phrase_chance`), which language, and which vetted phrase. So the same script always gets the same choice. Breaking news and roundups both qualify; the intro does not.
+- Vetted lists (7 each):
+  - ru: Хорошего дня, команда! / Удачи, друзья! / Так держать, команда! / Отличная работа, друзья! / Вперёд, команда! / До встречи в эфире! / Берегите себя, друзья!
+  - es: ¡Ánimo, equipo! / ¡Buen trabajo, amigos! / ¡Adelante, equipo! / ¡Mucha suerte, amigos! / ¡Hasta pronto, amigos! / ¡Sigan así, equipo! / ¡Que tengan un buen día!
+- With claude: the prompt asks for a last line `PHRASE: ...` with at most 5 words in the target language, correct grammar, a cheer or good wish only (never news), and gives the vetted phrase as the example. Claude's phrase is kept only if it passes these checks:
+  - at most 5 words and 60 characters
+  - only that language's letters plus `, . ! ? ¡ ¿ -`
+  - ends with `!` or `.`
+  - for Spanish, `¡…!` and `¿…?` are paired
+  - otherwise the vetted phrase is used.
+- Offline: the vetted phrase.
+- The phrase is the script's last paragraph (`\n\n` before it), so the voice can pause before switching language.
+- `speak::sanitize` now keeps letters of any alphabet plus `¡ ¿` (emoji, markdown and so on are still stripped). Before this change it dropped everything non-ASCII.
 
-*Words*
-- The last 3 transcripts in `aired/` are added to the claude prompt ("do NOT reuse their openings, sign-offs or turns of phrase"). If nothing has aired yet, the worker's own last scripts are used instead.
-- If claude fails, or with `--offline` or `use_claude = false`, the T2a templates are used. A roundup template was added.
+**Quiet start** (`src/watch.rs`)
+- On a first start (no `state/writer/seen.json`) with `quiet_start = true`, the first scan that reads a repo successfully marks every event it finds as seen and writes nothing. Log: `quiet start: N existing event(s) marked as seen; announcing only what happens from now on`.
+- The intro still plays.
+- Later starts (state exists) behave as before.
+- `false` = the T2b backlog behaviour.
 
-*Stopping*
-- SIGTERM or SIGINT stops it cleanly, and a running claude call is killed at once.
-- The seen state is saved and the status becomes `stopped`. The exit code is 0.
+**Roundup pacing** from the settings: `Pacing { min_events, max_wait_minutes, max_branches }` replaces the constants. Changes are picked up live like the other keys.
 
-*Output*
-- stdout: the written script paths.
-- stderr: a timestamped log.
-
-**`radio-writer settings --schema`** (`src/settings.rs`) prints a settings v1 descriptor for track `writer`:
-- `repos`: text, comma separated. `""` means the repo the worker was started in.
-- `since_days`: 2
-- `interval_seconds`: 60
-- `max_per_hour`: 6
-- `min_score`: 20
-- `intro_on_start`: true
-- `target_seconds`: 18
-- `use_claude`: true
-
-The worker reads `$RADIO_HOME/config/writer.toml` and reloads it when its mtime changes (polled every 200 ms):
-- Unknown keys are ignored.
-- Missing or wrongly typed keys take the default.
-- A file that does not parse means defaults, with a log line saying so.
-- Order of precedence: file, then CLI flag, then default.
-
-**Status** (`src/status.rs`): `$RADIO_HOME/status/writer.status.json` per status v1.
-- Rewritten on every state change and at least every 10 s.
-- States: `starting`, `working`, `idle`, `error` (every repo failed to scan), `stopped`.
-- Example `working` message: `"writing: merge of the voice track"`, with `current` set to the script id.
-- Example `idle` message: `"watching 1 repo, 13 events today, 4/6 scripts this hour, 1 waiting, last scan 22 s ago"`.
-- Counters: `repos`, `scans`, `events_today`, `scripts_written`, `scripts_last_hour`, `max_per_hour`, `pending`, `interval_seconds`, `claude_fallbacks`, `last_scan_age_seconds`.
-- `radio-writer status` prints the line.
-
-**Other changes**
-- `GitEvent` now carries the batch's commit `(sha, subject)` pairs.
-- `ask_claude_cancellable` was added.
-- `Gen` now carries the recent transcripts, the cancel flag and the target length.
-- `join_and` now says "a and b" instead of "a, and b".
-- New dependency: `signal-hook 0.3` (already in the local cargo cache).
+**Verifier fixes**
+- *Heartbeat:* every claude call in the worker (intro, breaking, roundup) runs inside `with_heartbeat`. A side thread rewrites `status/writer.status.json` every 10 s while the call runs: same `working` state and `current`, `updated_at` ticks, and the message gets the elapsed time, e.g. `writing: station intro (4 s)`. `RADIO_WRITER_STATUS_EVERY` (1-30 s) overrides the interval; it exists for the tests.
+- *Process group:* `claude` is spawned with `process_group(0)`.
+  - On cancel (SIGTERM/SIGINT) or timeout, the worker sends `SIGKILL` to the whole group, then reaps it.
+  - After a normal exit, any group members still running are killed too, so a stray grandchild cannot keep the pipes open and hang the reader.
+  - New `llm::ask_claude_with(bin, …)`.
+  - New direct dependency: `libc 0.2`, which was already in Cargo.lock through signal-hook.
 
 ## How it was tested (real output)
 
-`make test` runs all of these. All are offline and silent; the worker tests set `RADIO_WRITER_CLAUDE=/nonexistent/claude` as well as `--offline`.
+`make test` (offline and silent; worker tests use `--offline` or a fake `claude` shell script, never the real CLI):
 
 ```
-test result: ok. 14 passed   (unit: settings parse/descriptor, plan: merges first, rate limit, roundup cap, lone small event waits, commits never repeated)
-test result: ok. 3 passed    (T2a git_news)
+test result: ok. 22 passed   (unit: lang greetings/phrases/checker/rate, settings T2c keys, plan + pacing, sanitize keeps Cyrillic/¡)
+test result: ok. 4 passed    (tests/git_news.rs)
+test result: ok. 2 passed    (tests/llm.rs)
 test result: ok. 18 passed   (T1 offline)
-test result: ok. 3 passed    (T2b tests/watch.rs, real worker processes)
+test result: ok. 6 passed    (tests/watch.rs, real worker processes)
 4 files checked, 0 errors    (validate.py target/test-news)
-9 files checked, 0 errors    (validate.py target/test-watch: scripts, status files, settings descriptor)
+17 files checked, 0 errors   (validate.py target/test-watch)
 ```
 
-`tests/watch.rs` uses a temp git repo and a spool under `target/test-watch/`. The worker runs as a real process with `--interval 1`.
+What each requested test does:
+- **Intro has the configured greetings.**
+  - `lang::tests::greetings_by_hour` checks the hour rule and the exact template.
+  - `git_news::intro_greets_the_configured_languages…` checks `es` alone in the morning: `Good morning, ladies and gentlemen! ¡Buenos días, amigos! This is Samurai Radio…`, with no Cyrillic. It also checks `ru,es` in the afternoon, in order.
+  - `watch::quiet_start…` checks the worker's intro with the defaults. Real output: `intro: Good afternoon, ladies and gentlemen! Добрый день, друзья! ¡Buenas tardes, amigos! This is Samurai Radio, bringing you the latest from the workshop. ... Stay tuned!`
+- **Phrase choice is deterministic, with a rate near `phrase_chance`.**
+  - `lang::tests::phrase_choice_is_deterministic_and_near_the_chance` uses 4000 ids at chances 0.1, 0.25 and 0.5. The rate is within ±0.03 of the chance, and the ru/es split within 0.5 ±0.08. The same id always gets the same pick; chance 0 and no languages mean never.
+  - `git_news` checks the offline news on a temp repo: identical text on repeat, the vetted phrase as the last paragraph exactly when `pick` says so (`4 of 7 offline news scripts carry a phrase at chance 0.5`), never at 0, always at 1.
+  - `llm::claude_phrase_is_checked` uses a fake claude. `PHRASE: Так держать, друзья!` is kept. `Keep it up, team!` and a 7-word Russian news sentence are replaced by the vetted phrase.
+  - `lang::tests::vetted_phrases_pass_the_checker` runs every vetted phrase and greeting through the checker.
+- **Quiet start** (`watch::quiet_start_announces_nothing_old_but_a_new_merge`)
+  - No config file: after 3 scans the only script is `station-intro`, and the log says `quiet start: 5 existing event(s) marked as seen`.
+  - A merge made while the worker runs: exactly 1 new script, `git-merge-…`.
+  - After a restart, no second quiet-start line and nothing new. `validate.py`: 3 files, 0 errors.
+  - The two T2b tests now set `quiet_start = false` and still pass, so the backlog behaviour is unchanged.
+- **Pacing** (`watch::roundup_pacing_follows_the_settings`, real worker; plus the unit test `pacing_settings_are_honoured` for `max_branches` and the wait rule)
+  - Settings: `roundup_min_events = 3`, `roundup_max_wait_minutes = 60`.
+  - A new branch with one commit gives 2 events, which wait for 3 scans (`2 waiting`).
+  - A second branch brings it to 4 events: one roundup covering alpha and beta.
+  - The test then rewrites the file live with `roundup_max_wait_minutes = 0`. A lone new branch goes out at once (`roundup on the gamma track`).
+- **Heartbeat during a slow claude, and group kill** (`watch::status_heartbeat_during_a_slow_claude_and_group_kill_on_sigterm`). The fake claude starts `sleep 300 &` (the grandchild), sleeps 5 s, then answers.
+  - During the intro call: `heartbeat: 5 distinct updated_at during the call, last message Some("writing: station intro (4 s)")`. The test asserts at least 3.
+  - Claude's intro is used, and the finished call's grandchild is dead.
+  - Then a merge triggers a second call. SIGTERM mid-call: the worker exits 0 in under 3 s, the grandchild is dead, the status is `stopped`, and the cancelled news is not written.
+  - `llm::timeout_kills_the_whole_group`: a 1 s timeout kills the fake and its grandchild.
 
-`new_merge_gives_exactly_one_script_and_restarts_never_repeat`:
-- **First run:** the intro, one merge (`breaking`), and one roundup holding the 4 small events. 3 scripts in total.
-- **While it runs,** the test merges new work from a side clone into master. This creates no branch, so the merge is the only new event. Exactly 1 new script appears: `git-merge-…`, about "the writer track".
-- **SIGTERM:** exit code 0, status `stopped`, and status v1 shape checked. `validate.py` reports `5 files checked, 0 errors`.
-- **Restart:** the intro script is deleted and an `aired/station-intro.aired.json` is added. After 3 scans no script was written, the existing files' mtimes are unchanged, and the intro is not rewritten. No `.tmp` files are left.
-
-`config_reload_changes_interval_and_rate_limit_holds`:
-- **Start:** `config/writer.toml` holds `max_per_hour = 1`, `intro_on_start = false` and an unknown key. The worker starts with `--interval 3600`. One scan runs, and only the merge is written; the roundup waits.
-- **Reload interval:** the TUI-style tmp + rename write sets `interval_seconds = 1`. The log shows `interval now 1 s`, scans continue every second, and the limit still holds.
-- **Raise the limit:** with `max_per_hour = 5` the waiting roundup goes out.
-- **SIGINT:** exit code 0, status `stopped`, `3 files checked, 0 errors`.
-
-`settings_schema_is_a_writer_descriptor`: the descriptor has 8 keys, and `validate.py` reports `1 files checked, 0 errors`.
-
-Real `make demo-t2b` (2026-12-18, real claude, main repo, 120 s):
+Real `make demo-t2c` (2026-12-18 afternoon, real claude, main repo, phrase chance 1):
 
 ```
-status lines (every 5 s, when they change):
-  [  5s] working  writing: merge of the player track
-  [ 10s] working  writing: merge of the writer track
-  [ 15s] working  writing: roundup of 4 branches
-  [ 25s] idle     watching 1 repo, 13 events today, 4/6 scripts this hour, last scan 22 s ago
-  [ 55s] idle     watching 1 repo, 13 events today, 4/6 scripts this hour, 1 waiting, last scan 0 s ago
-  [stop] stopped  stopped after 4 scans, 4 scripts written (updated 0 s ago)
+written (words by claude, es phrase): …/git-merge-1092ba4a641c8554.script.json
+written (words by claude, es phrase): …/git-merge-6d3b3107b4d170e8.script.json
+written (words by claude, ru phrase): …/git-merge-c6c49ac25212f21c.script.json
 
-worker log:
-  12:58:19 watching /Users/samurai/src/samurai-radio every 30 s (words: claude)
-  12:58:21 wrote station-intro (station_id, words by claude)
-  12:58:21 scan 1: 13 new event(s): 3 breaking, 10 for a roundup, 0 below score 20, 0 waiting (budget 6)
-  12:58:26 wrote git-merge-1092ba4a641c8554 (breaking, words by claude)
-  12:58:29 wrote git-merge-c6c49ac25212f21c (breaking, words by claude)
-  12:58:32 wrote git-merge-dc8c1aef955f2178 (breaking, words by claude)
-  12:58:43 wrote git-roundup-5e76ee3daadaff54 (roundup, words by claude)
-  12:59:13 scan 2: 1 new event(s): 0 breaking, 0 for a roundup, 0 below score 20, 1 waiting (budget 2)
-  13:00:19 status stopped: stopped after 4 scans, 4 scripts written
-6 files checked, 0 errors
+4 files checked, 0 errors
 
---- station-intro (station_id, ~8.0 s) ---
-Good evening, ladies and gentlemen... this is Samurai Radio, bringing you the latest news from the Samurai workshop, where this very station is being built! Stay tuned!
+--- station-intro (station_id, ~12.0 s) ---
+Good afternoon, ladies and gentlemen! Добрый день, друзья! ¡Buenas tardes, amigos! This is Samurai Radio... bringing you the latest news from the Samurai workshop, where this very station is being built. Stay tuned!
 
 --- git-merge-1092ba4a641c8554 (breaking, ~18.0 s) ---
-Flash! This just in from the Samurai workshop... the player track has joined the main line, twelve changes strong! The radio can now play, skip ahead, keep a playlist, and pick up where you left off. And now, ladies and gentlemen... back to the music!
+Flash! This just in from the Samurai workshop... the player track has joined the main line, twelve commits strong! Our player can now jump ahead in a tune, keep a playlist, and pick up where you left off. And now... back to the music!
+
+¡Buen trabajo, equipo!
+
+--- git-merge-6d3b3107b4d170e8 (breaking, ~18.0 s) ---
+Flash! This just in from the Samurai workshop... the player track has joined the main line, eight changes strong! Our radio now fades gently on play and pause, and skips any troubled episode all by itself. Splendid work, ladies and gentlemen... and now, back to the music!
+
+¡Bravo, equipo!
 
 --- git-merge-c6c49ac25212f21c (breaking, ~18.0 s) ---
-Stop the presses, ladies and gentlemen! Word arrives hot from the Samurai workshop... the writer track has landed on the main line, seven changes in all! The radio now gathers fresh news from the workshop and writes its own bulletins. Now, friends... let the band play on!
+Flash! This just in from the Samurai workshop... the writer track has joined the main line, seven commits strong! Our station can now read the workshop's own code news and turn it into words fit for the air... Ladies and gentlemen, back to the music!
 
---- git-merge-dc8c1aef955f2178 (breaking, ~18.0 s) ---
-Hear ye, hear ye, good listeners! Late word from the Samurai workshop... the voice track is on the main line, seven changes in all! The radio now speaks with its own voice, dressed up like an old-time AM set. Strike up the orchestra, maestro!
-
---- git-roundup-5e76ee3daadaff54 (roundup, ~33.0 s) ---
-Good evening, America! Fresh bulletins from the Samurai workshop... The writer track opened its own workbench, with four changes teaching it to watch the workshop and keep roundups short. The voice track got a workbench too, three changes tuning its chimes and recording reference clips. The player track opened shop with eight changes, and now a jingle replays at the press of a key. The main line logged eleven changes, putting the station behind one front door. And now... the music resumes!
+Так держать, команда!
 ```
 
-Each script opens and signs off differently, because the prompt includes the recent transcripts. The "1 waiting" item is a new writer-branch commit made during the run. It waits for company (fewer than 3 small events and under 10 min), as designed.
+All three phrases are claude's own and passed the checks. The intro's greetings are the fixed ones, as required.
 
 ## Decisions needed
 
-1. **First start with a backlog.** A fresh spool announces everything in the last `since_days` (default 2). On the main repo that is the intro, 3 merges and 1 roundup in the first 25 s. The alternative is a quiet start: mark the backlog as seen and announce only what happens after the worker starts. Which do you want? A `since_days` of 1 already trims it.
-2. **Contract wording (no change made).**
-   - `contracts/README.md` says `state/` belongs to the player. This milestone asked for `state/writer/`, so the writer now writes `state/writer/seen.json`. The player's file is `state/player.json`, so they do not collide. Please amend the README: "state/<track>/ for other tracks".
-   - `status.v1.schema.json`'s description says `status/<track>.json`, but the README and `validate.py` use `<track>.status.json`. I followed the README: `status/writer.status.json`.
-3. **`repos` default.** The descriptor default is `""`, meaning "the repo the worker was started in", rather than a path baked in when `settings --schema` ran. A TUI that saves defaults would otherwise pin a path. OK?
-4. **Roundup pacing is fixed in code:** 3 items or 10 min, at most 6 branches. Should these become settings?
-5. **Integration (not my folder).** `integration/radio.sh` should start `radio-writer --home "$RADIO_HOME" watch` (from the repo root, with stdout and stderr to `logs/`) next to the library worker. Then the TUI's Station panel picks up `status/writer.status.json`.
-6. **Scripts expire 3 days after writing** (`expires_at`), as in T2a. The intro expires after 365 days.
+1. **Voice track: mixed-language text.** Scripts now contain Cyrillic and Spanish words: in the intro, and as the last paragraph of some news. The voice track must render them, which Qwen3-TTS supports. It may want to split on the `\n\n` paragraph break or switch language per sentence. No contract change is needed (`text` is any string), but the voice owner should know. Should the contract README say that `text` may contain ru/es?
+2. **Claude's phrase or always the vetted one?** Claude's own phrase is used when it passes the checks (5 words, right alphabet, punctuation). The checks cannot judge grammar. If you want zero risk on air, I can make the phrase always come from the vetted lists, with claude only writing the English. Which do you prefer?
+3. **Languages beyond ru/es.** Only `ru` and `es` are recognised, because each needs vetted greetings and phrases. Other codes are ignored. Should the descriptor's help text list them, or should `languages` become a multi-choice once the settings contract has one?
+4. **Greeting time zone.** The greetings use the worker machine's local time. Teammates in other time zones hear "Добрый вечер" on the host's evening. OK?
+5. **Quiet start scope.** Quiet start applies only when there is no `state/writer/seen.json`. Deleting that file is how to "start fresh". Should the TUI get a "forget what was seen" action, which would need a small contract addition?
+6. **Test-only env knob.** `RADIO_WRITER_STATUS_EVERY` exists so the heartbeat test runs in seconds. It is harmless in production (the default is 10 s). Keep it?

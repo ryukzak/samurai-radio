@@ -140,9 +140,6 @@ pub fn template_news(e: &GitEvent) -> String {
     format!("{body} ... More news as it breaks. Now, back to the music!")
 }
 
-pub const INTRO_TEMPLATE: &str =
-    "Good evening, ladies and gentlemen ... this is Samurai Radio, bringing you the latest from the workshop. ... Stay tuned!";
-
 pub fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
@@ -230,7 +227,8 @@ pub fn template_roundup(events: &[GitEvent]) -> String {
 }
 
 /// Clean LLM output into plain spoken text, or `None` if it is unusable.
-/// Keeps `...` pauses and blank-line paragraph breaks; drops markdown, emoji, hashes, URLs.
+/// Keeps `...` pauses, blank-line paragraph breaks and letters of any alphabet (the team's Russian
+/// and Spanish words); drops markdown, emoji, hashes, URLs.
 pub fn sanitize(raw: &str, target_seconds: f64) -> Option<String> {
     let t = raw.trim().trim_matches(|c| c == '"' || c == '\u{201c}' || c == '\u{201d}');
     let t = URL.replace_all(t, "");
@@ -247,7 +245,7 @@ pub fn sanitize(raw: &str, target_seconds: f64) -> Option<String> {
             .replace(['\u{2018}', '\u{2019}'], "'")
             .replace(['\u{201c}', '\u{201d}'], "\"")
             .chars()
-            .filter(|c| c.is_ascii() && !matches!(c, '*' | '#' | '`' | '_' | '~' | '<' | '>' | '[' | ']' | '|') && (!c.is_control()))
+            .filter(|c| (c.is_ascii() || c.is_alphabetic() || matches!(c, '¡' | '¿')) && !matches!(c, '*' | '#' | '`' | '_' | '~' | '<' | '>' | '[' | ']' | '|') && (!c.is_control()))
             .collect();
         let line = SPACES.replace_all(line.trim(), " ").to_string();
         if !line.is_empty() {
@@ -293,6 +291,8 @@ mod tests {
         let s = sanitize("**Flash!** From the workshop \u{2014} the *player* track landed 🎉\n\n# Back to the music!", 20.0).unwrap();
         assert_eq!(s, "Flash! From the workshop ... the player track landed\n\nBack to the music!");
         assert!(sanitize("", 20.0).is_none());
+        // Team-language words survive; emoji do not.
+        assert_eq!(sanitize("Good evening! Добрый вечер, друзья! ¡Buenas noches, amigos! 📻", 10.0).unwrap(), "Good evening! Добрый вечер, друзья! ¡Buenas noches, amigos!");
         assert!(sanitize(&"word ".repeat(500), 20.0).is_none());
     }
 }
