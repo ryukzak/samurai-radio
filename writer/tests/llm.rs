@@ -77,6 +77,8 @@ fn claude_phrase_is_checked() {
         ts: now,
         score: 90,
         commits: vec![],
+        people: vec![],
+        pr: None,
     };
     let g = Gen {
         languages: vec![Lang::Ru],

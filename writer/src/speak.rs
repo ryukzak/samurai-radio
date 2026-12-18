@@ -148,8 +148,9 @@ pub fn highlights(e: &GitEvent, max: usize) -> Vec<String> {
 }
 
 /// Deterministic radio bulletin for one git event (the offline / fallback path). `when` is the
-/// event's when-words ("twenty minutes ago", "yesterday evening": [`crate::when::Clock::say`]).
-pub fn template_news(e: &GitEvent, when: &str) -> String {
+/// event's when-words ("twenty minutes ago", "yesterday evening": [`crate::when::Clock::say`]);
+/// `people` the spoken names (T3d: one credit sentence, phrased by the event id).
+pub fn template_news(e: &GitEvent, when: &str, people: &[String]) -> String {
     let who = speak_subject(e);
     let hl = highlights(e, 2);
     let among = if hl.is_empty() {
@@ -186,7 +187,13 @@ pub fn template_news(e: &GitEvent, when: &str) -> String {
             commits(e.count)
         ),
     };
-    format!("{body} ... More news as it breaks. Now, back to the music!")
+    let credit = crate::people::credit(people, &e.id);
+    let credit = if credit.is_empty() {
+        credit
+    } else {
+        format!(" ... {credit}")
+    };
+    format!("{body}{credit} ... More news as it breaks. Now, back to the music!")
 }
 
 pub fn capital(s: &str) -> String {
@@ -244,8 +251,13 @@ fn group_clauses(g: &[&GitEvent]) -> Vec<String> {
     v
 }
 
-/// Prompt facts for a roundup: one line per subject, with when its latest event happened.
-pub fn roundup_facts(events: &[GitEvent], clock: &crate::when::Clock) -> String {
+/// Prompt facts for a roundup: one line per subject, with who did it and when its latest event
+/// happened.
+pub fn roundup_facts(
+    events: &[GitEvent],
+    clock: &crate::when::Clock,
+    namer: &crate::people::Namer,
+) -> String {
     let mut facts = String::new();
     for g in by_subject(events) {
         let mut hl: Vec<String> = Vec::new();
@@ -261,6 +273,11 @@ pub fn roundup_facts(events: &[GitEvent], clock: &crate::when::Clock) -> String 
         if !hl.is_empty() {
             facts.push_str(&format!(" (changes: {})", hl.join("; ")));
         }
+        let owned: Vec<GitEvent> = g.iter().map(|e| (*e).clone()).collect();
+        let who = namer.crew(&owned);
+        if !who.is_empty() {
+            facts.push_str(&format!(" [by: {}]", crate::people::crew_phrase(&who)));
+        }
         facts.push_str(&format!(" [when: {}]", clock.say(latest(&g))));
     }
     facts
@@ -275,8 +292,13 @@ fn latest(g: &[&GitEvent]) -> chrono::DateTime<chrono::Utc> {
 }
 
 /// Deterministic roundup of several small events (the offline / fallback path), one sentence per
-/// subject, each ending with when its latest event happened.
-pub fn template_roundup(events: &[GitEvent], clock: &crate::when::Clock) -> String {
+/// subject, each ending with when its latest event happened; then the main contributors (`crew`,
+/// at most three and friends).
+pub fn template_roundup(
+    events: &[GitEvent],
+    clock: &crate::when::Clock,
+    crew: &[String],
+) -> String {
     let parts: Vec<String> = by_subject(events)
         .iter()
         .map(|g| {
@@ -288,8 +310,16 @@ pub fn template_roundup(events: &[GitEvent], clock: &crate::when::Clock) -> Stri
             )
         })
         .collect();
+    let thanks = if crew.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " ... At the workbench: {}.",
+            crate::people::crew_phrase(crew)
+        )
+    };
     format!(
-        "And now, the workshop roundup ... {}. ... That is the roundup. Now, back to the music!",
+        "And now, the workshop roundup ... {}.{thanks} ... That is the roundup. Now, back to the music!",
         capital(&parts.join(" ... "))
     )
 }

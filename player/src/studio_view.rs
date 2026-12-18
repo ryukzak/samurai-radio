@@ -33,7 +33,7 @@ use crate::tui::clock;
 /// From this many columns the wide screen is drawn.
 pub const WIDE_FROM: u16 = 120;
 /// The left column's width on the wide screen.
-pub const LEFT_COLUMNS: u16 = 82;
+pub const LEFT_COLUMNS: u16 = 72;
 
 const BOLD: Modifier = Modifier::BOLD;
 
@@ -149,7 +149,7 @@ pub struct View<'a> {
 /// Plans the timeline for the screen.
 pub fn plan_of(station: &Station, studio: &Studio, view: &View) -> Plan {
     let voicing = studio.voicing(view.now);
-    timeline::plan(&timeline::Input {
+    let mut plan = timeline::plan(&timeline::Input {
         now: view.local,
         history: &station.history,
         app: &station.app,
@@ -160,7 +160,9 @@ pub fn plan_of(station: &Station, studio: &Studio, view: &View) -> Plan {
         voicing: &voicing,
         auto_voice: studio.voice_worker().is_some(),
         episodes_ahead: 3,
-    })
+    });
+    timeline::add_placeholders(&mut plan, &station.asap.placeholders);
+    plan
 }
 
 /// The wide screen. Returns the playlist dialog's visible rows (0 when it
@@ -176,21 +178,22 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
     draw_header(frame, station, view, header);
     let [left, right] =
         Layout::horizontal([Constraint::Length(LEFT_COLUMNS), Constraint::Min(0)]).areas(body);
-    let [now_area, timeline_area] =
-        Layout::vertical([Constraint::Length(8), Constraint::Min(0)]).areas(left);
-    let plan = plan_of(station, studio, view);
-    mouse::add(now_area, Target::Pane(Pane::Now));
-    mouse::add(timeline_area, Target::Pane(Pane::Timeline));
-    draw_now(frame, station, &plan, view, now_area);
-    draw_timeline(frame, &plan, studio, timeline_area);
-    let [studio_area, station_area, log_area] = Layout::vertical([
-        Constraint::Min(12),
+    // Left: NOW, TIMELINE, then STATION and LOG; right: the JINGLE STUDIO.
+    let [now_area, timeline_area, station_area, log_area] = Layout::vertical([
+        Constraint::Length(8),
+        Constraint::Min(10),
         Constraint::Length(
             5 + u16::from(update_line(view.home, view.local.with_timezone(&Utc)).is_some()),
         ),
         Constraint::Length(10),
     ])
-    .areas(right);
+    .areas(left);
+    let studio_area = right;
+    let plan = plan_of(station, studio, view);
+    mouse::add(now_area, Target::Pane(Pane::Now));
+    mouse::add(timeline_area, Target::Pane(Pane::Timeline));
+    draw_now(frame, station, &plan, view, now_area);
+    draw_timeline(frame, &plan, studio, timeline_area);
     mouse::add(studio_area, Target::Pane(Pane::Studio));
     mouse::add(station_area, Target::Pane(Pane::Station));
     mouse::add(log_area, Target::Pane(Pane::Log));
@@ -574,6 +577,19 @@ fn draw_header(frame: &mut Frame, station: &Station, view: &View, area: Rect) {
             None,
         ),
     ];
+    if let Some(banner) = station.banner(view.now) {
+        left.push((Span::raw("   "), None));
+        left.push((
+            Span::styled(
+                format!(" {banner} "),
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Green)
+                    .add_modifier(BOLD),
+            ),
+            None,
+        ));
+    }
     if let Some(next) = next_text(station) {
         left.push((Span::raw("   "), None));
         left.push((Span::styled(next, Style::default().fg(Color::Yellow)), None));
@@ -1382,7 +1398,8 @@ pub(crate) mod tests {
             "♪ aside · written by hand · in 12 min · text only - press v",
             "“¡Buenas noches, señoras y señores! ¿Listos para la música?”",
             "#78 continues from 35:",
-            "♪ station_id · station-id · after this track · voiced 0:02 (library)",
+            // The 72-column timeline cuts long rows; the start is what matters.
+            "♪ station_id · station-id · after this track · voiced",
             "#77 Artist 77 (1:01:17)",
             "JINGLE STUDIO",
             "SCHEDULE (2)",

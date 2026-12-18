@@ -162,13 +162,7 @@ pub fn on_air_title(title: &str, cfg: &CalendarCfg) -> Option<String> {
     if t.is_empty() || t.eq_ignore_ascii_case("busy") {
         return None;
     }
-    let lower = t.to_lowercase();
-    if cfg
-        .deny_title_words
-        .iter()
-        .map(|w| w.trim().to_lowercase())
-        .any(|w| !w.is_empty() && lower.contains(&w))
-    {
+    if has_deny_word(t, cfg) {
         return None;
     }
     // Say-able: separators become commas, brackets and symbols go.
@@ -184,6 +178,28 @@ pub fn on_air_title(title: &str, cfg: &CalendarCfg) -> Option<String> {
         .collect::<Vec<_>>()
         .join(", ");
     (!s.is_empty()).then_some(s)
+}
+
+/// The text holds one of `deny_title_words` (case-insensitive).
+pub fn has_deny_word(text: &str, cfg: &CalendarCfg) -> bool {
+    let lower = text.to_lowercase();
+    cfg.deny_title_words
+        .iter()
+        .map(|w| w.trim().to_lowercase())
+        .any(|w| !w.is_empty() && lower.contains(&w))
+}
+
+/// Why a title is not read on air (`None` = it is read).
+pub fn title_hidden(title: &str, cfg: &CalendarCfg) -> Option<&'static str> {
+    if on_air_title(title, cfg).is_some() {
+        None
+    } else if !cfg.read_titles {
+        Some("read_titles_off")
+    } else if has_deny_word(title, cfg) {
+        Some("deny_word")
+    } else {
+        Some("no_title")
+    }
 }
 
 /// `reminder-<UTC start yyyymmddThhmmZ>-<8 hex of sha256(uid)>`.
@@ -206,6 +222,8 @@ pub struct Upcoming {
     pub skip: Option<Skip>,
     /// The title as read on air; `None` = "a meeting".
     pub title_on_air: Option<String>,
+    /// Why the title is hidden (`read_titles_off`, `deny_word`, `no_title`); `None` = read.
+    pub title_hidden: Option<&'static str>,
     pub place: Place,
 }
 
@@ -237,10 +255,20 @@ pub fn plan(events: &[CalEvent], cfg: &CalendarCfg, now: DateTime<Utc>) -> Vec<U
                 None
             };
             let title_on_air = on_air_title(&e.title, cfg);
+            let mut ev = e.clone();
             let mut place = Place::of(e.location.as_deref(), e.url.as_deref());
-            if title_on_air.is_none() && place != Place::Video {
-                // A hidden meeting does not get its room or address read either.
-                place = Place::None;
+            let loc_denied = [e.location.as_deref(), e.url.as_deref()]
+                .into_iter()
+                .flatten()
+                .any(|l| has_deny_word(l, cfg));
+            if title_on_air.is_none() || loc_denied {
+                // A hidden meeting (or a place with a deny word) never has its room, address or
+                // link read, sent to claude or printed: only "the video line" survives, as words.
+                if place != Place::Video || loc_denied {
+                    place = Place::None;
+                }
+                ev.location = None;
+                ev.url = None;
             }
             let remind_at = e.starts_at - lead;
             Upcoming {
@@ -248,9 +276,10 @@ pub fn plan(events: &[CalEvent], cfg: &CalendarCfg, now: DateTime<Utc>) -> Vec<U
                 remind_at,
                 write_at: remind_at - Duration::minutes(VOICE_MARGIN_MINUTES),
                 skip,
+                title_hidden: title_hidden(&e.title, cfg),
                 title_on_air,
                 place,
-                event: e.clone(),
+                event: ev,
             }
         })
         .collect();
@@ -347,7 +376,23 @@ mod tests {
         e.location = Some("Main street 5, Valencia".into());
         assert_eq!(plan(&[e.clone()], &cfg, now)[0].place, Place::None);
         e.location = Some("https://meet.google.com/abc-defg-hij".into());
-        assert_eq!(plan(&[e], &cfg, now)[0].place, Place::Video);
+        assert_eq!(plan(&[e.clone()], &cfg, now)[0].place, Place::Video);
+        // ... and the hidden meeting's location is never kept (printed, sent or written).
+        let u = &plan(&[e.clone()], &cfg, now)[0];
+        assert_eq!(u.event.location, None);
+        assert_eq!(u.title_hidden, Some("deny_word"));
+        // A deny word in the location hides the location, not a clean title.
+        e.title = "Design review".into();
+        e.location = Some("Doctor Garcia's office, floor 2".into());
+        let u = &plan(&[e.clone()], &cfg, now)[0];
+        assert_eq!(u.title_on_air.as_deref(), Some("Design review"));
+        assert_eq!(u.title_hidden, None);
+        assert_eq!(u.place, Place::None);
+        assert_eq!(u.event.location, None);
+        e.location = Some("Kyoto".into());
+        let u = &plan(&[e], &off, now)[0];
+        assert_eq!(u.title_hidden, Some("read_titles_off"));
+        assert_eq!(u.event.location, None);
     }
 
     #[test]

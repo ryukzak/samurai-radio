@@ -159,10 +159,15 @@ fn offline_scripts_are_speakable_and_valid() {
     let ip = news::write_script(&out, &intro).unwrap();
     assert!(intro.text.contains("Samurai Radio"));
 
-    let (_ev, written) = news::git_news(&g, &repo, now - Duration::days(7), 3, &out, now).unwrap();
-    assert_eq!(written.len(), 3);
+    let (_ev, made) = news::git_news(&g, &repo, now - Duration::days(7), 3, 0, now).unwrap();
+    assert_eq!(made.len(), 3);
     let mut all = vec![ip];
-    all.extend(written.into_iter().map(|(p, _)| p));
+    for (s, o, why) in made {
+        assert_eq!(why.as_deref(), Some("offline"));
+        let m = news::write_fresh(&out, tmp.path(), s, o, why).unwrap();
+        assert_eq!(m.fallback_reason.as_deref(), Some("offline"));
+        all.push(m.path);
+    }
     for p in &all {
         let name = p.file_name().unwrap().to_str().unwrap();
         assert!(name.ends_with(".script.json"));
@@ -216,6 +221,7 @@ fn check_script_v1(v: &serde_json::Value) {
         "sources",
         "routine",
         "covers",
+        "origin",
     ];
     assert!(
         o.keys().all(|k| allowed.contains(&k.as_str())),

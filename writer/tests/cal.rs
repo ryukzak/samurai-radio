@@ -123,9 +123,18 @@ fn calendar_json_lists_only_the_work_calendar_with_skips() {
     assert_eq!(by("nope@google.com")["skip"], "declined");
     assert_eq!(by("free@google.com")["skip"], "free");
     assert_eq!(by("doc@google.com")["title_on_air"], Value::Null);
+    assert_eq!(by("doc@google.com")["title_hidden"], "deny_word");
+    assert_eq!(
+        by("doc@google.com")["location"],
+        Value::Null,
+        "a hidden meeting's location is never printed"
+    );
+    assert_eq!(by("doc@google.com")["place"], "");
+    assert!(!out.contains("Main street"), "{out}");
     let s = by("standup@google.com");
     assert_eq!(s["skip"], Value::Null);
     assert_eq!(s["title_on_air"], "Daily stand-up");
+    assert_eq!(s["title_hidden"], Value::Null);
     assert_eq!(s["place"], "in the Kyoto room");
     assert!(s["id"].as_str().unwrap().starts_with("reminder-"));
     assert!(s["will_remind_at"].is_string());

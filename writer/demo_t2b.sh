@@ -9,6 +9,8 @@ REPO=$2
 SECS=${3:-120}
 H=$(mktemp -d "${TMPDIR:-/tmp}/radio-t2b.XXXXXX")
 VALIDATE=$(cd "$(dirname "$0")/.." && pwd)/contracts/validate.py
+# CAL: this demo is about git; never ask macOS for the real calendar.
+export RADIO_WRITER_FAKE_CALENDAR=off
 
 "$BIN" --home "$H" watch --repo "$REPO" --interval 30 >"$H/written.txt" 2>"$H/watch.log" &
 PID=$!

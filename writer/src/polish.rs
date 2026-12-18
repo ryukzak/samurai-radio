@@ -15,6 +15,7 @@ use chrono::{DateTime, Utc};
 use regex::Regex;
 use serde::Serialize;
 use std::sync::LazyLock;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 /// Jingle kinds a draft can be for (script v1 `kind`).
@@ -51,6 +52,9 @@ pub struct Request {
     pub clock: Clock,
     /// When the draft was written (an existing script's `created_at`), if known.
     pub written_at: Option<DateTime<Utc>>,
+    /// W1: transcripts that aired lately (the `recent aired` rule of every command): their
+    /// openings and sign-offs are not reused.
+    pub recent: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -232,6 +236,18 @@ pub fn prompt(r: &Request) -> String {
             "\nThe person who wrote it asks: \"{i}\". Follow that, as long as the facts stay."
         ));
     }
+    if !r.recent.is_empty() {
+        p.push_str(
+            "\nThese bulletins aired just before; unless the draft itself says so, do not reuse their \
+             openings, sign-offs or turns of phrase:",
+        );
+        for t in &r.recent {
+            p.push_str(&format!(
+                "\n- \"{}\"",
+                crate::util::truncate(&crate::util::one_line(t), 400)
+            ));
+        }
+    }
     p.push_str(&format!(
         "\n\nThe draft:\n<<<\n{}\n>>>\n\n\
          Reply with ONLY this JSON object: {{\"text\": \"<the polished words to read aloud: plain \
@@ -276,9 +292,22 @@ pub fn lost(draft: &str, text: &str) -> Vec<String> {
 }
 
 /// Polish with the Claude CLI at `bin`.
-pub fn polish_with(bin: &str, r: &Request, timeout: Duration) -> Result<Polished, PolishError> {
-    let out = llm::run_claude(bin, &system_prompt(), &prompt(r), timeout, None)
+/// A set `cancel` (SIGTERM) kills the claude process group at once.
+pub fn polish_with(
+    bin: &str,
+    r: &Request,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<Polished, PolishError> {
+    crate::progress::stage("prompt", "polish prompt");
+    let p = prompt(r);
+    crate::progress::stage(
+        "claude",
+        &format!("asking claude (timeout {} s)", timeout.as_secs()),
+    );
+    let out = llm::run_claude(bin, &system_prompt(), &p, timeout, cancel)
         .map_err(|e| PolishError::NoClaude(format!("{e:#}")))?;
+    crate::progress::stage("check", "checking claude's reply");
     let v: serde_json::Value = serde_json::from_str(out.trim()).map_err(|_| {
         PolishError::Malformed(format!(
             "claude output is not JSON: {:?}",
@@ -317,9 +346,9 @@ pub fn polish_with(bin: &str, r: &Request, timeout: Duration) -> Result<Polished
 }
 
 /// Polish with `$RADIO_WRITER_CLAUDE` (default `claude` on PATH).
-pub fn polish(r: &Request) -> Result<Polished, PolishError> {
+pub fn polish(r: &Request, cancel: Option<&AtomicBool>) -> Result<Polished, PolishError> {
     let bin = std::env::var("RADIO_WRITER_CLAUDE").unwrap_or_else(|_| "claude".into());
-    polish_with(&bin, r, llm::TIMEOUT)
+    polish_with(&bin, r, llm::TIMEOUT, cancel)
 }
 
 #[cfg(test)]

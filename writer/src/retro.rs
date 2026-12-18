@@ -126,7 +126,8 @@ fn highlight(e: &GitEvent) -> Option<String> {
     }
 }
 
-pub fn summarize(events: &[GitEvent], people: Vec<(String, usize)>) -> Summary {
+/// `people`: spoken names, most commits first; `commits`: non-merge commits in the period.
+pub fn summarize(events: &[GitEvent], people: Vec<String>, commits: usize) -> Summary {
     let mut s = Summary::default();
     for e in events {
         match e.kind {
@@ -137,7 +138,7 @@ pub fn summarize(events: &[GitEvent], people: Vec<(String, usize)>) -> Summary {
             GitKind::Commits => {}
         }
     }
-    s.commits = people.iter().map(|(_, n)| n).sum();
+    s.commits = commits;
     // Events come best first: the biggest merges and releases lead.
     for e in events {
         if s.highlights.len() == 4 {
@@ -148,7 +149,7 @@ pub fn summarize(events: &[GitEvent], people: Vec<(String, usize)>) -> Summary {
             s.titles.push(e.title.clone());
         }
     }
-    s.people = people.into_iter().take(6).map(|(n, _)| n).collect();
+    s.people = people.into_iter().take(6).collect();
     s
 }
 
@@ -188,7 +189,7 @@ pub fn template(period: Period, s: &Summary, label: &str) -> String {
     if !s.people.is_empty() {
         t.push_str(&format!(
             " ... At the workbench: {}.",
-            join_and(&s.people[..s.people.len().min(4)])
+            crate::people::crew_phrase(&s.people)
         ));
     }
     t.push_str(&format!(" A fine {span}'s work! Back to the music."));
@@ -202,7 +203,7 @@ pub fn prompt(s: &Summary, target: f64, label: &str) -> String {
     }
     if !s.people.is_empty() {
         facts.push_str(&format!(
-            "\n- People who committed: {}.",
+            "\n- People who committed (first names, most commits first): {}.",
             s.people.join(", ")
         ));
     }
@@ -216,7 +217,8 @@ pub fn prompt(s: &Summary, target: f64, label: &str) -> String {
          Facts for {label}:\n{facts}\n\
          Open like a 1930s newsreader (\"And now, a look back at {label}\"), give the numbers in \
          one brisk sentence, tell one or two headlines in plain words a listener understands, \
-         thank the people by name, and close by handing back to the music. {no_flash}",
+         thank the people by first name (at most three, then \"and friends\"; not in every \
+         sentence; never invent names), and close by handing back to the music. {no_flash}",
         words = words_for(target),
         no_flash = crate::routine::NO_FLASH,
     )
@@ -276,6 +278,7 @@ pub fn retro_script(
             label: covers_label,
         }),
         air_asap: false,
+        origin: None,
     };
     (script, origin)
 }
@@ -290,8 +293,8 @@ pub fn retro(
     let (from, to) = bounds(period, now);
     let r = Repo::open(repo)?;
     let events = r.events(from, to)?;
-    let people = r.authors(from, to)?;
-    let s = summarize(&events, people);
+    let (people, commits) = r.authors(from, to)?;
+    let s = summarize(&events, g.people.names_of(&people), commits);
     let (script, origin) = retro_script(g, period, &s, from, to, Utc::now().max(now));
     Ok((script, origin, s))
 }

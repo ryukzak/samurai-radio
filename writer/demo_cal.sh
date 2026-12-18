@@ -6,7 +6,7 @@
 #   REAL=1:  the REAL work calendar (macOS Calendar, [writer.calendar] match = health-samurai.io):
 #            the next meetings, then one reminder script for the next one (words by claude;
 #            OFFLINE=1: template words). Asks macOS for calendar access once if never asked.
-# Always a throwaway RADIO_HOME: never touches ~/.samurai-radio.
+# Always a throwaway RADIO_HOME (deleted on exit): never touches ~/.samurai-radio.
 #   usage: demo_cal.sh BIN [REAL] [OFFLINE]
 set -eu
 BIN=$1
@@ -15,6 +15,10 @@ OFFLINE=${3:-0}
 H=$(mktemp -d "${TMPDIR:-/tmp}/radio-cal.XXXXXX")
 VALIDATE=$(cd "$(dirname "$0")/.." && pwd)/contracts/validate.py
 RW="$BIN --home $H"
+pid=""
+# The throwaway home goes when the demo ends (also on Ctrl-C), with the watch worker if running.
+trap '[ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null; rm -rf "$H"' EXIT
+trap 'exit 130' INT TERM
 
 show_script() {
 	f=$1
@@ -108,6 +112,7 @@ sed 's/"starts_in_minutes": 10, "minutes": 15/"starts_in_minutes": 50, "minutes"
 sleep 3
 kill -TERM $pid
 wait $pid 2>/dev/null || true
+pid=""
 grep -E 'calendar|wrote' "$H/watch.log" | sed 's/^/  /'
 echo
 echo "== 5. the spool: scripts/ now"

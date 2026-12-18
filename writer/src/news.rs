@@ -42,6 +42,10 @@ pub struct Script {
     /// T3c: air as soon as it is voiced, even in manual mode (the merge news after a restart).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub air_asap: bool,
+    /// W1: who wrote the words, script v1's optional `origin` (`claude` | `template`), set by
+    /// [`label`] when the script is written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -89,6 +93,15 @@ pub struct Gen {
     /// T3c: events younger than this many hours are told relative to the writing time ("twenty
     /// minutes ago"), older ones by the time of day or the day ([`crate::when`]).
     pub relative_hours: f64,
+    /// W1: why the last [`Gen::text`] call used the template (`None` after a claude text).
+    /// Read it with [`Gen::take_fallback`] right after each script.
+    pub fallback: std::sync::Mutex<Option<String>>,
+    /// W1: why the words are templates before any call ("offline" for --offline, "disabled" for
+    /// `use_claude = false`); `None` = ask claude.
+    pub offline_reason: Option<String>,
+    /// T3d: who did it, as speakable names (`[writer.people]` applied; `gh` for PR authors only
+    /// when online).
+    pub people: crate::people::Namer,
 }
 
 impl Default for Gen {
@@ -102,6 +115,9 @@ impl Default for Gen {
             phrase_chance: 0.0,
             breaking_score: DEFAULT_BREAKING_SCORE,
             relative_hours: when::DEFAULT_RELATIVE_HOURS,
+            fallback: Default::default(),
+            offline_reason: None,
+            people: Default::default(),
         }
     }
 }
@@ -112,9 +128,10 @@ impl Gen {
         Clock::local(now, self.relative_hours)
     }
 
-    /// Claude text, or the template when offline / on any failure (reason goes to stderr).
-    /// With a `phrase` pick the text ends with that language's phrase (claude's own when it is
-    /// usable, else the vetted one). Claude's text must contain every `required` string verbatim.
+    /// Claude text, or the template when offline / on any failure (the reason goes to stderr
+    /// and to [`Gen::take_fallback`]). With a `phrase` pick the text ends with that language's
+    /// phrase (claude's own when it is usable, else the vetted one). Claude's text must contain
+    /// every `required` string verbatim. Progress stages: prompt, claude, check.
     pub(crate) fn text(
         &self,
         prompt: &str,
@@ -127,51 +144,92 @@ impl Gen {
             Some(p) => lang::with_phrase(&t, p.phrase),
             None => t,
         };
+        let template = |why: String| {
+            crate::progress::stage("check", &format!("template words: {why}"));
+            *self.fallback.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
+            (vetted(fallback.clone()), Origin::Template)
+        };
         if self.offline {
-            return (vetted(fallback), Origin::Template);
+            let why = self
+                .offline_reason
+                .clone()
+                .unwrap_or_else(|| "offline".into());
+            return template(why);
         }
+        crate::progress::stage(
+            "prompt",
+            &format!("{} words of prompt", prompt.split_whitespace().count()),
+        );
         let mut prompt = prompt.to_string();
         if let Some(p) = &phrase {
             prompt.push_str(&lang::phrase_request(p));
         }
         let prompt = with_recent(&prompt, &self.recent);
-        match llm::ask_claude_cancellable(&prompt, llm::TIMEOUT, self.cancel.as_deref()) {
+        crate::progress::stage(
+            "claude",
+            &format!("asking claude (timeout {} s)", llm::TIMEOUT.as_secs()),
+        );
+        let reply = llm::ask_claude_cancellable(&prompt, llm::TIMEOUT, self.cancel.as_deref());
+        if self.cancelled() {
+            // The caller exits 2 before writing; the template is never used.
+            return (fallback, Origin::Template);
+        }
+        match reply {
             Ok(raw) => {
+                crate::progress::stage("check", "checking claude's words");
                 let (body, said) = lang::split_phrase(&raw);
                 match speak::sanitize(&body, target_seconds) {
-                    Some(t) if required.iter().all(|r| t.contains(r)) => match phrase {
-                        Some(p) => {
-                            match said.as_deref().and_then(|x| lang::clean_phrase(p.lang, x)) {
-                                Some(own) => (lang::with_phrase(&t, &own), Origin::Claude),
-                                None => {
-                                    eprintln!(
-                                        "  claude's {} phrase unusable ({:?}), using a vetted one",
-                                        p.lang.code(),
-                                        said.unwrap_or_default()
-                                    );
-                                    (lang::with_phrase(&t, p.phrase), Origin::Claude)
+                    Some(t) if required.iter().all(|r| t.contains(r)) => {
+                        *self.fallback.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                        match phrase {
+                            Some(p) => {
+                                match said.as_deref().and_then(|x| lang::clean_phrase(p.lang, x)) {
+                                    Some(own) => (lang::with_phrase(&t, &own), Origin::Claude),
+                                    None => {
+                                        eprintln!(
+                                            "  claude's {} phrase unusable ({:?}), using a vetted one",
+                                            p.lang.code(),
+                                            said.unwrap_or_default()
+                                        );
+                                        (lang::with_phrase(&t, p.phrase), Origin::Claude)
+                                    }
                                 }
                             }
+                            None => (t, Origin::Claude),
                         }
-                        None => (t, Origin::Claude),
-                    },
+                    }
                     Some(_) => {
                         eprintln!("  claude left out the fixed greetings, using the template");
-                        (vetted(fallback), Origin::Template)
+                        template("unusable: claude left out the fixed greetings".into())
                     }
                     None => {
                         eprintln!(
                             "  claude reply unusable (empty or too long), using the template"
                         );
-                        (vetted(fallback), Origin::Template)
+                        template("unusable: claude's reply was empty or too long".into())
                     }
                 }
             }
             Err(e) => {
                 eprintln!("  claude failed ({e:#}), using the template");
-                (vetted(fallback), Origin::Template)
+                template(crate::util::one_line(&format!("{e:#}")))
             }
         }
+    }
+
+    /// Why the last script's words are a template (`None`: claude wrote them). Clears it.
+    pub fn take_fallback(&self) -> Option<String> {
+        self.fallback
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+    }
+
+    /// Whether a SIGTERM / SIGINT came in.
+    pub fn cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst))
     }
 
     /// Whether the script with this id ends with a phrase, and in which language.
@@ -233,6 +291,131 @@ pub fn write_script(dir: &Path, s: &Script) -> Result<PathBuf> {
     json.push('\n');
     write_atomic(&path, json.as_bytes())?;
     Ok(path)
+}
+
+impl Origin {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Origin::Claude => "claude",
+            Origin::Template => "template",
+        }
+    }
+}
+
+/// W1: the `sources[]` note that tells any reader where the words came from and, for a
+/// template, why (script v1 `origin` says only claude / template; the reason has no field): `{"type":"station","title":"words: claude"}` or
+/// `{"type":"station","title":"words: template (claude timed out after 90 s)"}`. It goes last,
+/// so the player's title (the first source) is unchanged.
+pub const WORDS_NOTE: &str = "words: ";
+
+pub fn words_note(origin: Origin, fallback_reason: Option<&str>) -> String {
+    match (origin, fallback_reason) {
+        (Origin::Template, Some(r)) => format!("{WORDS_NOTE}template ({r})"),
+        (o, _) => format!("{WORDS_NOTE}{}", o.as_str()),
+    }
+}
+
+/// Set `origin` and add (or replace) the words note of [`words_note`].
+pub fn label(s: &mut Script, origin: Origin, fallback_reason: Option<&str>) {
+    s.origin = Some(origin.as_str().into());
+    s.sources
+        .retain(|x| !(x.kind == "station" && x.title.starts_with(WORDS_NOTE)));
+    s.sources.push(Source {
+        kind: "station".into(),
+        title: words_note(origin, fallback_reason),
+    });
+}
+
+/// Whether a script id is taken: a script in `out_dir`, or a segment / aired file in the spool
+/// (`home`, and the `segments/` and `aired/` next to `out_dir`). The voice skips a script whose
+/// segment exists, so reusing an id would leave the old audio on air.
+pub fn id_taken(id: &str, out_dir: &Path, home: &Path) -> bool {
+    let mut places = vec![out_dir.join(format!("{id}.script.json"))];
+    let mut roots = vec![home.to_path_buf()];
+    if let Some(parent) = out_dir.parent() {
+        roots.push(parent.to_path_buf());
+    }
+    for r in roots {
+        places.push(r.join("segments").join(format!("{id}.segment.json")));
+        places.push(r.join("aired").join(format!("{id}.aired.json")));
+    }
+    places.iter().any(|p| p.exists())
+}
+
+/// W1: a fresh script id: `base` when it is free, else `base-<4 hex>` (from the clock and the
+/// process id; tried until free). Pressing "g" twice gives two files, never an overwrite.
+pub fn fresh_id(base: &str, out_dir: &Path, home: &Path) -> String {
+    if !id_taken(base, out_dir, home) {
+        return base.to_string();
+    }
+    use sha2::{Digest, Sha256};
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    for i in 0u32.. {
+        let mut h = Sha256::new();
+        h.update(format!("{base}\0{nanos}\0{}\0{i}", std::process::id()).as_bytes());
+        let hex: String = h
+            .finalize()
+            .iter()
+            .take(2)
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let id = format!("{base}-{hex}");
+        if !id_taken(&id, out_dir, home) {
+            return id;
+        }
+    }
+    unreachable!()
+}
+
+/// One written script, for the human summary and the `done` JSON line.
+#[derive(Debug, Clone, Serialize)]
+pub struct Made {
+    pub path: PathBuf,
+    pub id: String,
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routine: Option<String>,
+    pub origin: &'static str,
+    pub fallback_reason: Option<String>,
+    pub words: usize,
+    pub seconds: f64,
+    pub target_seconds: f64,
+}
+
+/// W1: write `s` under a fresh id ([`fresh_id`]) with its words note ([`label`]); never
+/// overwrites. Exits 2 instead when a cancel came in.
+pub fn write_fresh(
+    out_dir: &Path,
+    home: &Path,
+    mut s: Script,
+    origin: Origin,
+    fallback_reason: Option<String>,
+) -> Result<Made> {
+    crate::progress::check_cancel();
+    crate::progress::stage("write", &s.id);
+    std::fs::create_dir_all(out_dir)?;
+    s.id = fresh_id(&s.id, out_dir, home);
+    label(&mut s, origin, fallback_reason.as_deref());
+    let path = write_script(out_dir, &s)?;
+    let words = s.text.split_whitespace().count();
+    Ok(Made {
+        path,
+        id: s.id.clone(),
+        kind: s.kind.clone(),
+        routine: s.routine.clone(),
+        origin: origin.as_str(),
+        fallback_reason: if origin == Origin::Template {
+            fallback_reason
+        } else {
+            None
+        },
+        words,
+        seconds: ((words as f64 / WORDS_PER_SECOND) * 10.0).round() / 10.0,
+        target_seconds: s.target_seconds,
+    })
 }
 
 pub fn intro(g: &Gen, now: DateTime<Utc>) -> (Script, Origin) {
@@ -299,6 +482,7 @@ pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Origin) 
         routine: Some("intro".into()),
         covers: None,
         air_asap: false,
+        origin: None,
     };
     (s, origin)
 }
@@ -335,9 +519,15 @@ pub fn event_facts(e: &GitEvent) -> String {
     }
 }
 
-/// The prompt for one event's bulletin.
-pub fn news_prompt(e: &GitEvent, target: f64, clock: &Clock, breaking: bool) -> String {
-    let facts = event_facts(e);
+/// The prompt for one event's bulletin; `who`: the people's spoken names (T3d).
+pub fn news_prompt(
+    e: &GitEvent,
+    target: f64,
+    clock: &Clock,
+    breaking: bool,
+    who: &[String],
+) -> String {
+    let facts = with_people(&event_facts(e), who);
     format!(
         "Write a {kind} radio news bulletin of at most {words} words ({target} seconds read aloud) \
          about this event in the Samurai workshop's code repository (the workshop is where Samurai \
@@ -357,6 +547,16 @@ pub fn news_prompt(e: &GitEvent, target: f64, clock: &Clock, breaking: bool) -> 
         line = clock.line(e.ts),
         rule = clock.rule(),
     )
+}
+
+/// The facts plus the people rule (T3d), when anyone is known.
+pub fn with_people(facts: &str, who: &[String]) -> String {
+    let rule = crate::people::prompt_rule(who);
+    if rule.is_empty() {
+        facts.to_string()
+    } else {
+        format!("{facts}\n{rule}")
+    }
 }
 
 /// `breaking` when the event scores at least `breaking_score`, else `news`.
@@ -383,10 +583,11 @@ pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Origin) {
         .target_seconds
         .unwrap_or(if breaking { 18.0 } else { 20.0 });
     let clock = g.clock(now);
+    let who = g.people.names(e);
     let (text, origin) = g.text(
-        &news_prompt(e, target, &clock, breaking),
+        &news_prompt(e, target, &clock, breaking, &who),
         target,
-        speak::template_news(e, &clock.say(e.ts)),
+        speak::template_news(e, &clock.say(e.ts), &who),
         g.phrase_for(&e.id),
         &[],
     );
@@ -406,30 +607,39 @@ pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Origin) {
         routine: None,
         covers: None,
         air_asap: false,
+        origin: None,
     };
     (s, origin)
 }
 
-/// Written script path and where its words came from.
-pub type Written = (PathBuf, Origin);
+/// Written script path, where its words came from, and why they are a template.
+pub type Written = (PathBuf, Origin, Option<String>);
 
-/// Read the repo, write up to `max` news scripts. Returns (all events, written paths).
+/// A script made but not written yet, its origin, and why its words are a template.
+pub type Generated = (Script, Origin, Option<String>);
+
+/// Read the repo and make up to `max` news scripts (events scoring under `min_score` are left
+/// out). Returns (all ranked events, the scripts with origin and fallback reason). Writes
+/// nothing: see [`write_fresh`].
 pub fn git_news(
     g: &Gen,
     repo: &Path,
     since: DateTime<Utc>,
     max: usize,
-    out_dir: &Path,
+    min_score: u32,
     now: DateTime<Utc>,
-) -> Result<(Vec<GitEvent>, Vec<Written>)> {
+) -> Result<(Vec<GitEvent>, Vec<Generated>)> {
     let r = Repo::open(repo)?;
     let events = r.events(since, now)?;
-    let mut written = Vec::new();
-    for e in events.iter().take(max) {
+    let mut made = Vec::new();
+    for e in events.iter().filter(|e| e.score >= min_score).take(max) {
         let (s, origin) = news(g, e, now);
-        written.push((write_script(out_dir, &s)?, origin));
+        if g.cancelled() {
+            break;
+        }
+        made.push((s, origin, g.take_fallback()));
     }
-    Ok((events, written))
+    Ok((events, made))
 }
 
 /// One script for several small events (new branches, worktrees, commit batches): a `news` roundup
@@ -453,11 +663,14 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Ori
         .map(|b| format!("{b:02x}"))
         .collect();
     let clock = g.clock(now);
-    let facts = speak::roundup_facts(events, &clock);
+    let facts = speak::roundup_facts(events, &clock, &g.people);
+    let crew = g.people.crew(events);
+    let crew_rule = crate::people::crew_rule(&crew);
     let prompt = format!(
         "Write a short radio news roundup of at most {words} words ({target} seconds read aloud) \
          covering these smaller happenings in the Samurai workshop's code repository (the workshop \
          is where Samurai Radio itself is being built by its player, voice and writer tracks):{facts}\n\
+         {crew_rule}\n\
          {rule}\n\
          Open like a 1930s newsreader doing the roundup, give each line one brisk sentence in plain \
          words a listener understands, and close by handing back to the music.",
@@ -468,7 +681,7 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Ori
     let (text, origin) = g.text(
         &prompt,
         target,
-        speak::template_roundup(events, &clock),
+        speak::template_roundup(events, &clock, &crew),
         g.phrase_for(&id),
         &[],
     );
@@ -491,6 +704,7 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Ori
         routine: None,
         covers: None,
         air_asap: false,
+        origin: None,
     };
     (s, origin)
 }

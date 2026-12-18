@@ -154,6 +154,26 @@ pub fn descriptor() -> Descriptor {
             "group": ON_AIR, "type": "bool", "default": true, "live": true,
             "help": "A breaking segment airs without waiting out the min gap (it still counts toward the hourly cap).",
         }),
+        number(
+            "jingle_gain_db",
+            "Jingle loudness",
+            ON_AIR,
+            6.,
+            (0., 12., 1.),
+            Some("dB"),
+            true,
+            "Extra loudness for jingles over the music, with a limiter so peaks do not distort (0 = as rendered).",
+        ),
+        whole(number(
+            "asap_delay_seconds",
+            "Merge news delay",
+            ON_AIR,
+            5.,
+            (0., 60., 1.),
+            Some("s"),
+            true,
+            "News about a merge (make station) goes on the timeline this long after it is voiced, then airs with the break-in, even in manual mode. Move or remove the row like any other.",
+        )),
         whole(number(
             "duck_level",
             "Music under a jingle",
@@ -276,7 +296,11 @@ pub struct PlayerSettings {
     pub breaking_skips_gap: bool,
     /// The music's level under a jingle, 0–1.
     pub duck_level: f64,
+    /// Extra jingle loudness in dB (a limiter keeps the peaks clean).
+    pub jingle_gain_db: f64,
     pub fade_seconds: f64,
+    /// Merge news (air_asap) is scheduled this long after it is voiced.
+    pub asap_delay_seconds: f64,
     pub air_mode: AirMode,
     /// The repo for git news; empty means the start folder's git top level.
     pub news_repo: String,
@@ -351,7 +375,9 @@ impl PlayerSettings {
                 .and_then(|s| c.value(s).as_bool())
                 .unwrap_or(true),
             duck_level: n("duck_level") / 100.,
+            jingle_gain_db: n("jingle_gain_db"),
             fade_seconds: n("fade_seconds"),
+            asap_delay_seconds: n("asap_delay_seconds"),
             air_mode: match text("air_mode").as_str() {
                 "auto" => AirMode::Auto,
                 _ => AirMode::Manual,
@@ -434,6 +460,10 @@ mod tests {
         assert_eq!(s.radio.low_cut, 300.);
         assert_eq!(s.duck_level, 0.15);
         assert_eq!(s.max_per_hour, 8);
+        assert_eq!(
+            s.asap_delay_seconds, 5.,
+            "merge news 3 s after it is voiced"
+        );
         assert_eq!(s.air_mode, AirMode::Manual, "manual first");
         assert_eq!(s.news_repo, "");
         assert_eq!(

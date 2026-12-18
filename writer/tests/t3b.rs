@@ -555,6 +555,7 @@ fn repo_weather_from_ci_fixtures_and_a_git_repo() {
             "codegen weather: sky: storm, 1 green builds, 2 red builds, still failing: CI, 0 commits, 6 pull requests open, 0 opened",
             "sansara weather: sky: sunny, 11 green builds, 0 red builds, 7 commits, 2 merged, 2 pull requests open, 1 opened, 1 reverts",
             "wtf weather: sky: calm, no CI reports, 0 commits",
+            "words: template (offline)",
         ]
     );
     assert_eq!(v["sources"][2]["type"], "git");

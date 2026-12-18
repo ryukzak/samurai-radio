@@ -5,6 +5,7 @@ use radio_writer::collect::{collect_all, evaluate, http_feed, store_all};
 use radio_writer::config::Config;
 use radio_writer::fixtures::{self, Fixture};
 use radio_writer::gh::GhCli;
+use radio_writer::progress::{self, exit};
 use radio_writer::setup::{self, SetupArgs};
 use radio_writer::store::Store;
 use radio_writer::watch::{self, WatchArgs};
@@ -14,8 +15,15 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 /// Samurai Radio writer: turns local git history into 1930s radio news scripts.
+const AFTER_HELP: &str = "Generating commands (git-news, intro, routine, retro, polish) take \
+--json-progress (alias --json): stdout is JSON lines {\"event\":\"progress\",\"stage\":\
+\"collect|prompt|claude|check|write\",\"t\":..}, then one {\"event\":\"done\",..} or \
+{\"event\":\"error\",\"code\":..,\"message\":..}. SIGTERM kills claude, writes nothing.
+Exit codes: 0 ok, 1 error, 2 cancelled (SIGTERM/SIGINT), 3 not found, 4 no claude (polish), \
+5 malformed claude reply (polish), 64 bad command line.";
+
 #[derive(Parser)]
-#[command(name = "radio-writer", version)]
+#[command(name = "radio-writer", version, after_help = AFTER_HELP)]
 struct Cli {
     /// Spool root (config, db). Default: $RADIO_HOME or ~/.samurai-radio
     #[arg(long, global = true)]
@@ -85,17 +93,20 @@ enum Cmd {
     GitNews {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
-        /// Look back: 7d, 24h, 2w or a date (YYYY-MM-DD).
-        #[arg(long, default_value = "7d")]
-        since: String,
+        /// Look back: 7d, 24h, 2w or a date (YYYY-MM-DD). Default: the since_days setting.
+        #[arg(long)]
+        since: Option<String>,
         /// How many stories to write.
         #[arg(long, default_value_t = 1)]
         max: usize,
+        /// Leave out events scoring under this (default: the min_score setting).
+        #[arg(long)]
+        min_score: Option<u32>,
         /// The merges (first-parent, default branch) and tags after this commit, in every repo
         /// of config.toml [[writer.repos]] (paths) and --repo that has it: one news script per
         /// item, one roundup for more than 3. Already announced items are skipped (re-running
-        /// writes nothing new). Unknown commit: exit 2.
-        #[arg(long, value_name = "SHA", conflicts_with_all = ["since", "max"])]
+        /// writes nothing new). Unknown commit: exit 3.
+        #[arg(long, value_name = "SHA", conflicts_with_all = ["since", "max", "min_score"])]
         since_commit: Option<String>,
         /// With --since-commit: mark the scripts "air_asap": true (aired as soon as voiced, even
         /// in manual mode) with a high priority.
@@ -136,6 +147,49 @@ enum Cmd {
     /// now: --uid U (its next occurrence) or --next. Never written twice for the same meeting
     /// and start time (--force rewrites).
     Reminder(radio_writer::calendar::cli::ReminderArgs),
+    /// W1: what the writer can make, for the player's Writer desk: kinds, routines, priorities,
+    /// expiries, default lengths, team languages and the settings that shape them (JSON).
+    Kinds {
+        /// One `{"event":"done", ...}` JSON line (the only output form; the flag is accepted
+        /// for symmetry with the other desk commands).
+        #[arg(long)]
+        json: bool,
+    },
+    /// W1: how long a text reads on air: words, seconds at the voice's words-per-second rate,
+    /// words per language, unreadable characters, links. `--constants`: the rates only.
+    Measure {
+        /// The text from a file ("-" = stdin).
+        #[arg(long, conflicts_with_all = ["text", "constants"])]
+        text_file: Option<PathBuf>,
+        /// The text itself.
+        #[arg(long, conflicts_with = "constants")]
+        text: Option<String>,
+        /// Compare with this length (adds target_seconds, over_by, fits).
+        #[arg(long)]
+        target_seconds: Option<f64>,
+        /// Print the constants (words_per_second, min/max seconds) instead.
+        #[arg(long)]
+        constants: bool,
+        /// One `{"event":"done", ...}` JSON line (default: a short human line).
+        #[arg(long)]
+        json: bool,
+    },
+    /// T3d: who the news would credit: each git event with its people's spoken names (config
+    /// [writer.people] applied), then a roundup's crew. Never prints an email.
+    People {
+        /// Repository to read (default: the current directory).
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        /// Look back this far (7d, 24h, 2w or a date).
+        #[arg(long, default_value = "7d")]
+        since: String,
+        /// Instead of --since: the merges and tags after this commit (as git-news --since-commit).
+        #[arg(long)]
+        since_commit: Option<String>,
+        /// Never ask gh for pull request authors.
+        #[arg(long)]
+        offline: bool,
+    },
     /// Print the watch worker's status line from $RADIO_HOME/status/writer.status.json.
     Status,
     /// Show $RADIO_HOME/config.toml as the writer reads it: problems, warnings, and each repo with
@@ -192,10 +246,10 @@ enum Cmd {
         out: PathBuf,
         #[arg(long, default_value_t = 14)]
         days: u32,
-        /// Repos to record (default: repos from writer.toml). Repeatable or comma-separated.
+        /// Repos to record (default: the github repos of config.toml [[writer.repos]]). Repeatable or comma-separated.
         #[arg(long = "repo", value_delimiter = ',')]
         repos: Vec<String>,
-        /// Org for new-repo events (default: orgs from writer.toml).
+        /// Org for new-repo events (default: [writer.sources.github] orgs of config.toml).
         #[arg(long = "org", value_delimiter = ',')]
         orgs: Vec<String>,
         /// Page size used while recording (keeps the fixture small).
@@ -207,10 +261,19 @@ enum Cmd {
     },
 }
 
-/// Team languages for the one-shot commands (default: the `languages` and `phrase_chance`
-/// settings in $RADIO_HOME/config/writer.toml, else ru,es and 0.25).
+/// The words of the one-shot commands. Defaults: the [writer] settings of
+/// $RADIO_HOME/config.toml (use_claude, languages, phrase_chance, breaking_score, relative_hours,
+/// and for git-news target_seconds, since_days, min_score), and the last aired transcripts.
 #[derive(Args)]
 struct WordsFlags {
+    /// Length to aim for, seconds (git-news default: the target_seconds setting; retro 30;
+    /// routines have their own lengths and ignore it).
+    #[arg(long)]
+    target_seconds: Option<f64>,
+    /// Machine-readable progress on stdout: JSON lines {"event":"progress","stage":...}, then
+    /// one {"event":"done",...} or {"event":"error",...}. Human logs stay on stderr.
+    #[arg(long = "json-progress", alias = "json")]
+    json_progress: bool,
     /// Comma separated language codes (ru, es); "" = English only.
     #[arg(long)]
     languages: Option<String>,
@@ -220,7 +283,15 @@ struct WordsFlags {
 }
 
 impl WordsFlags {
-    fn words_gen(&self, home: &std::path::Path, offline: bool) -> news::Gen {
+    /// The generator with every setting applied, and the settings. `news`: git-news, whose
+    /// default length is the target_seconds setting.
+    fn words_gen(
+        &self,
+        home: &std::path::Path,
+        offline: bool,
+        news: bool,
+        out_dir: &std::path::Path,
+    ) -> (news::Gen, radio_writer::settings::WatchSettings) {
         let s = radio_writer::settings::load(home);
         let languages = match &self.languages {
             Some(l) => {
@@ -230,10 +301,30 @@ impl WordsFlags {
                 }
                 v
             }
-            None => s.languages,
+            None => s.languages.clone(),
         };
-        news::Gen {
-            offline,
+        let offline_reason = if offline {
+            Some("offline".to_string())
+        } else if !s.use_claude {
+            Some("use_claude = false".to_string())
+        } else {
+            None
+        };
+        let recent = if offline_reason.is_none() {
+            watch::recent_words(home, Some(out_dir), watch::RECENT_AIRED)
+        } else {
+            vec![]
+        };
+        let target = self
+            .target_seconds
+            .or(news.then_some(s.target_seconds))
+            .map(|t| t.clamp(3.0, 180.0));
+        let g = news::Gen {
+            offline: offline_reason.is_some(),
+            offline_reason,
+            recent,
+            cancel: Some(radio_writer::progress::cancel_flag()),
+            target_seconds: target,
             languages,
             phrase_chance: self
                 .phrase_chance
@@ -241,8 +332,10 @@ impl WordsFlags {
                 .clamp(0.0, 1.0),
             breaking_score: s.breaking_score,
             relative_hours: s.relative_hours,
+            people: radio_writer::people::Namer::new(s.people.clone(), !offline),
             ..Default::default()
-        }
+        };
+        (g, s)
     }
 }
 
@@ -276,6 +369,10 @@ struct PolishFlags {
     /// default: the `languages` setting).
     #[arg(long, alias = "languages")]
     language: Option<String>,
+    /// Progress as JSON lines on stdout, then {"event":"done","text","notes","seconds",...} or
+    /// {"event":"error","code":"no_claude|malformed|cancelled",...}. Without it: one JSON object.
+    #[arg(long = "json-progress", alias = "json")]
+    json_progress: bool,
 }
 
 #[derive(Args)]
@@ -331,25 +428,184 @@ struct SetupFlags {
 }
 
 fn main() {
-    if let Err(e) = run() {
-        eprintln!("error: {e:#}");
-        std::process::exit(1);
+    let json_args = std::env::args().any(|a| a == "--json-progress" || a == "--json");
+    let cli = match Cli::try_parse() {
+        Ok(c) => c,
+        Err(e) => {
+            use clap::error::ErrorKind;
+            if matches!(e.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) {
+                let _ = e.print();
+                std::process::exit(exit::OK);
+            }
+            if json_args {
+                progress::init(true);
+                let msg = e.to_string();
+                let first = msg
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .trim_start_matches("error: ");
+                progress::fail("usage", first, exit::USAGE);
+            }
+            let _ = e.print();
+            std::process::exit(exit::USAGE);
+        }
+    };
+    progress::init(cli.cmd.json_progress());
+    if let Err(e) = run(cli) {
+        if e.is::<radio_writer::merges::UnknownCommit>() {
+            progress::fail("not_found", &format!("{e:#}"), exit::NOT_FOUND);
+        }
+        progress::fail("error", &format!("{e:#}"), exit::ERROR);
     }
 }
 
-fn run() -> Result<()> {
-    let cli = Cli::parse();
+impl Cmd {
+    /// Whether this run speaks the JSON-lines protocol on stdout.
+    fn json_progress(&self) -> bool {
+        match self {
+            Cmd::Intro { words, .. }
+            | Cmd::Routine { words, .. }
+            | Cmd::Retro { words, .. }
+            | Cmd::GitNews { words, .. } => words.json_progress,
+            Cmd::Polish(f) => f.json_progress,
+            Cmd::Kinds { .. } => true,
+            Cmd::Measure { json, .. } => *json,
+            _ => false,
+        }
+    }
+
+    /// Generating commands: SIGTERM / SIGINT cancel them (claude's group is killed, nothing is
+    /// written, exit 2).
+    fn generates(&self) -> bool {
+        matches!(
+            self,
+            Cmd::Intro { .. }
+                | Cmd::Routine { .. }
+                | Cmd::Retro { .. }
+                | Cmd::GitNews { .. }
+                | Cmd::Polish(_)
+        )
+    }
+}
+
+/// Human summary of written scripts (stderr), their paths on stdout (plain mode), or the
+/// `done` line (JSON mode).
+fn report(made: &[news::Made], mut extra: serde_json::Value) {
+    for m in made {
+        eprintln!("written ({}): {}", words_label(m), m.path.display());
+        if !progress::json() {
+            println!("{}", m.path.display());
+        }
+    }
+    let first = made.first();
+    let mut v = serde_json::json!({
+        "script": first.map(|m| m.path.display().to_string()),
+        "id": first.map(|m| m.id.clone()),
+        "origin": first.map(|m| m.origin),
+        "fallback_reason": first.and_then(|m| m.fallback_reason.clone()),
+        "scripts": made,
+    });
+    if let (Some(o), Some(x)) = (v.as_object_mut(), extra.as_object_mut()) {
+        o.append(x);
+    }
+    progress::done(v);
+}
+
+fn words_label(m: &news::Made) -> String {
+    match &m.fallback_reason {
+        None => format!("words by {}", m.origin),
+        Some(r) => format!("TEMPLATE words: {r}"),
+    }
+}
+
+fn run(cli: Cli) -> Result<()> {
     let home = cli.home.clone().unwrap_or_else(paths::default_radio_home);
+    if cli.cmd.generates() {
+        progress::install_signals().context("install signal handler")?;
+    }
     match cli.cmd {
+        Cmd::People {
+            repo,
+            since,
+            since_commit,
+            offline,
+        } => {
+            let s = radio_writer::settings::load(&home);
+            let namer = radio_writer::people::Namer::new(s.people.clone(), !offline);
+            let now = Utc::now();
+            let r = radio_writer::gitlog::Repo::open(&repo)?;
+            let events = match since_commit {
+                Some(c) => r.merges_since_commit(&c, now)?,
+                None => r.events(radio_writer::gitlog::parse_since(&since, now)?, now)?,
+            };
+            for e in &events {
+                let names = namer.names(e);
+                println!(
+                    "{:<44} {}",
+                    radio_writer::speak::headline(e),
+                    if names.is_empty() {
+                        "(nobody to name)".to_string()
+                    } else {
+                        names.join(", ")
+                    }
+                );
+            }
+            let crew = namer.crew(&events);
+            println!("roundup crew: {}", radio_writer::people::crew_phrase(&crew));
+        }
+        Cmd::Kinds { .. } => {
+            let s = radio_writer::settings::load(&home);
+            progress::init(true);
+            progress::done(radio_writer::desk::kinds(&s));
+        }
+        Cmd::Measure {
+            text_file,
+            text,
+            target_seconds,
+            constants,
+            json,
+        } => {
+            let v = if constants {
+                radio_writer::desk::constants()
+            } else {
+                let t = match (text, text_file) {
+                    (Some(t), _) => t,
+                    (None, Some(p)) => read_text(&p)?,
+                    (None, None) => {
+                        anyhow::bail!("measure: give --text-file PATH|-, --text or --constants")
+                    }
+                };
+                radio_writer::desk::measure(&t, target_seconds)
+            };
+            if json {
+                progress::done(v);
+            } else if constants {
+                println!("{v}");
+            } else {
+                println!(
+                    "{} words, ~{} s at {} words/s{}",
+                    v["words"],
+                    v["seconds"],
+                    v["words_per_second"],
+                    match v.get("over_by").and_then(|o| o.as_f64()) {
+                        Some(o) if o > 0.0 => format!(", {o} s over the target"),
+                        Some(_) => ", fits the target".into(),
+                        None => String::new(),
+                    }
+                );
+            }
+        }
         Cmd::Intro {
             out_dir,
             offline,
             words,
         } => {
-            let (s, origin) = news::intro(&words.words_gen(&home, offline), Utc::now());
-            let p = news::write_script(&out_dir, &s)?;
-            eprintln!("intro written ({})", origin_str(origin));
-            println!("{}", p.display());
+            progress::stage("collect", "intro: no sources");
+            let (g, _) = words.words_gen(&home, offline, false, &out_dir);
+            let (s, origin) = news::intro(&g, Utc::now());
+            let m = news::write_fresh(&out_dir, &home, s, origin, g.take_fallback())?;
+            report(&[m], serde_json::json!({}));
         }
         Cmd::Routine {
             which,
@@ -363,26 +619,29 @@ fn run() -> Result<()> {
             use radio_writer::routine::{self, Routine};
             use radio_writer::weather;
             let now = parse_now(now.as_deref())?;
-            let g = words.words_gen(&home, offline);
+            let (g, settings) = words.words_gen(&home, offline, false, &out_dir);
             let (s, origin) = if which == Routine::Weather {
+                progress::stage(
+                    "collect",
+                    "the weather in the repos (CI, pull requests, commits)",
+                );
                 let wc = radio_writer::cfgfile::load_or_exit(&home)?;
                 let mut entries = wc.repos.clone();
                 if entries.is_empty() {
                     let cwd = std::env::current_dir()?;
                     match gitlog::Repo::open(&cwd) {
                         Ok(r) => entries.push(weather::entry_for_dir(&r.path)),
-                        Err(_) => {
-                            eprintln!(
+                        Err(_) => progress::fail(
+                            "not_found",
+                            &format!(
                                 "no repos for the weather: add [[writer.repos]] to {} (or run in a git repo); nothing written",
                                 radio_writer::cfgfile::path(&home).display()
-                            );
-                            std::process::exit(3);
-                        }
+                            ),
+                            exit::NOT_FOUND,
+                        ),
                     }
                 }
-                let hours = window_hours
-                    .unwrap_or(wc.settings.weather_window_hours)
-                    .max(1);
+                let hours = window_hours.unwrap_or(settings.weather_window_hours).max(1);
                 let from = now - Duration::hours(hours as i64);
                 let fx = weather_fixtures.map(weather::FixtureCi);
                 let ci: Option<&dyn weather::CiSource> = match &fx {
@@ -391,6 +650,7 @@ fn run() -> Result<()> {
                     None => None,
                 };
                 let ws = weather::gather(&entries, ci, from, now);
+                progress::check_cancel();
                 eprintln!("the weather in the repos, last {hours} h:");
                 for w in &ws {
                     eprintln!("  {:<18} {}", w.name, w.facts());
@@ -400,15 +660,11 @@ fn run() -> Result<()> {
                 }
                 weather::script(&g, &ws, hours, from, now)
             } else {
+                progress::stage("collect", &format!("routine {}: the clock", which.as_str()));
                 routine::routine(&g, which, now)
             };
-            let p = news::write_script(&out_dir, &s)?;
-            eprintln!(
-                "routine {} written ({})",
-                s.routine.as_deref().unwrap_or("?"),
-                origin_str(origin)
-            );
-            println!("{}", p.display());
+            let m = news::write_fresh(&out_dir, &home, s, origin, g.take_fallback())?;
+            report(&[m], serde_json::json!({}));
         }
         Cmd::Retro {
             period,
@@ -419,9 +675,9 @@ fn run() -> Result<()> {
             words,
         } => {
             let now = parse_now(now.as_deref())?;
-            let g = words.words_gen(&home, offline);
+            let (g, _) = words.words_gen(&home, offline, false, &out_dir);
+            progress::stage("collect", &format!("git history of {}", repo.display()));
             let (s, origin, sum) = radio_writer::retro::retro(&g, &repo, period, now)?;
-            let p = news::write_script(&out_dir, &s)?;
             let c = s.covers.as_ref().map(|c| (c.from.as_str(), c.to.as_str()));
             eprintln!(
                 "retro {} ({} .. {}) from {}: {}; people: {}",
@@ -444,11 +700,12 @@ fn run() -> Result<()> {
                 }
             );
             let phrase = match g.phrase_for(&s.id) {
-                Some(pk) => format!(", {} phrase", pk.lang.code()),
-                None => ", no phrase".into(),
+                Some(pk) => format!("{} phrase", pk.lang.code()),
+                None => "no phrase".into(),
             };
-            eprintln!("written ({}{phrase}): {}", origin_str(origin), p.display());
-            println!("{}", p.display());
+            eprintln!("  ({phrase})");
+            let m = news::write_fresh(&out_dir, &home, s, origin, g.take_fallback())?;
+            report(&[m], serde_json::json!({}));
         }
         Cmd::GitNews {
             repo,
@@ -460,7 +717,8 @@ fn run() -> Result<()> {
             ..
         } => {
             let now = Utc::now();
-            let g = words.words_gen(&home, offline);
+            let (g, _) = words.words_gen(&home, offline, true, &out_dir);
+            progress::stage("collect", &format!("merges and tags since {sha}"));
             // The repos of config.toml (their local paths), then --repo.
             let mut candidates: Vec<PathBuf> = match radio_writer::cfgfile::load(&home) {
                 Ok(l) => l.cfg.repos.iter().flat_map(|r| r.local_paths()).collect(),
@@ -470,14 +728,7 @@ fn run() -> Result<()> {
                 }
             };
             candidates.push(repo.clone());
-            let found = match radio_writer::merges::find(&candidates, &sha, now) {
-                Ok(f) => f,
-                Err(e) if e.is::<radio_writer::merges::UnknownCommit>() => {
-                    eprintln!("error: {e}");
-                    std::process::exit(2);
-                }
-                Err(e) => return Err(e),
-            };
+            let found = radio_writer::merges::find(&candidates, &sha, now)?;
             let rep = radio_writer::merges::write(&g, &found, air_asap, &home, &out_dir, now)?;
             let repos: Vec<String> = found
                 .repos
@@ -502,60 +753,77 @@ fn run() -> Result<()> {
             if rep.written.is_empty() {
                 eprintln!("  nothing new to announce: no script written");
             }
-            for (p, origin) in &rep.written {
-                eprintln!(
-                    "written ({}{}): {}",
-                    origin_str(*origin),
-                    if air_asap { ", air asap" } else { "" },
-                    p.display()
-                );
-                println!("{}", p.display());
-            }
+            let made: Vec<news::Made> = rep
+                .written
+                .iter()
+                .map(|(p, origin, why)| made_from_file(p, *origin, why.clone()))
+                .collect();
+            report(
+                &made,
+                serde_json::json!({"air_asap": air_asap, "skipped": rep.skipped.len()}),
+            );
         }
         Cmd::Polish(f) => polish_cmd(&home, f)?,
         Cmd::GitNews {
             repo,
             since,
             max,
+            min_score,
             out_dir,
             offline,
             words,
             ..
         } => {
             let now = Utc::now();
+            let (g, settings) = words.words_gen(&home, offline, true, &out_dir);
+            let since = since.unwrap_or_else(|| format!("{}d", settings.since_days));
+            let min_score = min_score.unwrap_or(settings.min_score);
             let since_ts = gitlog::parse_since(&since, now)?;
-            let g = words.words_gen(&home, offline);
-            let (events, written) = news::git_news(&g, &repo, since_ts, max, &out_dir, now)?;
+            progress::stage(
+                "collect",
+                &format!("git history of {} since {since}", repo.display()),
+            );
+            let (events, scripts) = news::git_news(&g, &repo, since_ts, max, min_score, now)?;
+            progress::check_cancel();
             eprintln!(
-                "git news from {} since {since} ({} events):",
+                "git news from {} since {since} ({} events, min score {min_score}):",
                 repo.display(),
                 events.len()
             );
-            for (i, e) in events.iter().enumerate() {
-                let mark = if i < max { "->" } else { "  " };
+            let mut shown = 0;
+            for e in &events {
+                let mark = if e.score >= min_score && shown < max {
+                    shown += 1;
+                    "->"
+                } else {
+                    "  "
+                };
                 eprintln!(
-                    " {mark} [{:>3}] {:<8} {}",
+                    " {mark} [{:>3}] {:<8} {:>4}h  {}",
                     e.score,
                     e.kind.as_str(),
+                    (now - e.ts).num_hours(),
                     e.title
                 );
             }
-            if events.is_empty() {
-                eprintln!("  nothing happened in this window: no script written (try --since 30d)");
+            if scripts.is_empty() {
+                eprintln!(
+                    "  nothing newsworthy in this window: no script written (try --since 30d)"
+                );
             }
-            for (p, origin) in &written {
-                let id = p
-                    .file_name()
-                    .and_then(|f| f.to_str())
-                    .unwrap_or("")
-                    .trim_end_matches(".script.json");
-                let phrase = match g.phrase_for(id) {
-                    Some(pk) => format!(", {} phrase", pk.lang.code()),
-                    None => ", no phrase".into(),
+            let mut made = vec![];
+            for (s, origin, why) in scripts {
+                let phrase = match g.phrase_for(&s.id) {
+                    Some(pk) => format!("{} phrase", pk.lang.code()),
+                    None => "no phrase".into(),
                 };
-                eprintln!("written ({}{phrase}): {}", origin_str(*origin), p.display());
-                println!("{}", p.display());
+                eprintln!("  {}: {phrase}", s.id);
+                made.push(news::write_fresh(&out_dir, &home, s, origin, why)?);
             }
+            report(
+                &made,
+                serde_json::json!({"events": events.len(), "since": since, "min_score": min_score}),
+            );
         }
         Cmd::Watch {
             repos,
@@ -657,7 +925,7 @@ fn run() -> Result<()> {
                 }
                 Err(e) => {
                     println!("{e}");
-                    std::process::exit(2);
+                    std::process::exit(exit::ERROR);
                 }
             }
         }
@@ -822,8 +1090,44 @@ fn run() -> Result<()> {
     Ok(())
 }
 
+/// A file's text ("-" = stdin).
+fn read_text(p: &std::path::Path) -> Result<String> {
+    if p.as_os_str() == "-" {
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)?;
+        Ok(s)
+    } else {
+        std::fs::read_to_string(p).with_context(|| format!("read {}", p.display()))
+    }
+}
+
+/// [`news::Made`] for a script already written (the merge news path).
+fn made_from_file(p: &std::path::Path, origin: news::Origin, why: Option<String>) -> news::Made {
+    let v: serde_json::Value = std::fs::read_to_string(p)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let words = v["text"].as_str().unwrap_or("").split_whitespace().count();
+    news::Made {
+        path: p.to_path_buf(),
+        id: v["id"].as_str().unwrap_or("").to_string(),
+        kind: v["kind"].as_str().unwrap_or("").to_string(),
+        routine: v["routine"].as_str().map(String::from),
+        origin: origin.as_str(),
+        fallback_reason: if origin == news::Origin::Template {
+            why
+        } else {
+            None
+        },
+        words,
+        seconds: radio_writer::polish::estimate_seconds(v["text"].as_str().unwrap_or("")),
+        target_seconds: v["target_seconds"].as_f64().unwrap_or(0.0),
+    }
+}
+
 fn polish_cmd(home: &std::path::Path, f: PolishFlags) -> Result<()> {
-    use radio_writer::polish::{self, Request};
+    use radio_writer::polish::{self, PolishError, Request};
+    progress::stage("collect", "the draft");
     let script: Option<serde_json::Value> = match &f.json_in {
         Some(p) => Some(
             serde_json::from_str(
@@ -841,14 +1145,7 @@ fn polish_cmd(home: &std::path::Path, f: PolishFlags) -> Result<()> {
     };
     let draft = match (&f.text, &f.text_file, &script) {
         (Some(t), _, _) => t.clone(),
-        (_, Some(p), _) if p.as_os_str() == "-" => {
-            let mut s = String::new();
-            std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)?;
-            s
-        }
-        (_, Some(p), _) => {
-            std::fs::read_to_string(p).with_context(|| format!("read {}", p.display()))?
-        }
+        (_, Some(p), _) => read_text(p)?,
         _ => field("text").context("the script has no \"text\"")?,
     };
     if draft.trim().is_empty() {
@@ -865,6 +1162,19 @@ fn polish_cmd(home: &std::path::Path, f: PolishFlags) -> Result<()> {
         .unwrap_or_else(|| polish::default_target(&kind, routine.as_deref()))
         .clamp(3.0, 180.0);
     let settings = radio_writer::settings::load(home);
+    let fail = |e: PolishError| -> ! {
+        let code = match e {
+            PolishError::NoClaude(_) => "no_claude",
+            PolishError::Malformed(_) => "malformed",
+        };
+        progress::fail(code, &e.to_string(), e.exit_code())
+    };
+    if !settings.use_claude {
+        fail(PolishError::NoClaude(format!(
+            "use_claude = false in {}",
+            radio_writer::cfgfile::path(home).display()
+        )));
+    }
     let languages = match &f.language {
         Some(l) => radio_writer::lang::parse_languages(l).0,
         None => settings.languages,
@@ -881,16 +1191,24 @@ fn polish_cmd(home: &std::path::Path, f: PolishFlags) -> Result<()> {
         languages,
         clock: radio_writer::when::Clock::local(chrono::Utc::now(), settings.relative_hours),
         written_at,
+        recent: radio_writer::watch::recent_aired(home, radio_writer::watch::RECENT_AIRED),
     };
-    match polish::polish(&req) {
+    let cancel = progress::cancel_flag();
+    let r = polish::polish(&req, Some(&cancel));
+    progress::check_cancel();
+    match r {
         Ok(p) => {
-            println!("{}", serde_json::to_string(&p)?);
+            if progress::json() {
+                let mut v = serde_json::to_value(&p)?;
+                v["origin"] = serde_json::json!("claude");
+                v["target_seconds"] = serde_json::json!(target);
+                progress::done(v);
+            } else {
+                println!("{}", serde_json::to_string(&p)?);
+            }
             Ok(())
         }
-        Err(e) => {
-            eprintln!("error: {e}");
-            std::process::exit(e.exit_code());
-        }
+        Err(e) => fail(e),
     }
 }
 
@@ -912,13 +1230,6 @@ fn parse_now(s: Option<&str>) -> Result<chrono::DateTime<Utc>> {
         Some(t) => Ok(chrono::DateTime::parse_from_rfc3339(t)
             .with_context(|| format!("--now {t}: want RFC 3339, e.g. 2026-12-18T17:30:00Z"))?
             .with_timezone(&Utc)),
-    }
-}
-
-fn origin_str(o: news::Origin) -> &'static str {
-    match o {
-        news::Origin::Claude => "words by claude",
-        news::Origin::Template => "template words",
     }
 }
 

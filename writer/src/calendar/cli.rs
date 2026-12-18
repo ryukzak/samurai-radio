@@ -228,6 +228,7 @@ pub fn calendar_cmd(home: &Path, a: CalendarArgs) -> Result<()> {
                     "uid": e.uid,
                     "title": e.title,
                     "title_on_air": u.title_on_air,
+                    "title_hidden": u.title_hidden,
                     "starts_at": ts(e.starts_at),
                     "ends_at": ts(e.ends_at),
                     "calendar": e.calendar,
@@ -281,10 +282,11 @@ pub fn calendar_cmd(home: &Path, a: CalendarArgs) -> Result<()> {
         } else {
             format!("{}-{}", day_hm(e.starts_at, now), hm(e.ends_at))
         };
-        let title = match &u.title_on_air {
-            Some(t) => t.clone(),
-            None if !cfg.read_titles => "(title not read)".into(),
-            None => "(title hidden: deny word)".into(),
+        let title = match (&u.title_on_air, u.title_hidden) {
+            (Some(t), _) => t.clone(),
+            (None, Some("read_titles_off")) => "(title not read)".into(),
+            (None, Some("deny_word")) => "(title hidden: deny word)".into(),
+            (None, _) => "(no title)".into(),
         };
         let tail = match u.skip {
             Some(s) => format!("no reminder: {}", s.as_str()),
