@@ -14,7 +14,9 @@ radio_env() {
   RADIO_VOICE_BIN=$1/voice/target/release/radio-voice
   export RADIO_PLAYER_BIN RADIO_WRITER_BIN RADIO_VOICE_BIN
   PATH="$1/voice/target/release:$1/writer/target/release:$PATH"; export PATH
-  if [ -z "${RADIO_VOICE_MODELS:-}" ] && [ ! -d "$1/voice/models" ]; then
+  # Only if that folder exists (ST-3): else leave it unset so the voice's own search ($RADIO_HOME/models, ...) runs.
+  if [ -z "${RADIO_VOICE_MODELS:-}" ] && [ ! -d "$1/voice/models" ] \
+    && [ -d "$(dirname "$1")/samurai-radio-wt/voice/voice/models" ]; then
     RADIO_VOICE_MODELS="$(dirname "$1")/samurai-radio-wt/voice/voice/models"; export RADIO_VOICE_MODELS
   fi
 }
