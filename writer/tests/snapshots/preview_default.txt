@@ -1,0 +1,49 @@
+Samurai Radio news preview: last 30 days (Nov 18 10:44 .. Dec 18 10:44 UTC)
+Sources: 7 repos · new repos in HealthSamurai · blog www.health-samurai.io
+News:    85 would be announced, 6 dropped: 3 blog posts · 7 new repos · 1 first contribution ·
+         28 releases · 46 merged PRs
+Key:     *** strong, ** fair, * weak; then how long ago it happened.
+
+Blog posts (3)
+  ***  1d  Health Samurai Now Available in the Microsoft Marketplace
+  ***  2d  Aidbox, Formbox, MDMbox, Payerbox & Interbox 2611: Clinical Quality Measures, Patient
+           Matching, and Payer-to-Payer — Valeria Fursa
+  **   6d  Self-compaction: the agent decides what to forget — Nikolai Ryzhikov
+
+New repos (7)
+  *** 15h  hyper-specgraph: Version-aware, chapter-based Knowledge Graph plugin for Hyper (FHIR
+           R4/R5/R6, FHIRPath, SMART, IGs; extensible via realm)
+  *** 21h  hyper-ehds: Hyper plugin: EHDS implementation guides and Xt-EHR models for agents —
+           obligations, elements, model-to-FHIR mapping with citations
+  *   10d  hyper-fhir: Hyper plugin: Mirror public FHIR community sources into Postgres —
+           chat.fhir.org (Zulip) and HL7 FHIR JIRA issues with comments — with search, hot
+           discussions, issue-to-chat links and News digests.
+  *   10d  hyper-fhirchat: Hyper plugin: search, read and query a read-only mirror of the public
+           FHIR community chat (chat.fhir.org), with its service
+  *   14d  fhirtone: Conformance testing toolkit for FHIR specs and IGs: suites × servers → matrix
+           … and 2 more (use --all)
+
+First contributions (1)
+  ***  2d  fhir-server-performance-benchmark: Run the export test on WSO2 — sameeragunarathne
+
+Releases (28)
+  **   2d  formbox-renderer: @formbox/renderer@0.4.4
+  **   2d  formbox-renderer: @formbox/theme@0.4.4
+  **   2d  formbox-renderer: @formbox/hs-theme@0.5.3
+  **   2d  formbox-renderer: @formbox/mantine-theme@0.4.4
+  **   2d  formbox-renderer: @formbox/nshuk-theme@0.4.4
+           … and 23 more (use --all)
+
+Merged pull requests (46)
+  *    2h  hyper-fhir-studio: Examples, FCM package functions, additional bindings in the drawer
+           — niquola
+  *   18h  aidbox-docs: Highly available Aidbox: TCP keepalive for database connections — Aitem
+  *   21h  hyper-fhir-studio: Site-first modeling: ART-DECOR import, vaccination site example
+           — niquola
+  *    1d  aidbox-docs: Release notes: $everything without _count and fhir.everything.max-count
+           — aleksandrkislitsyn
+  *    1d  aidbox-docs: $everything: one Bundle without _count, max-count setting
+           — aleksandrkislitsyn
+           … and 41 more (use --all)
+
+Dropped 6: 5 by bots (github-actions, dependabot), 1 routine title. Add --show-dropped to list them.
