@@ -9,8 +9,11 @@ https://claude.ai/artifact/W8G8ZNiARxsskbubKy6cHr
 | Folder    | Track         | Reads                    | Writes                     |
 |-----------|---------------|--------------------------|----------------------------|
 | `player/` | 1: TUI player | `segments/`              | `aired/`                   |
-| `writer/` | 2: text       | sources, `aired/`        | `scripts/`                 |
+| `writer/` | 2: text       | sources, `aired/`, `drafts/`, `inbox/` | `scripts/`, `drafts/`, `inbox/` |
 | `voice/`  | 3: voice      | `scripts/`               | `segments/` (+ audio)      |
+
+`drafts/` and `inbox/` are writer-owned (draft.v1, inbox.v1): the player reads them only via
+`radio-writer ... --json`; the voice never reads them.
 
 Spool root: `$RADIO_HOME`, default `~/.samurai-radio/`. Formats: `contracts/*.schema.json` (v1).
 Write files as `<name>.tmp` then rename, so readers never see half-written files.
