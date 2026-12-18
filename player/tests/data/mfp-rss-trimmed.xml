@@ -1,0 +1,135 @@
+<!-- Generated on Tue, 24 Nov 2026 22:08:26 GMT -->
+<rss xmlns:atom="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" version="2.0">
+	<channel>
+		<atom:link href="https://musicforprogramming.net/rss.xml" rel="self" type="application/rss+xml"/>
+		<title>Music For Programming</title>
+		<link>https://musicforprogramming.net/</link>
+		<description>Datassette presents a series of mixes intended for listening while programming to focus the brain and inspire the mind (also compatible with other activities).</description>
+		<copyright>2026, All Rights Reserved</copyright>
+		<itunes:summary>Datassette presents a series of mixes intended for listening while programming to focus the brain and inspire the mind (also compatible with other activities).</itunes:summary>
+		<itunes:subtitle>Music For Programming</itunes:subtitle>
+		<itunes:category text="Music"/>
+		<itunes:image href="https://musicforprogramming.net/img/itunes.jpg"/>
+		<image>
+			<url>https://musicforprogramming.net/img/folder.jpg</url>
+			<title>Music For Programming</title>
+			<link>https://musicforprogramming.net/img/folder.jpg</link>
+			<width>1024</width>
+			<height>1024</height>
+		</image>
+		<itunes:owner>
+			<itunes:name>Datassette</itunes:name>
+			<itunes:email>info@datassette.net</itunes:email>
+		</itunes:owner>
+		<itunes:author>Datassette</itunes:author>
+		<itunes:explicit>no</itunes:explicit>
+		<ttl>60</ttl>
+		<language>en-gb</language>
+		<managingEditor>info@datassette.net</managingEditor>
+		<webMaster>info@datassette.net</webMaster>
+		<generator>Svelte</generator>
+		
+		<item>
+			<title>Episode 80: Nicolas Tilly</title>
+			<description>Datassette presents a series of mixes intended for listening while programming to focus the brain and inspire the mind (also compatible with other activities).</description>
+			<link>http://musicforprogramming.net/eighty</link>
+			<pubDate>Fri, 20 Nov 2026 15:00:00 GMT</pubDate>
+			<comments>https://datashat.net/music_for_programming_80-nicolas_tilly.mp3</comments>
+			<guid>https://datashat.net/music_for_programming_80-nicolas_tilly.mp3</guid>
+			<itunes:subtitle>Episode 80: Nicolas Tilly</itunes:subtitle>
+			<itunes:summary>Datassette presents a series of mixes intended for listening while programming to focus the brain and inspire the mind (also compatible with other activities).</itunes:summary>
+			<itunes:keywords>Electronic, Ambient, Acoustic, Drone, Noise, Instrumental, Study, Concentration, Programming</itunes:keywords>
+			<itunes:duration>1:04:07</itunes:duration>
+			<itunes:author>Music For Programming</itunes:author>
+			<itunes:image href="http://musicforprogramming.net/img/folder.jpg"/>
+			<dc:creator>Music For Programming</dc:creator>
+			<enclosure url="https://datashat.net/music_for_programming_80-nicolas_tilly.mp3" length="117804218" type="audio/mpeg"/>
+			<itunes:explicit>no</itunes:explicit>
+		</item>
+		<item>
+			<title>Episode 79: Corticyte</title>
+			<description>Datassette presents a series of mixes intended for listening while programming to focus the brain and inspire the mind (also compatible with other activities).</description>
+			<link>http://musicforprogramming.net/seventynine</link>
+			<pubDate>Mon, 24 Aug 2026 17:18:00 GMT</pubDate>
+			<comments>https://datashat.net/music_for_programming_79-corticyte.mp3</comments>
+			<guid>https://datashat.net/music_for_programming_79-corticyte.mp3</guid>
+			<itunes:subtitle>Episode 79: Corticyte</itunes:subtitle>
+			<itunes:summary>Datassette presents a series of mixes intended for listening while programming to focus the brain and inspire the mind (also compatible with other activities).</itunes:summary>
+			<itunes:keywords>Electronic, Ambient, Acoustic, Drone, Noise, Instrumental, Study, Concentration, Programming</itunes:keywords>
+			<itunes:duration>4:00:00</itunes:duration>
+			<itunes:author>Music For Programming</itunes:author>
+			<itunes:image href="http://musicforprogramming.net/img/folder.jpg"/>
+			<dc:creator>Music For Programming</dc:creator>
+			<enclosure url="https://datashat.net/music_for_programming_79-corticyte.mp3" length="441077163" type="audio/mpeg"/>
+			<itunes:explicit>no</itunes:explicit>
+		</item>
+		<item>
+			<title>Episode 78: Datassette</title>
+			<description>Datassette presents a series of mixes intended for listening while programming to focus the brain and inspire the mind (also compatible with other activities).</description>
+			<link>http://musicforprogramming.net/seventyeight</link>
+			<pubDate>Mon, 20 Apr 2026 14:18:00 GMT</pubDate>
+			<comments>https://datashat.net/music_for_programming_78-datassette.mp3</comments>
+			<guid>https://datashat.net/music_for_programming_78-datassette.mp3</guid>
+			<itunes:subtitle>Episode 78: Datassette</itunes:subtitle>
+			<itunes:summary>Datassette presents a series of mixes intended for listening while programming to focus the brain and inspire the mind (also compatible with other activities).</itunes:summary>
+			<itunes:keywords>Electronic, Ambient, Acoustic, Drone, Noise, Instrumental, Study, Concentration, Programming</itunes:keywords>
+			<itunes:duration>1:30:00</itunes:duration>
+			<itunes:author>Music For Programming</itunes:author>
+			<itunes:image href="http://musicforprogramming.net/img/folder.jpg"/>
+			<dc:creator>Music For Programming</dc:creator>
+			<enclosure url="https://datashat.net/music_for_programming_78-datassette.mp3" length="158925518" type="audio/mpeg"/>
+			<itunes:explicit>no</itunes:explicit>
+		</item>
+		<item>
+			<title>Episode 77: Phonaut</title>
+			<description>Datassette presents a series of mixes intended for listening while programming to focus the brain and inspire the mind (also compatible with other activities).</description>
+			<link>http://musicforprogramming.net/seventyseven</link>
+			<pubDate>Wed, 14 Jan 2026 19:56:00 GMT</pubDate>
+			<comments>https://datashat.net/music_for_programming_77-phonaut.mp3</comments>
+			<guid>https://datashat.net/music_for_programming_77-phonaut.mp3</guid>
+			<itunes:subtitle>Episode 77: Phonaut</itunes:subtitle>
+			<itunes:summary>Datassette presents a series of mixes intended for listening while programming to focus the brain and inspire the mind (also compatible with other activities).</itunes:summary>
+			<itunes:keywords>Electronic, Ambient, Acoustic, Drone, Noise, Instrumental, Study, Concentration, Programming</itunes:keywords>
+			<itunes:duration>2:00:00</itunes:duration>
+			<itunes:author>Music For Programming</itunes:author>
+			<itunes:image href="http://musicforprogramming.net/img/folder.jpg"/>
+			<dc:creator>Music For Programming</dc:creator>
+			<enclosure url="https://datashat.net/music_for_programming_77-phonaut.mp3" length="221651679" type="audio/mpeg"/>
+			<itunes:explicit>no</itunes:explicit>
+		</item>
+		<item>
+			<title>Episode 73: [in]anace</title>
+			<description>Datassette presents a series of mixes intended for listening while programming to focus the brain and inspire the mind (also compatible with other activities).</description>
+			<link>http://musicforprogramming.net/seventythree</link>
+			<pubDate>Mon, 03 Feb 2025 11:21:00 GMT</pubDate>
+			<comments>https://datashat.net/music_for_programming_73-inanace.mp3</comments>
+			<guid>https://datashat.net/music_for_programming_73-inanace.mp3</guid>
+			<itunes:subtitle>Episode 73: [in]anace</itunes:subtitle>
+			<itunes:summary>Datassette presents a series of mixes intended for listening while programming to focus the brain and inspire the mind (also compatible with other activities).</itunes:summary>
+			<itunes:keywords>Electronic, Ambient, Acoustic, Drone, Noise, Instrumental, Study, Concentration, Programming</itunes:keywords>
+			<itunes:duration>1:50:59</itunes:duration>
+			<itunes:author>Music For Programming</itunes:author>
+			<itunes:image href="http://musicforprogramming.net/img/folder.jpg"/>
+			<dc:creator>Music For Programming</dc:creator>
+			<enclosure url="https://datashat.net/music_for_programming_73-inanace.mp3" length="205434090" type="audio/mpeg"/>
+			<itunes:explicit>no</itunes:explicit>
+		</item>
+		<item>
+			<title>Episode 01: Datassette</title>
+			<description>Datassette presents a series of mixes intended for listening while programming to focus the brain and inspire the mind (also compatible with other activities).</description>
+			<link>http://musicforprogramming.net/one</link>
+			<pubDate>Tue, 22 Feb 2011 17:17:58 GMT</pubDate>
+			<comments>https://datashat.net/music_for_programming_1-datassette.mp3</comments>
+			<guid>https://datashat.net/music_for_programming_1-datassette.mp3</guid>
+			<itunes:subtitle>Episode 01: Datassette</itunes:subtitle>
+			<itunes:summary>Datassette presents a series of mixes intended for listening while programming to focus the brain and inspire the mind (also compatible with other activities).</itunes:summary>
+			<itunes:keywords>Electronic, Ambient, Acoustic, Drone, Noise, Instrumental, Study, Concentration, Programming</itunes:keywords>
+			<itunes:duration>1:02:16</itunes:duration>
+			<itunes:author>Music For Programming</itunes:author>
+			<itunes:image href="http://musicforprogramming.net/img/folder.jpg"/>
+			<dc:creator>Music For Programming</dc:creator>
+			<enclosure url="https://datashat.net/music_for_programming_1-datassette.mp3" length="88368647" type="audio/mpeg"/>
+			<itunes:explicit>no</itunes:explicit>
+		</item>
+	</channel>
+</rss>
