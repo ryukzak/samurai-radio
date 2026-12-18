@@ -1,4 +1,4 @@
-.PHONY: validate
+.PHONY: validate ci
 validate:
 	python3 contracts/validate.py
 
@@ -19,3 +19,15 @@ demo-%:
 	@for d in player writer voice; do \
 	  if grep -q "^demo-$*:" $$d/Makefile 2>/dev/null; then $(MAKE) -C $$d demo-$*; exit $$?; fi; \
 	done; echo "no demo-$* target yet"; exit 1
+
+# CI, locally: the same checks as .github/workflows/ci.yml (fmt, clippy -D warnings, build, test,
+# cargo-deny per crate; contracts; shellcheck; actionlint; publishing hygiene; gitleaks).
+# Prints PASS/FAIL/SKIP per check; missing tools SKIP (STRICT=1 fails instead). Logs: .ci-logs/
+ci:  ## run every CI check locally before pushing
+	@ci/run.sh all
+
+demo-ci:  ## CI milestone demo: the full local CI run (same as make ci)
+	@ci/run.sh all
+
+ci-%:  ## one part: ci-player|ci-writer|ci-voice|ci-contracts|ci-shell|ci-actions|ci-hygiene|ci-secrets
+	@ci/run.sh $*
