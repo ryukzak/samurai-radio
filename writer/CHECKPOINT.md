@@ -1,210 +1,201 @@
-# Writer track: checkpoint T3c "News after a restart", "Polish my draft", "Say when"
+# Writer track: checkpoint W1 "Ground fixes for the Writer desk"
 
-Branch `track/writer` (up to date with master `a71ee43`). Only `writer/` changed.
-
-Three things the user asked for:
-
-1. "after restart ... news about what we merged before last rerun" -> `git-news --since-commit <sha> --air-asap`.
-2. "When I manually write a jingle -- i would like to adjust my draft by claude" -> `polish`.
-3. "Add to jingle generation time (if less than 4 hour -- related)" -> every generated jingle says
-   WHEN its story happened: relative under 4 hours, the time of day or the day beyond.
+Branch `track/writer`. Master is merged in (T3c, Step 0 contracts, V-a voice). Only `writer/` changed.
+Design: writer_desk_design.md (B), (E), (G). This milestone has no contract change. It does fill
+script v1's optional `origin`, which Step 0 put on master.
 
 ## Try it
 
 ```
-cd writer && make demo-t3c             # real claude words + a real polish
-cd writer && make demo-t3c OFFLINE=1   # template words, a stub claude for polish
+cd writer && make demo-w1             # real claude for the two git-news runs; stub claudes for 2 and 3
+cd writer && make demo-w1 OFFLINE=1   # template words everywhere
 ```
 
-The demo uses a throwaway repo and `RADIO_HOME` in `$TMPDIR`. It never touches `~/.samurai-radio`
-or the repo.
+The demo uses a throwaway repo and home in `$TMPDIR`. It never touches `~/.samurai-radio` or the
+repo. It shows these things:
+1. `git-news` run twice gives 2 files.
+2. The fresh story is ranked first.
+3. A template fallback is labelled with its reason.
+4. A cancelled run (SIGTERM) leaves no file and no claude process.
+5. The `kinds` and `measure` JSON.
 
-## What was built
+## What was built (audit items)
 
-### 1. `radio-writer git-news --since-commit <sha> [--air-asap]` (`src/merges.rs`)
+| Item | Fix |
+|---|---|
+| A4 one config path | Everything reads `$RADIO_HOME/config.toml`. Only the one-shot migration reads the old paths, renamed `paths::old_writer_toml` and `settings::old_config_path` so nothing else calls them by mistake. Stale docs that pointed at `writer.toml` / `config/writer.toml` are fixed. The fixture-dump format (`tests/data/writer.toml`) is a test fixture, not a home path. |
+| C11 settings + recent airs everywhere | `git-news`, `intro`, `routine`, `retro`, `polish` all apply `use_claude`, `languages`, `phrase_chance`, `breaking_score`, `relative_hours`. `git-news` also applies `target_seconds`, `since_days` (default `--since`) and `min_score` (new `--min-score`). All of them send the last 3 aired transcripts to claude, topped up with the newest scripts already in `--out-dir`, so a second run does not repeat the first one's words. `polish` refuses (exit 4) when `use_claude = false`. New `--target-seconds` on every generating command. |
+| B5 ranking | `gitlog::score`: size adds at most 5 (was 10), and age takes 1 point per 6 hours, up to 30 (was 1 a day, up to 9). Test: a 2-hour-old merge of 2 commits (90) now beats a 5-day-old merge of 20 (75; before it was 95 against 91). Both W1 ranking tests fail with the old formula (checked). A day-old merge still beats a fresh new branch. The GitHub scorer (`score.rs`, preview) was not changed: it already loses 0.04 a day, up to 0.25. |
+| B6 overwrite | `git-news`, `intro`, `routine`, `retro` write under a fresh id. That is the event id (or `station-intro`, `routine-…`, `retro-…`) when free, else `<id>-<4 hex>`. An id is taken if any of these exist: `out_dir/<id>.script.json`, `segments/<id>.segment.json`, `aired/<id>.aired.json` (in `$RADIO_HOME` and next to `out_dir`). Files are written as `.tmp` then renamed. The `--since-commit` ledger de-dup is unchanged. |
+| C10 silent fallback | Every script now records who wrote it, in three places: (1) `"origin": "claude"\|"template"` (script v1, from Step 0); (2) a last `sources[]` entry `{"type":"station","title":"words: template (<reason>)"}` or `"words: claude"`, last so the player's title (the first source) does not change; (3) stderr `written (TEMPLATE words: <reason>)` and the `done` JSON. Possible reasons: `offline`, `use_claude = false`, `claude timed out after 90 s`, `claude exited with …: <first stderr line>`, `unusable: claude's reply was empty or too long`, `unusable: claude left out the fixed greetings`. The watch worker and the merge news label their scripts the same way. |
+| C12 cancel | SIGTERM or SIGINT sets a flag. The claude call (in its own process group, polled every 100 ms) kills the whole group. The command writes nothing, prints `{"event":"error","code":"cancelled",…}` and exits 2. Because every script of a run is generated before any is written, a cancel never leaves a partial set. A second signal ends the process at once. |
 
-- Looks in every repo path of config.toml `[[writer.repos]]` plus `--repo` (default: the current
-  repo). A repo that does not know `<sha>` is skipped; clones of one repo count once.
-- Items: the merges on the first-parent line of the default branch after `<sha>`, plus tags on the
-  new commits.
-- Up to 3 items: one `news` script each, with the watch worker's id (`git-merge-<hex>`), so the
-  worker never announces the same merge again. More than 3: ONE roundup `git-merges-<hex of the
-  member ids>`, with `covers` (oldest..newest item, label "the 5 changes since the last restart")
-  and one `sources` entry per item.
-- `--air-asap`: `"air_asap": true` and priority 95 (only the intro, 100, airs first).
-- Re-running is idempotent: an item is skipped when it is in the ledger
-  `state/writer/merge-news.json`, or its script is already in `scripts/`, `segments/` or `aired/`.
-  "nothing new to announce: no script written" on stderr, exit 0.
-- Unknown `<sha>`: `error: unknown commit "...": not in <dirs>`, exit 2.
-- Words by Claude, template fallback (as before). `integration/station.sh` detects the flag with
-  `git-news --help | grep -q -- --since-commit` (a test keeps that true), so after this merge it
-  uses the real flag instead of `--since 1h`.
+### Protocol (`--json-progress`, alias `--json`) on git-news / intro / routine / retro / polish
 
-### 2. `radio-writer polish` (`src/polish.rs`): for the player's jingle editor (P3e)
+stdout carries only JSON lines. Human logs go to stderr.
 
 ```
-radio-writer polish --kind K [--routine R] (--text T | --text-file F | --text-file - | --json-in SCRIPT)
-                    [--instruction "make it funnier"] [--target-seconds N] [--language ru,es]
+{"event":"progress","stage":"collect|prompt|claude|check|write","t":3.33,"elapsed_ms":3329,"detail":"..."}
+...
+{"event":"done", ...payload, "elapsed_ms":N}            exactly one of these two
+{"event":"error","code":"cancelled|not_found|no_claude|malformed|usage|error","message":"..."}
 ```
 
-- Prints ONE line of JSON on stdout: `{"text": "...", "notes": "...", "seconds": 10.8}`. It writes
-  no file.
-- Claude rewrites the draft with the house style (`llm::HOUSE_STYLE`, the same 1930s mid-Atlantic
-  announcer). The prompt lists the facts that must stay: links, numbers, names, Cyrillic phrases.
-  It asks for at most `target * 2.5` words; the default length comes from the kind (news 20 s,
-  breaking 18, routine 10, station id / time check 6, retro 30). Phrases in the team languages are
-  kept untranslated and spelled correctly.
-- A name or link that the reply lost is flagged in `notes` ("Check: the draft's "Anna Petrova" is
-  not in the text.").
-- `--json-in`: the script's `text`, `kind`, `routine` and `target_seconds` are the defaults; its
-  `created_at` tells Claude when the time words were true.
-- No template fallback. Exit 4 (one line on stderr) when there is no claude, it fails, times out
-  or is not signed in. Exit 5 when the reply is not the asked JSON.
+I followed the design's `{"event":..}` shape. The `t` field from the brief is included in every
+progress line.
 
-How the player should call it (P3e), for example from the "write a jingle" editor:
+Exit codes: `0` ok, `1` error, `2` cancelled, `3` not found (unknown `--since-commit`, or no repo
+for the weather; before W1 an unknown commit gave exit 2), `4` no claude (polish), `5` malformed
+reply (polish), `64` usage. A usage error with `--json-progress` also prints an error line with
+code `usage`. Without the flag the output is as before: one script path per line on stdout, and
+`polish` prints `{"text","notes","seconds"}`.
 
-```
-radio-writer --home "$RADIO_HOME" polish --kind news --text-file - --instruction "make it funnier"
-  (draft on stdin)
--> exit 0, stdout: {"text":"...","notes":"...","seconds":17.2}
--> exit 4, stderr: error: polish needs the Claude CLI: ...       (show it, keep the draft)
--> exit 5, stderr: error: claude's reply is malformed: ...       (offer "try again")
-```
+### New: `kinds --json`, `measure`
 
-To edit an existing script: `radio-writer polish --json-in <scripts/x.script.json> [--instruction ...]`.
-The player then writes the new `text` into its own script copy. A call takes 5 to 30 s, so run it
-off the UI thread.
+- `kinds --json` lists the kinds `news`, `breaking`, `retro`, `routine`, with the routines intro,
+  closing, station_id, time_check and weather (reminder is not built yet). Each comes with its
+  priority, expiry, default and allowed seconds, and the command that makes it. It also gives the
+  team `languages`, the current `settings`, and `words_per_second`.
+- `measure --json (--text-file F|- | --text T) [--target-seconds N]` gives: `words`, `chars`,
+  `seconds` (= words / 2.5), `target_seconds`, `over_by`, `fits`, `langs_found` (en/ru/es),
+  `unreadable` (`[{at, text}]`) and `urls`.
+- `measure --constants --json` gives `{"words_per_second":2.5,"voice_chars_per_second":15.0,"min_seconds":3.0,"max_seconds":180.0}`.
+- The 2.5 words a second is the same constant the writer's prompts use (`speak::WORDS_PER_SECOND`)
+  and the same as the player's `jingles.rs` (`words / 2.5`). The voice has no words-per-second
+  constant. Its only pacing number is the ~15 chars/s frame bound in `voice/src/text.rs`, which
+  is shown for information only.
 
-### 3. Every jingle says when (`src/when.rs`, setting `relative_hours`, default 4)
+## How it was tested
 
-- Less than `relative_hours` before the moment of writing: relative words. "just a moment ago"
-  (< 2 min), "just a few minutes ago" (< 13 min), "twenty minutes ago", "half an hour ago",
-  "about an hour and a half ago", "about four hours ago" (half hours, rounded).
-- Older: the time of day or the day, in local time. "at half past nine this morning", "at two
-  o'clock in the small hours", "yesterday evening", "early yesterday morning", "on Tuesday
-  afternoon", "last week, on Friday", "on the eighteenth of November".
-- In the Claude prompt: each item carries its when-words, the event time and the writing time
-  ("It happened twenty minutes ago (event time Friday 18 December 2026, 13:40; this is written at
-  Friday 18 December 2026, 14:00).", or `[when: ...]` per roundup line), plus the rule ("if it
-  happened less than four hours before the time of writing, say it relative to now ...; if it is
-  older, give the time of day or the day ...; never read out digits, dates or time zones").
-- In the templates: the same words ("The voice track was merged into the main line about an hour
-  and a half ago, ..."; roundups give each item its own).
-- Covered: `git-news` (single and `--since-commit`), the watch worker's news and roundups, and
-  `polish`. Polish keeps every time mention pointing at the same moment, and restates it as of now.
-  Example: a script written at 12:10 that says "just landed", polished at 14:40, becomes "about
-  two and a half hours ago".
-- `relative_hours = 0` in `[writer]` = always the time of day. It is in the settings descriptor
-  (group "Words", 0 to 24 h, step 0.5); the parser accepts 0 to 168.
-- Not covered: the repo weather already says its window ("since half past eleven"), and retro and
-  routine jingles have no single event. No GitHub event is turned into a script yet (the GitHub
-  collectors only fill the store), so nothing changed there.
+- `make test` passed: 124 cargo tests and `validate.py` over every output dir (all 0 errors).
+  `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` are clean.
+- New `tests/w1.rs` (7 tests) runs the real binary on throwaway repos and homes, with stub claudes
+  (never the real one):
+  - git-news run twice gives 2 files (`<id>` and `<id>-xxxx`), and the fresh merge wins.
+  - intro, routine station-id and retro week each run twice give +2 files each.
+  - A failing claude, a too-long reply and a good reply each set the right origin, reason and
+    words note. The stages come in order: collect, prompt, claude, check, write, then done.
+  - SIGTERM to the writer while a sleeping stub claude and its grandchild run: exit 2 in under 2 s,
+    an error line with code `cancelled`, no files, and both processes gone.
+  - With `config.toml` `target_seconds = 12`, `languages = "es"` and an aired transcript: the
+    claude prompt of every command (git-news, intro, routine closing, retro, polish) holds the
+    aired text, git-news says "12 seconds", and intro asks for Spanish. With `use_claude = false`
+    there is no claude call: intro is labelled `use_claude = false` and polish exits 4.
+    `min_score = 100` writes nothing.
+  - Ranking unit test; `kinds`; `measure`; a bad flag gives exit 64 and a usage line.
+- Existing tests updated: t3b and t3c expect the words note as the last source, and an unknown
+  commit now exits 3.
 
-## How it was tested (real output)
-
-`make test`: all 114 tests pass (lib 47; t3c 15; git_news 5; llm 2; offline 18; preview 9; t3 3;
-t3b 9; watch 6). contracts/validate.py finds 0 errors in every output dir, including
-`target/test-t3c/{singles,roundup,when}/out`. `cargo fmt --check` and
-`cargo clippy --all-targets -- -D warnings` are clean.
-
-New tests:
-
-- `src/when.rs` (unit): 10 min, 20 min, 90 min, 3 h 59 (relative, "about four hours ago"), 4 h 01
-  ("at ten o'clock this morning"), yesterday ("yesterday evening", "early yesterday morning"), 3
-  days ("on Tuesday afternoon"), last week ("last week, on Friday"), a month. The window as a
-  setting (1 h, 0, 24 h), and the prompt rule and line.
-- `tests/t3c.rs` (throwaway git repos, stub `claude` on PATH, never the real one):
-  - since-commit: singles with air_asap and watch ids; more than 3 = one roundup; a rerun writes
-    nothing; one more merge = one single; already voiced or aired = skipped; the config.toml
-    repos are searched; unknown sha = exit 2; the station's `--help` detection.
-  - when: merges dated 26 h ago, 90 min ago and now get "yesterday ...", "about an hour and a half
-    ago" and "just a moment ago". With `relative_hours = 0` in config.toml there is no " ago". The
-    roundup template has one when per item. The Claude prompt contains the event time, the writing
-    time and the rule.
-  - polish: the instruction, length, facts, languages, draft and house style are in the call; the
-    default length comes from the kind; lost facts are flagged; `--json-in`; exit 4 (missing, and
-    `is_error` "Not logged in"); exit 5 (prose, no `text`, non-JSON); time words are kept, and
-    the draft's `created_at` is passed.
-
-`make demo-t3c` with the real claude (abridged):
+### Real output (`make demo-w1`, real claude; `$T` = the temp dir)
 
 ```
-== 1. a station repo: base commit, then 4 merges (26 h, 90 min, 20 min ago, now) and a tag
---- git-merges-1ad83752a89e5c6e (news, ~37.0 s) ---
-Flash! Ladies and gentlemen, Samurai Radio is back on the air with a fresh build and a bundle of
-news! Yesterday afternoon, the player learned to seek, keep a playlist and resume where it left
-off. About an hour and a half ago, the announcer's voice moved onto the graphics chip. Twenty
-minutes ago, the writer learned to gather the news after a restart. Just a moment ago, the station
-learned to restart itself when new work is merged... and version zero point three point zero, the
-live station, has arrived! Back to the music!
-1 files checked, 0 errors
+== 1. git-news twice: two files, the fresh story first
+   0a13693 2 hours ago  Merge track/player: the seek bar and the resume button
+   3023490 5 days ago  Merge track/voice: the announcer renders on Metal
 
-== 2. the same range again: 5 item(s), 0 new, 5 already announced
-  nothing new to announce: no script written
-one more merge, then a restart: 6 item(s), 1 new, 5 already announced
---- git-merge-4a2f0f8a1b8fe954 (news, ~18.0 s) ---
-Flash! Ladies and gentlemen, Samurai Radio is back on the air with something new! Just a moment
-ago, the workshop's writers delivered a brand new about page, telling the story of who we are and
-how we came to be. And now... back to the music!
+$ radio-writer git-news --repo REPO --since 7d --out-dir $T/scripts --json-progress    # run 1
+{"detail":"git history of $T/repo since 7d","elapsed_ms":1,"event":"progress","stage":"collect","t":0.0}
+{"detail":"227 words of prompt","elapsed_ms":224,"event":"progress","stage":"prompt","t":0.22}
+{"detail":"asking claude (timeout 90 s)","elapsed_ms":224,"event":"progress","stage":"claude","t":0.22}
+{"detail":"checking claude's words","elapsed_ms":3329,"event":"progress","stage":"check","t":3.33}
+git news from $T/repo since 7d (5 events, min score 20):
+ -> [ 90] merge       2h  Merge track/player into master (2 commits): ...
+    [ 75] merge     120h  Merge track/voice into master (20 commits): ...
+    [ 50] branch      2h  New branch track/player
+{"detail":"git-merge-5b10153ee747e5b2","elapsed_ms":3329,"event":"progress","stage":"write","t":3.33}
+written (words by claude): $T/scripts/git-merge-5b10153ee747e5b2.script.json
+{"elapsed_ms":3330,"event":"done","events":5,"fallback_reason":null,"id":"git-merge-5b10153ee747e5b2","min_score":20,"origin":"claude","script":"$T/scripts/git-merge-5b10153ee747e5b2.script.json","scripts":[{"fallback_reason":null,"id":"git-merge-5b10153ee747e5b2","kind":"breaking","origin":"claude","path":"...","seconds":20.4,"target_seconds":18.0,"words":51}],"since":"7d"}
+# run 2: same story, a fresh id
+written (words by claude): $T/scripts/git-merge-5b10153ee747e5b2-514d.script.json
 
-¡Buen trabajo, amigos!
-an unknown commit:
-error: unknown commit "0123456789abcdef": not in .../repo
-exit code 2
+--- git-merge-5b10153ee747e5b2-514d (breaking, ~18.0 s) ---
+Ladies and gentlemen, stop the presses! Some two hours ago, the player track joined the main line at the Samurai workshop. Skip ahead in any program, or resume right where you stopped... Now, let the band play on!
 
-== 3. polish a hand-written draft
-draft: hey everyone, Anna shipped the new player today. 3 panels now and resume finally works.
-docs: https://github.com/ryukzak/samurai-radio . Отличная работа!
-$ radio-writer polish --kind news --text "$DRAFT" --instruction "make it funnier" --language ru,es
-{"text":"Flash! This just in, ladies and gentlemen! Earlier today, Anna shipped the new player...
-three panels now, and resume finally works. Yes, finally! Wander off mid-tune and it waits for you
-like a faithful old hound.\n\nThe documents are at https://github.com/ryukzak/samurai-radio.
-Отличная работа!","notes":"I rewrote it as a 1930s bulletin and added a 'faithful old hound' joke
-about resume. I kept 'today' as 'earlier today', and the link and Russian sign-off are exactly as
-written (42 words).","seconds":17.2}
-no claude at all:
-error: polish needs the Claude CLI: start /nonexistent/claude (is Claude Code installed and signed in?): No such file or directory (os error 2)
-exit code 4
+Хорошей пятницы, друзья!
+
+--- git-merge-5b10153ee747e5b2 (breaking, ~18.0 s) ---
+Flash! This just in from the Samurai workshop... about two hours ago, the player track was merged into the main line! Listeners may now slide along a program with a brand new seek bar, and pick up right where they left off. And now... back to the music!
+
+Так держать, друзья!
+2 files checked, 0 errors
+
+== 2. claude fails: the template, labelled with the reason
+  claude failed (claude exited with exit status: 1: Not logged in (demo stub)), using the template
+{"detail":"template words: claude exited with exit status: 1: Not logged in (demo stub)",...,"stage":"check",...}
+written (TEMPLATE words: claude exited with exit status: 1: Not logged in (demo stub)): $T/scripts/git-merge-5b10153ee747e5b2-bdd8.script.json
+{..."event":"done",...,"fallback_reason":"claude exited with exit status: 1: Not logged in (demo stub)","origin":"template",...}
+the file: ... "sources": [{"type":"git","title":"Merge track/player into master (2 commits): ..."},
+                         {"type":"station","title":"words: template (claude exited with exit status: 1: Not logged in (demo stub))"}],
+          "origin": "template"
+3 files checked, 0 errors
+
+== 3. SIGTERM while claude runs: exit 2, no file, no claude left
+{"detail":"asking claude (timeout 90 s)","elapsed_ms":152,"event":"progress","stage":"claude","t":0.15}
+   claude stub running: pids 35311 35272 - sending SIGTERM to the writer (35094)
+{"code":"cancelled","event":"error","message":"cancelled (SIGTERM): nothing written"}
+   writer exit code: 2
+   files in the out dir: 0
+   claude processes still alive: 0
+   OK
+
+== 4. for the desk
+$ radio-writer measure --json --text-file draft.txt --target-seconds 8
+{"chars":118,"elapsed_ms":0,"event":"done","fits":false,"langs_found":{"en":22,"es":0,"ru":0},"over_by":0.8,"seconds":8.8,"target_seconds":8.0,"unreadable":[],"urls":0,"words":22,"words_per_second":2.5}
 ```
 
-`polish --json-in fx-010` (created_at 12:10Z, "just landed") at about 14:40Z, real claude:
+## What the player desk (P1) calls
+
+All commands take `--home "$RADIO_HOME"`. Read stdout line by line. Each line is progress until
+`event` is `done` or `error`. To cancel, send SIGTERM to the writer pid; the writer kills claude
+itself.
 
 ```
-{"text":"Flash! ... About two and a half hours ago, the player landed on master: seek, playlist and
-resume, in one mighty merge! ... Back to the music!","notes":"I swapped the opener for a punchier
-'Flash!' and restated 'just landed' as 'about two and a half hours ago', since it happened at ten
-past one. ...","seconds":10.8}
+radio-writer kinds --json
+radio-writer measure --constants --json
+radio-writer measure --json --text-file - --target-seconds 20          # text on stdin
+radio-writer git-news --repo <repo> [--since 7d] [--max 1] [--min-score N] [--target-seconds N] --out-dir "$RADIO_HOME/scripts" --json-progress
+radio-writer intro --out-dir "$RADIO_HOME/scripts" --json-progress
+radio-writer routine closing|station-id|time-check|weather --out-dir "$RADIO_HOME/scripts" --json-progress
+radio-writer retro --period day|week --repo <repo> --out-dir "$RADIO_HOME/scripts" --json-progress
+radio-writer polish --kind news --text-file - [--instruction "..."] [--target-seconds N] --json-progress
 ```
 
-A draft with a clock time ("voice track merged at 13:05 ... thanks Ivan!"):
+- `done` for the script commands: `{"event":"done","script":<path|null>,"id":<id|null>,"origin":"claude|template"|null,"fallback_reason":<str|null>,"scripts":[{"path","id","kind","routine"?,"origin","fallback_reason","words","seconds","target_seconds"}],...}`.
+  git-news adds `"events"`, `"since"` and `"min_score"`. `--since-commit` adds `"air_asap"` and
+  `"skipped"`. `scripts: []` with `script: null` means nothing was newsworthy: not an error.
+- `done` for polish: `{"event":"done","text","notes","seconds","origin":"claude","target_seconds"}`.
+  It stores nothing. There is no template fallback: the error codes are `no_claude` (exit 4) and
+  `malformed` (exit 5).
 
-```
-{"text":"This just in, ladies and gentlemen! About two and a half hours ago, the voice track was
-merged... and your announcer now renders on Metal, twice as fast as before! Our warmest thanks to
-Ivan!","notes":"... The merge at 13:05 was less than four hours ago, so the station's rule required
-'about two and a half hours ago' instead of reading the time aloud ...","seconds":14.0}
-```
+## Player milestone: id rule the fake writer needs (not edited, player-owned)
 
-`make demo-t3c OFFLINE=1`, the template roundup:
+`player/demo/fake-bin/radio-writer` already makes fresh ids (`git-news-HHMMSS-$$`), so it never
+overwrites. To match the real writer it needs these changes:
+1. Accept `--json-progress`/`--json` and print the same JSON lines (`collect` … `write`, then
+   `done` with `script`, `id`, `origin`, `fallback_reason`, `scripts`).
+2. Use the real id rule: the base id (e.g. `git-merge-<hex>`), plus `-<4 hex>` when the script,
+   segment or aired file already exists. Today `headless.rs:731` looks for ids starting with
+   `git-news`, but the real ids start with `git-merge-` / `git-tag-` / `station-intro` /
+   `routine-` / `retro-`.
+3. Write `"origin"` and the `words: …` source.
+4. `FAKE_WRITER_FAIL=timeout` gives `origin: template`, `fallback_reason: "claude timed out after 90 s"`.
+5. Handle SIGTERM: exit 2 with `{"event":"error","code":"cancelled"}`.
+6. Support `kinds --json` and `measure --json`.
 
-```
-Welcome back, ladies and gentlemen ... Samurai Radio returns on a fresh build, with five pieces of
-news from the workshop ... Merge of the player track yesterday afternoon, with seek, playlist and
-resume, merge of the voice track about an hour and a half ago, with the announcer renders on Metal,
-merge of the writer track twenty minutes ago, ..., and new milestone version 0 point 3 point 0 just
-a moment ago, with live station. ... That is the news. Now, back to the music!
-```
+## Contract notes (no change proposed in W1)
 
-## Follow-ups and decisions needed
+- `origin` (script v1) is on master since Step 0, and the writer now fills it with `claude` or
+  `template`. The fallback reason has no script field; draft.v1 has `fallback_reason`, which W2
+  will fill. Until then the reason is in the `words: …` source.
+- The `[writer.desk]` settings fixture waits for W2. The writer's `config.toml` parser still knows
+  only the `repos` and `sources` sub-tables, so W2 adds `desk`.
 
-- **Time words go stale on air (follow-up for the desk / player).** The words are fixed when the
-  script is written, and the voiced jingle may air much later ("twenty minutes ago" airing three
-  hours later). The writer does not re-render. Proposal for the desk's Send (P3e or later): before
-  sending a queued script that is older than ~15 min, run `radio-writer polish --json-in <script>`
-  (it gets `created_at` and restates the time as of now, as shown above), then re-voice. An
-  alternative is a contract change: an optional `event_at` field in script v1, so any track can
-  tell a script's time words are stale. Not done: `contracts/` is not mine.
-- Roundup ids hash the member ids, so a range already announced as a roundup stays de-duplicated.
-  But if some items of a roundup had aired as singles earlier (from the watch worker), only the
-  rest go into a new script. I think this is right; say if you want otherwise.
-- `relative_hours` default 4, as asked. Set it in `[writer]` in config.toml.
+## Decisions needed
+
+1. **Age penalty numbers:** 4 points a day, up to 30. With these, commit batches (base 20) fall
+   under `min_score` 20 once they are about 6 hours old (size helps a little: +1 for every 4
+   commits). The watch worker scores at scan time, so it still announces fresh batches. OK, or
+   should commit batches age more slowly?
+2. **Words note in `sources[]`:** it is added to every script (claude and template). The player's
+   title comes from the first source, so nothing visible changes. Once W2's drafts carry
+   `fallback_reason`, should it stay, or go for template scripts only?
