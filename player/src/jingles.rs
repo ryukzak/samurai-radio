@@ -90,6 +90,11 @@ pub struct Jingle {
     /// When it was written: the script's `created_at`, else the
     /// segment's, else its file's mtime (a guess, `created_guessed`).
     pub created: Option<DateTime<Utc>>,
+    /// The script's priority (higher is voiced and aired first); 0 for
+    /// segments and the library.
+    pub priority: u64,
+    /// When the script expires (the voice skips it after that).
+    pub expires: Option<DateTime<Utc>>,
     pub created_guessed: bool,
     /// When it was voiced: the segment's `voiced_at`, else its file's
     /// mtime (a guess, `voiced_guessed`). None until voiced.
@@ -133,6 +138,10 @@ struct ScriptFile {
     id: String,
     #[serde(default)]
     created_at: Option<String>,
+    #[serde(default)]
+    priority: u64,
+    #[serde(default)]
+    expires_at: Option<String>,
     text: String,
     #[serde(default)]
     sources: Vec<Value>,
@@ -254,6 +263,8 @@ pub fn list(dirs: &Dirs) -> Vec<Jingle> {
             id: s.id,
             text: s.text,
             created: parse_time(s.created_at.as_deref()),
+            priority: s.priority,
+            expires: parse_time(s.expires_at.as_deref()),
             created_guessed: false,
             voiced_at,
             voiced_guessed,
@@ -282,6 +293,8 @@ pub fn list(dirs: &Dirs) -> Vec<Jingle> {
             hand: false,
             sources: vec![],
             text: v["transcript"].as_str().unwrap_or_default().to_string(),
+            priority: 0,
+            expires: None,
             created_guessed: created.is_none(),
             created: created.or_else(|| file_time(&path)),
             voiced_at,
@@ -307,6 +320,8 @@ pub fn list(dirs: &Dirs) -> Vec<Jingle> {
             sources: vec![],
             text: ready.segment.transcript.clone(),
             created: None,
+            priority: 0,
+            expires: None,
             created_guessed: false,
             voiced_at: None,
             voiced_guessed: false,

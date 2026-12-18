@@ -9,6 +9,7 @@ use std::cell::RefCell;
 
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Position, Rect};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
@@ -49,12 +50,16 @@ pub enum Target {
     PlayPause,
     /// The volume: the wheel changes it.
     Volume,
-    /// A timeline row: its index in the plan, the schedule entry and the
-    /// jingle it is about.
+    /// The volume slider `▕█████░░░░░▏`: a click sets it, a drag scrubs
+    /// it (its cells are the rectangle less the two edges).
+    VolumeBar,
+    /// A timeline row: its index in the plan, the schedule entry, the
+    /// jingle and the episode (list index) it is about.
     TimelineRow {
         index: usize,
         entry: Option<u64>,
         jingle: Option<String>,
+        episode: Option<usize>,
         /// The row's identity ([`crate::timeline::Row::id`]).
         id: String,
     },
@@ -122,7 +127,7 @@ impl Hits {
             }
             return Some(match t {
                 Target::Cancel => return None,
-                Target::Volume => Wheel::Volume,
+                Target::Volume | Target::VolumeBar => Wheel::Volume,
                 Target::Pane(p) => Wheel::Pane(*p),
                 Target::TimelineRow { .. } | Target::AddAt(_) => Wheel::Pane(Pane::Timeline),
                 Target::StudioRow(_) => Wheel::Pane(Pane::Studio),
@@ -134,6 +139,15 @@ impl Hits {
             });
         }
         None
+    }
+
+    /// The topmost target at (x, y) with its rectangle.
+    pub fn rect_at(&self, x: u16, y: u16) -> Option<(Rect, &Target)> {
+        self.0
+            .iter()
+            .rev()
+            .find(|(r, _)| r.contains(Position { x, y }))
+            .map(|(r, t)| (*r, t))
     }
 
     /// The rectangle of the first target equal to `t` (tests click it).
@@ -153,6 +167,38 @@ pub fn fraction(column: u16, x: u16, width: u16) -> f64 {
         return 0.;
     }
     (f64::from(column.saturating_sub(x)) / f64::from(width - 1)).clamp(0., 1.)
+}
+
+/// Cells in the volume slider (each is 10 %).
+pub const VOLUME_CELLS: u16 = 10;
+
+/// "vol ▕███████░░░▏ 70 ": the label and number take the wheel, the
+/// bar takes clicks and drags. The number is padded so the bar does not
+/// move as it changes.
+pub fn volume_parts(volume: u32, style: Style) -> Vec<(Span<'static>, Option<Target>)> {
+    let filled = (((volume.min(100) + 5) / 10) as usize).min(VOLUME_CELLS as usize);
+    let bar = format!(
+        "▕{}{}▏",
+        "█".repeat(filled),
+        "░".repeat(VOLUME_CELLS as usize - filled)
+    );
+    vec![
+        (Span::styled("vol ", style), Some(Target::Volume)),
+        (Span::styled(bar, style), Some(Target::VolumeBar)),
+        (
+            Span::styled(format!(" {volume:<3}"), style),
+            Some(Target::Volume),
+        ),
+    ]
+}
+
+/// The volume a column means on a slider whose cells start at `x`:
+/// left of the cells 0, cell i (i + 1) × 10 %, right of them 100.
+pub fn volume_at(column: u16, x: u16, width: u16) -> u32 {
+    if column < x || width == 0 {
+        return 0;
+    }
+    (u32::from(column - x + 1) * 100 / u32::from(width)).min(100)
 }
 
 thread_local! {
@@ -243,7 +289,6 @@ pub fn code_of(label: &str) -> Option<KeyCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::style::Style;
 
     fn r(x: u16, y: u16, w: u16, h: u16) -> Rect {
         Rect::new(x, y, w, h)
@@ -259,6 +304,7 @@ mod tests {
                     index: 3,
                     entry: Some(7),
                     jingle: None,
+                    episode: None,
                     id: "entry:7".into(),
                 },
             ),
@@ -282,6 +328,7 @@ mod tests {
                 index: 3,
                 entry: Some(7),
                 jingle: None,
+                episode: None,
                 id: "entry:7".into(),
             })
         );
@@ -335,6 +382,33 @@ mod tests {
         assert_eq!(parts[0].1, Some(Target::Key(KeyCode::Char(' '))));
         assert_eq!(code_of("s/esc"), Some(KeyCode::Esc));
         assert_eq!(code_of("ctrl+s"), None);
+    }
+
+    #[test]
+    fn the_volume_slider_draws_and_maps_columns() {
+        begin();
+        let row = r(20, 1, 40, 1);
+        let line = hot_line(row, volume_parts(70, Style::default()));
+        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text, "vol ▕███████░░░▏ 70 ");
+        let hits = take();
+        let bar = hits.find(&Target::VolumeBar).unwrap();
+        assert_eq!(bar, r(24, 1, 12, 1), "the edges and 10 cells");
+        assert_eq!(hits.wheel_at(25, 1), Some(Wheel::Volume));
+        assert_eq!(hits.wheel_at(37, 1), Some(Wheel::Volume), "the number");
+        let (x, w) = (bar.x + 1, bar.width - 2);
+        assert_eq!(volume_at(bar.x, x, w), 0, "the left edge: mute");
+        assert_eq!(volume_at(x, x, w), 10);
+        assert_eq!(volume_at(x + 6, x, w), 70);
+        assert_eq!(volume_at(x + 9, x, w), 100);
+        assert_eq!(volume_at(x + 30, x, w), 100, "past the end");
+        assert_eq!(volume_at(0, x, w), 0, "dragged far left");
+        for (v, want) in [(0, "░░░░░░░░░░"), (5, "█░░░░░░░░░"), (100, "██████████")]
+        {
+            let parts = volume_parts(v, Style::default());
+            assert_eq!(parts[1].0.content, format!("▕{want}▏"), "{v}");
+        }
+        assert_eq!(volume_parts(100, Style::default())[2].0.content, " 100");
     }
 
     #[test]

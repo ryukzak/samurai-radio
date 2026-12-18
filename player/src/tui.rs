@@ -181,7 +181,10 @@ fn draw_now_playing(frame: &mut Frame, station: &Station, area: Rect, now: Insta
     frame.render_widget(Paragraph::new(Line::from(top)), kicker);
     crate::nowline::draw_position(frame, station, position);
     crate::nowline::draw_headline(frame, station, headline, now);
-    frame.render_widget(Paragraph::new(status_line(app, now)), status);
+    frame.render_widget(
+        Paragraph::new(mouse::hot_line(status, status_parts(app, now))),
+        status,
+    );
     frame.render_widget(Paragraph::new(air_line(station, now)), air);
     if let Some(e) = &app.last_error {
         frame.render_widget(
@@ -194,29 +197,46 @@ fn draw_now_playing(frame: &mut Frame, station: &Station, area: Rect, now: Insta
     }
 }
 
-/// "state: PLAYING   vol 70   +30s".
-fn status_line(app: &App, now: Instant) -> Line<'static> {
-    let mut spans = vec![
-        Span::raw("state: "),
-        Span::styled(
-            app.state.label(),
-            Style::default()
-                .fg(state_color(&app.state))
-                .add_modifier(BOLD),
+/// "state: PLAYING   vol ▕███████░░░▏ 70   +30s" (the slider takes
+/// clicks, drags and the wheel).
+fn status_parts(app: &App, now: Instant) -> Vec<(Span<'static>, Option<Target>)> {
+    let mut parts = vec![
+        (Span::raw("state: "), None),
+        (
+            Span::styled(
+                app.state.label(),
+                Style::default()
+                    .fg(state_color(&app.state))
+                    .add_modifier(BOLD),
+            ),
+            None,
         ),
-        Span::raw(format!("   vol {}", app.volume)),
+        (Span::raw("   "), None),
     ];
+    parts.extend(mouse::volume_parts(app.volume, Style::default()));
     if let Some(note) = app.flash(now) {
-        spans.push(Span::raw("   "));
-        spans.push(Span::styled(
-            note.to_string(),
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Yellow)
-                .add_modifier(BOLD),
+        parts.push((Span::raw("  "), None));
+        parts.push((
+            Span::styled(
+                note.to_string(),
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Yellow)
+                    .add_modifier(BOLD),
+            ),
+            None,
         ));
     }
-    Line::from(spans)
+    parts
+}
+
+fn status_line(app: &App, now: Instant) -> Line<'static> {
+    Line::from(
+        status_parts(app, now)
+            .into_iter()
+            .map(|(s, _)| s)
+            .collect::<Vec<_>>(),
+    )
 }
 
 /// "ON AIR · breaking fx-001-breaking · radio effect", or what the
@@ -729,7 +749,7 @@ pub(crate) mod tests {
                 "#78 · 3rd newest of 80",
                 "23:10 / 1:04:07",
                 "state: PLAYING",
-                "vol 70",
+                "vol ▕███████░░░▏ 70",
                 "EPISODES · newest first · playing #78 · 3rd newest of 80",
                 "s settings",
                 "▶  78 Artist 78",

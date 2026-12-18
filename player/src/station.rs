@@ -894,6 +894,13 @@ impl Station {
         self.command_out(command, before, time_pos, now)
     }
 
+    /// Sets the volume (the volume slider), with the same outs as +/-.
+    pub fn set_volume(&mut self, volume: u32, time_pos: Option<f64>, now: Instant) -> Vec<Out> {
+        let before = self.before();
+        let command = self.app.set_volume(volume);
+        self.command_out(command, before, time_pos, now)
+    }
+
     /// The outs for the app's answer to a key or a seek.
     fn command_out(
         &mut self,

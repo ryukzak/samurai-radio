@@ -29,7 +29,6 @@ use crate::schedule::When;
 use crate::station::Station;
 use crate::studio::{Dialog, Field, Focus, Menu, Sel, Studio};
 use crate::timeline::{self, Plan, Tone};
-use crate::tui::clock;
 
 /// From this many columns the wide screen is drawn.
 pub const WIDE_FROM: u16 = 120;
@@ -215,7 +214,8 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
     ])
     .areas(frame.area());
     mouse::add(header, Target::Pane(Pane::Header));
-    draw_header(frame, station, view, header);
+    let badge = studio.voice_queue(view.now).badge();
+    draw_header(frame, station, view, badge, header);
     let [left, right] =
         Layout::horizontal([Constraint::Length(LEFT_COLUMNS), Constraint::Min(0)]).areas(body);
     // Left: NOW, TIMELINE, then STATION and LOG; right: the JINGLE STUDIO.
@@ -571,7 +571,13 @@ fn wrapped_height(text: &str, width: usize) -> usize {
         .sum()
 }
 
-fn draw_header(frame: &mut Frame, station: &Station, view: &View, area: Rect) {
+fn draw_header(
+    frame: &mut Frame,
+    station: &Station,
+    view: &View,
+    voice_badge: Option<String>,
+    area: Rect,
+) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Double)
@@ -638,13 +644,32 @@ fn draw_header(frame: &mut Frame, station: &Station, view: &View, area: Rect) {
             None,
         ));
     }
+    // "🎙 voicing 1 · 2 waiting" while the voice works.
+    if let Some(badge) = voice_badge {
+        left.push((Span::raw("   "), None));
+        left.push((
+            Span::styled(
+                format!(" {badge} "),
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Yellow)
+                    .add_modifier(BOLD),
+            ),
+            Some(Target::Pane(Pane::Studio)),
+        ));
+    }
     if let Some(next) = next_text(station) {
         left.push((Span::raw("   "), None));
         left.push((Span::styled(next, Style::default().fg(Color::Yellow)), None));
     }
-    // The volume and the clock on the right.
-    let volume = format!("vol {}", app.volume);
-    let right_w = (volume.width() + 3 + clock_text.width()) as u16;
+    // The volume slider and the clock on the right.
+    let mut right = mouse::volume_parts(app.volume, Style::default().fg(Color::Cyan));
+    right.push((Span::raw("  "), None));
+    right.push((
+        Span::styled(clock_text, Style::default().add_modifier(BOLD)),
+        None,
+    ));
+    let right_w = right.iter().map(|(s, _)| s.content.width()).sum::<usize>() as u16;
     let room = top.width.saturating_sub(right_w + 1);
     let left_area = Rect { width: room, ..top };
     frame.render_widget(Paragraph::new(hot_line(left_area, left)), left_area);
@@ -653,20 +678,7 @@ fn draw_header(frame: &mut Frame, station: &Station, view: &View, area: Rect) {
         width: right_w.min(top.width),
         ..top
     };
-    let right = hot_line(
-        right_area,
-        vec![
-            (
-                Span::styled(volume, Style::default().fg(Color::Cyan)),
-                Some(Target::Volume),
-            ),
-            (Span::raw("   "), None),
-            (
-                Span::styled(clock_text, Style::default().add_modifier(BOLD)),
-                None,
-            ),
-        ],
-    );
+    let right = hot_line(right_area, right);
     frame.render_widget(Paragraph::new(right), right_area);
 }
 
@@ -882,6 +894,7 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
                 index: i,
                 entry: row.entry,
                 jingle: row.jingle.clone(),
+                episode: row.episode,
                 id: row.id.clone(),
             },
         );
@@ -917,7 +930,7 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
     }
 }
 
-/// "ready 0:11", "⠋ voicing 4 s", "⠋ writing 3 s", "failed (see LOG)",
+/// "voiced 0:11", "⠋ voicing 4 s", "⠋ writing 3 s", "failed (see LOG)",
 /// "text only - press v".
 /// The text pane's "written 14:05 (25 min ago) · voiced 14:06 (just
 /// now)": clock times, with the age while it is under `hours`; "~" marks
@@ -945,7 +958,16 @@ fn times_of(j: &Jingle, now: DateTime<Local>, hours: f64) -> String {
     .join(" · ")
 }
 
-fn state_of(j: &Jingle, studio: &Studio, now: Instant) -> (String, Style) {
+/// "⠋ writing 3 s", "voiced 0:11", "⠋ voicing 4 s (≈35 s)", "queued #2",
+/// "voice failed: ...", "failed (see LOG)", "text only - press v", with
+/// its colour.
+fn state_of(
+    j: &Jingle,
+    studio: &Studio,
+    voice: &crate::voicing::Queue,
+    now: Instant,
+) -> (String, Style) {
+    use crate::voicing::Label;
     if let Some(since) = studio.jobs.regenerating().get(&j.id) {
         return (
             format!(
@@ -956,44 +978,18 @@ fn state_of(j: &Jingle, studio: &Studio, now: Instant) -> (String, Style) {
             Style::default().fg(Color::Yellow),
         );
     }
-    if let Some(d) = j.duration()
-        && !studio.jobs.rendering().contains_key(&j.id)
-    {
-        return (
-            format!("ready {}", clock(d)),
-            Style::default().fg(Color::Green),
-        );
-    }
-    if studio.failed.contains_key(&j.id) && !studio.jobs.rendering().contains_key(&j.id) {
+    let label = voice.label(j);
+    if label == Label::TextOnly && studio.failed.contains_key(&j.id) {
         return ("failed (see LOG)".into(), red());
     }
-    let worker = studio.voice_worker();
-    match studio.jobs.rendering().get(&j.id) {
-        Some(since) => (
-            format!(
-                "{} voicing {} s",
-                spinner(now, *since),
-                now.saturating_duration_since(*since).as_secs()
-            ),
-            Style::default().fg(Color::Yellow),
-        ),
-        None if worker.as_ref().and_then(|w| w.current.as_deref()) == Some(j.id.as_str()) => (
-            format!(
-                "{} voicing {} s",
-                SPINNER[(std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_millis() / 100) as usize)
-                    % SPINNER.len()],
-                worker.map_or(0, |w| w.seconds)
-            ),
-            Style::default().fg(Color::Yellow),
-        ),
-        None if worker.is_some() => ("⏳ in voice queue".into(), Style::default().fg(Color::Cyan)),
-        None => (
-            "text only - press v".into(),
-            Style::default().fg(Color::Magenta),
-        ),
-    }
+    let color = match label {
+        Label::Voiced { .. } => Color::Green,
+        Label::Voicing { .. } => Color::Yellow,
+        Label::Queued(_) => Color::Cyan,
+        Label::Failed(_) => Color::Red,
+        Label::TextOnly => Color::Magenta,
+    };
+    (label.text(), Style::default().fg(color))
 }
 
 /// The studio panel: schedule, jingles, the selected text, key hints.
@@ -1045,6 +1041,7 @@ pub fn draw_studio(
     .horizontal_margin(1)
     .areas(inner);
     let width = inner.width.saturating_sub(2) as usize;
+    let voice = studio.voice_queue(now);
     let index = studio.index(station);
     let rows = studio.rows(station);
     // The timeline ▸ on a music row selects nothing: no studio ▸ either
@@ -1127,7 +1124,7 @@ pub fn draw_studio(
         };
         let j = studio.find(&e.jingle);
         let (state, state_style) = j
-            .map(|j| state_of(j, studio, now))
+            .map(|j| state_of(j, studio, &voice, now))
             .unwrap_or(("missing".into(), dim()));
         let info = j
             .map(|j| j.info.clone())
@@ -1195,10 +1192,10 @@ pub fn draw_studio(
     // The list keeps its scroll; it moves only to keep the selection in
     // view, so a click does not shift the rows under the mouse (tui-1).
     let top = scroll_top(&studio.list_top, sel_jingle, visible, shown.len());
-    let state_w = 20;
+    let state_w = 31;
     let kind_w = 20;
     let mark_w = 17;
-    let title_w = width.saturating_sub(state_w + kind_w + mark_w + 4);
+    let title_w = width.saturating_sub(state_w + kind_w + mark_w + 5);
     let mut lines = vec![];
     if shown.is_empty() {
         lines.push(Line::from(Span::styled(
@@ -1220,7 +1217,7 @@ pub fn draw_studio(
             Target::StudioRow(Sel::Jingle(j.key.clone())),
         );
         let on = sel_jingle == Some(i);
-        let (state, state_style) = state_of(j, studio, now);
+        let (state, state_style) = state_of(j, studio, &voice, now);
         let mut title = j.title.clone();
         if j.origin == Origin::Library {
             title.push_str(" (library)");
@@ -1701,7 +1698,7 @@ pub(crate) mod tests {
             "♪  NEWS  written by hand · text only - press v · ✎ just now",
             "“¡Buenas noches, señoras y señores! ¿Listos para la música?”",
             "#78 continues from 35:",
-            "♪  ROUTINE·station id  station-id · ready 0:02 (library)",
+            "♪  ROUTINE·station id  station-id · voiced 0:02 (library)",
             "next episode in ",
             "[+]",
             "at ",
@@ -1798,6 +1795,15 @@ pub(crate) mod tests {
         };
     }
 
+    /// The row without the header's volume slider (vol ▕███░░▏ 70),
+    /// which is not a position bar.
+    fn no_vol(l: &str) -> String {
+        match (l.find("vol ▕"), l.find('▏')) {
+            (Some(a), Some(b)) if b > a => format!("{}{}", &l[..a], &l[b..]),
+            _ => l.to_string(),
+        }
+    }
+
     /// The rows of NOW's position line and headline: the row holding
     /// `marker`, and the one under it.
     fn now_rows<'a>(s: &'a str, marker: &str) -> (&'a str, &'a str) {
@@ -1822,6 +1828,7 @@ pub(crate) mod tests {
             // No bar in the header (its first rows).
             let header: Vec<&str> = s.lines().take(3).collect();
             for l in &header {
+                let l = no_vol(l);
                 assert!(!l.contains('█') && !l.contains('░'), "{l}");
                 assert!(!l.contains("10:00 / 20:00"), "{l}");
             }
@@ -1837,7 +1844,11 @@ pub(crate) mod tests {
             assert!(full >= 4 && full.abs_diff(empty) <= 1, "{line}");
             // One bar on the whole screen (the timeline's "now" row shows
             // the time too, without a bar).
-            assert_eq!(s.lines().filter(|l| l.contains('█')).count(), 1, "one bar");
+            assert_eq!(
+                s.lines().filter(|l| no_vol(l).contains('█')).count(),
+                1,
+                "one bar"
+            );
             assert!(!s.contains("JINGLE ·"), "{s}");
 
             // A jingle airs: the line is the jingle's.
@@ -1854,7 +1865,11 @@ pub(crate) mod tests {
             let (line, under) = now_rows(&s, "JINGLE · NEWS · 0:07 / 0:18");
             assert!(line.contains('█') && line.contains('░'), "{line}");
             assert!(!line.contains("10:00 / 20:00"), "the music line is gone");
-            assert_eq!(s.lines().filter(|l| l.contains('█')).count(), 1, "one bar");
+            assert_eq!(
+                s.lines().filter(|l| no_vol(l).contains('█')).count(),
+                1,
+                "one bar"
+            );
             // The headline window: its start, cut to the row.
             assert!(under.contains("Merged: the timeline"), "{under}");
             assert!(!under.contains("oldest first"), "too long to fit: {under}");

@@ -12,13 +12,14 @@ use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, Local, TimeDelta, Utc};
 
 use crate::app::App;
-use crate::jingles::{self, Jingle, Origin};
+use crate::jingles::{self, Jingle};
 use crate::kind::{Kind, KindInfo};
 use crate::playlist;
 use crate::schedule::{Entry, Schedule, When};
 use crate::segments::AiredRec;
 use crate::station::{OnAir, Past};
 use crate::tui::clock;
+use crate::voicing::{Label, Queue};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -47,6 +48,8 @@ pub struct Row {
     pub entry: Option<u64>,
     /// The jingle (its key) this row airs or aired, if known.
     pub jingle: Option<String>,
+    /// The episode (its index in the list) this row plays or played.
+    pub episode: Option<usize>,
     /// A jingle being written for this place (its job id, stable while
     /// other writes finish).
     pub pending: Option<u64>,
@@ -70,6 +73,7 @@ impl Row {
             detail: None,
             entry: None,
             jingle: None,
+            episode: None,
             pending: None,
             slot: None,
             aired: None,
@@ -97,17 +101,16 @@ pub struct PendingRow {
     pub state: String,
 }
 
-/// What runs for each script: being written again, voiced, or failed.
+/// What runs for each script: being written again, voiced (or queued
+/// for the voice), or failed.
 #[derive(Clone, Debug, Default)]
 pub struct Progress {
-    /// Script ids being voiced, with seconds so far.
-    pub voicing: HashMap<String, u64>,
+    /// The voice's work: what is voiced, voicing, queued or failed.
+    pub voice: Queue,
     /// Script ids being written again (regenerate).
     pub writing: HashSet<String>,
     /// Script ids whose last job failed, and why.
     pub failed: HashMap<String, String>,
-    /// The automatic voice worker runs: text-only jingles are queued, not waiting for v.
-    pub auto_voice: bool,
 }
 
 pub struct Input<'a> {
@@ -144,7 +147,8 @@ fn secs(d: f64) -> TimeDelta {
     TimeDelta::milliseconds((d.max(0.) * 1000.) as i64)
 }
 
-/// "ready 0:11", "voicing 12 s", "writing…", "failed", "text only".
+/// "voiced 0:11", "⠋ voicing 12 s (≈35 s)", "queued #2", "voice failed:
+/// ...", "writing…", "failed (see LOG)", "text only - press v".
 pub fn voice_state(j: Option<&Jingle>, progress: &Progress) -> String {
     let Some(j) = j else {
         return "missing".into();
@@ -152,24 +156,10 @@ pub fn voice_state(j: Option<&Jingle>, progress: &Progress) -> String {
     if progress.writing.contains(&j.id) {
         return "writing…".into();
     }
-    if let Some(s) = progress.voicing.get(&j.id) {
-        return format!("voicing {s} s");
+    match progress.voice.label(j) {
+        Label::TextOnly if progress.failed.contains_key(&j.id) => "failed (see LOG)".into(),
+        label => label.text(),
     }
-    if let Some(d) = j.duration() {
-        let lib = if j.origin == Origin::Library {
-            " (library)"
-        } else {
-            ""
-        };
-        return format!("ready {}{lib}", clock(d));
-    }
-    if progress.failed.contains_key(&j.id) {
-        return "failed (see LOG)".into();
-    }
-    if progress.auto_voice {
-        return "in voice queue".into();
-    }
-    "text only - press v".into()
 }
 
 /// How long a jingle takes: its audio, else an estimate from its text.
@@ -296,11 +286,15 @@ pub fn plan(input: &Input) -> Plan {
                     String::new()
                 };
                 let title = label.split_once(": ").map_or(label.as_str(), |(_, t)| t);
-                rows.push(Row::new(
+                let mut r = Row::new(
                     Some(*started),
                     Tone::Past,
                     format!("{num}{title} · played {}–{}", clock(*from), clock(*to)),
-                ));
+                );
+                r.episode = (*number > 0)
+                    .then(|| app.episodes.iter().position(|e| e.number == *number))
+                    .flatten();
+                rows.push(r);
             }
             // Jingle airings come from aired/ (below): every airing, from
             // this run and earlier ones.
@@ -399,6 +393,7 @@ pub fn plan(input: &Input) -> Plan {
             ));
         }
         let mut r = Row::new(Some(now), Tone::Now, text);
+        r.episode = Some(app.current);
         r.slot = Some(When::At {
             at: (now + TimeDelta::minutes(1)).with_timezone(&chrono::Utc),
         });
@@ -486,6 +481,7 @@ pub fn plan(input: &Input) -> Plan {
                       start_pos: f64,
                       end: DateTime<Local>,
                       ep_number: u32,
+                      ep_index: usize,
                       ep_length: f64,
                       cursor: &mut DateTime<Local>,
                       note: &mut dyn FnMut(DateTime<Local>, &str, &str)| {
@@ -520,6 +516,7 @@ pub fn plan(input: &Input) -> Plan {
                 r.slot = Some(When::At {
                     at: back.with_timezone(&chrono::Utc),
                 });
+                r.episode = Some(ep_index);
                 rows.push(r);
             }
         }
@@ -532,6 +529,7 @@ pub fn plan(input: &Input) -> Plan {
             position,
             ep_end,
             ep.number,
+            app.current,
             duration,
             &mut cursor,
             &mut note_next,
@@ -588,6 +586,7 @@ pub fn plan(input: &Input) -> Plan {
             } else {
                 crate::schedule::before_episode(e)
             });
+            r.episode = Some(index);
             rows.push(r);
             let Some(length) = length else { break };
             let end = start + secs(length);
@@ -599,6 +598,7 @@ pub fn plan(input: &Input) -> Plan {
                 0.,
                 end,
                 e.number,
+                index,
                 length,
                 &mut c,
                 &mut note_next,
@@ -768,6 +768,7 @@ pub fn voiced_label(j: &Jingle, now: DateTime<Local>, relative_hours: f64) -> Op
 mod tests {
     use super::*;
     use crate::app::tests::episodes;
+    use crate::jingles::Origin;
     use crate::mpv::Event;
     use crate::schedule::in_minutes;
     use chrono::Utc;
@@ -852,6 +853,8 @@ mod tests {
             title: title.into(),
             text: text.into(),
             created: None,
+            priority: 0,
+            expires: None,
             created_guessed: false,
             voiced_at: None,
             voiced_guessed: false,
@@ -1176,7 +1179,10 @@ mod tests {
         let a = App::new(episodes(3), 0, String::new(), 100);
         let schedule = Schedule::default();
         let progress = Progress {
-            auto_voice: true,
+            voice: Queue {
+                worker: true,
+                ..Queue::default()
+            },
             ..Default::default()
         };
         let mut p = plan(&Input {
