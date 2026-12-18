@@ -425,6 +425,18 @@ impl App {
         Some(Command::SeekTo(target))
     }
 
+    /// Sets the volume (a click or a drag on the volume slider); None
+    /// when it does not change.
+    pub fn set_volume(&mut self, volume: u32) -> Option<Command> {
+        let volume = volume.min(playlist::MAX_VOLUME);
+        if volume == self.volume {
+            return None;
+        }
+        self.volume = volume;
+        self.note(format!("volume {volume}"));
+        Some(Command::SetVolume(volume))
+    }
+
     /// A seek to `target` seconds (clamped like the arrow seeks): a click
     /// or a drag on the progress bar.
     pub fn seek_abs(&mut self, target: f64) -> Option<Command> {

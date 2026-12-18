@@ -28,8 +28,19 @@ pub const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// What a held left button drags.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Drag {
-    Progress { x: u16, width: u16 },
-    Slider { x: u16, width: u16 },
+    Progress {
+        x: u16,
+        width: u16,
+    },
+    Slider {
+        x: u16,
+        width: u16,
+    },
+    /// The volume slider's cells.
+    Volume {
+        x: u16,
+        width: u16,
+    },
 }
 
 pub struct Ui {
@@ -321,9 +332,22 @@ impl Ui {
         let (x, y) = (ev.column, ev.row);
         match ev.kind {
             MouseEventKind::Down(MouseButton::Left) => {
-                let Some(target) = self.hits.at(x, y).cloned() else {
+                let Some((rect, target)) = self.hits.rect_at(x, y).map(|(r, t)| (r, t.clone()))
+                else {
                     return vec![];
                 };
+                if target == Target::VolumeBar {
+                    // The cells sit between the two edges.
+                    let (x0, width) = (rect.x + 1, rect.width.saturating_sub(2));
+                    self.last_click = None;
+                    self.drag = Some(Drag::Volume { x: x0, width });
+                    self.drag_column = Some(x);
+                    return self.station.set_volume(
+                        mouse::volume_at(x, x0, width),
+                        time_pos,
+                        Instant::now(),
+                    );
+                }
                 let double = self.last_click.as_ref().is_some_and(|(t, at)| {
                     *t == target && now.saturating_duration_since(*at) < DOUBLE_CLICK
                 });
@@ -350,6 +374,11 @@ impl Ui {
                     self.drag_column = Some(x);
                     let out = self.form.set_fraction(fraction(x, x0, width));
                     self.form_out(out)
+                }
+                Some(Drag::Volume { x: x0, width }) => {
+                    self.drag_column = Some(x);
+                    let v = mouse::volume_at(x, x0, width);
+                    self.station.set_volume(v, time_pos, Instant::now())
                 }
                 None => vec![],
             },
@@ -412,7 +441,11 @@ impl Ui {
                     .station
                     .key(Key::PlayPause, time_pos, self.page, Instant::now());
             }
-            Target::Volume => self.station.say("volume: scroll the wheel on it (or +/-)"),
+            Target::Volume => self
+                .station
+                .say("volume: click or drag the bar, scroll the wheel on it (or +/-)"),
+            // Handled in `mouse` (it needs the rectangle).
+            Target::VolumeBar => {}
             Target::TimelineRow {
                 index,
                 entry,
@@ -728,7 +761,7 @@ mod tests {
         let mut r = rig("hits");
         let checks: Vec<(&str, Target)> = vec![
             ("SAMURAI RADIO", Target::Pane(Pane::Header)),
-            ("vol 70   ", Target::Volume),
+            ("vol ▕███████░░░▏ 70", Target::Volume),
             (
                 "written by hand · in 12 min",
                 Target::TimelineRow {
@@ -917,13 +950,108 @@ mod tests {
         );
         println!("  -> fade out (pause)");
         // The wheel on the volume.
-        let (x, y) = r.locate("vol 70   ");
+        let (x, y) = r.locate("vol ▕███████░░░▏ 70");
         r.wheel(x, y, true);
         assert_eq!(r.ui.station.app.volume, 75);
         r.wheel(x, y, false);
         r.wheel(x, y, false);
         assert_eq!(r.ui.station.app.volume, 65);
         println!("  -> volume 70 -> 75 -> 65");
+    }
+
+    /// Clicks and drags the volume slider of the screen drawn last
+    /// (`redraw` draws the screen again after each event).
+    fn slider_by_mouse(r: &mut Rig, redraw: &dyn Fn(&mut Rig)) {
+        let set = |outs: &[Out]| {
+            outs.iter()
+                .find_map(|o| match o {
+                    Out::SegmentVolume(v) => Some(*v as u32),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("no volume out in {outs:?}"))
+        };
+        let (bar, _) = r.find(|t| *t == Target::VolumeBar);
+        let (x0, y) = (bar.x + 1, bar.y);
+        let ev = |r: &mut Rig, kind, x| {
+            r.t += Duration::from_secs(1);
+            let outs = r.ui.mouse(
+                MouseEvent {
+                    kind,
+                    column: x,
+                    row: y,
+                    modifiers: KeyModifiers::NONE,
+                },
+                None,
+                r.t,
+            );
+            redraw(r);
+            outs
+        };
+        // A click on the 4th cell: 40.
+        println!("  click   ({:>3},{y:>2}) on the 4th cell", x0 + 3);
+        let v = set(&ev(r, MouseEventKind::Down(MouseButton::Left), x0 + 3));
+        assert_eq!((v, r.ui.station.app.volume), (40, 40));
+        // Drag right to the last cell (and off the end): 100.
+        println!("  drag    ({:>3},{y:>2}) the last cell", x0 + 9);
+        let v = set(&ev(r, MouseEventKind::Drag(MouseButton::Left), x0 + 9));
+        assert_eq!(v, 100);
+        assert!(
+            ev(r, MouseEventKind::Drag(MouseButton::Left), x0 + 9).is_empty(),
+            "the same column: nothing"
+        );
+        println!("  drag    ({:>3},{y:>2}) past the left edge", x0 - 3);
+        let v = set(&ev(r, MouseEventKind::Drag(MouseButton::Left), x0 - 3));
+        assert_eq!(v, 0, "dragged past the left edge: mute");
+        println!("  drag    ({:>3},{y:>2}) the 7th cell", x0 + 6);
+        set(&ev(r, MouseEventKind::Drag(MouseButton::Left), x0 + 6));
+        ev(r, MouseEventKind::Up(MouseButton::Left), x0 + 6);
+        assert_eq!(r.ui.station.app.volume, 70);
+        assert!(
+            ev(r, MouseEventKind::Drag(MouseButton::Left), x0).is_empty(),
+            "released"
+        );
+        // The wheel on the bar still steps by 5.
+        r.t += Duration::from_secs(1);
+        r.ui.mouse(
+            MouseEvent {
+                kind: MouseEventKind::ScrollUp,
+                column: x0 + 2,
+                row: y,
+                modifiers: KeyModifiers::NONE,
+            },
+            None,
+            r.t,
+        );
+        assert_eq!(r.ui.station.app.volume, 75);
+        println!("  -> volume 40 -> 100 -> 0 -> 70, wheel 75");
+    }
+
+    #[test]
+    fn the_volume_slider_clicks_and_drags_on_the_wide_header() {
+        println!("the volume slider, 170x60 header:");
+        let mut r = rig("vol-wide");
+        assert!(r.draw().contains("vol ▕███████░░░▏ 70   "));
+        slider_by_mouse(&mut r, &|r| {
+            r.draw();
+        });
+        let screen = r.draw();
+        assert!(screen.contains("vol ▕████████░░▏ 75 "), "{screen}");
+    }
+
+    #[test]
+    fn the_volume_slider_clicks_and_drags_on_the_compact_screen() {
+        println!("the volume slider, 80x30:");
+        let mut r = rig("vol-compact");
+        let draw80 = |r: &mut Rig| {
+            r.ui.size = (80, 30);
+            let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
+            let home = r.home.clone();
+            terminal.draw(|f| r.ui.draw(f, &home)).unwrap();
+        };
+        draw80(&mut r);
+        let (bar, _) = r.find(|t| *t == Target::VolumeBar);
+        assert!(bar.x + bar.width <= 80, "{bar:?}");
+        slider_by_mouse(&mut r, &draw80);
     }
 
     #[test]

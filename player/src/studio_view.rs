@@ -594,9 +594,14 @@ fn draw_header(frame: &mut Frame, station: &Station, view: &View, area: Rect) {
         left.push((Span::raw("   "), None));
         left.push((Span::styled(next, Style::default().fg(Color::Yellow)), None));
     }
-    // The volume and the clock on the right.
-    let volume = format!("vol {}", app.volume);
-    let right_w = (volume.width() + 3 + clock_text.width()) as u16;
+    // The volume slider and the clock on the right.
+    let mut right = mouse::volume_parts(app.volume, Style::default().fg(Color::Cyan));
+    right.push((Span::raw("  "), None));
+    right.push((
+        Span::styled(clock_text, Style::default().add_modifier(BOLD)),
+        None,
+    ));
+    let right_w = right.iter().map(|(s, _)| s.content.width()).sum::<usize>() as u16;
     let room = top.width.saturating_sub(right_w + 1);
     let left_area = Rect { width: room, ..top };
     frame.render_widget(Paragraph::new(hot_line(left_area, left)), left_area);
@@ -605,20 +610,7 @@ fn draw_header(frame: &mut Frame, station: &Station, view: &View, area: Rect) {
         width: right_w.min(top.width),
         ..top
     };
-    let right = hot_line(
-        right_area,
-        vec![
-            (
-                Span::styled(volume, Style::default().fg(Color::Cyan)),
-                Some(Target::Volume),
-            ),
-            (Span::raw("   "), None),
-            (
-                Span::styled(clock_text, Style::default().add_modifier(BOLD)),
-                None,
-            ),
-        ],
-    );
+    let right = hot_line(right_area, right);
     frame.render_widget(Paragraph::new(right), right_area);
 }
 
@@ -1439,6 +1431,15 @@ pub(crate) mod tests {
         };
     }
 
+    /// The row without the header's volume slider (vol ▕███░░▏ 70),
+    /// which is not a position bar.
+    fn no_vol(l: &str) -> String {
+        match (l.find("vol ▕"), l.find('▏')) {
+            (Some(a), Some(b)) if b > a => format!("{}{}", &l[..a], &l[b..]),
+            _ => l.to_string(),
+        }
+    }
+
     /// The rows of NOW's position line and headline: the row holding
     /// `marker`, and the one under it.
     fn now_rows<'a>(s: &'a str, marker: &str) -> (&'a str, &'a str) {
@@ -1463,6 +1464,7 @@ pub(crate) mod tests {
             // No bar in the header (its first rows).
             let header: Vec<&str> = s.lines().take(3).collect();
             for l in &header {
+                let l = no_vol(l);
                 assert!(!l.contains('█') && !l.contains('░'), "{l}");
                 assert!(!l.contains("10:00 / 20:00"), "{l}");
             }
@@ -1478,7 +1480,7 @@ pub(crate) mod tests {
             assert!(full >= 4 && full.abs_diff(empty) <= 1, "{line}");
             // One bar on the whole screen (the timeline's "now" row shows
             // the time too, without a bar).
-            assert_eq!(s.lines().filter(|l| l.contains('█')).count(), 1, "one bar");
+            assert_eq!(s.lines().filter(|l| no_vol(l).contains('█')).count(), 1, "one bar");
             assert!(!s.contains("JINGLE ·"), "{s}");
 
             // A jingle airs: the line is the jingle's.
@@ -1495,7 +1497,7 @@ pub(crate) mod tests {
             let (line, under) = now_rows(&s, "JINGLE · NEWS · 0:07 / 0:18");
             assert!(line.contains('█') && line.contains('░'), "{line}");
             assert!(!line.contains("10:00 / 20:00"), "the music line is gone");
-            assert_eq!(s.lines().filter(|l| l.contains('█')).count(), 1, "one bar");
+            assert_eq!(s.lines().filter(|l| no_vol(l).contains('█')).count(), 1, "one bar");
             // The headline window: its start, cut to the row.
             assert!(under.contains("Merged: the timeline"), "{under}");
             assert!(!under.contains("oldest first"), "too long to fit: {under}");
