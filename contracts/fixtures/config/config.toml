@@ -1,0 +1,19 @@
+# Samurai Radio settings: one table per program. Edit by hand or from the TUI (s).
+# Running programs pick up changes within a second. Missing keys use the defaults.
+
+[player]
+hiss = 0.55
+duck_level = 15
+
+[writer]
+repos = ""
+languages = "ru,es"
+
+[writer.sources]
+orgs = ["HealthSamurai"]
+repos = ["HealthSamurai/aidbox-docs"]
+blog = "https://www.health-samurai.io/rss.xml"
+
+[voice]
+speed = 1.05
+bake_effect = true

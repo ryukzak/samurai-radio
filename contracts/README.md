@@ -27,13 +27,36 @@ once the readers on master accept them.
 
 ## Settings (v1)
 
-Every setting is changed from the station TUI. Each track prints a descriptor with
-`<binary> settings --schema` (`settings.v1.schema.json`); the TUI draws a generic form from it and writes
-`$RADIO_HOME/config/<track>.toml` (tmp + rename). Only the TUI writes `config/`; each track reads only its
-own file and reloads it on change. Fixture: `fixtures/settings/voice.settings.json`.
+All settings live in ONE file: `$RADIO_HOME/config.toml`, with one table per track:
+
+```toml
+[player]          # keys from `radio-player settings --schema`
+hiss = 0.55
+
+[writer]          # keys from `radio-writer settings --schema`
+repos = ""
+
+[writer.sources]  # GitHub / blog collectors (was the top-level writer.toml)
+orgs = ["HealthSamurai"]
+
+[voice]           # keys from `radio-voice settings --schema`
+speed = 1.05
+```
+
+- Each track prints a descriptor with `<binary> settings --schema` (`settings.v1.schema.json`); the TUI
+  draws a generic form from it. A key that is absent means the track's default.
+- The file is meant to be edited by hand too (any editor). Writers (the TUI, `radio-writer setup`) change only
+  their own keys, keep comments, key order and the other tables (format-preserving edit), and save with
+  tmp + rename.
+- Every running program re-reads `config.toml` once a second (mtime/size check) and applies changed values
+  without a restart. A file that does not parse, or a value of the wrong type or out of range, is reported
+  (TUI log / worker status) and the last good values stay in force; unknown keys are ignored with a warning.
+- Migration: when `config.toml` does not exist, the first program to start creates it from the old
+  `config/<track>.toml` files and the top-level `writer.toml` (as `[writer.sources]`), then renames those to
+  `*.migrated`. Fixture: `fixtures/settings/voice.settings.json`, `fixtures/config/config.toml`.
 
 Live radio effect: a segment may set `"effect": "am_1930s"`, meaning its audio is dry speech and the
-player applies the 1930s radio chain live (mpv lavfi), using the "Radio sound" group of `config/player.toml`
+player applies the 1930s radio chain live (mpv lavfi), using the "Radio sound" group of `[player]` in `config.toml`
 (hiss, crackle, hum, band, saturation, echo, wow/flutter). Changes are heard immediately.
 
 ## Jingle library (on demand)
