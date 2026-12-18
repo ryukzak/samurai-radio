@@ -163,6 +163,48 @@ ok "RESTART_MODE=kill: SIGTERM at once, relaunched on $(printf '%.9s' "$C6")"
 stop_station
 ok "second run stopped, no leftover processes"
 
+# 7. ST-6: the build at start fails, but a previous build exists: on air with it, status error says why.
+: >"$FAKE/cargo_fail"
+n=$(count "player start")
+start_station
+wait_for "on air with the old build" is_count "player start" $((n + 1))
+wait_for "status error at start" has 'build at start failed' "$H/status/station.status.json"
+has '"state":"error"' "$H/status/station.status.json" || fail "status state after a failed start build"
+rm -f "$FAKE/cargo_fail"
+ok "startup build failed: on air with the previous build, status error"
+
+# 8. ST-1: a second station on the same RADIO_HOME is refused; the first keeps its status and its player.
+code=0
+env PATH="$T/bin:$PATH" STATION_ROOT="$R" RADIO_HOME="$H" NO_RENDER=1 NO_BUILD=1 "$ST" </dev/null \
+  >"$T/second.out" 2>&1 || code=$?
+[ "$code" = 1 ] || fail "second station: exit $code"
+has "another station is already on air" "$T/second.out" || fail "second station: no message"
+sleep 1
+[ "$(count "player start")" = $((n + 1)) ] || fail "second station started a player"
+has '"state":"stopped"' "$H/status/station.status.json" && fail "second station wrote stopped"
+ok "a second station on the same home exits 1 ('another station is already on air'), the first is untouched"
+
+# 9. ST-2: the voice worker dies: logged, reported, started again.
+v=$(count "voice watch")
+pkill -f "$R/voice/target/release/radio-voice" || fail "no voice worker to kill"
+wait_for "voice exit logged" has "voice worker exited" "$H/logs/station.log"
+wait_for "voice restarted" is_count "voice watch" $((v + 1))
+ok "voice worker killed: logged, restarted after the backoff"
+
+# 10. ST-5: the station is killed hard; the next start stops what it left and runs one player, one voice.
+kill -9 "$SPID"; wait "$SPID" 2>/dev/null || true; SPID=""
+sleep 0.5
+pgrep -f "$R/player/target/release/radio-player" >/dev/null || fail "expected an orphaned player"
+n=$(count "player start")
+start_station NO_BUILD=1
+wait_for "relaunch after kill -9" is_count "player start" $((n + 1))
+has "killed hard" "$H/logs/station.log" || fail "stale lock not logged"
+sleep 1
+[ "$(pgrep -f "$R/player/target/release/radio-player" | wc -l | tr -d ' ')" = 1 ] || fail "two players after kill -9"
+[ "$(pgrep -f "$R/voice/target/release/radio-voice" | wc -l | tr -d ' ')" = 1 ] || fail "two voice workers after kill -9"
+stop_station
+ok "after kill -9 the next start stopped the leftovers: one player, one voice; quit leaves nothing behind"
+
 echo "--- station.log (real output)"; cat "$H/logs/station.log"
 echo "--- fake binaries were called with"; cat "$CALLS"
 echo "PASS: $PASS checks"

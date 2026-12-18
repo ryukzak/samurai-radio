@@ -35,6 +35,8 @@ STATE=$RADIO_HOME/state/station.json
 RESTART=$RADIO_HOME/control/restart.json
 PIDFILE=$RADIO_HOME/state/station.player.pid
 KILLED=$RADIO_HOME/state/station.kill-restart
+LOCK=$RADIO_HOME/state/station.lock
+VOICE_ERR=$RADIO_HOME/state/station.voice-error
 
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 log() { echo "$(now) $*" >>"$LOG"; }
@@ -42,11 +44,17 @@ master() { git -C "$ROOT" rev-parse --verify -q "refs/heads/$BRANCH"; }
 short() { printf '%.9s' "$1"; }
 json_str() { printf '%s' "$1" | tr '\n\r\t' '   ' | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 # put FILE CONTENT: write through FILE.tmp + rename, so readers never see half a file.
-put() { printf '%s\n' "$2" >"$1.tmp" && mv "$1.tmp" "$1"; }
+# The tmp name is per shell process, so two writers never share one (ST-1).
+put() { printf '%s\n' "$2" >"$1.$$.tmp" && mv "$1.$$.tmp" "$1"; }
 # status STATE MESSAGE: status/station.status.json (status v1; the track enum has no "station" yet, so the
 # supervisor reports as part of the player: see integration/CHECKPOINT.md, decisions).
+# Never fatal under set -e: a failed status write must not kill the watcher (ST-1).
 status() {
-  put "$STATUS" "{\"v\":1,\"track\":\"player\",\"state\":\"$1\",\"message\":\"station: $(json_str "$2")\",\"updated_at\":\"$(now)\",\"pid\":$$}"
+  _st=$1; _msg=$2
+  # A voice worker that died in the last 5 minutes is an error the station reports (ST-2).
+  if [ "$_st" != stopped ] && [ -n "$(find "$VOICE_ERR" -mmin -5 2>/dev/null)" ]; then _st=error; _msg="$_msg; $(cat "$VOICE_ERR")"; fi
+  set -- "$_st" "$_msg"
+  put "$STATUS" "{\"v\":1,\"track\":\"player\",\"state\":\"$1\",\"message\":\"station: $(json_str "$2")\",\"updated_at\":\"$(now)\",\"pid\":$$}" || log "cannot write $STATUS"
 }
 state_field() { [ -f "$STATE" ] && sed -n "s/.*\"$1\" *: *\"\([^\"]*\)\".*/\1/p" "$STATE" | head -n 1; }
 # kill_tree PID: PID and everything it started (a worker's cargo, sleep, ...).
@@ -78,6 +86,7 @@ request_restart() {
 watcher() {
   trap - EXIT INT TERM HUP
   seen=$(master || true); st=idle; msg="on air, watching $BRANCH at $(short "$seen")"
+  if [ -n "$START_ERR" ]; then st=error; msg="$START_ERR; $msg"; fi
   while :; do
     status "$st" "$msg"
     sleep "$POLL"
@@ -132,20 +141,59 @@ merge_news() {
   [ -z "$cur" ] || put "$STATE" "{\"last_commit\":\"$cur\",\"last_start\":\"$(now)\"${since:+,\"news_since\":\"$since\"}}"
 }
 
+# The voice worker, supervised (ST-2): when it exits it is logged, reported in the status and started again
+# after a backoff (5 s, doubling to 60 s; back to 5 s after a run of a minute or more).
+voice_loop() {
+  trap - EXIT INT TERM HUP
+  _back=5
+  while :; do
+    _t0=$(date +%s)
+    "$RADIO_VOICE_BIN" watch >>"$RADIO_HOME/logs/voice-watch.log" 2>&1 &
+    _vp=$!; log "voice worker: radio-voice watch (pid $_vp)"
+    _vc=0; wait "$_vp" || _vc=$?
+    if [ $(($(date +%s) - _t0)) -ge 60 ]; then _back=5; fi
+    _e=$(tail -n 1 "$RADIO_HOME/logs/voice-watch.log" 2>/dev/null | cut -c1-160 || true)
+    log "voice worker exited $_vc: restarting in ${_back}s (${_e})"
+    put "$VOICE_ERR" "voice worker exited $_vc at $(now), restarting: $_e" || true
+    sleep "$_back"
+    _back=$((_back * 2)); [ "$_back" -le 60 ] || _back=60
+  done
+}
 start_voice() {
   [ "${NO_VOICE:-0}" = 1 ] && return 0
-  "$RADIO_VOICE_BIN" watch >>"$RADIO_HOME/logs/voice-watch.log" 2>&1 &
-  VOICE_PID=$!; : >"$RADIO_HOME/state/station.voice-started"
-  log "voice worker: radio-voice watch (pid $VOICE_PID)"
+  rm -f "$VOICE_ERR"
+  voice_loop &
+  VOICE_PID=$!; : >"$RADIO_HOME/state/station.voice-started"; echo "$VOICE_PID" >"$LOCK/voice.pid"
 }
 
-PIDS=""; VOICE_PID=""; PLAYER_PID=""; DONE=0
+# --- one station per RADIO_HOME (ST-1, ST-5) ----------------------------------------------------------------
+# $LOCK is a directory (mkdir is atomic) holding the station's pid and its workers' pids. A live holder: refuse.
+# A dead one (killed hard): stop the workers it left behind, then take over.
+if ! mkdir "$LOCK" 2>/dev/null; then
+  old=$(cat "$LOCK/pid" 2>/dev/null || true)
+  if [ -n "$old" ] && kill -0 "$old" 2>/dev/null; then
+    echo "station.sh: another station is already on air on $RADIO_HOME (pid $old); quit it first" >&2
+    exit 1
+  fi
+  log "a station that was killed hard (pid ${old:-?}) left $LOCK: stopping what it left running"
+  for f in "$LOCK/watcher.pid" "$LOCK/voice.pid" "$PIDFILE"; do
+    p=$(cat "$f" 2>/dev/null || true)
+    [ -n "$p" ] && kill -0 "$p" 2>/dev/null && { log "stopping leftover pid $p ($(basename "$f"))"; kill_tree "$p"; }
+  done
+  _i=0; p=$(cat "$PIDFILE" 2>/dev/null || true)
+  while [ -n "$p" ] && kill -0 "$p" 2>/dev/null && [ "$_i" -lt 50 ]; do sleep 0.2; _i=$((_i + 1)); done
+  rm -rf "$LOCK"; mkdir "$LOCK"
+fi
+echo $$ >"$LOCK/pid"
+
+PIDS=""; VOICE_PID=""; PLAYER_PID=""; DONE=0; START_ERR=""
 # shellcheck disable=SC2329 # invoked through the traps below
 cleanup() {
   [ "$DONE" = 1 ] && return 0; DONE=1
   for p in $PIDS $VOICE_PID $PLAYER_PID; do kill_tree "$p"; done
-  rm -f "$PIDFILE" "$KILLED"
+  rm -f "$PIDFILE" "$KILLED" "$VOICE_ERR"
   status stopped "off the air"
+  rm -rf "$LOCK"
   log "station stopped"
   if [ -t 1 ] && [ -t 0 ]; then stty sane 2>/dev/null || true; fi
 }
@@ -155,13 +203,25 @@ trap 'cleanup; exit 143' TERM HUP
 
 log "station starting: root $ROOT, $BRANCH at $(short "$(master || true)"), restart mode $RESTART_MODE"
 status starting "building"
-if [ "${NO_BUILD:-0}" != 1 ]; then build_crates "$ROOT" --locked -q; fi
+# A failed build at start (ST-6): go on air with the previous build if there is one, and say so.
+[ "${NO_BUILD:-0}" = 1 ] || echo "=== $(now) build at start" >>"$BUILD_LOG"
+if [ "${NO_BUILD:-0}" != 1 ] && ! build_crates "$ROOT" --locked -q 2>>"$BUILD_LOG"; then
+  err=$(grep -m 1 -E '^(error|fatal)' "$BUILD_LOG" 2>/dev/null || tail -n 1 "$BUILD_LOG")
+  if [ -x "$RADIO_PLAYER_BIN" ] && [ -x "$RADIO_WRITER_BIN" ] && [ -x "$RADIO_VOICE_BIN" ]; then
+    START_ERR="build at start failed: $err (on air with the previous build; log: $BUILD_LOG)"
+    log "$START_ERR"; status error "$START_ERR"
+  else
+    log "build at start failed and there is no previous build: $err (log: $BUILD_LOG)"
+    echo "station.sh: the build failed and there is no previous build to play: $err (log: $BUILD_LOG)" >&2
+    exit 1
+  fi
+fi
 rm -f "$RESTART" "$KILLED"
 if [ "${NO_RENDER:-0}" != 1 ]; then
   "$HERE/render_library.sh" >"$RADIO_HOME/logs/library.log" 2>&1 & PIDS="$PIDS $!"
 fi
 start_voice
-watcher & PIDS="$PIDS $!"
+watcher & PIDS="$PIDS $!"; echo "$!" >"$LOCK/watcher.pid"
 
 # The player runs in the background of this shell (so a restart can signal it) but keeps the terminal: an
 # async command's stdin would be /dev/null, so hand it the real one through fd 3.
