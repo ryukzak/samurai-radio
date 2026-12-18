@@ -466,13 +466,16 @@ fn button(label: &str) -> Span<'static> {
     )
 }
 
+/// A menu title longer than this is shortened (tui-7).
+const MENU_TITLE_MAX: usize = 34;
+
 /// A right-click menu at its place, kept on the screen.
 fn draw_menu(frame: &mut Frame, m: &Menu, area: Rect) {
     let w = m
         .items
         .iter()
         .map(|(l, _)| l.width())
-        .chain([m.title.width()])
+        .chain([m.title.width().min(MENU_TITLE_MAX)])
         .max()
         .unwrap_or(10) as u16
         + 6;
@@ -487,7 +490,8 @@ fn draw_menu(frame: &mut Frame, m: &Menu, area: Rect) {
     };
     mouse::add(r, Target::Pane(Pane::Dialog));
     frame.render_widget(Clear, r);
-    let block = panel(&m.title, true);
+    let title = fit(&m.title, (w as usize).saturating_sub(4));
+    let block = panel(title.trim_end(), true);
     let inner = block.inner(r);
     frame.render_widget(block, r);
     let mut lines = vec![];
@@ -800,7 +804,12 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
     }
     let height = inner.height as usize;
     let past_room = (height / 4).max(1);
-    let default_top = current_line.saturating_sub(past_room) as i64;
+    // Everything fits: start at the top, the first history row too (tui-10).
+    let default_top = if lines.len() <= height {
+        0
+    } else {
+        current_line.saturating_sub(past_room) as i64
+    };
     let max_top = lines.len().saturating_sub(1) as i64;
     let top = (default_top - i64::from(studio.timeline_scroll)).clamp(0, max_top.max(0)) as u16;
     for (y, &i) in line_rows.iter().skip(top as usize).take(height).enumerate() {
