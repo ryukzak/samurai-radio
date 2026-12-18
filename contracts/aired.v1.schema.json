@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://samurai-radio.local/contracts/aired.v1.schema.json",
+  "title": "Aired v1 (player -> writer)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "id", "script_id", "kind", "aired_at", "played_seconds", "completed", "transcript"],
+  "properties": {
+    "v": { "const": 1 },
+    "id": { "type": "string", "description": "Segment id" },
+    "script_id": { "type": "string" },
+    "kind": { "enum": ["breaking", "roundup", "aside", "station_id"] },
+    "aired_at": { "type": "string", "format": "date-time" },
+    "played_seconds": { "type": "number", "minimum": 0 },
+    "completed": { "type": "boolean", "description": "false if skipped or interrupted" },
+    "transcript": { "type": "string" }
+  }
+}

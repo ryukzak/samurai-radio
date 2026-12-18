@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "id": "fx-001-breaking",
+  "script_id": "fx-001-breaking",
+  "kind": "breaking",
+  "priority": 90,
+  "expires_at": "2030-01-01T00:00:00Z",
+  "audio": "fx-001-breaking.m4a",
+  "duration_seconds": 10.7,
+  "loudness_lufs": -16,
+  "transcript": "Stop the presses, Samurai listeners! ... Fresh off the wire: Aidbox just shipped a brand new release! The changelog is longer than my mustache, and twice as handsome. ... Back to the music!"
+}

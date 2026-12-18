@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "id": "fx-002-roundup",
+  "script_id": "fx-002-roundup",
+  "kind": "roundup",
+  "priority": 50,
+  "expires_at": "2030-01-01T00:00:00Z",
+  "audio": "fx-002-roundup.m4a",
+  "duration_seconds": 15.5,
+  "loudness_lufs": -16,
+  "transcript": "Good afternoon, ladies and gentlemen, and welcome back to Samurai Radio! ... Here is your news round-up. Three pull requests merged this morning, one brave soul fixed a flaky test, and a new post landed on the Health Samurai blog. ... Now, stay tuned, because the music never stops!"
+}

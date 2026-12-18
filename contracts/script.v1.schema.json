@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://samurai-radio.local/contracts/script.v1.schema.json",
+  "title": "Script v1 (writer -> voice)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "id", "kind", "priority", "created_at", "expires_at", "target_seconds", "text", "sources"],
+  "properties": {
+    "v": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,120}$" },
+    "kind": { "enum": ["breaking", "roundup", "aside", "station_id"] },
+    "priority": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Higher airs first" },
+    "created_at": { "type": "string", "format": "date-time" },
+    "expires_at": { "type": "string", "format": "date-time" },
+    "target_seconds": { "type": "number", "minimum": 3, "maximum": 180 },
+    "text": { "type": "string", "minLength": 1, "maxLength": 4000, "description": "Plain text. '...' = short pause, blank line = longer pause." },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type"],
+        "properties": {
+          "type": { "enum": ["github", "blog", "discord", "calendar", "station"] },
+          "url": { "type": "string" },
+          "title": { "type": "string" }
+        }
+      }
+    }
+  }
+}

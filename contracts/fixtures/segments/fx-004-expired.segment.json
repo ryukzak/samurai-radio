@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "id": "fx-004-expired",
+  "script_id": "fx-004-expired",
+  "kind": "aside",
+  "priority": 10,
+  "expires_at": "2020-01-01T00:00:00Z",
+  "audio": "fx-004-expired.m4a",
+  "duration_seconds": 2.0,
+  "loudness_lufs": -16,
+  "transcript": "This aside has expired and must never air."
+}

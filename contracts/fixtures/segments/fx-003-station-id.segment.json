@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "id": "fx-003-station-id",
+  "script_id": "fx-003-station-id",
+  "kind": "station_id",
+  "priority": 10,
+  "expires_at": "2030-01-01T00:00:00Z",
+  "audio": "fx-003-station-id.m4a",
+  "duration_seconds": 2.95,
+  "loudness_lufs": -16,
+  "transcript": "You're listening to Samurai Radio! ... Stay tuned!"
+}

@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "id": "fx-004-expired",
+  "kind": "aside",
+  "priority": 10,
+  "created_at": "2026-12-18T10:00:00Z",
+  "expires_at": "2020-01-01T00:00:00Z",
+  "target_seconds": 15,
+  "text": "This aside has expired and must never air.",
+  "sources": [
+    {
+      "type": "station"
+    }
+  ]
+}
