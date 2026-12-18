@@ -1,5 +1,5 @@
 # Shared by jingle.sh and demo_news.sh: station voice + original stings + 1930s AM radio sound.
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
+ROOT=${ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
 WT=${RADIO_WT:-$(dirname "$ROOT")/samurai-radio-wt}
 pick() { for p in "$@"; do [ -x "$p" ] && { echo "$p"; return; }; done; echo "missing binary: $1 (build it: make -C voice build)" >&2; exit 1; }
 VOICE_BIN=$(pick "$ROOT/voice/target/release/radio-voice" "$WT/voice/voice/target/release/radio-voice")
