@@ -1,0 +1,153 @@
+//! T2a: local git history -> radio news scripts, on a throwaway repo built here. Offline only.
+
+use chrono::{Duration, Utc};
+use radio_writer::gitlog::{GitKind, Repo};
+use radio_writer::news::{self, Gen, Origin};
+use std::path::Path;
+use std::process::Command;
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+fn commit(dir: &Path, file: &str, msg: &str) {
+    std::fs::write(dir.join(file), msg).unwrap();
+    git(dir, &["add", file]);
+    git(dir, &["commit", "-q", "-m", msg]);
+}
+
+/// master with a --no-ff merge of track/player, an unmerged track/voice in its own worktree,
+/// one direct commit on master, and an annotated tag.
+fn workshop(root: &Path) -> std::path::PathBuf {
+    let repo = root.join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "master"]);
+    git(&repo, &["config", "commit.gpgsign", "false"]);
+    git(&repo, &["config", "tag.gpgsign", "false"]);
+    commit(&repo, "README", "Initial skeleton");
+    git(&repo, &["checkout", "-q", "-b", "track/player"]);
+    commit(&repo, "player.rs", "player: mpv seek and volume");
+    commit(&repo, "playlist.rs", "player: playlist panel with resume");
+    commit(&repo, "CHECKPOINT", "player: P2 checkpoint report");
+    git(&repo, &["checkout", "-q", "master"]);
+    git(&repo, &["merge", "-q", "--no-ff", "-m", "Merge track/player: seek, playlist, resume (approved)", "track/player"]);
+    commit(&repo, "contracts", "contracts: add git source type");
+    git(&repo, &["tag", "-a", "v0.1.0", "-m", "First on-air build"]);
+    git(&repo, &["branch", "track/voice"]);
+    let wt = root.join("wt-voice");
+    git(&repo, &["worktree", "add", "-q", wt.to_str().unwrap(), "track/voice"]);
+    commit(&wt, "voice.rs", "voice: announcer voice deadbeefcafe1234 on Metal");
+    // Uncommitted work must never reach the news.
+    std::fs::write(wt.join("secret.txt"), "TOP SECRET draft").unwrap();
+    repo
+}
+
+#[test]
+fn finds_every_kind_of_event_and_ranks_the_merge_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = workshop(tmp.path());
+    let now = Utc::now() + Duration::minutes(1);
+    let ev = Repo::open(&repo).unwrap().events(now - Duration::days(7), now).unwrap();
+    let kinds: Vec<GitKind> = ev.iter().map(|e| e.kind).collect();
+    for k in [GitKind::Merge, GitKind::Tag, GitKind::NewBranch, GitKind::Worktree, GitKind::Commits] {
+        assert!(kinds.contains(&k), "missing {k:?} in {kinds:?}");
+    }
+    assert_eq!(ev[0].kind, GitKind::Merge);
+    assert_eq!(ev[0].subject, "track/player");
+    assert_eq!(ev[0].count, 3);
+    assert_eq!(ev[1].kind, GitKind::Tag);
+    let voice: Vec<_> = ev.iter().filter(|e| e.subject == "track/voice").collect();
+    assert!(voice.iter().any(|e| e.kind == GitKind::Worktree));
+    assert!(voice.iter().any(|e| e.kind == GitKind::Commits && e.count == 1));
+    assert!(ev.iter().all(|e| e.details.iter().all(|d| !d.contains("SECRET"))));
+    // Nothing in a window that ends before the repo existed.
+    assert!(Repo::open(&repo).unwrap().events(now - Duration::days(30), now).unwrap().len() == ev.len());
+    let ids: std::collections::HashSet<_> = ev.iter().map(|e| e.id.clone()).collect();
+    assert_eq!(ids.len(), ev.len(), "ids are unique");
+}
+
+#[test]
+fn ids_are_stable_across_runs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = workshop(tmp.path());
+    let now = Utc::now() + Duration::minutes(1);
+    let r = Repo::open(&repo).unwrap();
+    let a: Vec<String> = r.events(now - Duration::days(7), now).unwrap().into_iter().map(|e| e.id).collect();
+    let b: Vec<String> = r.events(now - Duration::days(7), now).unwrap().into_iter().map(|e| e.id).collect();
+    assert_eq!(a, b);
+}
+
+#[test]
+fn offline_scripts_are_speakable_and_valid() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = workshop(tmp.path());
+    let out = tmp.path().join("scripts");
+    let g = Gen { offline: true };
+    let now = Utc::now() + Duration::minutes(1);
+
+    let (intro, o) = news::intro(&g, now);
+    assert_eq!(o, Origin::Template);
+    let ip = news::write_script(&out, &intro).unwrap();
+    assert!(intro.text.contains("Samurai Radio"));
+
+    let (_ev, written) = news::git_news(&g, &repo, now - Duration::days(7), 3, &out, now).unwrap();
+    assert_eq!(written.len(), 3);
+    let mut all = vec![ip];
+    all.extend(written.into_iter().map(|(p, _)| p));
+    for p in &all {
+        let name = p.file_name().unwrap().to_str().unwrap();
+        assert!(name.ends_with(".script.json"));
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+        check_script_v1(&v);
+        let text = v["text"].as_str().unwrap();
+        for bad in ["track/", "deadbeef", "#", "*", "`", "SECRET"] {
+            assert!(!text.contains(bad), "{bad:?} in {text:?}");
+        }
+    }
+    let merge: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&all[1]).unwrap()).unwrap();
+    assert_eq!(merge["kind"], "breaking");
+    assert_eq!(merge["sources"][0]["type"], "git");
+    let t = merge["text"].as_str().unwrap();
+    assert!(t.starts_with("Flash!"), "{t}");
+    assert!(t.to_lowercase().contains("the player track"), "{t}");
+    assert!(t.contains("three commits"), "{t}");
+    assert!(!t.contains("approved"), "{t}");
+    // No temp files left behind.
+    assert!(std::fs::read_dir(&out).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".tmp")));
+}
+
+/// The parts of contracts/script.v1.schema.json a Rust test can check without Python
+/// (the Makefile also runs contracts/validate.py over real output).
+fn check_script_v1(v: &serde_json::Value) {
+    let o = v.as_object().unwrap();
+    let allowed = ["v", "id", "kind", "priority", "created_at", "expires_at", "target_seconds", "text", "sources"];
+    assert!(o.keys().all(|k| allowed.contains(&k.as_str())), "extra keys: {o:?}");
+    assert_eq!(v["v"], 1);
+    let id = v["id"].as_str().unwrap();
+    assert!(id.len() <= 120 && id.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)), "{id}");
+    assert!(["breaking", "roundup", "aside", "station_id"].contains(&v["kind"].as_str().unwrap()));
+    let pr = v["priority"].as_u64().unwrap();
+    assert!(pr <= 100);
+    for k in ["created_at", "expires_at"] {
+        chrono::DateTime::parse_from_rfc3339(v[k].as_str().unwrap()).unwrap();
+    }
+    let ts = v["target_seconds"].as_f64().unwrap();
+    assert!((3.0..=180.0).contains(&ts));
+    let text = v["text"].as_str().unwrap();
+    assert!(!text.is_empty() && text.chars().count() <= 4000);
+    for s in v["sources"].as_array().unwrap() {
+        assert!(["git", "github", "blog", "discord", "calendar", "station"].contains(&s["type"].as_str().unwrap()));
+    }
+}

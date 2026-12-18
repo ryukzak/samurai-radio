@@ -6,13 +6,32 @@ RW  := $(BIN) --home "$(RADIO_HOME)"
 # time + two repos that carry real bot/chore PRs for the filter tests).
 FIXTURE_REPOS := HealthSamurai/hyper-fhir-studio,HealthSamurai/aidbox-docs,HealthSamurai/hyper-fhirchat,HealthSamurai/hyper-specgraph,HealthSamurai/fhirtone,HealthSamurai/fhir-server-performance-benchmark,HealthSamurai/formbox-renderer
 
-.PHONY: build test demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline fixtures clean
+# T2a: local git history -> radio news. Repo to report on, and where the scripts go.
+# Default: the main checkout of this repo (works from a worktree too).
+NEWS_REPO ?= $(abspath $(shell git rev-parse --path-format=absolute --git-common-dir)/..)
+NEWS_OUT  ?= target/demo-news-text
+
+.PHONY: build test demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline fixtures clean
 build:
 	cargo build --release --quiet
 
-# Offline: replays tests/data, never calls gh or the network.
-test:
+# Offline: replays tests/data and builds throwaway git repos; never calls gh, claude or the network.
+# Then an offline intro + git-news run on this repo, checked by contracts/validate.py.
+test: build
 	cargo test
+	rm -rf target/test-news && mkdir -p target/test-news
+	$(BIN) intro --out-dir target/test-news --offline >/dev/null
+	$(BIN) git-news --repo .. --since 30d --max 3 --out-dir target/test-news --offline >/dev/null
+	python3 ../contracts/validate.py target/test-news
+
+# T2a: intro jingle + the top news story from the main repo's last 7 days, words by the
+# signed-in Claude CLI (falls back to templates if claude fails). Prints both scripts' text.
+demo-news-text: build
+	rm -rf $(NEWS_OUT) && mkdir -p $(NEWS_OUT)
+	$(BIN) intro --out-dir $(NEWS_OUT) > $(NEWS_OUT)/files.txt
+	$(BIN) git-news --repo $(NEWS_REPO) --since 7d --max 1 --out-dir $(NEWS_OUT) >> $(NEWS_OUT)/files.txt
+	@python3 ../contracts/validate.py $(NEWS_OUT)
+	@echo; $(BIN) show $$(cat $(NEWS_OUT)/files.txt)
 
 # Interactive wizard (6 steps), then what would be announced from the last 7 days.
 demo-t1: build

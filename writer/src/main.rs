@@ -7,10 +7,10 @@ use radio_writer::fixtures::{self, Fixture};
 use radio_writer::gh::GhCli;
 use radio_writer::setup::{self, SetupArgs};
 use radio_writer::store::Store;
-use radio_writer::{paths, preview};
+use radio_writer::{gitlog, news, paths, preview};
 use std::path::PathBuf;
 
-/// Samurai Radio writer: collects GitHub + blog news for the station (T1: no LLM yet).
+/// Samurai Radio writer: turns local git history into 1930s radio news scripts.
 #[derive(Parser)]
 #[command(name = "radio-writer", version)]
 struct Cli {
@@ -23,6 +23,32 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Write the opening station ident ("Good evening, ladies and gentlemen ...").
+    Intro {
+        #[arg(long)]
+        out_dir: PathBuf,
+        /// Use the built-in template instead of the Claude CLI.
+        #[arg(long)]
+        offline: bool,
+    },
+    /// Read a local git repo's history and write radio news scripts for the top stories.
+    GitNews {
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        /// Look back: 7d, 24h, 2w or a date (YYYY-MM-DD).
+        #[arg(long, default_value = "7d")]
+        since: String,
+        /// How many stories to write.
+        #[arg(long, default_value_t = 1)]
+        max: usize,
+        #[arg(long)]
+        out_dir: PathBuf,
+        /// Use the built-in templates instead of the Claude CLI.
+        #[arg(long)]
+        offline: bool,
+    },
+    /// Print the spoken text of script files.
+    Show { files: Vec<PathBuf> },
     /// Six-step wizard that writes $RADIO_HOME/writer.toml (interactive, or --yes with flags).
     Setup(SetupFlags),
     /// Fetch new events into $RADIO_HOME/writer.db (dedupe by id).
@@ -129,6 +155,42 @@ fn run() -> Result<()> {
     let cli = Cli::parse();
     let home = cli.home.clone().unwrap_or_else(paths::default_radio_home);
     match cli.cmd {
+        Cmd::Intro { out_dir, offline } => {
+            let (s, origin) = news::intro(&news::Gen { offline }, Utc::now());
+            let p = news::write_script(&out_dir, &s)?;
+            eprintln!("intro written ({})", origin_str(origin));
+            println!("{}", p.display());
+        }
+        Cmd::GitNews { repo, since, max, out_dir, offline } => {
+            let now = Utc::now();
+            let since_ts = gitlog::parse_since(&since, now)?;
+            let g = news::Gen { offline };
+            let (events, written) = news::git_news(&g, &repo, since_ts, max, &out_dir, now)?;
+            eprintln!("git news from {} since {since} ({} events):", repo.display(), events.len());
+            for (i, e) in events.iter().enumerate() {
+                let mark = if i < max { "->" } else { "  " };
+                eprintln!(" {mark} [{:>3}] {:<8} {}", e.score, e.kind.as_str(), e.title);
+            }
+            if events.is_empty() {
+                eprintln!("  nothing happened in this window: no script written (try --since 30d)");
+            }
+            for (p, origin) in &written {
+                eprintln!("written ({}): {}", origin_str(*origin), p.display());
+                println!("{}", p.display());
+            }
+        }
+        Cmd::Show { files } => {
+            for f in files {
+                let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&f).with_context(|| format!("read {}", f.display()))?)?;
+                println!(
+                    "--- {} ({}, ~{} s) ---\n{}\n",
+                    v["id"].as_str().unwrap_or("?"),
+                    v["kind"].as_str().unwrap_or("?"),
+                    v["target_seconds"],
+                    v["text"].as_str().unwrap_or("")
+                );
+            }
+        }
         Cmd::Setup(f) => {
             let args = SetupArgs {
                 orgs: f.orgs,
@@ -233,6 +295,13 @@ fn run() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn origin_str(o: news::Origin) -> &'static str {
+    match o {
+        news::Origin::Claude => "words by claude",
+        news::Origin::Template => "template words",
+    }
 }
 
 const WATERMARK: &str = "last_collect_at";
