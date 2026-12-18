@@ -77,6 +77,8 @@ impl Deck {
             }
             Out::SegmentPause(p) => self.segment.set_paused(*p)?,
             Out::SegmentVolume(v) => self.segment.set_volume_f(*v)?,
+            Out::SegmentSeek(t) => self.segment.seek_to(*t)?,
+            Out::SegmentStop => self.segment.stop()?,
             Out::Log(_) => {}
         }
         Ok(true)

@@ -49,6 +49,10 @@ pub enum Out {
     SegmentGraph(String),
     SegmentPause(bool),
     SegmentVolume(f64),
+    /// Seek the playing segment to this position (seconds).
+    SegmentSeek(f64),
+    /// Stop the segment (a skip, after its fade-out).
+    SegmentStop,
     /// A JSON line for headless mode (the TUI shows its text).
     Log(Value),
 }
@@ -107,6 +111,9 @@ pub struct OnAir {
     pub entry: Option<u64>,
     /// Between two episodes (the music is stopped, not ducked).
     pub between: bool,
+    /// How it went on air: "air now", "scheduled", "after track", "auto",
+    /// "preview".
+    pub how: String,
 }
 
 /// Something that happened, for the timeline. Kept across runs in
@@ -128,6 +135,10 @@ pub enum Past {
         title: String,
         seconds: f64,
         completed: bool,
+        /// How it went on air: "air now", "scheduled", "after track",
+        /// "auto" (older history has none).
+        #[serde(default)]
+        how: Option<String>,
     },
     Pause {
         at: DateTime<Local>,
@@ -151,6 +162,10 @@ pub enum Air {
         aired_at: DateTime<Utc>,
         /// The furthest position the segment mpv reported.
         played: f64,
+        /// Where the segment is now (seeks move it back too).
+        pos: f64,
+        /// A skip's fade-out started here.
+        skip: Option<Instant>,
         /// The effect's values on the segment mpv now.
         sound: Option<RadioSound>,
     },
@@ -217,6 +232,13 @@ pub struct Station {
     /// Recent notes with their time, newest last.
     pub log_lines: VecDeque<(DateTime<Local>, String)>,
 }
+
+/// A skipped jingle fades out this fast.
+pub const SKIP_FADE: Duration = Duration::from_millis(400);
+/// A jingle seek moves this far.
+pub const JINGLE_SEEK: f64 = 5.;
+/// The reason `finish` gets for a skip.
+const SKIPPED: &str = "skipped";
 
 /// How many timeline items are kept (across runs).
 pub const HISTORY_KEEP: usize = 300;
@@ -466,6 +488,15 @@ impl Station {
 
     /// A key. `time_pos` is the music's exact position.
     pub fn key(&mut self, key: Key, time_pos: Option<f64>, page: usize, now: Instant) -> Vec<Out> {
+        // While a jingle airs, ←/→ seek inside the jingle.
+        if matches!(key, Key::Forward | Key::Back) && self.jingle_progress().is_some() {
+            let by = if key == Key::Forward {
+                JINGLE_SEEK
+            } else {
+                -JINGLE_SEEK
+            };
+            return self.seek_jingle_by(by);
+        }
         let finished = matches!(self.app.state, State::Ended | State::Error(_));
         if key == Key::PlayPause && !finished {
             return self.play_pause(now);
@@ -473,6 +504,66 @@ impl Station {
         let before = self.before();
         let command = self.app.key(key, time_pos, page);
         self.command_out(command, before, time_pos, now)
+    }
+
+    /// The jingle on air: (position, length, kind badge). None when no
+    /// segment airs (or it is a settings preview).
+    pub fn jingle_progress(&self) -> Option<(f64, f64, String)> {
+        let Air::Airing { item, pos, .. } = &self.air else {
+            return None;
+        };
+        let ready = item.ready.as_ref()?;
+        Some((
+            *pos,
+            ready.segment.duration_seconds,
+            ready.segment.info().badge(),
+        ))
+    }
+
+    /// A seek inside the jingle on air, by `delta` seconds.
+    pub fn seek_jingle_by(&mut self, delta: f64) -> Vec<Out> {
+        match self.jingle_progress() {
+            Some((pos, _, _)) => self.seek_jingle_to(pos + delta),
+            None => vec![],
+        }
+    }
+
+    /// A seek inside the jingle on air, to `target` seconds (clamped to
+    /// the jingle; a skip in progress is not moved).
+    pub fn seek_jingle_to(&mut self, target: f64) -> Vec<Out> {
+        let Some((_, length, _)) = self.jingle_progress() else {
+            return vec![];
+        };
+        let to = (target.max(0.).min((length - 0.2).max(0.)) * 100.).round() / 100.;
+        let mut out = vec![];
+        if let Air::Airing { pos, skip: None, .. } = &mut self.air {
+            *pos = to;
+            out.push(Out::SegmentSeek(to));
+            let text = format!("jingle seek {}", crate::tui::clock(to));
+            self.log(
+                &mut out,
+                text,
+                json!({"event": "jingle_seek", "to": to, "length": length}),
+            );
+        }
+        out
+    }
+
+    /// Skips the rest of the jingle on air: it fades out, the music comes
+    /// back up, and aired/ records it as skipped where it was cut.
+    pub fn skip_jingle(&mut self, now: Instant) -> Vec<Out> {
+        let mut out = vec![];
+        if let Air::Airing { skip, pos, item, .. } = &mut self.air
+            && skip.is_none()
+        {
+            *skip = Some(now);
+            let text = format!("skipping {} at {}", item.id, crate::tui::clock(*pos));
+            let value = json!({"event": "skip", "id": item.id, "at": *pos});
+            self.log(&mut out, text, value);
+        } else {
+            self.say("nothing on air to skip");
+        }
+        out
     }
 
     /// A seek to `target` seconds (a click or drag on the progress bar).
@@ -589,6 +680,19 @@ impl Station {
             out.push(Out::Music(Command::SetPaused(true)));
             self.log(&mut out, "paused", json!({"event": "fade", "direction": "out", "done": true, "volume": self.sent_volume}));
         }
+        if let Air::Airing {
+            skip: Some(start), ..
+        } = &self.air
+        {
+            let t = now.saturating_duration_since(*start).as_secs_f64() / SKIP_FADE.as_secs_f64();
+            if t >= 1. {
+                out.push(Out::SegmentStop);
+                self.finish(false, Some(SKIPPED.into()), now, &mut out);
+            } else {
+                let v = (f64::from(self.app.volume) * (1. - t) * 100.).round() / 100.;
+                out.push(Out::SegmentVolume(v));
+            }
+        }
         match &self.air {
             Air::Ducking { until, .. } if now >= *until => {
                 let Air::Ducking { item, .. } = std::mem::replace(&mut self.air, Air::Idle) else {
@@ -618,6 +722,8 @@ impl Station {
                     item,
                     aired_at: utc,
                     played: 0.,
+                    pos: 0.,
+                    skip: None,
                     sound,
                 };
                 self.log(&mut out, text, value);
@@ -668,6 +774,14 @@ impl Station {
             title: j.title.clone(),
             entry,
             between,
+            how: if between {
+                "after track"
+            } else if entry.is_some() {
+                "scheduled"
+            } else {
+                "air now"
+            }
+            .into(),
         })
     }
 
@@ -859,6 +973,7 @@ impl Station {
                     ready: Some(best),
                     entry: None,
                     between: false,
+                    how: "auto".into(),
                 };
                 self.duck_for(item, now, out);
             }
@@ -908,6 +1023,7 @@ impl Station {
             title: format!("{track} preview"),
             entry: None,
             between: false,
+            how: "preview".into(),
         };
         self.duck_for(item, now, &mut out);
         out
@@ -918,8 +1034,9 @@ impl Station {
         let mut out = vec![];
         match event {
             Event::Position(p) => {
-                if let Air::Airing { played, .. } = &mut self.air {
+                if let Air::Airing { played, pos, .. } = &mut self.air {
                     *played = played.max(*p);
+                    *pos = *p;
                 }
             }
             Event::Ended(End::Finished) => self.finish(true, None, now, &mut out),
@@ -940,11 +1057,15 @@ impl Station {
             item,
             aired_at,
             played,
+            pos,
             ..
         } = std::mem::replace(&mut self.air, Air::Idle)
         else {
             return;
         };
+        let skipped = error.as_deref() == Some(SKIPPED);
+        // A skip is recorded where it was cut.
+        let played = if skipped { pos } else { played };
         if item.ready.is_some() {
             self.remember(Past::Jingle {
                 at: aired_at.with_timezone(&Local),
@@ -961,6 +1082,7 @@ impl Station {
                     played
                 },
                 completed,
+                how: Some(item.how.clone()),
             });
         }
         match &item.ready {
@@ -971,7 +1093,7 @@ impl Station {
                 } else {
                     played
                 };
-                if completed || played > 0.5 {
+                if completed || skipped || played > 0.5 {
                     match segments::write_aired(
                         &self.spool.aired,
                         &ready.segment,
@@ -980,7 +1102,15 @@ impl Station {
                         completed,
                     ) {
                         Ok(path) => {
-                            let text = format!("aired {}", ready.segment.id);
+                            let text = if skipped {
+                                format!(
+                                    "skipped {} at {}",
+                                    ready.segment.id,
+                                    crate::tui::clock(played)
+                                )
+                            } else {
+                                format!("aired {}", ready.segment.id)
+                            };
                             self.log(
                                 out,
                                 text,
