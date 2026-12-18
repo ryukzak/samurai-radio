@@ -1,237 +1,181 @@
-# Writer track: checkpoint T1b "readable preview"
+# Writer track: checkpoint T3 "Jingle kinds in the writer"
 
-Branch `track/writer`. The user said `make demo-t1-offline` was hard to read. The preview now shows a short summary, then the news grouped by kind, then one line about what was dropped. Nothing else changed: the scores, the filters and the `--json` output are the same as before.
-
-## Try it
-
-```
-cd writer && make demo-t1-offline        # default view: summary, top 5 per kind, dropped as one paragraph
-cd writer && make demo-t1-offline-all    # everything: --all --show-dropped --verbose (scores, reasons, links)
-```
-
-## What was built (`src/preview.rs`, rewritten)
-
-- **Summary on top:** the period, the sources (repo count, which orgs are watched for new repos, the blog host) and the counts, e.g. "85 would be announced, 6 dropped: 3 blog posts · 7 new repos · 1 first contribution · 28 releases · 46 merged PRs".
-- **Groups with plain headings,** in this order: Blog posts, New repos, First contributions, Releases, Closed milestones, Merged pull requests (then pushes, comments and CI runs if those are turned on). The best items come first in each group. Each item is one wrapped entry: a strength marker (`***` for score 0.6 and up, `**` for 0.45 and up, `*` below that), the age, and the short repo name. The `HealthSamurai/` prefix is dropped when the org is configured. Then the title, then `— person`, which is left out for bots and for the org itself. The "New repo X:" and "First contribution from @x:" prefixes are removed because the heading already says that.
-- **Wrapping** goes by display width (`unicode-width`, which was already in Cargo.lock through `inquire`), so Cyrillic, accented letters and emoji line up. A word is never split; the only exception is a single word wider than the whole line. Width comes from `COLUMNS`, then the terminal size, then 100.
-- **Limit:** each group shows its top 5, then "… and N more (use --all)". `--all` shows every item.
-- **Dropped:** by default one paragraph, e.g. "Dropped 6: 5 by bots (github-actions, dependabot), 1 routine title." `--show-dropped` lists every dropped item by reason, with the bot's name or the readable filter rule.
-- **New flags:** `--links` adds URLs. `--verbose` / `-v` adds the exact score and reason, the URLs and the full repo list.
-- **Colour:** bold headings and a green marker, only when stdout is a terminal and `NO_COLOR` is unset. Piped output is plain.
-- **One renderer** (`preview::report`) serves every route: `preview` from live sources, `--from-db` and `--fixtures` (so demo-t1, demo-t1-auto, demo-t1-collect and demo-t1-offline), and step 6 of `setup`.
-- Small collector change (`src/github.rs`): new-repo descriptions were cut at 120 characters, which ended them mid-word with "…". The limit is now 350, which is GitHub's own cap.
-
-## How it was tested (real output)
-
-`make test`: everything passes, including 9 new tests in `tests/preview.rs`:
-- a snapshot of the default output on tests/data, at the fixture's recorded "now" (`tests/snapshots/preview_default.txt`; to regenerate it run `UPDATE_SNAPSHOTS=1 cargo test --test preview`)
-- the default view: top 5 per group, no raw kinds, no org prefix, no URLs or scores, and the dropped paragraph
-- `--all` shows every item; `--show-dropped`; `--links` and `--verbose`
-- at widths 80 and 160, every line fits and every title word appears whole
-- Cyrillic, accents and emoji wrap by display width
-- the binary's piped output contains no ANSI codes
-
-`cargo fmt` and `cargo clippy --all-targets -D warnings` are clean. With a terminal (checked with `script`), there is colour; with `NO_COLOR=1` there are 0 escape codes.
-
-`make demo-t1-offline`, the first 40 lines of the real output (51 lines in total; before this change it was 186):
-
-```
-cargo build --release --quiet
-target/release/radio-writer preview --fixtures tests/data --days 30
-Samurai Radio news preview: last 30 days (Nov 18 10:44 .. Dec 18 10:44 UTC)
-Sources: 7 repos · new repos in HealthSamurai · blog www.health-samurai.io
-News:    85 would be announced, 6 dropped: 3 blog posts · 7 new repos · 1 first contribution ·
-         28 releases · 46 merged PRs
-Key:     *** strong, ** fair, * weak; then how long ago it happened.
-
-Blog posts (3)
-  ***  1d  Health Samurai Now Available in the Microsoft Marketplace
-  ***  2d  Aidbox, Formbox, MDMbox, Payerbox & Interbox 2611: Clinical Quality Measures, Patient
-           Matching, and Payer-to-Payer — Valeria Fursa
-  **   6d  Self-compaction: the agent decides what to forget — Nikolai Ryzhikov
-
-New repos (7)
-  *** 15h  hyper-specgraph: Version-aware, chapter-based Knowledge Graph plugin for Hyper (FHIR
-           R4/R5/R6, FHIRPath, SMART, IGs; extensible via realm)
-  *** 21h  hyper-ehds: Hyper plugin: EHDS implementation guides and Xt-EHR models for agents —
-           obligations, elements, model-to-FHIR mapping with citations
-  *   10d  hyper-fhir: Hyper plugin: Mirror public FHIR community sources into Postgres —
-           chat.fhir.org (Zulip) and HL7 FHIR JIRA issues with comments — with search, hot
-           discussions, issue-to-chat links and News digests.
-  *   10d  hyper-fhirchat: Hyper plugin: search, read and query a read-only mirror of the public
-           FHIR community chat (chat.fhir.org), with its service
-  *   14d  fhirtone: Conformance testing toolkit for FHIR specs and IGs: suites × servers → matrix
-           … and 2 more (use --all)
-
-First contributions (1)
-  ***  2d  fhir-server-performance-benchmark: Run the export test on WSO2 — sameeragunarathne
-
-Releases (28)
-  **   2d  formbox-renderer: @formbox/renderer@0.4.4
-  **   2d  formbox-renderer: @formbox/theme@0.4.4
-  **   2d  formbox-renderer: @formbox/hs-theme@0.5.3
-  **   2d  formbox-renderer: @formbox/mantine-theme@0.4.4
-  **   2d  formbox-renderer: @formbox/nshuk-theme@0.4.4
-           … and 23 more (use --all)
-
-Merged pull requests (46)
-  *    2h  hyper-fhir-studio: Examples, FCM package functions, additional bindings in the drawer
-           — niquola
-  *   18h  aidbox-docs: Highly available Aidbox: TCP keepalive for database connections — Aitem
-```
-
-## Decisions needed
-
-1. **Strength thresholds:** `***` is 0.6 and up, `**` is 0.45 and up. Merged PRs start at a score of 0.40, so most of them show `*`. Is that the right signal, or should each marker be relative to its group?
-2. **Release bursts:** formbox-renderer publishes about 8 packages at once, so they fill the Releases group. Should the preview (and later the writer) fold releases from the same repo on the same day into one line, like "8 formbox packages 0.4.4"? That would be a scoring/grouping change, so it is left for you to decide.
-3. `demo-t1-auto` still passes `--show-dropped`, so its dropped list is long. Should it drop the flag to match `demo-t1-offline`?
-
----
-
-# Previous checkpoint: T2c "languages + pacing"
-
-Branch `track/writer`. Everything from T2a/T2b still works. This milestone adds greetings and short phrases for the team's Russian and Spanish speakers, a quiet first start, roundup pacing as settings, and the two verifier fixes (status heartbeat during a claude call, process-group kill).
-
-Still manual first: nothing runs unless the user starts `radio-writer watch` (or a one-shot command). With `quiet_start` on (the default), a first start announces nothing that already happened.
+Branch `track/writer`, merged with master at `297a327` (contracts: jingle kinds). The writer now writes
+the four new kinds from contracts/README.md "Jingle kinds (v1, additive)": `routine` (with
+`routine`), `news`, `breaking` and `retro` (with `covers`). It no longer writes `roundup` or
+`station_id`. Nothing runs by itself: every new jingle is a manual command. The watch worker
+still starts only by hand.
 
 ## Try it
 
 ```
-cd writer && make demo-t2c
+cd writer && make demo-t3            # one jingle of every kind from the main repo, words by claude, real Open-Meteo weather
+cd writer && make demo-t3-offline    # same with template words (no claude; weather still asks Open-Meteo)
 ```
 
-It writes an intro and the top 3 news scripts from the main repo (last 30 days) into a throwaway dir, with words from the real `claude` CLI. Then it runs `validate.py` and prints the four texts. `DEMO_PHRASE_CHANCE=1` (the demo default) makes every news script carry its phrase; the setting's default is 0.25. Try `DEMO_PHRASE_CHANCE=0.25` or `DEMO_LANGUAGES=es`. It never touches the repo or `~/.samurai-radio`.
+The demo uses a throwaway `RADIO_HOME`. The weather defaults to Barcelona; to change it, set
+`WEATHER_CITY=… WEATHER_LAT=… WEATHER_LON=…`.
 
 ## What was built
 
-**New settings** (`src/settings.rs`, in `settings --schema`, now 14 keys; all reloaded from `config/writer.toml`)
+- **`radio-writer routine <intro|closing|station-id|time-check|weather> --out-dir DIR`** (`src/routine.rs`)
+  writes kind `routine` with `routine` set to `intro`, `closing`, `station_id`, `time_check` or `weather`.
+  The flags are the same as the other commands: `--offline`, `--languages`, `--phrase-chance`,
+  plus `--now` (RFC 3339).
+  - `intro` is the same text as before, now `routine/intro`. It keeps the id `station-intro` (the
+    watch worker looks for that id) and priority 100, so it still opens the programme.
+    `radio-writer intro` still works, because the player's studio calls it.
+  - `closing` is the end-of-day sign-off. Its farewells follow the local part of the day. Evening
+    (18:00 to 04:59): "Good night, ladies and gentlemen!" + "Спокойной ночи, друзья!" +
+    "¡Buenas noches, amigos!". Afternoon: "Хорошего вечера, друзья!" / "¡Buenas tardes, amigos!".
+    Morning: "Хорошего дня, друзья!" / "¡Que tengan un buen día!". Claude must copy these phrases
+    exactly; if it doesn't, the template is used instead (same rule as the intro greetings).
+  - `station-id` is a short ident (~6 s) that must contain "Samurai Radio".
+  - `time-check`: "It's three o'clock at Health Samurai …". It uses the local time to the nearest
+    five minutes and says it the old way ("half past three", "a quarter to four", "twelve noon",
+    "midnight"). The words for the time must appear exactly. It expires after 20 minutes.
+  - `weather` asks Open-Meteo for today: one GET, free, no key, 15 s timeout. It uses the settings
+    `weather_city`, `weather_lat` and `weather_lon`. If lat or lon is empty or invalid, it prints
+    "weather is not configured …", writes nothing and **exits 3**. Tests read a saved real reply
+    from `tests/data/weather/open-meteo-barcelona.json` through a hidden `--weather-json FILE`
+    flag, so they never touch the network. Claude must keep the city name exactly. It expires
+    after 6 hours.
+  - Ids are `routine-<what>-<local stamp>`: one per day for closing, one per hour for weather, one
+    per minute for the rest. Priority is 20 (the contract's typical value). Source type is `station`.
+- **news / breaking** (`src/news.rs`): a git event becomes `breaking` (priority 90) when its score is
+  at least the new setting `breaking_score` (default 85). Otherwise it becomes `news` (priority 50).
+  Before this, priority was simply the score. Roundups of small events are `news` / 50 and keep
+  their `git-roundup-<hash>` id.
+  To make releases breaking at the default threshold, tags now score 88 instead of 75. Merges
+  score 90 or more, minus 1 per day of age, so a merge older than about a week becomes plain news.
+  The watch worker passes the setting through, so it writes the same kinds.
+- **`radio-writer retro --period day|week [--repo .] [--now T] --out-dir DIR`** (`src/retro.rs`)
+  writes one `retro` script: priority 30, target 30 s, with
+  `covers {from: local midnight (day) or Monday midnight (week), to: now, label: "today" | "this week"}`.
+  It summarises the period:
+  - counts by kind: merges, releases, commits on every branch, new branches, workbenches
+  - up to four highlights: what each merge brought, which releases were marked
+  - the people who committed, most commits first, with bots left out
+  Claude writes the words, with the template as fallback. A team-language phrase is added at the
+  usual `phrase_chance`, seeded by the id. A quiet period still gets a retro ("A quiet day in the
+  Samurai workshop …").
+  Ids are `retro-day-YYYYMMDD` and `retro-week-YYYY-wNN`. `created_at` is the real time, so a
+  retro for a past `--now` does not expire before it airs. `sources` holds the summary plus the
+  titles of the highlighted events.
+- **Git reading change** (`src/gitlog.rs`): events are now cut off at `now` (`--until` on every log;
+  branch, tag and worktree times must be ≤ now), so a retro for a past day doesn't count later
+  work. New `Repo::authors(since, until)`.
+- **Settings descriptor**: 20 keys, up from 14. The new ones:
 
-| key | type | default | notes |
-|---|---|---|---|
-| `languages` | text | `"ru,es"` | comma separated; `""` = English only; unknown codes ignored |
-| `phrase_chance` | number 0-1 | 0.25 | clamped to 0..1 |
-| `quiet_start` | bool | true | |
-| `roundup_min_events` | number | 3 | |
-| `roundup_max_wait_minutes` | number | 10 | 0 = send at once |
-| `roundup_max_branches` | number | 6 | |
+  | Key | Type | Default | Notes |
+  |---|---|---|---|
+  | `breaking_score` | number 0–101 | 85 | 101 = never breaking |
+  | `weather_city` | text | | |
+  | `weather_lat` | text | empty | empty = not configured |
+  | `weather_lon` | text | empty | empty = not configured |
+  | `retro_daily_at` | text HH:MM | 17:30 | |
+  | `retro_weekly_day` | choice mon..sun | fri | |
 
-`radio-writer intro` and `git-news` now read `languages` / `phrase_chance` from `$RADIO_HOME/config/writer.toml` too, and take `--languages` and `--phrase-chance` to override.
-
-**Intro** (`news::intro`, used by `radio-writer intro` and the watch worker)
-- English opening, then one greeting per configured language in order, then English again.
-- Greetings follow the local hour: 5-11 morning, 12-17 afternoon, otherwise evening.
-  - ru: "Доброе утро, друзья!" / "Добрый день, друзья!" / "Добрый вечер, друзья!"
-  - es: "¡Buenos días, amigos!" / "¡Buenas tardes, amigos!" / "¡Buenas noches, amigos!"
-- Claude writes the English parts and is told to copy the fixed greetings verbatim. If its reply lacks any of them, the template is used. So the foreign words on air are always the vetted ones.
-- Offline template: `Good evening, ladies and gentlemen! Добрый вечер, друзья! ¡Buenas noches, amigos! This is Samurai Radio, bringing you the latest from the workshop. ... Stay tuned!`
-- Length: 8 s plus 2 s per language.
-
-**Phrases** (`src/lang.rs`)
-- `lang::pick(script_id, languages, chance)`: SHA-256 of the id decides whether there is a phrase (probability `phrase_chance`), which language, and which vetted phrase. So the same script always gets the same choice. Breaking news and roundups both qualify; the intro does not.
-- Vetted lists (7 each):
-  - ru: Хорошего дня, команда! / Удачи, друзья! / Так держать, команда! / Отличная работа, друзья! / Вперёд, команда! / До встречи в эфире! / Берегите себя, друзья!
-  - es: ¡Ánimo, equipo! / ¡Buen trabajo, amigos! / ¡Adelante, equipo! / ¡Mucha suerte, amigos! / ¡Hasta pronto, amigos! / ¡Sigan así, equipo! / ¡Que tengan un buen día!
-- With claude: the prompt asks for a last line `PHRASE: ...` with at most 5 words in the target language, correct grammar, a cheer or good wish only (never news), and gives the vetted phrase as the example. Claude's phrase is kept only if it passes these checks:
-  - at most 5 words and 60 characters
-  - only that language's letters plus `, . ! ? ¡ ¿ -`
-  - ends with `!` or `.`
-  - for Spanish, `¡…!` and `¿…?` are paired
-  - otherwise the vetted phrase is used.
-- Offline: the vetted phrase.
-- The phrase is the script's last paragraph (`\n\n` before it), so the voice can pause before switching language.
-- `speak::sanitize` now keeps letters of any alphabet plus `¡ ¿` (emoji, markdown and so on are still stripped). Before this change it dropped everything non-ASCII.
-
-**Quiet start** (`src/watch.rs`)
-- On a first start (no `state/writer/seen.json`) with `quiet_start = true`, the first scan that reads a repo successfully marks every event it finds as seen and writes nothing. Log: `quiet start: N existing event(s) marked as seen; announcing only what happens from now on`.
-- The intro still plays.
-- Later starts (state exists) behave as before.
-- `false` = the T2b backlog behaviour.
-
-**Roundup pacing** from the settings: `Pacing { min_events, max_wait_minutes, max_branches }` replaces the constants. Changes are picked up live like the other keys.
-
-**Verifier fixes**
-- *Heartbeat:* every claude call in the worker (intro, breaking, roundup) runs inside `with_heartbeat`. A side thread rewrites `status/writer.status.json` every 10 s while the call runs: same `working` state and `current`, `updated_at` ticks, and the message gets the elapsed time, e.g. `writing: station intro (4 s)`. `RADIO_WRITER_STATUS_EVERY` (1-30 s) overrides the interval; it exists for the tests.
-- *Process group:* `claude` is spawned with `process_group(0)`.
-  - On cancel (SIGTERM/SIGINT) or timeout, the worker sends `SIGKILL` to the whole group, then reaps it.
-  - After a normal exit, any group members still running are killed too, so a stray grandchild cannot keep the pipes open and hang the reader.
-  - New `llm::ask_claude_with(bin, …)`.
-  - New direct dependency: `libc 0.2`, which was already in Cargo.lock through signal-hook.
+  The two `retro_*` keys are stored and validated only. Their help text says to run the command
+  by hand, because there is no automation yet.
 
 ## How it was tested (real output)
 
-`make test` (offline and silent; worker tests use `--offline` or a fake `claude` shell script, never the real CLI):
+`make test`, `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` all pass.
+The tests are offline: claude is pointed at a missing binary and there is no network.
+
+New tests:
+- `tests/t3.rs`
+  - Every routine through the CLI at a fixed `--now 2026-12-18T21:00:00Z` with `TZ=UTC`: kind,
+    `routine` value, id and priority; the evening closing in en/ru/es; "It's nine o'clock at
+    Health Samurai"; `intro` still works.
+  - Closing per part of the day, and English-only.
+  - Weather: exit 3 and nothing written when the coordinates are missing or only half set. From
+    the saved reply: "in Barcelona, a few clouds, 13 degrees Celsius, … high of 13 … low of 10".
+  - Retro day and week on a throwaway repo with fixed dates and four authors plus a bot. A commit
+    after `--now` and the bot are not counted. Checked: exact counts, highlights, people,
+    `covers`, ids, the phrase at chance 1, and the quiet day.
+- `tests/git_news.rs`: kinds and priorities follow `breaking_score` (merge/tag → breaking/90,
+  the rest → news/50; at 101 everything is news; roundup → news/50). The schema check now
+  allows `routine` and `covers`.
+- Unit tests: spoken times, degrees and WMO codes, retro counts, week starts on Monday, the T3
+  settings keys (clamping, bad values keep their defaults), and the farewells passing the phrase
+  checker.
+
+`contracts/validate.py` on the outputs: `target/test-t3/{routine,weather,retro}` (8 files, 0 errors);
+`target/test-news` (intro + git-news + retro week, 5 files, 0 errors); `target/test-watch` (17, 0 errors).
+
+Offline test output for the fixed-date repo (retro day at `--now 2026-12-18T17:30:00Z`, phrase chance 1):
 
 ```
-test result: ok. 22 passed   (unit: lang greetings/phrases/checker/rate, settings T2c keys, plan + pacing, sanitize keeps Cyrillic/¡)
-test result: ok. 4 passed    (tests/git_news.rs)
-test result: ok. 2 passed    (tests/llm.rs)
-test result: ok. 18 passed   (T1 offline)
-test result: ok. 6 passed    (tests/watch.rs, real worker processes)
-4 files checked, 0 errors    (validate.py target/test-news)
-17 files checked, 0 errors   (validate.py target/test-watch)
+--- retro-day-20261218 (retro, ~30.0 s) ---
+And now, a look back at today on Samurai Radio! In the Samurai workshop: one merge into the main line, one release, three commits, and one new branch. ... The headlines: the voice track came in with announcer voice on Metal and version 0 point 2 point 0 was released. ... At the workbench: Carol Cruz and Alice Anders. A fine day's work! Back to the music.
+
+Вперёд, команда!
+
+--- routine-weather-20261218-14 (routine, ~12.0 s) ---
+And now, the weather in Barcelona: a few clouds, 13 degrees Celsius, with a high of 13 degrees and a low of 10 degrees today. ... That's the weather on Samurai Radio. Back to the music!
 ```
 
-What each requested test does:
-- **Intro has the configured greetings.**
-  - `lang::tests::greetings_by_hour` checks the hour rule and the exact template.
-  - `git_news::intro_greets_the_configured_languages…` checks `es` alone in the morning: `Good morning, ladies and gentlemen! ¡Buenos días, amigos! This is Samurai Radio…`, with no Cyrillic. It also checks `ru,es` in the afternoon, in order.
-  - `watch::quiet_start…` checks the worker's intro with the defaults. Real output: `intro: Good afternoon, ladies and gentlemen! Добрый день, друзья! ¡Buenas tardes, amigos! This is Samurai Radio, bringing you the latest from the workshop. ... Stay tuned!`
-- **Phrase choice is deterministic, with a rate near `phrase_chance`.**
-  - `lang::tests::phrase_choice_is_deterministic_and_near_the_chance` uses 4000 ids at chances 0.1, 0.25 and 0.5. The rate is within ±0.03 of the chance, and the ru/es split within 0.5 ±0.08. The same id always gets the same pick; chance 0 and no languages mean never.
-  - `git_news` checks the offline news on a temp repo: identical text on repeat, the vetted phrase as the last paragraph exactly when `pick` says so (`4 of 7 offline news scripts carry a phrase at chance 0.5`), never at 0, always at 1.
-  - `llm::claude_phrase_is_checked` uses a fake claude. `PHRASE: Так держать, друзья!` is kept. `Keep it up, team!` and a 7-word Russian news sentence are replaced by the vetted phrase.
-  - `lang::tests::vetted_phrases_pass_the_checker` runs every vetted phrase and greeting through the checker.
-- **Quiet start** (`watch::quiet_start_announces_nothing_old_but_a_new_merge`)
-  - No config file: after 3 scans the only script is `station-intro`, and the log says `quiet start: 5 existing event(s) marked as seen`.
-  - A merge made while the worker runs: exactly 1 new script, `git-merge-…`.
-  - After a restart, no second quiet-start line and nothing new. `validate.py`: 3 files, 0 errors.
-  - The two T2b tests now set `quiet_start = false` and still pass, so the backlog behaviour is unchanged.
-- **Pacing** (`watch::roundup_pacing_follows_the_settings`, real worker; plus the unit test `pacing_settings_are_honoured` for `max_branches` and the wait rule)
-  - Settings: `roundup_min_events = 3`, `roundup_max_wait_minutes = 60`.
-  - A new branch with one commit gives 2 events, which wait for 3 scans (`2 waiting`).
-  - A second branch brings it to 4 events: one roundup covering alpha and beta.
-  - The test then rewrites the file live with `roundup_max_wait_minutes = 0`. A lone new branch goes out at once (`roundup on the gamma track`).
-- **Heartbeat during a slow claude, and group kill** (`watch::status_heartbeat_during_a_slow_claude_and_group_kill_on_sigterm`). The fake claude starts `sleep 300 &` (the grandchild), sleeps 5 s, then answers.
-  - During the intro call: `heartbeat: 5 distinct updated_at during the call, last message Some("writing: station intro (4 s)")`. The test asserts at least 3.
-  - Claude's intro is used, and the finished call's grandchild is dead.
-  - Then a merge triggers a second call. SIGTERM mid-call: the worker exits 0 in under 3 s, the grandchild is dead, the status is `stopped`, and the cancelled news is not written.
-  - `llm::timeout_kills_the_whole_group`: a 1 s timeout kills the fake and its grandchild.
+### `make demo-t3`, real claude and real Open-Meteo, on this repo, 2026-12-18 14:35 CET
 
-Real `make demo-t2c` (2026-12-18 afternoon, real claude, main repo, phrase chance 1):
+The demo wrote 9 scripts. Below is the summary and 8 of the scripts; the second breaking merge is
+left out for length.
 
 ```
-written (words by claude, es phrase): …/git-merge-1092ba4a641c8554.script.json
-written (words by claude, es phrase): …/git-merge-6d3b3107b4d170e8.script.json
-written (words by claude, ru phrase): …/git-merge-c6c49ac25212f21c.script.json
+9 files checked, 0 errors
 
-4 files checked, 0 errors
+ID                                 KIND      ROUTINE     PRIORITY
+station-intro                      routine   intro       100
+routine-closing-20261218           routine   closing     20
+routine-station-id-20261218-1435   routine   station_id  20
+routine-time-check-20261218-1435   routine   time_check  20
+routine-weather-20261218-14        routine   weather     20
+git-merge-1092ba4a641c8554         breaking              90
+git-merge-b41513fc1284095e         breaking              90
+retro-day-20261218                 retro     today       30
+retro-week-2026-w51                retro     this week   30
 
---- station-intro (station_id, ~12.0 s) ---
-Good afternoon, ladies and gentlemen! Добрый день, друзья! ¡Buenas tardes, amigos! This is Samurai Radio... bringing you the latest news from the Samurai workshop, where this very station is being built. Stay tuned!
+--- station-intro (routine, ~12.0 s) ---
+Good afternoon, ladies and gentlemen! Добрый день, друзья! ¡Buenas tardes, amigos! This is Samurai Radio... bringing you the latest news straight from the Samurai workshop, where this very station is being built. Stay tuned!
+
+--- routine-closing-20261218 (routine, ~14.0 s) ---
+Good evening to you, ladies and gentlemen! Our heartfelt thanks for listening... the Samurai workshop is closing its doors for the day. Хорошего вечера, друзья! ¡Buenas tardes, amigos! This is Samurai Radio, signing off.
+
+--- routine-station-id-20261218-1435 (routine, ~6.0 s) ---
+This is Samurai Radio... broadcasting to you from the Health Samurai workshop!
+
+--- routine-time-check-20261218-1435 (routine, ~6.0 s) ---
+Ladies and gentlemen, it's twenty-five to three at Health Samurai... back to the music!
+
+--- routine-weather-20261218-14 (routine, ~12.0 s) ---
+Flash, ladies and gentlemen... Barcelona reports a few clouds and 13 degrees Celsius, with a high of 13 and a low of 10 today. And now... back to the music!
 
 --- git-merge-1092ba4a641c8554 (breaking, ~18.0 s) ---
-Flash! This just in from the Samurai workshop... the player track has joined the main line, twelve commits strong! Our player can now jump ahead in a tune, keep a playlist, and pick up where you left off. And now... back to the music!
+Flash! This just in from the Samurai workshop... the player track joined the main line two hours ago, twelve changes strong! Our radio now plays, keeps a playlist, skips ahead on command, and picks up right where you left off. And now... back to the music!
 
-¡Buen trabajo, equipo!
+--- retro-day-20261218 (retro, ~30.0 s) ---
+And now, a look back at today in the Samurai workshop! Thirteen merges, one hundred thirty-one commits, five new branches and five new workbenches... a busy day indeed! Flash... the player now sports a brand new settings screen, a live radio effect, and a gentle fade when you pause. And the release crew delivered a proper install, with a Homebrew formula to boot. Our thanks to Aleksandr Penskoi! And now... back to the music.
 
---- git-merge-6d3b3107b4d170e8 (breaking, ~18.0 s) ---
-Flash! This just in from the Samurai workshop... the player track has joined the main line, eight changes strong! Our radio now fades gently on play and pause, and skips any troubled episode all by itself. Splendid work, ladies and gentlemen... and now, back to the music!
-
-¡Bravo, equipo!
-
---- git-merge-c6c49ac25212f21c (breaking, ~18.0 s) ---
-Flash! This just in from the Samurai workshop... the writer track has joined the main line, seven commits strong! Our station can now read the workshop's own code news and turn it into words fit for the air... Ladies and gentlemen, back to the music!
-
-Так держать, команда!
+--- retro-week-2026-w51 (retro, ~30.0 s) ---
+And now, a look back at this week in the Samurai workshop! Thirteen merges, one hundred thirty-one commits, five new branches and five new workbenches... busy hands indeed. The player can now seek, keep a playlist and pick up where you left off, and a fresh new screen brings a timeline and a jingle studio. Our hearty thanks to Aleksandr Penskoi. And now, ladies and gentlemen... back to the music!
 ```
 
-All three phrases are claude's own and passed the checks. The intro's greetings are the fixed ones, as required.
+The repo's first commit is from today (2026-12-18 11:24 CET), so the day and week retros count the
+same events. Both merges in the demo are breaking because they are a few hours old. `news`
+shows up for roundups and for older merges (see the tests).
 
 ## Decisions needed
 
-1. **Voice track: mixed-language text.** Scripts now contain Cyrillic and Spanish words: in the intro, and as the last paragraph of some news. The voice track must render them, which Qwen3-TTS supports. It may want to split on the `\n\n` paragraph break or switch language per sentence. No contract change is needed (`text` is any string), but the voice owner should know. Should the contract README say that `text` may contain ru/es?
-2. **Claude's phrase or always the vetted one?** Claude's own phrase is used when it passes the checks (5 words, right alphabet, punctuation). The checks cannot judge grammar. If you want zero risk on air, I can make the phrase always come from the vetted lists, with claude only writing the English. Which do you prefer?
-3. **Languages beyond ru/es.** Only `ru` and `es` are recognised, because each needs vetted greetings and phrases. Other codes are ignored. Should the descriptor's help text list them, or should `languages` become a multi-choice once the settings contract has one?
-4. **Greeting time zone.** The greetings use the worker machine's local time. Teammates in other time zones hear "Добрый вечер" on the host's evening. OK?
-5. **Quiet start scope.** Quiet start applies only when there is no `state/writer/seen.json`. Deleting that file is how to "start fresh". Should the TUI get a "forget what was seen" action, which would need a small contract addition?
-6. **Test-only env knob.** `RADIO_WRITER_STATUS_EVERY` exists so the heartbeat test runs in seconds. It is harmless in production (the default is 10 s). Keep it?
+1. **Merge order.** The player and voice on master may not accept `routine`, `news` and `retro`
+   yet. For example, the player's `jingles.rs` KINDS still lists only the four old kinds. Merge
+   them first, or together with this.
+2. **Intro priority 100**, not the contract's typical 20 for routine, so it still airs before
+   queued news. Keep it, or let the player's schedule place the intro?
+3. **Tags now score 88** (was 75), so releases are breaking at the default threshold, as the task
+   asked. The help text for `min_score` says so too.
+4. **Units:** the weather is in Celsius, said as "13 degrees Celsius". Add Fahrenheit for the
+   period flavour?
+5. **Automation** (`retro_daily_at`, `retro_weekly_day`, closing at end of day, time checks on the
+   hour, weather a few times a day) is not built. It is manual first, as planned. Should it go in
+   the watch worker, or in the player's scheduler, which would call these commands?
