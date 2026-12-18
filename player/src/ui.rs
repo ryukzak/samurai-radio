@@ -48,6 +48,8 @@ pub struct Ui {
     preview_tx: Sender<PreviewResult>,
     last_click: Option<(Target, Instant)>,
     drag: Option<Drag>,
+    /// The column a drag last acted on.
+    drag_column: Option<u16>,
     /// The schedule entry a "reschedule" replaces once the new time is
     /// chosen.
     reschedule: Option<u64>,
@@ -72,6 +74,7 @@ impl Ui {
             preview_tx,
             last_click: None,
             drag: None,
+            drag_column: None,
             reschedule: None,
         }
     }
@@ -336,9 +339,15 @@ impl Ui {
                 self.right_click(target, x, y);
                 vec![]
             }
+            // A drag seeks once per column it moves (not per motion report).
+            MouseEventKind::Drag(MouseButton::Left) if self.drag_column == Some(x) => vec![],
             MouseEventKind::Drag(MouseButton::Left) => match self.drag {
-                Some(Drag::Progress { x: x0, width }) => self.seek_at(x, x0, width, time_pos),
+                Some(Drag::Progress { x: x0, width }) => {
+                    self.drag_column = Some(x);
+                    self.seek_at(x, x0, width, time_pos)
+                }
                 Some(Drag::Slider { x: x0, width }) => {
+                    self.drag_column = Some(x);
                     let out = self.form.set_fraction(fraction(x, x0, width));
                     self.form_out(out)
                 }
@@ -346,6 +355,7 @@ impl Ui {
             },
             MouseEventKind::Up(_) => {
                 self.drag = None;
+                self.drag_column = None;
                 vec![]
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
@@ -385,6 +395,7 @@ impl Ui {
             }
             Target::Progress { x: x0, width } => {
                 self.drag = Some(Drag::Progress { x: x0, width });
+                self.drag_column = Some(x);
                 return self.seek_at(x, x0, width, time_pos);
             }
             Target::PlayPause => {
@@ -440,6 +451,7 @@ impl Ui {
             Target::Slider { row, x: x0, width } => {
                 self.form.select_row(row);
                 self.drag = Some(Drag::Slider { x: x0, width });
+                self.drag_column = Some(x);
                 let out = self.form.set_fraction(fraction(x, x0, width));
                 return self.form_out(out);
             }
@@ -870,6 +882,11 @@ mod tests {
         println!("  drag    ({quarter:>3},{y:>2})");
         let at =
             seek(&r.event(MouseEventKind::Drag(MouseButton::Left), quarter, y)).expect("scrub");
+        assert!(
+            r.event(MouseEventKind::Drag(MouseButton::Left), quarter, y)
+                .is_empty(),
+            "the same column: no second seek"
+        );
         assert!((at / d - 0.25).abs() < 0.01, "{at}");
         println!("  -> scrub to {}", crate::tui::clock(at));
         r.event(MouseEventKind::Up(MouseButton::Left), quarter, y);
