@@ -893,6 +893,7 @@ dependencies = [
  "clap",
  "feed-rs",
  "inquire",
+ "libc",
  "regex",
  "rusqlite",
  "serde",

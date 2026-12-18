@@ -3,7 +3,8 @@
 
 use anyhow::{Context, Result, bail};
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -26,7 +27,25 @@ pub fn ask_claude(prompt: &str, timeout: Duration) -> Result<String> {
 /// so a worker stops promptly on SIGTERM.
 pub fn ask_claude_cancellable(prompt: &str, timeout: Duration, cancel: Option<&AtomicBool>) -> Result<String> {
     let bin = std::env::var("RADIO_WRITER_CLAUDE").unwrap_or_else(|_| "claude".into());
-    let mut child = Command::new(&bin)
+    ask_claude_with(&bin, prompt, timeout, cancel)
+}
+
+/// Kill the whole process group led by `child` (claude and anything it started), then reap it.
+fn kill_group(child: &mut Child) {
+    let pgid = child.id() as libc::pid_t;
+    // SAFETY: plain kill(2) on the group this process created for the child.
+    unsafe {
+        libc::kill(-pgid, libc::SIGKILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// [`ask_claude_cancellable`] with an explicit binary. The CLI runs in its own process group,
+/// and on cancel or timeout the whole group is killed, so no grandchild (node, MCP helpers)
+/// outlives the call or keeps its pipes open.
+pub fn ask_claude_with(bin: &str, prompt: &str, timeout: Duration, cancel: Option<&AtomicBool>) -> Result<String> {
+    let mut child = Command::new(bin)
         .args(["-p", prompt, "--output-format", "json", "--system-prompt", SYSTEM_PROMPT])
         .args(["--tools", "", "--max-turns", "1", "--no-session-persistence"])
         .args(["--strict-mcp-config", "--disable-slash-commands", "--setting-sources", ""])
@@ -35,8 +54,10 @@ pub fn ask_claude_cancellable(prompt: &str, timeout: Duration, cancel: Option<&A
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .process_group(0)
         .spawn()
         .with_context(|| format!("start {bin} (is Claude Code installed and signed in?)"))?;
+    let pgid = child.id() as libc::pid_t;
     let mut out = child.stdout.take().unwrap();
     let mut err = child.stderr.take().unwrap();
     let t_out = std::thread::spawn(move || {
@@ -55,17 +76,21 @@ pub fn ask_claude_cancellable(prompt: &str, timeout: Duration, cancel: Option<&A
             break st;
         }
         if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
-            let _ = child.kill();
-            let _ = child.wait();
+            kill_group(&mut child);
             bail!("cancelled (worker stopping)");
         }
         if start.elapsed() > timeout {
-            let _ = child.kill();
-            let _ = child.wait();
+            kill_group(&mut child);
             bail!("claude timed out after {} s", timeout.as_secs());
         }
         std::thread::sleep(Duration::from_millis(100));
     };
+    // Leftover group members (if any) would keep the pipes open: end them too. The group id
+    // cannot be reused while any member is alive, so this never hits an unrelated process.
+    // SAFETY: plain kill(2) on our child's group.
+    unsafe {
+        libc::kill(-pgid, libc::SIGKILL);
+    }
     let stdout = t_out.join().unwrap_or_default();
     let stderr = t_err.join().unwrap_or_default();
     if !status.success() {
