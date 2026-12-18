@@ -16,7 +16,7 @@ Reserved, not contracts: `state/` holds each track's private state (`state/playe
 
 | kind | What it is | `routine` / `covers` | Typical priority | Typical sting | When it airs |
 |---|---|---|---|---|---|
-| `routine` | Station furniture | `routine`: intro, closing, station_id, weather, time_check | 20 | chime | Fixed moments: intro at start, closing at the end of the day, station id and time checks now and then, weather a few times a day |
+| `routine` | Station furniture | `routine`: intro, closing, station_id, weather (repo + CI weather), time_check, reminder (+ `event`: a calendar event about to start) | 20 | chime | Fixed moments: intro at start, closing at the end of the day, station id and time checks now and then, weather a few times a day |
 | `news` | One or a few fresh items | | 50 | chime | Between tracks, within the gap and hourly cap |
 | `breaking` | Urgent news | | 90 | flash | First; may skip the minimum gap (player setting) |
 | `retro` | A look back at a day or week | `covers`: from, to, label | 30 | chime | End of day / end of week |

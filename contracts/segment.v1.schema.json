@@ -77,7 +77,8 @@
         "closing",
         "station_id",
         "weather",
-        "time_check"
+        "time_check",
+        "reminder"
       ],
       "description": "For kind=routine: which piece of station furniture."
     },
@@ -103,6 +104,39 @@
         }
       },
       "description": "For kind=retro: the period the jingle looks back on."
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "starts_at"
+      ],
+      "properties": {
+        "starts_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "ends_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "title": {
+          "type": "string",
+          "description": "As read on air; absent for private events"
+        },
+        "location": {
+          "type": "string"
+        },
+        "calendar": {
+          "type": "string",
+          "description": "Calendar name, e.g. the Health Samurai work calendar"
+        },
+        "uid": {
+          "type": "string",
+          "description": "Calendar event id, to avoid duplicate reminders"
+        }
+      },
+      "description": "For routine=reminder: the calendar event the jingle reminds about."
     }
   }
 }
