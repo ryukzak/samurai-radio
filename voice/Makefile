@@ -4,7 +4,7 @@ BIN := ./target/release/radio-voice
 LINE ?= Good evening, ladies and gentlemen! This is Samurai Radio, and the news is hot off the wire.
 
 .PHONY: build test models-design models-base spike spike-design spike-s5 spike-blind \
-        demo-v1 demo-v1-radio demo-v2 demo-v2b demo-v2c demo-v2d preview pick-ref clean-spike
+        demo-v1 demo-v1-radio demo-v2 demo-v2b demo-v2c demo-v2d demo-v2e preview pick-ref clean-spike
 
 build:
 	cargo build --release
@@ -73,7 +73,12 @@ demo-v2c: build
 demo-v2d: build
 	scripts/demo_v2d.sh
 
-# One short line (English, Russian, Spanish) with the settings in $$RADIO_HOME/config/voice.toml,
+# V2e: [voice] from one config.toml: migration from the old files (race-safe), live reload in
+# watch (in-place and rename edits, a broken edit keeps the last good values), then a render.
+demo-v2e: build
+	scripts/demo_v2e.sh
+
+# One short line (English, Russian, Spanish) with the [voice] settings of $$RADIO_HOME/config.toml,
 # always with the am_1930s chain baked in; prints the audio path.
 preview: build
 	@f=$$($(BIN) preview) && echo "$$f" && scripts/play.sh "$$f"

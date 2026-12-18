@@ -39,6 +39,8 @@ pub struct Status {
     pub rendered_today: u32,
     pub failed_today: u32,
     pub last_render_s: Option<f64>,
+    /// `config.toml: reloaded 14:32:05` or what is wrong with it.
+    pub config_note: Option<String>,
     day: NaiveDate,
 }
 
@@ -52,6 +54,7 @@ impl Status {
             rendered_today,
             failed_today: 0,
             last_render_s: None,
+            config_note: None,
             day: Local::now().date_naive(),
         }
     }
@@ -67,6 +70,14 @@ impl Status {
     }
 
     pub fn message(&self) -> String {
+        let m = self.state_message();
+        match &self.config_note {
+            Some(n) => format!("{m}; {n}"),
+            None => m,
+        }
+    }
+
+    fn state_message(&self) -> String {
         match self.state {
             State::Working => match &self.current {
                 Some((id, t)) => format!(
@@ -172,5 +183,11 @@ mod tests {
         assert_eq!(j["counters"]["last_render_s"], 12.3);
         assert_eq!(j["message"], "watching scripts/, 2 rendered today");
         assert!(j["updated_at"].as_str().unwrap().ends_with('Z'));
+        s.config_note =
+            Some("config.toml: line 3: expected `=`; keeping the last good values".into());
+        assert_eq!(
+            s.to_json()["message"],
+            "watching scripts/, 2 rendered today; config.toml: line 3: expected `=`; keeping the last good values"
+        );
     }
 }
