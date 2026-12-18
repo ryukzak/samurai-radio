@@ -1,6 +1,7 @@
 #!/bin/sh
 # make demo-t3c: the merge news after a station restart, and polishing a hand-written jingle.
-#   1. a throwaway repo gets 4 merges and a release tag after a base commit; `git-news
+#   1. a throwaway repo gets 4 merges (yesterday, 90 min, 20 min ago, now) and a release tag after
+#      a base commit (the script says when each happened); `git-news
 #      --since-commit <base> --air-asap` writes ONE roundup (more than 3 items) with air_asap;
 #   2. the same run again writes nothing (already announced); one more merge = one new script;
 #      an unknown commit exits 2;
@@ -23,18 +24,24 @@ off=""
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME="Demo" \
   GIT_AUTHOR_EMAIL=demo@example.invalid GIT_COMMITTER_NAME="Demo" GIT_COMMITTER_EMAIL=demo@example.invalid
 g() { git -C "$R" "$@"; }
-merge() { # merge NAME "what it brings" "a commit subject"
+merge() { # merge NAME "what it brings" "a commit subject" [MINUTES_AGO]
+  if [ -n "${4:-}" ]; then
+    d=$(date -u -v-"$4"M +%Y-%m-%dT%H:%M:%SZ); export GIT_AUTHOR_DATE="$d" GIT_COMMITTER_DATE="$d"
+  fi
   g checkout -q -b "track/$1"; echo "$3" >"$R/$1"; g add "$1"; g commit -q -m "$1: $3"
   g checkout -q master; g merge -q --no-ff -m "Merge track/$1: $2" "track/$1"
+  unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
 }
 
-echo "== 1. a station repo at $R: base commit, then 4 merges and a tag"
+echo "== 1. a station repo at $R: base commit, then 4 merges (26 h, 90 min, 20 min ago, now) and a tag"
+echo "   (every jingle says WHEN: relative under relative_hours = 4, else the time of day or the day)"
 mkdir -p "$R"; g init -q -b master
-echo hi >"$R/README"; g add README; g commit -q -m "Station on air"
+echo hi >"$R/README"; g add README; d=$(date -u -v-27H +%Y-%m-%dT%H:%M:%SZ)
+GIT_AUTHOR_DATE="$d" GIT_COMMITTER_DATE="$d" g commit -q -m "Station on air"
 BASE=$(g rev-parse HEAD)
-merge player "seek, playlist and resume" "mpv seek and a playlist panel"
-merge voice "the announcer renders on Metal" "Qwen3-TTS port runs on the GPU"
-merge writer "merge news after a restart" "git-news --since-commit"
+merge player "seek, playlist and resume" "mpv seek and a playlist panel" 1560
+merge voice "the announcer renders on Metal" "Qwen3-TTS port runs on the GPU" 90
+merge writer "merge news after a restart" "git-news --since-commit" 20
 merge integration "the live station restarts on merge" "station supervisor"
 g tag -a v0.3.0 -m "Live station"
 g log --oneline --first-parent master | sed 's/^/   /'

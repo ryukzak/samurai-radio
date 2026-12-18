@@ -201,15 +201,16 @@ pub fn prompt(r: &Request) -> String {
     ));
     if let Some(w) = r.written_at {
         p.push_str(&format!(
-            " The draft was written at {}; its time words were right then: keep their meaning \
-             as of that moment.",
+            " The draft was written at {}: its time words were true then. The polished text is \
+             read soon after now, so restate them as of now (\"just landed\" an hour ago is \
+             now \"about an hour ago\").",
             r.clock.stamp(w)
         ));
     }
     p.push_str(&format!(
         " Keep every mention of WHEN something happened (\"twenty minutes ago\", \"at half past \
-         nine this morning\", \"yesterday evening\"), with the same meaning; never invent one. \
-         The station's rule for those words: {}",
+         nine this morning\", \"yesterday evening\"), pointing at the same moment; never invent \
+         one. The station's rule for those words: {}",
         r.clock.rule()
     ));
     if !r.languages.is_empty() {

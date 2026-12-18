@@ -25,7 +25,7 @@ test: build
 	python3 ../contracts/validate.py target/test-news
 	python3 ../contracts/validate.py target/test-watch
 	python3 ../contracts/validate.py target/test-t3/routine target/test-t3/retro target/test-t3b/weather-out
-	python3 ../contracts/validate.py target/test-t3c/singles/out target/test-t3c/roundup/out
+	python3 ../contracts/validate.py target/test-t3c/singles/out target/test-t3c/roundup/out target/test-t3c/when/out
 	$(BIN) --home target/test-home retro --period week --repo .. --out-dir target/test-news --offline >/dev/null
 	python3 ../contracts/validate.py target/test-news
 
