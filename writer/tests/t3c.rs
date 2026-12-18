@@ -706,3 +706,43 @@ fn a_roundup_is_sized_for_its_items_and_the_template_fits() {
     let words = s[0]["text"].as_str().unwrap().split_whitespace().count() as f64;
     assert!(words <= target * 2.5 * 1.2, "{words} words for {target} s");
 }
+
+/// W-3: a refusal from Claude never airs: the template words go out, labelled with why.
+#[test]
+fn a_claude_refusal_falls_back_to_the_template() {
+    let t = dir("refusal");
+    let (r, base) = repo(&t);
+    merge(&r, "player", "seek and resume");
+    let (bin, _) = stub(
+        &t,
+        &envelope(
+            "I'm sorry, but I can't help with writing that announcement. \
+             Is there anything else I can help you with?",
+        ),
+    );
+    let out = t.join("out");
+    let o = Command::new(BIN)
+        .arg("--home")
+        .arg(t.join("home"))
+        .args([
+            "git-news",
+            "--repo",
+            r.to_str().unwrap(),
+            "--since-commit",
+            &base,
+        ])
+        .arg("--out-dir")
+        .arg(&out)
+        .env("RADIO_WRITER_CLAUDE", bin.join("claude"))
+        .output()
+        .unwrap();
+    let s = written(&o);
+    assert_eq!(s.len(), 1, "{}", String::from_utf8_lossy(&o.stderr));
+    let text = s[0]["text"].as_str().unwrap();
+    assert!(!text.contains("sorry"), "{text}");
+    let note = s[0]["sources"].as_array().unwrap().last().unwrap()["title"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(note.contains("refused"), "{note}");
+}

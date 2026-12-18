@@ -324,6 +324,66 @@ pub fn template_roundup(
     )
 }
 
+/// Whether a reply is the assistant talking to the user instead of radio words (W-3): a refusal,
+/// an apology, a question back, or a "here is a draft" wrapper. Such a reply must never air.
+pub fn meta_talk(raw: &str) -> bool {
+    let t = raw
+        .trim()
+        .trim_start_matches(['"', '\u{201c}', '*', '#', ' '])
+        .replace('\u{2019}', "'")
+        .to_lowercase();
+    const STARTS: &[&str] = &[
+        "i'm sorry",
+        "i am sorry",
+        "sorry,",
+        "sorry but",
+        "i can't",
+        "i cannot",
+        "i can not",
+        "i won't",
+        "i will not",
+        "i'm not able",
+        "i am not able",
+        "i'm unable",
+        "i am unable",
+        "i need more",
+        "i'd be happy",
+        "i would be happy",
+        "could you",
+        "can you",
+        "would you",
+        "please provide",
+        "please share",
+        "here is a draft",
+        "here's a draft",
+        "here is your",
+        "here's your",
+        "sure,",
+        "sure!",
+        "certainly",
+        "as an ai",
+    ];
+    const ANYWHERE: &[&str] = &[
+        "as an ai",
+        "language model",
+        "is there anything else",
+        "anything else i can",
+        "could you share",
+        "could you provide",
+        "could you clarify",
+        "can you share",
+        "can you provide",
+        "let me know if",
+        "i can't help",
+        "i cannot help",
+        "i can't assist",
+        "i cannot assist",
+        "here is a draft",
+        "here's a draft",
+    ];
+    STARTS.iter().any(|p| t.starts_with(p)) || ANYWHERE.iter().any(|p| t.contains(p))
+}
+
 /// Clean LLM output into plain spoken text, or `None` if it is unusable.
 /// Keeps `...` pauses, blank-line paragraph breaks and letters of any alphabet (the team's Russian
 /// and Spanish words); drops markdown, emoji, hashes, URLs.
@@ -423,6 +483,22 @@ mod tests {
             "Flash! From the workshop ... the player track landed\n\nBack to the music!"
         );
         assert!(sanitize("", 20.0).is_none());
+        // W-3: refusals and questions back are not radio words.
+        for reply in [
+            "I'm sorry, but I can't help with writing that announcement. Is there anything else I can help you with?",
+            "I need more context. Could you share the commit details? Here is a draft:\n\n**Flash!** See https://x.example for more.",
+            "Sure! Here's your announcement: Flash! The build is green.",
+            "\u{201c}I\u{2019}m unable to write this.\u{201d}",
+        ] {
+            assert!(meta_talk(reply), "{reply}");
+        }
+        for news in [
+            "Flash! The player track landed ... seek with the arrow keys. Back to the music!",
+            "Here is the news from the workshop ... the voice renders on Metal. Can you hear it? Back to the music!",
+            "¡Buenas noches, señoras y señores! ¿Listos para la música?",
+        ] {
+            assert!(!meta_talk(news), "{news}");
+        }
         // Team-language words survive; emoji do not.
         assert_eq!(
             sanitize(
