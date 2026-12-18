@@ -216,7 +216,7 @@ impl Carrier<'_> {
                 Out::MusicVolume(v) => {
                     air.min_volume = Some(air.min_volume.map_or(*v, |m: f64| m.min(*v)));
                     let moved = self.printed_volume.is_none_or(|p| (p - v).abs() >= 10.);
-                    if moved || !station.busy(Instant::now()) {
+                    if moved || station.music_settled(Instant::now()) {
                         self.printed_volume = Some(*v);
                         (self.line)(out, json!({"event": "volume", "music": v}))?;
                     }

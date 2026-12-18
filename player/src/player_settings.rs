@@ -6,10 +6,12 @@ use serde_json::json;
 
 use crate::effect::RadioSound;
 use crate::settings::{Config, Descriptor};
+use crate::transition::Transition;
 
 /// Group names, as the settings screen shows them.
 pub const RADIO_SOUND: &str = "Radio sound";
 pub const ON_AIR: &str = "On air";
+pub const TRANSITION: &str = "Transition";
 pub const PLAYBACK: &str = "Playback";
 pub const STUDIO: &str = "Studio";
 pub const SCREEN: &str = "Screen";
@@ -170,12 +172,82 @@ pub fn descriptor() -> Descriptor {
             (0., 3., 0.1),
             Some("s"),
             false,
-            "Space fades out this long before pausing, and back in on resume. Ducking uses it too.",
+            "Space fades out this long before pausing, and back in on resume. Ducking uses it too when the radio break-in is off.",
         ),
         json!({
             "key": "news_repo", "label": "News repo", "group": STUDIO, "type": "text",
             "default": "", "live": true,
             "help": "The git repo g reads for news (radio-writer git-news --repo). Empty: the git top level of the folder the player was started in.",
+        }),
+        json!({
+            "key": "transition", "label": "Radio break-in", "group": TRANSITION, "type": "bool",
+            "default": true, "live": true,
+            "help": "On: static rises under the music, the music ducks, the voice cuts in, then a static tail and the music returns. Off: a plain duck (fade time).",
+        }),
+        number(
+            "static_in_seconds",
+            "Static in",
+            TRANSITION,
+            1.2,
+            (0., 5., 0.1),
+            Some("s"),
+            true,
+            "How long the static rises under the music before it takes over.",
+        ),
+        number(
+            "overlap_seconds",
+            "Cross (music ducks)",
+            TRANSITION,
+            0.8,
+            (0., 5., 0.1),
+            Some("s"),
+            true,
+            "With the static at its peak, the music ducks this long before the voice starts.",
+        ),
+        number(
+            "static_peak",
+            "Static peak",
+            TRANSITION,
+            0.5,
+            (0., 1., 0.05),
+            None,
+            true,
+            "How loud the static gets at its peak (0 to 1 of the full bed).",
+        ),
+        number(
+            "static_under_voice",
+            "Static under the voice",
+            TRANSITION,
+            0.,
+            (0., 1., 0.05),
+            None,
+            true,
+            "A static bed left under the voice. 0: baked jingles carry their own noise and the live effect adds its own.",
+        ),
+        number(
+            "static_out_seconds",
+            "Static tail",
+            TRANSITION,
+            0.6,
+            (0., 5., 0.1),
+            Some("s"),
+            true,
+            "Static alone after the voice ends, before the music comes back.",
+        ),
+        number(
+            "music_return_seconds",
+            "Music return",
+            TRANSITION,
+            1.5,
+            (0.1, 6., 0.1),
+            Some("s"),
+            true,
+            "The music comes back up to full this long while the static fades away.",
+        ),
+        json!({
+            "key": "tuning_sweep", "label": "Tuning whistle", "group": TRANSITION, "type": "bool",
+            "default": false, "live": true,
+            "help": "A gliding heterodyne whistle in the static tail, like a dial being turned.",
         }),
         json!({
             "key": "mouse", "label": "Mouse", "group": SCREEN, "type": "bool",
@@ -210,6 +282,8 @@ pub struct PlayerSettings {
     pub news_repo: String,
     /// Mouse capture in the TUI.
     pub mouse: bool,
+    /// The radio break-in (PFX).
+    pub transition: Transition,
 }
 
 /// Whether ready segments air on their own.
@@ -255,6 +329,11 @@ impl PlayerSettings {
                 .and_then(|s| c.value(s).as_str().map(str::to_string))
                 .unwrap_or_default()
         };
+        let flag = |key: &str, default: bool| {
+            d.get(key)
+                .and_then(|s| c.value(s).as_bool())
+                .unwrap_or(default)
+        };
         Self {
             radio: RadioSound {
                 hiss: n("hiss"),
@@ -279,10 +358,17 @@ impl PlayerSettings {
                 _ => AirMode::Manual,
             },
             news_repo: text("news_repo").trim().to_string(),
-            mouse: d
-                .get("mouse")
-                .and_then(|s| c.value(s).as_bool())
-                .unwrap_or(true),
+            mouse: flag("mouse", true),
+            transition: Transition {
+                on: flag("transition", true),
+                static_in: n("static_in_seconds"),
+                overlap: n("overlap_seconds"),
+                static_peak: n("static_peak"),
+                static_under_voice: n("static_under_voice"),
+                static_out: n("static_out_seconds"),
+                music_return: n("music_return_seconds"),
+                tuning_sweep: flag("tuning_sweep", false),
+            },
         }
     }
 
@@ -305,7 +391,10 @@ mod tests {
         let json = serde_json::to_string_pretty(&d).unwrap();
         assert_eq!(Descriptor::parse(&json).unwrap(), d);
         let groups: Vec<String> = d.groups().into_iter().map(|(g, _)| g).collect();
-        assert_eq!(groups, [RADIO_SOUND, ON_AIR, PLAYBACK, STUDIO, SCREEN]);
+        assert_eq!(
+            groups,
+            [RADIO_SOUND, ON_AIR, PLAYBACK, STUDIO, TRANSITION, SCREEN]
+        );
         let radio: Vec<&str> = d
             .settings
             .iter()
@@ -359,11 +448,15 @@ mod tests {
             "breaking news skips the gap by default"
         );
         assert!(s.mouse, "the mouse is on by default");
+        assert_eq!(s.transition, Transition::default(), "the break-in, on");
         let mut table = toml::Table::new();
         table.insert("hiss".into(), toml::Value::Float(0.9));
         table.insert("duck_level".into(), toml::Value::Integer(40));
         table.insert("low_cut".into(), toml::Value::Integer(9000));
         table.insert("breaking_skips_gap".into(), toml::Value::Boolean(false));
+        table.insert("transition".into(), toml::Value::Boolean(false));
+        table.insert("static_in_seconds".into(), toml::Value::Float(2.5));
+        table.insert("tuning_sweep".into(), toml::Value::Boolean(true));
         let c = Config {
             path: Default::default(),
             track: "player".into(),
@@ -374,5 +467,7 @@ mod tests {
         assert_eq!(s.duck_level, 0.4);
         assert_eq!(s.radio.low_cut, 500., "kept in range");
         assert!(!s.breaking_skips_gap);
+        assert!(!s.transition.on && s.transition.tuning_sweep);
+        assert_eq!(s.transition.static_in, 2.5);
     }
 }

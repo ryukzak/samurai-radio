@@ -79,6 +79,20 @@ Live radio effect: a segment may set `"effect": "am_1930s"`, meaning its audio i
 player applies the 1930s radio chain live (mpv lavfi), using the "Radio sound" group of `[player]` in `config.toml`
 (hiss, crackle, hum, band, saturation, echo, wow/flutter). Changes are heard immediately.
 
+## Live station: restart on merge (G3)
+
+- `make station` runs a supervisor around the player TUI. It watches `master`; when it moves, it builds the
+  three crates in the background (the music keeps playing), then asks the player to restart.
+- Restart request: the supervisor writes `$RADIO_HOME/control/restart.json`
+  (`{"v":1,"reason":"merge","commit":"<sha>","requested_at":"<date-time>"}`, tmp + rename). The player checks
+  for it every second, saves its state (episode and position), fades out, deletes the file and exits with
+  code 75. The supervisor starts the new build; the player resumes where it stopped and fades in.
+- Merge news: the supervisor keeps `$RADIO_HOME/state/station.json` (`last_commit`, `last_start`). On every
+  start where `master` moved since `last_commit`, it asks the writer for news about the merges in between
+  (`radio-writer git-news --since-commit <last_commit> --air-asap`), and the voice renders them as usual.
+  Scripts and segments with `"air_asap": true` air as soon as they are voiced, even in manual mode.
+  This is the one automatic airing in manual mode, approved by the user.
+
 ## Jingle library (on demand)
 
 `segments/library/<id>.segment.json` (+ its audio beside it) are predefined jingles. They never air

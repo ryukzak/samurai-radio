@@ -99,6 +99,8 @@ pub struct Progress {
     pub writing: HashSet<String>,
     /// Script ids whose last job failed, and why.
     pub failed: HashMap<String, String>,
+    /// The automatic voice worker runs: text-only jingles are queued, not waiting for v.
+    pub auto_voice: bool,
 }
 
 pub struct Input<'a> {
@@ -154,6 +156,9 @@ pub fn voice_state(j: Option<&Jingle>, progress: &Progress) -> String {
     }
     if progress.failed.contains_key(&j.id) {
         return "failed (see LOG)".into();
+    }
+    if progress.auto_voice {
+        return "in voice queue".into();
     }
     "text only - press v".into()
 }

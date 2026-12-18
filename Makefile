@@ -1,10 +1,16 @@
-.PHONY: validate ci install uninstall build-release demo-install
+.PHONY: validate ci install uninstall build-release demo-install radio station demo-g3
 validate:
 	python3 contracts/validate.py
 
 # Each track adds its own demo-<step> targets in <track>/Makefile.
 radio:  ## THE station: one TUI; starts background workers, stops them on quit (VOICE=B|D)
 	@integration/radio.sh
+
+station:  ## the live station: make radio that stays on air; a merge to master rebuilds and restarts the player (G3)
+	@integration/station.sh
+
+demo-g3:  ## G3 demo: the station supervisor against a throwaway repo and fake binaries (silent, ~15 s)
+	@SILENT=1 integration/tests/g3_test.sh
 
 compare-voice:  ## A/B: V1 pipeline vs V2 with your TUI voice settings (LINE="..." SILENT=1)
 	@integration/compare_voice.sh

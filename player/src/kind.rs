@@ -245,7 +245,8 @@ mod tests {
             .format("%H:%M")
             .to_string();
         assert_eq!(reminder.2, format!("REMINDER {want}"));
-        assert_eq!(got.len(), 9);
+        assert_eq!(find("fx-010").2, "NEWS");
+        assert_eq!(got.len(), 10);
     }
 
     #[test]

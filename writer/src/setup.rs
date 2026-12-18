@@ -1,10 +1,10 @@
 //! `radio-writer setup`: six-step wizard (interactive with inquire, or fully driven by flags).
 
 use crate::blog::{self, FeedCheck};
+use crate::cfgfile::{self, RepoEntry};
 use crate::config::{Config, EVENT_TOGGLES, EventsCfg};
 use crate::gh::{self, GhCli};
 use crate::github::{RepoInfo, list_org_repos, list_user_orgs};
-use crate::paths;
 use anyhow::{Context, Result, bail};
 use chrono::{Duration, Utc};
 use inquire::{Confirm, MultiSelect, Select, Text};
@@ -28,6 +28,8 @@ pub struct SetupArgs {
     pub preview_days: u32,
     pub no_preview: bool,
     pub show_dropped: bool,
+    /// Look here for local clones of the chosen repos (None = don't).
+    pub src_dir: Option<std::path::PathBuf>,
 }
 
 const DEFAULT_TOP_REPOS: usize = 5;
@@ -76,8 +78,9 @@ pub fn top_public(repos: &[RepoInfo], n: usize) -> Vec<String> {
 pub fn run(home: &Path, args: &SetupArgs) -> Result<Config> {
     let interactive =
         !args.yes && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-    let cfg_path = paths::config_path(home);
-    let mut cfg = Config::load_or_default(&cfg_path)?;
+    let cfg_path = cfgfile::path(home);
+    let existing = cfgfile::load_or_exit(home)?;
+    let mut cfg = existing.collectors();
     let api = GhCli;
     println!(
         "Samurai Radio writer setup  ({})",
@@ -244,6 +247,44 @@ pub fn run(home: &Path, args: &SetupArgs) -> Result<Config> {
     cfg.github.orgs = orgs;
     cfg.github.repos = repos;
 
+    // Local clones of the chosen repos (local git news: branches, worktrees, commits, merges).
+    let mut clones: Vec<(std::path::PathBuf, String)> = vec![];
+    if let Some(src) = &args.src_dir {
+        let found = new_clones(
+            &existing.repos,
+            &cfg.github.repos,
+            &cfgfile::scan_clones(src),
+        );
+        if found.is_empty() {
+            println!("  local clones: none new under {}", src.display());
+        } else if interactive {
+            let labels: Vec<String> = found
+                .iter()
+                .map(|(p, g)| format!("{}  ({g})", cfgfile::tilde(p)))
+                .collect();
+            let all: Vec<usize> = (0..labels.len()).collect();
+            let picked = cancelled(
+                MultiSelect::new(
+                    "Local clones of these repos (for local git news):",
+                    labels.clone(),
+                )
+                .with_default(&all)
+                .prompt(),
+            )?;
+            clones = found
+                .into_iter()
+                .zip(labels)
+                .filter(|(_, l)| picked.contains(l))
+                .map(|(c, _)| c)
+                .collect();
+        } else {
+            clones = found;
+        }
+        for (p, g) in &clones {
+            println!("  local clone: {} ({g})", cfgfile::tilde(p));
+        }
+    }
+
     // 3) Event types
     step(3, "Event types");
     if let Some(names) = &args.events {
@@ -379,8 +420,13 @@ pub fn run(home: &Path, args: &SetupArgs) -> Result<Config> {
         }
     }
 
-    cfg.save(&cfg_path)?;
-    println!("\nSaved {}", cfg_path.display());
+    let entries = plan_repos(&existing.repos, &cfg.github.repos, &clones);
+    let n = cfgfile::save_sources(home, &cfg, &entries)?;
+    println!(
+        "\nSaved [writer.sources] and [[writer.repos]] in {} ({n} change{}; other tables untouched)",
+        cfg_path.display(),
+        if n == 1 { "" } else { "s" }
+    );
 
     // 6) Preview
     step(
@@ -420,6 +466,64 @@ pub fn run(home: &Path, args: &SetupArgs) -> Result<Config> {
         );
     }
     Ok(cfg)
+}
+
+/// Clones (from [`cfgfile::scan_clones`]) of the chosen repos that no entry lists yet.
+pub fn new_clones(
+    existing: &[RepoEntry],
+    chosen: &[String],
+    scanned: &[(std::path::PathBuf, String)],
+) -> Vec<(std::path::PathBuf, String)> {
+    let known: std::collections::BTreeSet<std::path::PathBuf> = existing
+        .iter()
+        .flat_map(|e| e.local_paths())
+        .map(|p| std::fs::canonicalize(&p).unwrap_or(p))
+        .collect();
+    scanned
+        .iter()
+        .filter(|(p, g)| {
+            chosen.iter().any(|c| c.eq_ignore_ascii_case(g))
+                && !known.contains(&std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
+        })
+        .cloned()
+        .collect()
+}
+
+/// The `[[writer.repos]]` list after the wizard: entries of chosen repos kept as they are (with
+/// their paths), new ones added, unchosen GitHub repos dropped (their local paths stay, for
+/// local news), path-only entries kept; `clones` join their repo's entry.
+pub fn plan_repos(
+    existing: &[RepoEntry],
+    chosen: &[String],
+    clones: &[(std::path::PathBuf, String)],
+) -> Vec<RepoEntry> {
+    let is = |a: &Option<String>, b: &str| a.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(b));
+    let mut out: Vec<RepoEntry> = vec![];
+    for e in existing {
+        match &e.github {
+            Some(g) if chosen.iter().any(|c| c.eq_ignore_ascii_case(g)) => out.push(e.clone()),
+            Some(_) if !e.paths.is_empty() => out.push(RepoEntry {
+                github: None,
+                paths: e.paths.clone(),
+            }),
+            Some(_) => {}
+            None => out.push(e.clone()),
+        }
+    }
+    for c in chosen {
+        if !out.iter().any(|e| is(&e.github, c)) {
+            out.push(RepoEntry::github(c));
+        }
+    }
+    for (p, g) in clones {
+        if let Some(e) = out.iter_mut().find(|e| is(&e.github, g)) {
+            let t = cfgfile::tilde(p);
+            if !e.paths.contains(&t) {
+                e.paths.push(t);
+            }
+        }
+    }
+    out
 }
 
 fn ask_list(msg: &str, current: &[String]) -> Result<Vec<String>> {

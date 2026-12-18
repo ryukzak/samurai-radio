@@ -1,4 +1,179 @@
-# Player: checkpoint P3c, "Mouse" (plus quieter noise and the breaking-news gap setting)
+# Player: checkpoint PFX, "Radio break-in" (music -> jingle -> music)
+
+Branch `track/player-fx` (its own worktree), crate `player/`, 4 small commits on top of master `e8b3474`. Only
+`player/` changed. The audio path is in `station.rs`, `deck.rs`, `mpv.rs` and `player_settings.rs`, plus the new
+`transition.rs` and `render.rs` modules. No UI file was restructured: the new settings show up in the existing
+settings screen as one more group.
+
+## What it sounds like
+
+Before, the music just ducked over 0.7 s and the voice started. Now the station sounds like someone breaking into the
+broadcast:
+
+```
+ t (s)   0          1.2        2.0                    voice end  +0.6         +2.1
+         |-- static in --|-- cross --|-- voice ... ----|-- tail --|-- music return --|
+ static  0 ........./‾‾‾‾‾ peak ‾‾‾‾‾\_ under (0) _____/‾‾ peak ‾‾\.................0
+ music   100 % ‾‾‾‾‾‾‾‾‾‾‾‾‾‾\_______ 15 % (duck) ______________________/‾‾‾‾‾‾‾ 100 %
+ voice                              ▶ loadfile                       ■ ends
+ whistle (tuning_sweep, off by default)                       /‾\__ (in the tail)
+```
+1. **Static in, 1.2 s:** a radio-static bed (pink hiss band-passed 400 Hz to 5 kHz, plus crackle, like the live
+   am_1930s beds) starts silent *under* the music and rises to its peak.
+2. **Cross, 0.8 s:** with the static at its peak, the music ducks to 15 %, as if the signal is being overtaken.
+3. **Voice:** the jingle starts, and the static settles to the "under voice" level within 0.3 s. That level is 0 by
+   default, because baked segments carry their own noise and dry `am_1930s` ones get it from the live chain.
+4. **Out:** when the voice ends, the static comes back for a 0.6 s tail (an optional tuning whistle glides through it).
+   Then the music returns to 100 % over 1.5 s while the static fades away.
+
+**Between episodes** ("after this track"), there is no music to duck: static in (1.2 s), then the voice, then the 0.6 s
+tail. The next episode starts as the static fades out under it. All the ramps are smoothstep (no corners), with a 50 ms
+minimum so a 0 setting never clicks. The same path is used everywhere: air now, scheduled, auto (`segments/`), after
+this track, and settings previews (previews write no `aired/`).
+
+**Settings > Player > Transition** (all saved to `config/player.toml` like the others; the key names are final for
+P3d's `config.toml`): `transition` (Radio break-in, on), `static_in_seconds` 1.2, `overlap_seconds` 0.8,
+`static_peak` 0.5, `static_under_voice` 0.0, `static_out_seconds` 0.6, `music_return_seconds` 1.5, `tuning_sweep`
+(off). They take effect from the next break. **Radio break-in off** gives back the old duck exactly (fade time, no static).
+
+## Try it
+
+```
+cd player
+make demo-pfx             # renders 3 x 20 s WAVs and plays out/pfx-demo.wav out loud (AO=null: silent)
+make demo-pfx-headless    # silent, offline: 3 live break-ins through real mpvs, transcript of every command
+make radio                # (repo root) the real station: j, pick a jingle, enter -> hear the break-in
+make test                 # everything (140 tests), silent and offline
+```
+To listen:
+- **`player/out/pfx-demo.wav`**: music, then the break-in, then fx-001 (10.7 s), then music.
+- `player/out/pfx-demo-sweep.wav`: the same break with the tuning whistle.
+- `player/out/pfx-demo-between.wav`: "after this track" (no music under it, the next episode after the tail).
+
+The WAVs are rendered offline (`radio-player render-break`). ffmpeg renders the sources from the **same lavfi graphs**
+the live static mpv plays (`transition::static_source` / `sweep_source`) and decodes the jingle. The levels come from
+the **same pure `Timeline`** the station follows, converted the way mpv does (cubic volume). The music is a generated
+four-chord tune, so the demo works offline; `--music FILE` uses any file instead. mpv's `--ao=pcm` is not used because
+it does not run in real time, so it cannot capture three mpvs driven by the wall clock. The live path is proven by the
+headless tests below.
+
+## How it works
+
+- `src/transition.rs` (new, pure): `Ramp` (linear for the old fades, smoothstep for the break), `Curve` (ramps in
+  sequence that hold in between), and `Transition::{break_in, under_voice, break_out}`. These return the music, static
+  and whistle curves plus the voice / music-back instants. `Timeline` lays out a whole break as a pure function of
+  `t` (`at(t) -> {phase, music, noise, sweep, voice}`). The unit tests and the WAV render use it.
+- `station.rs`: `duck` is now a `Curve`, with new `noise` and `sweep` curves. `duck_for` becomes `break_in` when
+  the setting is on. `Ducking` lasts until the voice time. On air, the static settles under the voice. `finish`
+  builds the break-out, and `Restoring { until, between }` covers the static tail between episodes (then the next
+  episode). New outs: `StaticStart`, `StaticVolume`, `StaticSweep`, `StaticStop`. The static's mpv volume is
+  `listener volume x static curve x pause fade`, so a pause fades it with the music. Its mpv stops once it is silent and
+  nothing airs.
+- **Pause / seek / skip:** space during static-in or cross cancels the break (the music goes back to 100 % and the
+  static to 0 over 0.2 s, and the jingle waits). Space on air pauses the voice and fades the static with the music.
+  Resume brings both back. A seek or skip on air moves the music only. The break-out then always returns the duck to
+  1.0 and the static to 0 (tested).
+- `deck.rs`: a **third mpv** plays the static as `av://lavfi:<static graph>`, with an `@radio` af that mixes in the
+  whistle through `volume@sweep` (moved by `af-command`). It boots 1 s after the other two, or at the first break if
+  that comes sooner, so three mpvs never start at once. Its commands are fire-and-forget (`mpv.rs`:
+  `set_filter_nowait`, `filter_command_nowait`), so the loop never waits on it.
+- `headless.rs`: a music volume is printed when the music's own ramps settle (the static may still move).
+- `main.rs`: the `radio-player render-break [--out WAV] [--jingle A] [--music A] [--seconds N] [--break-at S]
+  [--sweep] [--between]` subcommand.
+
+## Test output (real)
+
+`make test`, all silent (`--ao null`) and offline:
+```
+unittests src/lib.rs   test result: ok. 115 passed; 0 failed   (6 transition, 5 station break-in, 1 render new)
+tests/p2.rs            test result: ok. 6 passed; 0 failed
+tests/p3.rs            test result: ok. 4 passed; 0 failed
+tests/p3_tabs.rs       test result: ok. 1 passed; 0 failed
+tests/p3b.rs           test result: ok. 5 passed; 0 failed
+tests/p3c_pty.rs       test result: ok. 2 passed; 0 failed
+tests/pfx.rs           test result: ok. 3 passed; 0 failed   (new)
+tests/play_fixture.rs  test result: ok. 4 passed; 0 failed
+```
+`make demo-pfx-headless`: the first live break-in, through three real mpvs. These are the commands the station sent,
+with t in seconds since the break began (volume steps under 10 not shown):
+```
+  0.001  static start (lavfi bed, volume 0)
+  0.001  log {"event":"duck","id":"voice-preview","style":"break_in","voice_in":2.0}
+  0.270  static volume 10.27
+  0.631  static volume 42.69
+  1.039  static volume 75.46
+  1.238  music volume 99.70           <- the cross starts at 1.2 s
+  1.593  music volume 77.21
+  1.856  music volume 57.13
+  2.019  segment loadfile fx-003-station-id.m4a
+  2.019  log {"event":"on_air","id":"voice-preview"}
+  2.165  static volume 41.44           <- the static settles under the voice
+  2.332  static volume 0.00
+  4.614  log {"event":"unduck","seconds":2.1,"style":"break_out"}
+  4.743  static volume 74.83           <- the tail
+  4.899  whistle 0.992
+  5.767  music volume 67.54           <- the music returns from 5.2 s
+  6.073  static volume 31.13
+  6.718  music volume 100.00
+  6.718  log {"event":"music_back","volume":100.0}
+  6.718  static stop
+static mpv at t=1.6: {"af_label":"radio","path":"av://lavfi:anoisesrc=color=pink:...","volume":79.370003}
+```
+The test also checks that the static rises monotonically and that the music stays at 100 until 1.2 s, then ducks
+monotonically to 53.13 (15 % loudness). It checks the jingle loads within 1.95 to 2.25 s, the whistle reaches 1 and
+ends at 0, mpv's own music `volume` reads 100 at the end, and the static mpv reads `idle-active`. The other two live
+tests: **space mid-cross** (the static is stopped at 1.74 s, no jingle loads, and after the pause/resume the music is
+at 100) and **after this track** (voice 1.22 s after the static starts, no music volume change, the next episode
+loads 0.65 s after the voice ended, and the static is stopped 1.5 s later under it).
+
+`make demo-pfx AO=null`, phase by phase (out/pfx-demo.wav, rms of each stretch of the mix):
+```
+Music        0.0- 3.0   music 100            static 0       -18.6 dB
+StaticIn     3.0- 4.2   music 100            static 39.7    -17.8 dB
+Cross        4.2- 5.0   music 76.6 (mid)     static 79.4    -17.9 dB
+Voice        5.0-15.7   music 53.1           static 0       -17.6 dB
+StaticOut   15.7-16.3   music 53.1           static 79.4    -20.1 dB   (-18.6 with the whistle)
+MusicReturn 16.3-17.8   music 76.6 (mid)     static 39.7    -21.2 dB
+Done        17.8-20.0   music 100            static 0       -18.7 dB
+```
+The static bed peaks at about -20 dBFS. That is close to the music (-18.6) and a jingle (-16 LUFS), so the static
+takes over without being louder than the voice. The settings descriptor still validates
+(`python3 contracts/validate.py` on `settings --schema`: 0 errors).
+
+## Changes to existing tests (why)
+
+- `station.rs` unit tests: the existing duck tests run with `transition.on = false` (the old behaviour, which is still
+  reachable). The break-in has its own five tests.
+- `tests/p3.rs` "episodes that fail are skipped": `--seconds 2` became `4`. mpv's first event takes about 1.4 s on this
+  machine under load, and the test already failed 1 run in 6 on the old code before any PFX change.
+- The new **Transition** group sits after Studio and before Screen. The existing settings-screen and mouse tests (which
+  expect Fade time and Mouse where they were) pass unchanged.
+
+## Known limitations
+
+- The demo WAV is a faithful offline render, not a capture of the live mpvs (see above). The live behaviour is checked
+  by the command transcripts.
+- The static's volume is stepped by mpv's `volume` property (every 30 ms tick, steps of at least 0.25), like the
+  existing duck. It is smooth to the ear but not sample-accurate.
+- If a break starts before the static mpv has booted (at most about 1 s after launch), the static's first commands run
+  when it comes up, so that one break's static-in can start late.
+- Errors from the static mpv are not shown (its commands are fire-and-forget). The test reads back its `af` and
+  `path`.
+
+## Decisions needed
+
+1. **Levels by ear:** are the defaults right after listening to `out/pfx-demo.wav`? Static peak 0.5, static in 1.2 s,
+   cross 0.8 s, tail 0.6 s, music return 1.5 s, and the voice cutting the static to 0 within 0.3 s. Should the
+   whistle default to on?
+2. Should a **small static bed under the voice** (`static_under_voice` about 0.05 to 0.1) be the default for *dry*
+   segments only, since baked ones already carry noise? This needs no contract change, because the player knows
+   `effect`.
+3. **Merging with P3d:** P3d moves settings to `config.toml`. The eight keys above keep their names. `CHECKPOINT.md`,
+   `Makefile` and `player_settings.rs` (one new group, `TRANSITION`) will conflict only textually.
+
+---
+
+# Previous milestone: P3c, "Mouse" (plus quieter noise and the breaking-news gap setting)
 
 Branch `track/player`, crate `player/` (binary `radio-player`). Master is merged in (P3b plus the
 `tests/p3_tabs.rs` fix, fast-forward to `d2b17c2`), and P3c sits on top of it in 8 small commits. Only `player/` changed.

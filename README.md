@@ -32,6 +32,13 @@ layout):
 The station is manual first: nothing airs unless you play or schedule it. The automatic station,
 where news airs by itself, comes once the manual flow sounds right. See [docs/ABOUT.md](docs/ABOUT.md).
 
+## Live station
+
+`make station` is `make radio` that stays on air: it watches `master`, and when a merge lands it builds
+the new version in the background while the music plays, then restarts the player with a short pause. On
+the way back it airs the news about what was just merged. See
+[integration/README.md](integration/README.md#live-station-g3-make-station).
+
 ## How it fits together
 
 Three tracks, each a standalone Rust crate in its own folder. They never import each other's

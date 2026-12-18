@@ -701,6 +701,7 @@ impl Studio {
             voicing: self.voicing(now),
             writing: self.jobs.regenerating().into_keys().collect(),
             failed: self.failed.clone(),
+            auto_voice: self.voice_worker().is_some(),
         }
     }
 
@@ -762,11 +763,26 @@ impl Studio {
 
     /// Script ids being voiced, with seconds so far.
     pub fn voicing(&self, now: Instant) -> HashMap<String, u64> {
-        self.jobs
+        let mut map: HashMap<String, u64> = self
+            .jobs
             .rendering()
             .into_iter()
             .map(|(id, since)| (id, now.saturating_duration_since(since).as_secs()))
-            .collect()
+            .collect();
+        if let Some((id, seconds)) = self
+            .voice_worker()
+            .and_then(|w| w.current.map(|id| (id, w.seconds)))
+        {
+            map.entry(id).or_insert(seconds);
+        }
+        map
+    }
+
+    /// The automatic voice worker (`radio-voice watch`), when it is running:
+    /// every text-only script is in its queue.
+    pub fn voice_worker(&self) -> Option<VoiceWorker> {
+        let home = self.dirs.scripts.parent()?;
+        VoiceWorker::read(home, chrono::Utc::now())
     }
 
     /// Time passes: finished jobs report (and what waited for them
@@ -1077,7 +1093,11 @@ impl Studio {
                             landed.push((id.clone(), slot.clone()));
                             (true, format!("wrote {id}"))
                         } else {
-                            (true, format!("wrote {id} (text only: press v to voice it)"))
+                            if self.voice_worker().is_some() {
+                                (true, format!("wrote {id}: in the voice queue"))
+                            } else {
+                                (true, format!("wrote {id} (text only: press v to voice it)"))
+                            }
                         }
                     }
                     Err(e) => (false, format!("not written: {e:#}")),
@@ -1614,5 +1634,84 @@ fn action_json(a: &Action) -> serde_json::Value {
         }
         Action::Unschedule { n } => json!({"do": "unschedule", "entry": n}),
         Action::Delete { key } => json!({"do": "delete", "jingle": key}),
+    }
+}
+
+/// What `status/voice.status.json` says about the automatic voice worker.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VoiceWorker {
+    /// The script being voiced now.
+    pub current: Option<String>,
+    /// Seconds spent on it so far (from the worker's message).
+    pub seconds: u64,
+    /// Scripts waiting after it.
+    pub queue: u64,
+}
+
+impl VoiceWorker {
+    /// None when there is no worker, it stopped, failed, or its status is stale.
+    pub fn read(home: &std::path::Path, now: chrono::DateTime<chrono::Utc>) -> Option<Self> {
+        let bytes = std::fs::read(home.join("status/voice.status.json")).ok()?;
+        let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+        let state = v["state"].as_str()?;
+        if !matches!(state, "working" | "idle") {
+            return None;
+        }
+        let at = chrono::DateTime::parse_from_rfc3339(v["updated_at"].as_str()?).ok()?;
+        if (now - at.with_timezone(&chrono::Utc)).num_seconds() > 90 {
+            return None;
+        }
+        let message = v["message"].as_str().unwrap_or("");
+        let seconds = message
+            .split_once(" (")
+            .and_then(|(_, t)| t.split_once(" s)"))
+            .and_then(|(n, _)| n.trim().parse().ok())
+            .unwrap_or(0);
+        Some(Self {
+            current: v["current"]
+                .as_str()
+                .filter(|_| state == "working")
+                .map(String::from),
+            seconds,
+            queue: v["counters"]["queue"].as_u64().unwrap_or(0),
+        })
+    }
+}
+
+#[cfg(test)]
+mod voice_worker_tests {
+    use super::VoiceWorker;
+
+    fn write(home: &std::path::Path, body: &str) {
+        std::fs::create_dir_all(home.join("status")).unwrap();
+        std::fs::write(home.join("status/voice.status.json"), body).unwrap();
+    }
+
+    #[test]
+    fn reads_a_fresh_working_worker_and_ignores_stale_or_stopped() {
+        let home = std::env::temp_dir().join(format!("vw-{}", std::process::id()));
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-18T13:00:30Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        write(
+            &home,
+            r#"{"v":1,"track":"voice","state":"working","message":"rendering fx-007-news (16 s), 1 queued","updated_at":"2026-12-18T13:00:00Z","counters":{"queue":1},"current":"fx-007-news"}"#,
+        );
+        assert_eq!(
+            VoiceWorker::read(&home, now),
+            Some(VoiceWorker {
+                current: Some("fx-007-news".into()),
+                seconds: 16,
+                queue: 1
+            })
+        );
+        let later = now + chrono::TimeDelta::seconds(120);
+        assert_eq!(VoiceWorker::read(&home, later), None, "stale");
+        write(
+            &home,
+            r#"{"v":1,"track":"voice","state":"stopped","message":"","updated_at":"2026-12-18T13:00:00Z"}"#,
+        );
+        assert_eq!(VoiceWorker::read(&home, now), None, "stopped");
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

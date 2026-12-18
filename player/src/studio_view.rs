@@ -950,6 +950,7 @@ fn state_of(j: &Jingle, studio: &Studio, now: Instant) -> (String, Style) {
     if studio.failed.contains_key(&j.id) && !studio.jobs.rendering().contains_key(&j.id) {
         return ("failed (see LOG)".into(), red());
     }
+    let worker = studio.voice_worker();
     match studio.jobs.rendering().get(&j.id) {
         Some(since) => (
             format!(
@@ -959,6 +960,18 @@ fn state_of(j: &Jingle, studio: &Studio, now: Instant) -> (String, Style) {
             ),
             Style::default().fg(Color::Yellow),
         ),
+        None if worker.as_ref().and_then(|w| w.current.as_deref()) == Some(j.id.as_str()) => (
+            format!(
+                "{} voicing {} s",
+                SPINNER[(std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() / 100) as usize)
+                    % SPINNER.len()],
+                worker.map_or(0, |w| w.seconds)
+            ),
+            Style::default().fg(Color::Yellow),
+        ),
+        None if worker.is_some() => ("⏳ in voice queue".into(), Style::default().fg(Color::Cyan)),
         None => (
             "text only - press v".into(),
             Style::default().fg(Color::Magenta),
@@ -1311,7 +1324,18 @@ pub fn worker_line(home: &Path, track: &str, now: DateTime<Utc>) -> (String, boo
         return ("ready (on demand)".into(), true);
     };
     let state = v["state"].as_str().unwrap_or("?");
-    let message = v["message"].as_str().unwrap_or("");
+    let message = match v["counters"]["queue"].as_u64() {
+        Some(q) => {
+            let m = v["message"].as_str().unwrap_or("");
+            // The voice says ", N queued" itself; the queue is shown up front instead.
+            let m = m
+                .rsplit_once(", ")
+                .filter(|(_, t)| t.ends_with(" queued"))
+                .map_or(m, |(h, _)| h);
+            format!("queue {q} · {m}")
+        }
+        None => v["message"].as_str().unwrap_or("").to_string(),
+    };
     let age = v["updated_at"]
         .as_str()
         .and_then(|t| DateTime::parse_from_rfc3339(t).ok())

@@ -154,6 +154,10 @@
         }
       },
       "description": "For routine=reminder: the calendar event the jingle reminds about."
+    },
+    "air_asap": {
+      "type": "boolean",
+      "description": "Air as soon as it is voiced, even in manual mode (after the current jingle, with the usual ducking). Used for the news about what was merged since the station last restarted."
     }
   }
 }

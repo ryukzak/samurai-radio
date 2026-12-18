@@ -292,7 +292,7 @@ fn new_merge_gives_exactly_one_script_and_restarts_never_repeat() {
     let home = spool("merge-restart");
     // This test is about the backlog: quiet start off.
     std::fs::create_dir_all(home.join("config")).unwrap();
-    std::fs::write(home.join("config/writer.toml"), "quiet_start = false\n").unwrap();
+    std::fs::write(home.join("config.toml"), "[writer]\nquiet_start = false\n").unwrap();
 
     // 1. Backlog: intro, the player merge on its own, small events in one roundup.
     let w = Worker::start(&home, &repo, &["--interval", "1"]);
@@ -422,8 +422,8 @@ fn config_reload_changes_interval_and_rate_limit_holds() {
     std::fs::create_dir_all(home.join("config")).unwrap();
     // One script per hour: the merge goes out, the roundup waits. Unknown keys are ignored.
     std::fs::write(
-        home.join("config/writer.toml"),
-        "max_per_hour = 1\nintro_on_start = false\nquiet_start = false\nfuture_key = \"x\"\n",
+        home.join("config.toml"),
+        "[writer]\nmax_per_hour = 1\nintro_on_start = false\nquiet_start = false\nfuture_key = \"x\"\n",
     )
     .unwrap();
 
@@ -450,15 +450,11 @@ fn config_reload_changes_interval_and_rate_limit_holds() {
 
     // The TUI changes the interval (tmp + rename): the worker picks it up and scans every second.
     std::fs::write(
-        home.join("config/writer.toml.tmp"),
-        "interval_seconds = 1\nmax_per_hour = 1\nintro_on_start = false\n",
+        home.join("config.toml.tmp"),
+        "[writer]\ninterval_seconds = 1\nmax_per_hour = 1\nintro_on_start = false\n",
     )
     .unwrap();
-    std::fs::rename(
-        home.join("config/writer.toml.tmp"),
-        home.join("config/writer.toml"),
-    )
-    .unwrap();
+    std::fs::rename(home.join("config.toml.tmp"), home.join("config.toml")).unwrap();
     wait_scans(&home, 1, 3, T);
     assert_eq!(status(&home).unwrap()["counters"]["interval_seconds"], 1.0);
     assert_eq!(
@@ -470,8 +466,8 @@ fn config_reload_changes_interval_and_rate_limit_holds() {
 
     // Raise the limit: the waiting roundup goes out on the next scan.
     std::fs::write(
-        home.join("config/writer.toml"),
-        "interval_seconds = 1\nmax_per_hour = 5\nintro_on_start = false\n",
+        home.join("config.toml"),
+        "[writer]\ninterval_seconds = 1\nmax_per_hour = 5\nintro_on_start = false\n",
     )
     .unwrap();
     let start = Instant::now();
@@ -521,12 +517,14 @@ fn settings_schema_is_a_writer_descriptor() {
         .iter()
         .map(|s| s["key"].as_str().unwrap())
         .collect();
-    assert_eq!(keys.len(), 20, "{keys:?}");
+    assert_eq!(keys.len(), 17, "{keys:?}");
+    assert!(
+        !keys.contains(&"repos"),
+        "repos live in [[writer.repos]] now"
+    );
     for k in [
         "breaking_score",
-        "weather_city",
-        "weather_lat",
-        "weather_lon",
+        "weather_window_hours",
         "retro_daily_at",
         "retro_weekly_day",
         "languages",
@@ -629,8 +627,8 @@ fn roundup_pacing_follows_the_settings() {
     std::fs::create_dir_all(home.join("config")).unwrap();
     // A new branch with one commit is 2 small events: one branch waits, two branches go out.
     std::fs::write(
-        home.join("config/writer.toml"),
-        "intro_on_start = false\nroundup_min_events = 3\nroundup_max_wait_minutes = 60\n",
+        home.join("config.toml"),
+        "[writer]\nintro_on_start = false\nroundup_min_events = 3\nroundup_max_wait_minutes = 60\n",
     )
     .unwrap();
     let new_branch = |name: &str| {
@@ -676,8 +674,8 @@ fn roundup_pacing_follows_the_settings() {
 
     // roundup_max_wait_minutes = 0: a lone branch goes out at once (the file is reloaded live).
     std::fs::write(
-        home.join("config/writer.toml"),
-        "intro_on_start = false\nroundup_min_events = 3\nroundup_max_wait_minutes = 0\n",
+        home.join("config.toml"),
+        "[writer]\nintro_on_start = false\nroundup_min_events = 3\nroundup_max_wait_minutes = 0\n",
     )
     .unwrap();
     std::thread::sleep(Duration::from_millis(500));
@@ -735,8 +733,8 @@ fn status_heartbeat_during_a_slow_claude_and_group_kill_on_sigterm() {
     std::fs::create_dir_all(home.join("config")).unwrap();
     // English only (the fake's intro has no greetings), every news script plain.
     std::fs::write(
-        home.join("config/writer.toml"),
-        "languages = \"\"\nphrase_chance = 0\n",
+        home.join("config.toml"),
+        "[writer]\nlanguages = \"\"\nphrase_chance = 0\n",
     )
     .unwrap();
     let fake = fake_claude(tmp.path());

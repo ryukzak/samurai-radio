@@ -1,12 +1,11 @@
-//! T2b: the watch worker's settings. `radio-writer settings --schema` prints the settings v1
-//! descriptor (contracts/settings.v1.schema.json); the TUI writes `$RADIO_HOME/config/writer.toml`
-//! and the worker reloads it when its mtime changes. Unknown keys are ignored, missing or
-//! ill-typed keys take the default.
+//! The `[writer]` settings. `radio-writer settings --schema` prints the settings v1 descriptor
+//! (contracts/settings.v1.schema.json). Since T3b they live in `$RADIO_HOME/config.toml`
+//! ([`crate::cfgfile`]); the old `config/writer.toml` is only read by the migration.
+//! Absent keys take the default, unknown keys are warnings, a wrong type or range is an error.
 
 use crate::lang::{self, Lang};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct WatchSettings {
@@ -33,10 +32,8 @@ pub struct WatchSettings {
     pub roundup_max_branches: usize,
     /// T3: git events scoring at least this are `breaking` (priority 90), the rest `news` (50).
     pub breaking_score: u32,
-    /// T3: the weather routine: city name as spoken, and its coordinates (None = not configured).
-    pub weather_city: String,
-    pub weather_lat: Option<f64>,
-    pub weather_lon: Option<f64>,
+    /// T3b: the repo weather report looks back this many hours.
+    pub weather_window_hours: u32,
     /// T3: when the daily retro is due (local "HH:MM"); used by later automation only.
     pub retro_daily_at: String,
     /// T3: weekday of the weekly retro (mon..sun); used by later automation only.
@@ -63,16 +60,14 @@ impl Default for WatchSettings {
             roundup_max_wait_minutes: 10,
             roundup_max_branches: 6,
             breaking_score: crate::news::DEFAULT_BREAKING_SCORE,
-            weather_city: String::new(),
-            weather_lat: None,
-            weather_lon: None,
+            weather_window_hours: 6,
             retro_daily_at: "17:30".into(),
             retro_weekly_day: "fri".into(),
         }
     }
 }
 
-/// `$RADIO_HOME/config/writer.toml` (written by the TUI only).
+/// The old `$RADIO_HOME/config/writer.toml` (before config.toml; read by the migration only).
 pub fn config_path(home: &Path) -> PathBuf {
     home.join("config").join("writer.toml")
 }
@@ -85,8 +80,6 @@ pub fn descriptor() -> Value {
         "track": "writer",
         "title": "Writer (git news)",
         "settings": [
-            { "key": "repos", "label": "Git repositories", "group": "Sources", "type": "text", "default": "",
-              "live": false, "help": "Local repo folders to report on, comma separated. Empty = the repo the worker was started in." },
             { "key": "since_days", "label": "Look back", "group": "Sources", "type": "number", "default": d.since_days,
               "min": 1, "max": 30, "step": 1, "unit": "days", "live": false, "help": "Events older than this are never news." },
             { "key": "interval_seconds", "label": "Scan every", "group": "Schedule", "type": "number", "default": d.interval_seconds,
@@ -115,12 +108,8 @@ pub fn descriptor() -> Value {
               "min": 1, "max": 12, "step": 1, "live": false, "help": "Most branches one roundup talks about; the rest wait for the next roundup." },
             { "key": "breaking_score", "label": "Breaking news from score", "group": "Jingle kinds", "type": "number", "default": d.breaking_score,
               "min": 0, "max": 101, "step": 1, "live": false, "help": "Git events scoring at least this are breaking news (priority 90, airs first); the rest are plain news (priority 50). 85 = fresh merges into the main branch and release tags. 101 = never breaking." },
-            { "key": "weather_city", "label": "Weather city", "group": "Routine", "type": "text", "default": "",
-              "live": false, "help": "City name the announcer says in the weather report, e.g. Barcelona." },
-            { "key": "weather_lat", "label": "Weather latitude", "group": "Routine", "type": "text", "default": "",
-              "live": false, "help": "Latitude for the weather report (Open-Meteo, free, no key), e.g. 41.39. Empty = no weather report." },
-            { "key": "weather_lon", "label": "Weather longitude", "group": "Routine", "type": "text", "default": "",
-              "live": false, "help": "Longitude for the weather report, e.g. 2.17. Empty = no weather report." },
+            { "key": "weather_window_hours", "label": "Repo weather looks back", "group": "Routine", "type": "number", "default": d.weather_window_hours,
+              "min": 1, "max": 48, "step": 1, "unit": "h", "live": false, "help": "The weather in the repos (CI, pull requests, commits) covers this many hours: green builds are sunny, red ones storms." },
             { "key": "retro_daily_at", "label": "Daily retro at", "group": "Retro", "type": "text", "default": d.retro_daily_at,
               "live": false, "help": "Local time (HH:MM) of the look back at the day. Not automatic yet: run `radio-writer retro --period day` from the studio." },
             { "key": "retro_weekly_day", "label": "Weekly retro on", "group": "Retro", "type": "choice", "default": d.retro_weekly_day,
@@ -137,47 +126,157 @@ fn num(t: &toml::Table, key: &str) -> Option<f64> {
     }
 }
 
-/// Settings from the TOML text: missing or ill-typed keys take `base`'s value; unknown keys are ignored.
-/// Values are clamped to workable ranges.
-pub fn parse(text: &str, base: &WatchSettings) -> Result<WatchSettings, String> {
-    let t: toml::Table = text
-        .parse()
-        .map_err(|e: toml::de::Error| e.message().to_string())?;
-    let mut s = base.clone();
-    match t.get("repos") {
-        Some(toml::Value::String(v)) => {
-            s.repos = v
-                .split(',')
-                .map(str::trim)
-                .filter(|x| !x.is_empty())
-                .map(expand_home)
-                .collect();
+/// What a `[writer]` key holds, and the hard range the worker accepts (wider than the TUI form's
+/// range: tests use a 1 s scan interval). Out of range or of the wrong type = a bad file.
+#[derive(Debug, Clone, Copy)]
+enum KeyKind {
+    Num(f64, f64),
+    Bool,
+    Text,
+    TextOrList,
+    Choice(&'static [&'static str]),
+}
+
+const KEYS: &[(&str, KeyKind)] = &[
+    ("repos", KeyKind::TextOrList),
+    ("interval_seconds", KeyKind::Num(1.0, 86_400.0)),
+    ("since_days", KeyKind::Num(1.0, 365.0)),
+    ("max_per_hour", KeyKind::Num(0.0, 1000.0)),
+    ("min_score", KeyKind::Num(0.0, 100.0)),
+    ("intro_on_start", KeyKind::Bool),
+    ("use_claude", KeyKind::Bool),
+    ("target_seconds", KeyKind::Num(5.0, 60.0)),
+    ("languages", KeyKind::TextOrList),
+    ("phrase_chance", KeyKind::Num(0.0, 1.0)),
+    ("quiet_start", KeyKind::Bool),
+    ("roundup_min_events", KeyKind::Num(1.0, 1000.0)),
+    ("roundup_max_wait_minutes", KeyKind::Num(0.0, 10_080.0)),
+    ("roundup_max_branches", KeyKind::Num(1.0, 100.0)),
+    ("breaking_score", KeyKind::Num(0.0, 101.0)),
+    ("weather_window_hours", KeyKind::Num(1.0, 168.0)),
+    ("retro_daily_at", KeyKind::Text),
+    ("retro_weekly_day", KeyKind::Choice(&WEEKDAYS)),
+];
+
+/// Keys of the `[writer]` table that are sub-tables, not settings.
+pub const SUBTABLES: [&str; 2] = ["repos", "sources"];
+
+fn type_name(v: &toml::Value) -> &'static str {
+    v.type_str()
+}
+
+/// Check one key: `Err` for a wrong type or an out-of-range value.
+fn check(key: &str, kind: KeyKind, v: &toml::Value) -> Result<(), String> {
+    let bad = |want: &str| Err(format!("writer.{key}: want {want}, got {}", type_name(v)));
+    match kind {
+        KeyKind::Num(lo, hi) => {
+            let n = match v {
+                toml::Value::Integer(i) => *i as f64,
+                toml::Value::Float(f) if f.is_finite() => *f,
+                _ => return bad("a number"),
+            };
+            if n < lo || n > hi {
+                return Err(format!("writer.{key} = {n}: out of range ({lo} to {hi})"));
+            }
         }
-        Some(toml::Value::Array(a)) => {
-            s.repos = a
-                .iter()
-                .filter_map(|x| x.as_str())
-                .map(str::trim)
-                .filter(|x| !x.is_empty())
-                .map(expand_home)
-                .collect();
+        KeyKind::Bool if !v.is_bool() => return bad("true or false"),
+        KeyKind::Text if !v.is_str() => return bad("a string"),
+        KeyKind::TextOrList => {
+            let ok = v.is_str()
+                || v.as_array()
+                    .is_some_and(|a| a.iter().all(toml::Value::is_str));
+            if !ok {
+                return bad("a string or a list of strings");
+            }
+        }
+        KeyKind::Choice(cs) => {
+            let Some(s) = v.as_str() else {
+                return bad("a string");
+            };
+            let s = s.trim().to_ascii_lowercase();
+            if !cs.iter().any(|c| s.starts_with(c)) {
+                return Err(format!(
+                    "writer.{key} = {s:?}: want one of {}",
+                    cs.join(", ")
+                ));
+            }
         }
         _ => {}
     }
-    if let Some(n) = num(&t, "interval_seconds") {
-        s.interval_seconds = n.round().clamp(1.0, 86_400.0) as u64;
+    if key == "retro_daily_at" && v.as_str().and_then(parse_hhmm).is_none() {
+        return Err(format!(
+            "writer.{key}: want a local time HH:MM, e.g. \"17:30\""
+        ));
     }
-    if let Some(n) = num(&t, "since_days") {
-        s.since_days = n.round().clamp(1.0, 365.0) as u32;
+    Ok(())
+}
+
+fn strings(v: &toml::Value) -> Vec<String> {
+    match v {
+        toml::Value::String(s) => s.split(',').map(|x| x.trim().to_string()).collect(),
+        toml::Value::Array(a) => a
+            .iter()
+            .filter_map(|x| x.as_str())
+            .map(|x| x.trim().to_string())
+            .collect(),
+        _ => vec![],
     }
-    if let Some(n) = num(&t, "max_per_hour") {
-        s.max_per_hour = n.round().clamp(0.0, 1000.0) as u32;
+    .into_iter()
+    .filter(|x| !x.is_empty())
+    .collect()
+}
+
+/// Settings from the `[writer]` table: absent keys keep `base`'s value. A wrong type or an
+/// out-of-range value is an error (the caller keeps its last good settings); unknown keys and
+/// unknown language codes are warnings. Sub-tables (`repos`, `sources`) are skipped.
+pub fn from_table(
+    t: &toml::Table,
+    base: &WatchSettings,
+) -> Result<(WatchSettings, Vec<String>), String> {
+    let mut warnings = Vec::new();
+    for (k, v) in t {
+        if SUBTABLES.contains(&k.as_str())
+            && (v.is_table()
+                || v.is_array()
+                    && k == "repos"
+                    && v.as_array()
+                        .is_some_and(|a| a.iter().all(toml::Value::is_table)))
+        {
+            continue;
+        }
+        match KEYS.iter().find(|(n, _)| n == k) {
+            Some((_, kind)) => check(k, *kind, v)?,
+            None if k.starts_with("weather_") => warnings.push(format!(
+                "writer.{k}: no longer used (the weather report is about the repos now); ignored"
+            )),
+            None => warnings.push(format!("writer.{k}: unknown key, ignored")),
+        }
     }
-    if let Some(n) = num(&t, "min_score") {
-        s.min_score = n.round().clamp(0.0, 100.0) as u32;
+    let mut s = base.clone();
+    if let Some(v) = t.get("repos").filter(|v| {
+        v.is_str()
+            || v.as_array()
+                .is_some_and(|a| a.iter().all(toml::Value::is_str))
+    }) {
+        warnings.push(
+            "writer.repos as a list of folders is the old form: use [[writer.repos]] entries with paths".into(),
+        );
+        s.repos = strings(v).iter().map(|p| expand_home(p)).collect();
     }
-    if let Some(n) = num(&t, "target_seconds") {
-        s.target_seconds = n.clamp(5.0, 60.0);
+    if let Some(n) = num(t, "interval_seconds") {
+        s.interval_seconds = n.round() as u64;
+    }
+    if let Some(n) = num(t, "since_days") {
+        s.since_days = n.round() as u32;
+    }
+    if let Some(n) = num(t, "max_per_hour") {
+        s.max_per_hour = n.round() as u32;
+    }
+    if let Some(n) = num(t, "min_score") {
+        s.min_score = n.round() as u32;
+    }
+    if let Some(n) = num(t, "target_seconds") {
+        s.target_seconds = n;
     }
     if let Some(b) = t.get("intro_on_start").and_then(|v| v.as_bool()) {
         s.intro_on_start = b;
@@ -185,44 +284,38 @@ pub fn parse(text: &str, base: &WatchSettings) -> Result<WatchSettings, String> 
     if let Some(b) = t.get("use_claude").and_then(|v| v.as_bool()) {
         s.use_claude = b;
     }
-    match t.get("languages") {
-        Some(toml::Value::String(v)) => s.languages = lang::parse_languages(v).0,
-        Some(toml::Value::Array(a)) => {
-            let joined: Vec<&str> = a.iter().filter_map(|x| x.as_str()).collect();
-            s.languages = lang::parse_languages(&joined.join(",")).0;
+    if let Some(v) = t.get("languages") {
+        let (l, unknown) = lang::parse_languages(&strings(v).join(","));
+        if !unknown.is_empty() {
+            warnings.push(format!(
+                "writer.languages: unknown code(s) {} ignored",
+                unknown.join(", ")
+            ));
         }
-        _ => {}
+        s.languages = l;
     }
-    if let Some(n) = num(&t, "phrase_chance") {
-        s.phrase_chance = n.clamp(0.0, 1.0);
+    if let Some(n) = num(t, "phrase_chance") {
+        s.phrase_chance = n;
     }
     if let Some(b) = t.get("quiet_start").and_then(|v| v.as_bool()) {
         s.quiet_start = b;
     }
-    if let Some(n) = num(&t, "roundup_min_events") {
-        s.roundup_min_events = n.round().clamp(1.0, 1000.0) as usize;
+    if let Some(n) = num(t, "roundup_min_events") {
+        s.roundup_min_events = n.round() as usize;
     }
-    if let Some(n) = num(&t, "roundup_max_wait_minutes") {
-        s.roundup_max_wait_minutes = n.round().clamp(0.0, 10_080.0) as u32;
+    if let Some(n) = num(t, "roundup_max_wait_minutes") {
+        s.roundup_max_wait_minutes = n.round() as u32;
     }
-    if let Some(n) = num(&t, "roundup_max_branches") {
-        s.roundup_max_branches = n.round().clamp(1.0, 100.0) as usize;
+    if let Some(n) = num(t, "roundup_max_branches") {
+        s.roundup_max_branches = n.round() as usize;
     }
-    if let Some(n) = num(&t, "breaking_score") {
-        s.breaking_score = n.round().clamp(0.0, 101.0) as u32;
+    if let Some(n) = num(t, "breaking_score") {
+        s.breaking_score = n.round() as u32;
     }
-    if let Some(v) = t.get("weather_city").and_then(|v| v.as_str()) {
-        s.weather_city = v.trim().to_string();
+    if let Some(n) = num(t, "weather_window_hours") {
+        s.weather_window_hours = n.round() as u32;
     }
-    if t.contains_key("weather_lat") {
-        s.weather_lat = coord(&t, "weather_lat", 90.0);
-    }
-    if t.contains_key("weather_lon") {
-        s.weather_lon = coord(&t, "weather_lon", 180.0);
-    }
-    if let Some(v) = t.get("retro_daily_at").and_then(|v| v.as_str())
-        && parse_hhmm(v).is_some()
-    {
+    if let Some(v) = t.get("retro_daily_at").and_then(|v| v.as_str()) {
         s.retro_daily_at = v.trim().to_string();
     }
     if let Some(v) = t.get("retro_weekly_day").and_then(|v| v.as_str()) {
@@ -231,16 +324,15 @@ pub fn parse(text: &str, base: &WatchSettings) -> Result<WatchSettings, String> 
             s.retro_weekly_day = d.to_string();
         }
     }
-    Ok(s)
+    Ok((s, warnings))
 }
 
-/// A coordinate given as a number or a text ("41.39"); empty, unparsable or out of range = None.
-fn coord(t: &toml::Table, key: &str, limit: f64) -> Option<f64> {
-    let v = match t.get(key)? {
-        toml::Value::String(s) => s.trim().replace(',', ".").parse::<f64>().ok()?,
-        _ => num(t, key)?,
-    };
-    (v.is_finite() && v.abs() <= limit).then_some(v)
+/// [`from_table`] on the TOML text of a bare `[writer]` table (the old `config/writer.toml`).
+pub fn parse(text: &str, base: &WatchSettings) -> Result<WatchSettings, String> {
+    let t: toml::Table = text
+        .parse()
+        .map_err(|e: toml::de::Error| e.message().to_string())?;
+    from_table(&t, base).map(|(s, _)| s)
 }
 
 /// "17:30" -> (17, 30).
@@ -250,66 +342,23 @@ pub fn parse_hhmm(s: &str) -> Option<(u32, u32)> {
     (h < 24 && m < 60).then_some((h, m))
 }
 
-fn expand_home(p: &str) -> PathBuf {
+/// `~/x` -> `$HOME/x`.
+pub fn expand_home(p: &str) -> PathBuf {
     match p.strip_prefix("~/") {
         Some(rest) => PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(rest),
+        None if p == "~" => PathBuf::from(std::env::var("HOME").unwrap_or_default()),
         None => PathBuf::from(p),
     }
 }
 
-/// The settings file once (for the one-shot commands): defaults when missing or unreadable.
+/// The settings once (for the one-shot commands), from `$RADIO_HOME/config.toml` `[writer]`:
+/// defaults when the file is missing or bad (the problem goes to stderr).
 pub fn load(home: &Path) -> WatchSettings {
-    let d = WatchSettings::default();
-    match std::fs::read_to_string(config_path(home)) {
-        Ok(t) => parse(&t, &d).unwrap_or(d),
-        Err(_) => d,
-    }
-}
-
-/// Watches `config/writer.toml` by mtime and re-reads it on change.
-pub struct ConfigWatch {
-    path: PathBuf,
-    base: WatchSettings,
-    seen: Option<SystemTime>,
-    first: bool,
-}
-
-impl ConfigWatch {
-    /// `base` holds the defaults (with any CLI flags applied); the file overrides them.
-    pub fn new(path: PathBuf, base: WatchSettings) -> Self {
-        ConfigWatch {
-            path,
-            base,
-            seen: None,
-            first: true,
-        }
-    }
-
-    /// `Some(settings, note)` on the first call and whenever the file changed (or vanished).
-    pub fn poll(&mut self) -> Option<(WatchSettings, String)> {
-        let m = std::fs::metadata(&self.path)
-            .and_then(|m| m.modified())
-            .ok();
-        if !self.first && m == self.seen {
-            return None;
-        }
-        self.first = false;
-        self.seen = m;
-        if m.is_none() {
-            return Some((
-                self.base.clone(),
-                format!("no {}: defaults", self.path.display()),
-            ));
-        }
-        match std::fs::read_to_string(&self.path)
-            .map_err(|e| e.to_string())
-            .and_then(|t| parse(&t, &self.base))
-        {
-            Ok(s) => Some((s, format!("settings loaded from {}", self.path.display()))),
-            Err(e) => Some((
-                self.base.clone(),
-                format!("bad {} ({e}): defaults", self.path.display()),
-            )),
+    match crate::cfgfile::load(home) {
+        Ok(l) => l.cfg.settings,
+        Err(e) => {
+            eprintln!("{e}; using default settings");
+            WatchSettings::default()
         }
     }
 }
@@ -319,16 +368,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn missing_and_unknown_keys() {
+    fn missing_unknown_and_bad_keys() {
         let d = WatchSettings::default();
-        let s = parse(
-            "interval_seconds = 5\nwhatever = \"x\"\nuse_claude = \"yes\"\n",
-            &d,
-        )
-        .unwrap();
+        let t: toml::Table =
+            "interval_seconds = 5\nwhatever = \"x\"\nweather_city = \"Barcelona\"\n"
+                .parse()
+                .unwrap();
+        let (s, w) = from_table(&t, &d).unwrap();
         assert_eq!(s.interval_seconds, 5);
-        assert!(s.use_claude, "ill-typed value keeps the default");
         assert_eq!(s.max_per_hour, d.max_per_hour);
+        assert_eq!(w.len(), 2, "{w:?}");
+        assert!(w[1].contains("unknown key") || w[0].contains("unknown key"));
         let s = parse(
             "repos = \"/a, ~/b ,\"\ntarget_seconds = 12\nmin_score = 40.0",
             &d,
@@ -339,6 +389,16 @@ mod tests {
         assert_eq!(s.target_seconds, 12.0);
         assert_eq!(s.min_score, 40);
         assert!(parse("not toml = = =", &d).is_err());
+        // Wrong type or out of range: an error, so the caller keeps its last good values.
+        let e = parse("use_claude = \"yes\"", &d).unwrap_err();
+        assert!(
+            e.contains("writer.use_claude") && e.contains("true or false"),
+            "{e}"
+        );
+        let e = parse("phrase_chance = 3", &d).unwrap_err();
+        assert!(e.contains("out of range"), "{e}");
+        assert!(parse("retro_daily_at = \"25:00\"", &d).is_err());
+        assert!(parse("retro_weekly_day = \"someday\"", &d).is_err());
     }
 
     #[test]
@@ -355,12 +415,12 @@ mod tests {
             (3, 10, 6)
         );
         let s = parse(
-            "languages = \"es\"\nphrase_chance = 3\nquiet_start = false\nroundup_min_events = 2\nroundup_max_wait_minutes = 0\nroundup_max_branches = 2\n",
+            "languages = \"es\"\nphrase_chance = 1\nquiet_start = false\nroundup_min_events = 2\nroundup_max_wait_minutes = 0\nroundup_max_branches = 2\n",
             &d,
         )
         .unwrap();
         assert_eq!(s.languages, [Lang::Es]);
-        assert_eq!(s.phrase_chance, 1.0, "clamped");
+        assert_eq!(s.phrase_chance, 1.0);
         assert!(!s.quiet_start);
         assert_eq!(
             (
@@ -377,33 +437,23 @@ mod tests {
     fn t3_keys() {
         let d = WatchSettings::default();
         assert_eq!(d.breaking_score, 85);
-        assert_eq!((d.weather_lat, d.weather_lon), (None, None));
+        assert_eq!(d.weather_window_hours, 6);
         assert_eq!(
             (d.retro_daily_at.as_str(), d.retro_weekly_day.as_str()),
             ("17:30", "fri")
         );
         let s = parse(
-            "breaking_score = 200\nweather_city = \" Barcelona \"\nweather_lat = \"41.39\"\nweather_lon = 2.17\nretro_daily_at = \"18:05\"\nretro_weekly_day = \"Thursday\"\n",
+            "breaking_score = 101\nweather_window_hours = 12\nretro_daily_at = \"18:05\"\nretro_weekly_day = \"Thursday\"\n",
             &d,
         )
         .unwrap();
-        assert_eq!(s.breaking_score, 101, "clamped");
-        assert_eq!(s.weather_city, "Barcelona");
-        assert_eq!((s.weather_lat, s.weather_lon), (Some(41.39), Some(2.17)));
+        assert_eq!(s.breaking_score, 101);
+        assert_eq!(s.weather_window_hours, 12);
         assert_eq!(
             (s.retro_daily_at.as_str(), s.retro_weekly_day.as_str()),
             ("18:05", "thu")
         );
-        let s = parse(
-            "weather_lat = \"\"\nweather_lon = \"far\"\nretro_daily_at = \"25:00\"\nretro_weekly_day = \"someday\"\n",
-            &d,
-        )
-        .unwrap();
-        assert_eq!((s.weather_lat, s.weather_lon), (None, None));
-        assert_eq!(
-            (s.retro_daily_at.as_str(), s.retro_weekly_day.as_str()),
-            ("17:30", "fri")
-        );
+        assert!(parse("breaking_score = 200", &d).is_err());
     }
 
     #[test]
@@ -416,7 +466,6 @@ mod tests {
             .map(|s| s["key"].as_str().unwrap())
             .collect();
         for k in [
-            "repos",
             "interval_seconds",
             "since_days",
             "max_per_hour",
@@ -431,13 +480,18 @@ mod tests {
             "roundup_max_wait_minutes",
             "roundup_max_branches",
             "breaking_score",
-            "weather_city",
-            "weather_lat",
-            "weather_lon",
+            "weather_window_hours",
             "retro_daily_at",
             "retro_weekly_day",
         ] {
             assert!(keys.contains(&k), "{k} missing");
+        }
+        // Every descriptor key is one the parser knows, and its default passes the check.
+        for s in d["settings"].as_array().unwrap() {
+            let k = s["key"].as_str().unwrap();
+            let (_, kind) = KEYS.iter().find(|(n, _)| *n == k).expect(k);
+            let v: toml::Value = toml::Value::try_from(s["default"].clone()).unwrap();
+            check(k, *kind, &v).unwrap();
         }
     }
 }
