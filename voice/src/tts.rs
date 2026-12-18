@@ -1,7 +1,8 @@
 //! Qwen3-TTS rendering through the qwen3-tts crate (Candle, Metal on Apple Silicon).
 
 use crate::audio;
-use crate::text::{self, Chunk, Split};
+use crate::lang::{self, Lang};
+use crate::text::{self, Split};
 use anyhow::{Context, Result, bail};
 use qwen3_tts::{AudioBuffer, Language, Qwen3TTS, SynthesisOptions, VoiceClonePrompt};
 use std::path::{Path, PathBuf};
@@ -34,6 +35,16 @@ impl Knobs {
             max_length: text::max_frames_for(chunk_text),
             ..Default::default()
         }
+    }
+}
+
+/// Qwen3-TTS language tag for a detected sentence language. The same station reference is used
+/// for every language (a cross-lingual clone).
+pub fn qwen_language(l: Lang) -> Language {
+    match l {
+        Lang::En => Language::English,
+        Lang::Ru => Language::Russian,
+        Lang::Es => Language::Spanish,
     }
 }
 
@@ -98,19 +109,22 @@ pub fn speaker_embedding(model: &Qwen3TTS, wav: &Path) -> Result<Vec<f32>> {
     Ok(p.speaker_embedding.flatten_all()?.to_dtype(candle_core::DType::F32)?.to_vec1::<f32>()?)
 }
 
-/// Render every chunk, trim each one, join with pauses. Returns (samples, sample_rate).
+/// Render every chunk in its own language, trim each one, join with pauses.
+/// Returns (samples, sample_rate).
+#[allow(clippy::too_many_arguments)]
 pub fn render(
     model: &Qwen3TTS,
     voice: &Voice,
     full_text: &str,
     split: Split,
+    language: lang::Mode,
     knobs: &Knobs,
     sentence_pause_ms: Option<u32>,
     stats: &mut Stats,
 ) -> Result<(Vec<f32>, u32)> {
-    let mut chunks: Vec<Chunk> = text::chunks(full_text, split);
+    let mut chunks = lang::chunks(full_text, split, language);
     if let Some(sp) = sentence_pause_ms {
-        for c in &mut chunks {
+        for (c, _) in &mut chunks {
             c.pause_ms = text::scale_pause(c.pause_ms, sp);
         }
     }
@@ -118,18 +132,19 @@ pub fn render(
         bail!("nothing to say: text is empty");
     }
     stats.chunks = chunks.len();
-    stats.chars = chunks.iter().map(|c| c.text.chars().count()).sum();
+    stats.chars = chunks.iter().map(|(c, _)| c.text.chars().count()).sum();
     let mut parts = Vec::with_capacity(chunks.len());
     let mut rate = 24_000;
     let t_all = Instant::now();
-    for (i, c) in chunks.iter().enumerate() {
+    for (i, (c, l)) in chunks.iter().enumerate() {
         let t = Instant::now();
+        let language = qwen_language(*l);
         let opts = Some(knobs.options(&c.text));
         let buf = match voice {
             Voice::Design { description } => {
-                model.synthesize_voice_design(&c.text, description, Language::English, opts)?
+                model.synthesize_voice_design(&c.text, description, language, opts)?
             }
-            Voice::Clone { prompt } => model.synthesize_voice_clone(&c.text, prompt, Language::English, opts)?,
+            Voice::Clone { prompt } => model.synthesize_voice_clone(&c.text, prompt, language, opts)?,
         };
         rate = buf.sample_rate;
         let raw_s = buf.duration();
@@ -139,9 +154,10 @@ pub fn render(
         let cap_s = text::max_frames_for(&c.text) as f64 / 12.5;
         let warn = if raw_s as f64 >= cap_s - 0.5 { "  WARNING: hit frame cap (no EOS)" } else { "" };
         eprintln!(
-            "  [{}/{}] {:5.1}s audio in {:5.1}s (rtf {:.2}) \"{}\"{}",
+            "  [{}/{}] [{}] {:5.1}s audio in {:5.1}s (rtf {:.2}) \"{}\"{}",
             i + 1,
             chunks.len(),
+            l.code(),
             raw_s,
             wall,
             wall / raw_s.max(0.01) as f64,
@@ -159,5 +175,5 @@ pub fn render(
 
 fn preview(s: &str) -> String {
     let p: String = s.chars().take(48).collect();
-    if p.len() < s.len() { format!("{p}...") } else { p }
+    if p.chars().count() < s.chars().count() { format!("{p}...") } else { p }
 }

@@ -81,7 +81,8 @@ fn is_abbreviation(word: &str) -> bool {
 /// Split one paragraph into sentences.
 ///
 /// A sentence ends at `.`, `!` or `?` (plus any closing quotes/brackets) followed by whitespace
-/// and a word that starts with an uppercase letter, a digit or an opening quote. So
+/// and a word that starts with an uppercase letter, a digit or an opening quote (or the Spanish
+/// `¡`/`¿`). So
 /// "the crew... and do keep" stays together, "2.14" never splits, and "Mr. Smith" is protected
 /// by the abbreviation list.
 pub fn sentences(paragraph: &str) -> Vec<String> {
@@ -99,7 +100,7 @@ pub fn sentences(paragraph: &str) -> Vec<String> {
             None => true,
             Some(n) => n
                 .chars()
-                .find(|c| !matches!(c, '"' | '\'' | '(' | '['))
+                .find(|c| !matches!(c, '"' | '\'' | '(' | '[' | '¡' | '¿' | '«'))
                 .is_some_and(|c| c.is_uppercase() || c.is_ascii_digit()),
         };
         if next_starts_sentence {
@@ -119,7 +120,7 @@ fn word_count(s: &str) -> usize {
 
 /// Merge sentences shorter than `MIN_WORDS` into the following sentence (or the previous one
 /// if it is the last of the paragraph).
-fn merge_short(sents: Vec<String>) -> Vec<String> {
+pub fn merge_short(sents: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut carry: Option<String> = None;
     for s in sents {
@@ -145,7 +146,7 @@ fn merge_short(sents: Vec<String>) -> Vec<String> {
     out
 }
 
-fn pause_after(text: &str) -> u32 {
+pub fn pause_after(text: &str) -> u32 {
     let t = text.trim_end_matches(['"', '\'', ')', ']']);
     if t.ends_with("...") || t.ends_with('\u{2014}') || t.ends_with('-') {
         ELLIPSIS_PAUSE_MS
@@ -222,6 +223,14 @@ mod tests {
     }
 
     const S1: &str = "Good evening, ladies and gentlemen, and welcome \u{2014} welcome! \u{2014} to Samurai Radio, broadcasting live from the engine room of your very own code. Stay tuned, folks!";
+
+    #[test]
+    fn spanish_openers_and_cyrillic_start_sentences() {
+        assert_eq!(
+            sentences("Good evening! Добрый вечер, друзья! ¡Buenas noches! ¿Qué tal? Bye."),
+            ["Good evening!", "Добрый вечер, друзья!", "¡Buenas noches!", "¿Qué tal?", "Bye."]
+        );
+    }
 
     #[test]
     fn splits_simple_sentences() {
