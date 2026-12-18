@@ -128,7 +128,7 @@ cmd_jingle() {
     [ $# -ge 2 ] || die "usage: samurai-radio jingle --text \"...\" [--sting chime|flash|none]"
     t=$2; s=chime; [ "${3:-}" = --sting ] && s=${4:-chime}
     o=$out/custom.wav
-    echo "rendering custom jingle (about 20-40 s)..."; render_jingle "$t" "$s" "$o"
+    echo "rendering custom jingle (about a minute)..."; render_jingle "$t" "$s" "$o"
     echo "on air: $t"; play_wav "$o"; echo "file: $o"; return 0
   fi
   if [ "$1" = all ]; then set --; for f in "$j"/*.txt; do set -- "$@" "$(basename "$f" .txt)"; done; fi
@@ -136,7 +136,7 @@ cmd_jingle() {
     f=$j/$n.txt; [ -f "$f" ] || die "no jingle '$n' (list them: samurai-radio jingle)"
     jingle_parts "$f"; o=$out/$n-$V.wav
     if [ "${FRESH:-0}" = 1 ] || [ ! -f "$o" ] || [ "$f" -nt "$o" ]; then
-      echo "rendering $n (about 20-40 s)..."; render_jingle "$TEXT" "$STING" "$o"
+      echo "rendering $n (about a minute)..."; render_jingle "$TEXT" "$STING" "$o"
     fi
     echo "on air [$n]: $TEXT"; play_wav "$o"; echo "file: $o"
   done

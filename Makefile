@@ -1,4 +1,4 @@
-.PHONY: validate ci install uninstall build-release
+.PHONY: validate ci install uninstall build-release demo-install
 validate:
 	python3 contracts/validate.py
 
@@ -62,6 +62,9 @@ install: build-release  ## install samurai-radio into PREFIX (bin/, libexec/samu
 	install -m 644 integration/jingles/*.txt "$(I_SHARE)/jingles/"
 	install -m 644 voice/ref/station-*.wav voice/ref/station-*.txt voice/ref/README.md "$(I_SHARE)/ref/"
 	@echo "installed samurai-radio $(VERSION) into $(DESTDIR)$(PREFIX). Next: samurai-radio doctor"
+
+demo-install:  ## packaging milestone demo: install into a temp prefix, run samurai-radio from outside the repo (SILENT=1)
+	@packaging/demo_install.sh
 
 uninstall:  ## remove what make install put into PREFIX
 	rm -f "$(I_BIN)/samurai-radio"
