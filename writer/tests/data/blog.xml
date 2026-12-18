@@ -1,0 +1,184 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>Health Samurai</title>
+    <link>https://www.health-samurai.io</link>
+    <description>Articles, news, and case studies from Health Samurai — FHIR solutions for healthcare.</description>
+    <language>en-us</language>
+    <lastBuildDate>Fri, 18 Dec 2026 10:41:22 GMT</lastBuildDate>
+    <atom:link href="https://www.health-samurai.io/rss.xml" rel="self" type="application/rss+xml"/>
+    <image>
+      <url>https://www.health-samurai.io/assets/brand/health-samurai.png</url>
+      <title>Health Samurai</title>
+      <link>https://www.health-samurai.io</link>
+    </image>
+    <item>
+      <title>Health Samurai Now Available in the Microsoft Marketplace</title>
+      <link>https://www.health-samurai.io/news/health-samurai-now-available-in-the-microsoft-marketplace?utm_source=rss&amp;utm_medium=feed</link>
+      <guid isPermaLink="true">https://www.health-samurai.io/news/health-samurai-now-available-in-the-microsoft-marketplace</guid>
+      <pubDate>Thu, 17 Dec 2026 00:00:00 GMT</pubDate>
+      
+      <description>Microsoft customers worldwide can now discover and deploy Aidbox through Microsoft Marketplace, accessing trusted solutions that accelerate innovation and business transformation with unified integration across Microsoft products.</description>
+      <category>Partnerships</category>
+    </item>
+    <item>
+      <title>Aidbox, Formbox, MDMbox, Payerbox &amp; Interbox 2611: Clinical Quality Measures, Patient Matching, and Payer-to-Payer</title>
+      <link>https://www.health-samurai.io/articles/2611-release?utm_source=rss&amp;utm_medium=feed&amp;utm_campaign=release</link>
+      <guid isPermaLink="true">https://www.health-samurai.io/articles/2611-release</guid>
+      <pubDate>Wed, 16 Dec 2026 00:00:00 GMT</pubDate>
+      <author>author@redacted.invalid (Valeria Fursa)</author>
+      <description>Release 2611 adds SQL on FHIR clinical quality measures to Aidbox, field-specific patient matching to MDMbox, a Payer-to-Payer client to Payerbox, and multi-instance support to Interbox 2.5.</description>
+      <category>Aidbox</category>
+      <category>MDMbox</category>
+      <category>SQL on FHIR</category>
+      <category>Integrations</category>
+    </item>
+    <item>
+      <title>Self-compaction: the agent decides what to forget</title>
+      <link>https://www.health-samurai.io/articles/agent-self-compaction?utm_source=rss&amp;utm_medium=feed&amp;utm_campaign=ai</link>
+      <guid isPermaLink="true">https://www.health-samurai.io/articles/agent-self-compaction</guid>
+      <pubDate>Sat, 12 Dec 2026 00:00:00 GMT</pubDate>
+      <author>author@redacted.invalid (Nikolai Ryzhikov)</author>
+      <description>How we let an AI agent track its context size and fold completed work instead of automatically compressing the entire conversation when the context window fills up.</description>
+      <category>AI / Agents</category>
+      <category>Health Samurai Lab</category>
+    </item>
+    <item>
+      <title>How to Check Your CMS-0057-F APIs: Seven Questions to Ask Your Team</title>
+      <link>https://www.health-samurai.io/articles/how-to-check-cms-0057-f-apis?utm_source=rss&amp;utm_medium=feed&amp;utm_campaign=fhir_expert</link>
+      <guid isPermaLink="true">https://www.health-samurai.io/articles/how-to-check-cms-0057-f-apis</guid>
+      <pubDate>Thu, 12 Nov 2026 00:00:00 GMT</pubDate>
+      <author>author@redacted.invalid (Mike Kulakov)</author>
+      <description>Your team says the CMS-0057-F APIs are ready. Seven questions to ask before the 2027 deadlines, with the evidence that should come back.</description>
+      <category>Compliance</category>
+      <category>Integrations</category>
+    </item>
+    <item>
+      <title>Release 2610: Field-level encryption, patient matching models, and Interbox 2.0</title>
+      <link>https://www.health-samurai.io/articles/2610-release?utm_source=rss&amp;utm_medium=feed&amp;utm_campaign=release</link>
+      <guid isPermaLink="true">https://www.health-samurai.io/articles/2610-release</guid>
+      <pubDate>Wed, 11 Nov 2026 00:00:00 GMT</pubDate>
+      <author>author@redacted.invalid (Valeria Fursa)</author>
+      <description>Release 2610 adds field-level encryption in Aidbox, patient matching model builder in MDMbox, confidentiality labels in Formbox, and step-based pipelines in Interbox 2.0.</description>
+      <category>Aidbox</category>
+      <category>MDMbox</category>
+      <category>Forms</category>
+      <category>Integrations</category>
+    </item>
+    <item>
+      <title>One FHIR Store, Two Versions: Serving R4 and R6 with FML</title>
+      <link>https://www.health-samurai.io/articles/fhir-r4-r6-one-store-fml?utm_source=rss&amp;utm_medium=feed&amp;utm_campaign=fhir_expert</link>
+      <guid isPermaLink="true">https://www.health-samurai.io/articles/fhir-r4-r6-one-store-fml</guid>
+      <pubDate>Sun, 08 Nov 2026 00:00:00 GMT</pubDate>
+      <author>author@redacted.invalid (Aleksandr Kislitsyn)</author>
+      <description>We built a FHIR server that stores R4 once and serves both R4 and R6 through FHIR Mapping Language. The tooling worked. The hard part was the model.</description>
+      <category>FHIR Standard</category>
+      <category>FHIR Tools</category>
+      <category>System Design</category>
+      <category>Health Samurai Lab</category>
+    </item>
+    <item>
+      <title>Introducing Model builder in MDMbox 2610.0</title>
+      <link>https://www.health-samurai.io/articles/mdmbox-model-builder?utm_source=rss&amp;utm_medium=feed&amp;utm_campaign=feature</link>
+      <guid isPermaLink="true">https://www.health-samurai.io/articles/mdmbox-model-builder</guid>
+      <pubDate>Fri, 06 Nov 2026 00:00:00 GMT</pubDate>
+      <author>author@redacted.invalid (Health Samurai Team)</author>
+      <description>Train patient matching models from FHIR data without labeled pairs. Review decisions and use the same model for online and bulk matching.</description>
+      <category>FHIR Tools</category>
+      <category>SQL on FHIR</category>
+      <category>MDMbox</category>
+    </item>
+    <item>
+      <title>Termbox 1.0</title>
+      <link>https://www.health-samurai.io/articles/termbox-1-0?utm_source=rss&amp;utm_medium=feed&amp;utm_campaign=release</link>
+      <guid isPermaLink="true">https://www.health-samurai.io/articles/termbox-1-0</guid>
+      <pubDate>Wed, 28 Oct 2026 00:00:00 GMT</pubDate>
+      <author>author@redacted.invalid (Guillermo Rodríguez)</author>
+      <description>After replacing Ontoserver at tx.health-samurai.io and serving 100% of its production traffic, our FHIR terminology server is ready for production.</description>
+      <category>Terminology</category>
+      <category>Infrastructure</category>
+    </item>
+    <item>
+      <title>Healthcare MDM buyer&apos;s guide 2026</title>
+      <link>https://www.health-samurai.io/articles/healthcare-mdm-buyers-guide-2026?utm_source=rss&amp;utm_medium=feed&amp;utm_campaign=guide</link>
+      <guid isPermaLink="true">https://www.health-samurai.io/articles/healthcare-mdm-buyers-guide-2026</guid>
+      <pubDate>Thu, 15 Oct 2026 00:00:00 GMT</pubDate>
+      <author>author@redacted.invalid (Health Samurai Team)</author>
+      <description>How to evaluate healthcare MDM and enterprise MPI platforms: identity resolution, matching quality, adaptability, integration, proof of capability, and total cost.</description>
+      <category>System Design</category>
+      <category>Integrations</category>
+      <category>FHIR Standard</category>
+    </item>
+    <item>
+      <title>Aidbox, Formbox &amp; Payerbox 2609: SQL Materialization, Member Consent, and AI Scriber</title>
+      <link>https://www.health-samurai.io/articles/2609-release?utm_source=rss&amp;utm_medium=feed&amp;utm_campaign=release</link>
+      <guid isPermaLink="true">https://www.health-samurai.io/articles/2609-release</guid>
+      <pubDate>Thu, 08 Oct 2026 00:00:00 GMT</pubDate>
+      <author>author@redacted.invalid (Valeria Fursa)</author>
+      <description>Release 2609 adds dependency-aware SQL materialization and topic-based audit event delivery to Aidbox, signed member consent to the FHIR App Portal, AI Scriber in alpha to Formbox, and continuous matching to MDMbox.</description>
+      <category>Aidbox</category>
+      <category>Forms</category>
+      <category>Integrations</category>
+      <category>MDMbox</category>
+    </item>
+    <item>
+      <title>@atomic-ehr/codegen: Fixing FHIR Packages Without Waiting for Upstream</title>
+      <link>https://www.health-samurai.io/articles/atomic-ehr-codegen-fixing-broken-fhir-packages?utm_source=rss&amp;utm_medium=feed</link>
+      <guid isPermaLink="true">https://www.health-samurai.io/articles/atomic-ehr-codegen-fixing-broken-fhir-packages</guid>
+      <pubDate>Tue, 29 Sep 2026 00:00:00 GMT</pubDate>
+      <author>author@redacted.invalid (Aleksandr Penskoi)</author>
+      <description>FHIR packages ship with broken indexes, typo&apos;d manifests and profiles pinning codes that do not exist — HL7&apos;s own included. Why they have to be repaired in your build, and how to declare the fixes.</description>
+      <category>FHIR Tools</category>
+      <category>FHIR Standard</category>
+      <category>Code Generation</category>
+      <category>TypeScript</category>
+      <category>Aidbox</category>
+    </item>
+    <item>
+      <title>Linkage vs Merge in Patient Identity Management</title>
+      <link>https://www.health-samurai.io/articles/linkage-vs-merge-patient-identity?utm_source=rss&amp;utm_medium=feed&amp;utm_campaign=fhir_expert</link>
+      <guid isPermaLink="true">https://www.health-samurai.io/articles/linkage-vs-merge-patient-identity</guid>
+      <pubDate>Tue, 29 Sep 2026 00:00:00 GMT</pubDate>
+      <author>author@redacted.invalid (Valeria Fursa)</author>
+      <description>Matching only says two records may belong to the same person. Whether to link them or merge them is a separate decision, and a wrong merge is far harder to undo than a missed match.</description>
+      <category>FHIR Standard</category>
+      <category>Master Data Management</category>
+      <category>Data Quality</category>
+      <category>Compliance</category>
+      <category>MDMbox</category>
+    </item>
+    <item>
+      <title>SQL on FHIR: First-Class ValueSets</title>
+      <link>https://www.health-samurai.io/articles/sql-on-fhir-first-class-valuesets?utm_source=rss&amp;utm_medium=feed</link>
+      <guid isPermaLink="true">https://www.health-samurai.io/articles/sql-on-fhir-first-class-valuesets</guid>
+      <pubDate>Wed, 16 Sep 2026 00:00:00 GMT</pubDate>
+      <author>author@redacted.invalid (Nikolai Ryzhikov)</author>
+      <description>One diabetes cohort, two ways to use a ValueSet in SQL. From ViewDefinition to declared dependencies, joins and member_of — a proposal we plan to test.</description>
+      <category>SQL on FHIR</category>
+      <category>Terminology</category>
+      <category>FHIR Standard</category>
+      <category>Analytics</category>
+    </item>
+    <item>
+      <title>R6: What Happens to a Reference When Its Target Goes to an Incubator</title>
+      <link>https://www.health-samurai.io/articles/fhir-r6-dangling-references?utm_source=rss&amp;utm_medium=feed&amp;utm_campaign=fhir_expert</link>
+      <guid isPermaLink="true">https://www.health-samurai.io/articles/fhir-r6-dangling-references</guid>
+      <pubDate>Fri, 11 Sep 2026 00:00:00 GMT</pubDate>
+      <author>author@redacted.invalid (Health Samurai Team)</author>
+      <description>R6 moved ~27 resources to incubators. The hard part is not the move — it is the elements that pointed at them. Inside the FMG debate on Reference(Any), Basic, and deleted elements.</description>
+      <category>FHIR Standard</category>
+      <category>FHIR R6</category>
+      <category>FHIR Profiling</category>
+    </item>
+    <item>
+      <title>Payer-to-Payer API: The Member Opt-In Is a Fall 2026 Deliverable</title>
+      <link>https://www.health-samurai.io/articles/payer-to-payer-api-member-opt-in-capture?utm_source=rss&amp;utm_medium=feed&amp;utm_campaign=fhir_expert</link>
+      <guid isPermaLink="true">https://www.health-samurai.io/articles/payer-to-payer-api-member-opt-in-capture</guid>
+      <pubDate>Wed, 09 Sep 2026 00:00:00 GMT</pubDate>
+      <author>author@redacted.invalid (Mike Kulakov)</author>
+      <description>The member opt-in is the only gate on the Payer-to-Payer API. What the rule requires, what to ask the member, what CMS tells you not to ask, and the four decisions to make before enrollment season closes.</description>
+      <category>Compliance</category>
+      <category>Integrations</category>
+    </item>
+  </channel>
+</rss>

@@ -10,6 +10,7 @@ pub struct Filters {
     titles: Vec<(String, Regex)>,
     labels: Vec<String>,
     excluded: Vec<String>,
+    allow_bot_releases: bool,
     events: crate::config::EventsCfg,
     blog_enabled: bool,
 }
@@ -37,6 +38,7 @@ impl Filters {
             titles,
             labels: cfg.filters.labels.iter().map(|l| l.trim().to_ascii_lowercase()).collect(),
             excluded: cfg.filters.excluded_repos.iter().map(|r| r.trim().to_ascii_lowercase()).collect(),
+            allow_bot_releases: cfg.filters.allow_bot_releases,
             events: cfg.events.clone(),
             blog_enabled: cfg.blog.enabled,
         })
@@ -59,7 +61,7 @@ impl Filters {
             }
         }
         if let Some(a) = &ev.actor {
-            if self.is_bot(a) {
+            if self.is_bot(a) && !(ev.kind == Kind::Release && self.allow_bot_releases) {
                 return Some(format!("bot author {a}"));
             }
         }

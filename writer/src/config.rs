@@ -60,6 +60,9 @@ pub struct FiltersCfg {
     pub labels: Vec<String>,
     /// `owner/name` repos never announced.
     pub excluded_repos: Vec<String>,
+    /// Releases are usually published by CI as `github-actions[bot]`; keep them even though
+    /// the author is a bot. Set false to apply the bot rule to releases too.
+    pub allow_bot_releases: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -131,6 +134,7 @@ impl Default for FiltersCfg {
             ],
             labels: vec!["security".into(), "confidential".into(), "do-not-announce".into()],
             excluded_repos: vec![],
+            allow_bot_releases: true,
         }
     }
 }

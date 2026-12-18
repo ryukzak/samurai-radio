@@ -1,0 +1,58 @@
+# Samurai Radio writer config. Written by `radio-writer setup`; safe to edit by hand.
+# No secrets live here: GitHub access goes through the `gh` CLI's own login.
+
+version = 1
+
+[github]
+orgs = ["HealthSamurai"]
+repos = [
+    "HealthSamurai/hyper-fhir-studio",
+    "HealthSamurai/aidbox-docs",
+    "HealthSamurai/hyper-fhirchat",
+    "HealthSamurai/hyper-specgraph",
+    "HealthSamurai/fhirtone",
+    "HealthSamurai/fhir-server-performance-benchmark",
+    "HealthSamurai/formbox-renderer",
+]
+per_page = 30
+max_pages = 1
+max_contributor_lookups = 5
+announce_private_new_repos = false
+
+[events]
+releases = true
+merged_prs = true
+new_repos = true
+first_time_contributors = true
+closed_milestones = true
+pushes = false
+comments = false
+ci_runs = false
+
+[filters]
+bot_logins = [
+    "dependabot",
+    "renovate",
+    "github-actions",
+]
+title_patterns = [
+    '^\s*chore(\(.*?\))?!?:',
+    '\bbump\b',
+    '\bwip\b',
+]
+labels = [
+    "security",
+    "confidential",
+    "do-not-announce",
+]
+excluded_repos = []
+allow_bot_releases = true
+
+[blog]
+enabled = true
+site = "https://www.health-samurai.io"
+feed_url = "https://www.health-samurai.io/rss.xml"
+
+[collect]
+lookback_days = 3
+interval_minutes = 15

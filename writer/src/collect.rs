@@ -18,16 +18,19 @@ pub struct Collected {
 
 /// Run every enabled collector for the window `[since, now]`. Failures of single sources
 /// become warnings; the rest still returns. Events are unique by id, newest first.
+/// `blog_since` is separate because feeds often carry day-precision dates (midnight), so an
+/// incremental collect must look further back for the blog; dedupe makes that free.
 pub fn collect_all(
     api: &dyn GhApi,
     fetch_feed: &dyn Fn(&str) -> Result<String>,
     cfg: &Config,
     since: DateTime<Utc>,
+    blog_since: DateTime<Utc>,
 ) -> Collected {
     let mut warnings = Vec::new();
     let mut events = crate::github::collect_github(api, cfg, since, &mut warnings);
     if cfg.blog.enabled && !cfg.blog.feed_url.is_empty() {
-        match fetch_feed(&cfg.blog.feed_url).and_then(|xml| blog::parse_feed(&xml, since)) {
+        match fetch_feed(&cfg.blog.feed_url).and_then(|xml| blog::parse_feed(&xml, blog_since)) {
             Ok(v) => events.extend(v),
             Err(e) => warnings.push(format!("blog {}: {e:#}", cfg.blog.feed_url)),
         }

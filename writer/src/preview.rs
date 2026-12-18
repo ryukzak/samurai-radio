@@ -54,7 +54,7 @@ pub fn render(ev: &Evaluated, now: DateTime<Utc>, show_dropped: bool) -> String 
 /// Nothing is stored. Returns the evaluation too, for `--json`.
 pub fn live(cfg: &crate::config::Config, days: u32, now: DateTime<Utc>) -> anyhow::Result<(Evaluated, Vec<String>)> {
     let since = now - chrono::Duration::days(days as i64);
-    let got = crate::collect::collect_all(&crate::gh::GhCli, &crate::collect::http_feed, cfg, since);
+    let got = crate::collect::collect_all(&crate::gh::GhCli, &crate::collect::http_feed, cfg, since, since);
     let ev = crate::collect::evaluate(got.events, cfg, now)?;
     Ok((ev, got.warnings))
 }

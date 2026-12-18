@@ -151,6 +151,7 @@ pub fn run(home: &Path, args: &SetupArgs) -> Result<Config> {
             MultiSelect::new("Repos to watch (newest push first; type to filter, space to toggle):", labels)
                 .with_default(&defaults)
                 .with_page_size(15)
+                .with_formatter(&|picked| format!("{} repos selected", picked.len()))
                 .raw_prompt(),
         )?;
         let mut v: Vec<String> = picked.into_iter().map(|o| all_repos[o.index].full_name.clone()).collect();
@@ -296,7 +297,7 @@ pub fn run(home: &Path, args: &SetupArgs) -> Result<Config> {
         println!();
         print!("{}", crate::preview::render(&ev, now, args.show_dropped));
     } else {
-        println!("  skipped (run `radio-writer preview --days {}` later)", args.preview_days);
+        println!("  deferred: run `radio-writer preview --days {}`", args.preview_days);
     }
     Ok(cfg)
 }
@@ -308,7 +309,11 @@ fn ask_list(msg: &str, current: &[String]) -> Result<Vec<String>> {
 
 fn print_rules(cfg: &Config) {
     let f = &cfg.filters;
-    println!("  bot authors:    {} + any login ending in [bot]", f.bot_logins.join(", "));
+    println!(
+        "  bot authors:    {} + any login ending in [bot]{}",
+        f.bot_logins.join(", "),
+        if f.allow_bot_releases { " (releases published by CI bots are still announced)" } else { "" }
+    );
     println!("  title patterns: {}  (case-insensitive)", f.title_patterns.join("  "));
     println!("  labels:         {}", f.labels.join(", "));
     println!("  excluded repos: {}", if f.excluded_repos.is_empty() { "(none)".into() } else { f.excluded_repos.join(", ") });

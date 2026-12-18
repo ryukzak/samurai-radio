@@ -52,7 +52,7 @@ impl Fixture {
     pub fn collect(&self, cfg: &Config, since: DateTime<Utc>) -> Collected {
         let xml = self.blog_xml.clone();
         let fetch = move |_: &str| xml.clone().context("fixture has no blog.xml");
-        collect_all(&self.replay, &fetch, cfg, since)
+        collect_all(&self.replay, &fetch, cfg, since, since)
     }
 }
 
@@ -95,11 +95,16 @@ pub fn dump(
     let feed_xml: RefCell<Option<String>> = RefCell::new(None);
     let fetch = |url: &str| -> Result<String> {
         let xml = blog::trim_feed(&fetch_feed(url)?, blog_items);
+        // Feeds carry author emails ("noreply@... (Name)"); keep only the name part.
+        let xml = regex::Regex::new(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+            .unwrap()
+            .replace_all(&xml, "author@redacted.invalid")
+            .into_owned();
         *feed_xml.borrow_mut() = Some(xml.clone());
         Ok(xml)
     };
     let since = now - Duration::days(days as i64);
-    let got = collect_all(&rec, &fetch, &cfg, since);
+    let got = collect_all(&rec, &fetch, &cfg, since, since);
 
     let dumped = GithubDump {
         recorded_at: now,

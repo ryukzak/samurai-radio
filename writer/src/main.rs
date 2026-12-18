@@ -245,7 +245,8 @@ fn collect_once(cfg: &Config, store: &Store, days: Option<u32>) -> Result<()> {
         (None, Some(ts)) => chrono::DateTime::parse_from_rfc3339(&ts).context("bad watermark")?.with_timezone(&Utc) - Duration::hours(1),
         (None, None) => now - Duration::days(cfg.collect.lookback_days as i64),
     };
-    let got = collect_all(&GhCli, &http_feed, cfg, since);
+    let blog_since = since.min(now - Duration::days(cfg.collect.lookback_days.max(1) as i64));
+    let got = collect_all(&GhCli, &http_feed, cfg, since, blog_since);
     for w in &got.warnings {
         println!("warning: {w}");
     }

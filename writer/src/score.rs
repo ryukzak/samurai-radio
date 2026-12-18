@@ -50,7 +50,8 @@ pub fn score(ev: &Event, now: DateTime<Utc>) -> (f64, String) {
                     s += 0.05;
                     why.push("minor version".into());
                 } else {
-                    why.push("patch".into());
+                    s -= 0.1;
+                    why.push("patch release".into());
                 }
             }
         }
