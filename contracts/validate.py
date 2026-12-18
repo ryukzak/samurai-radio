@@ -67,13 +67,12 @@ def main(dirs):
             if suffix is None:
                 continue
             checked += 1
+            doc = json.loads(path.read_text())
             if isinstance(suffix, tuple) and suffix[1] == "version":
                 m = re.match(r"^v([0-9]+)\.json$", path.name)
-                doc0 = json.loads(path.read_text())
-                if isinstance(doc0, dict) and doc0.get("n") != int(m.group(1)):
+                if isinstance(doc, dict) and doc.get("n") != int(m.group(1)):
                     errors += 1
-                    print(f"FAIL {path}: n={doc0.get('n')} does not match the file name")
-            doc = json.loads(path.read_text())
+                    print(f"FAIL {path}: n={doc.get('n')} does not match the file name")
             problems = [e.message for e in vs[suffix].iter_errors(doc)]
             if suffix == ".segment.json" and not (path.parent / doc.get("audio", "")).is_file():
                 problems.append(f"audio file missing: {doc.get('audio')}")
