@@ -3,6 +3,9 @@ validate:
 	python3 contracts/validate.py
 
 # Each track adds its own demo-<step> targets in <track>/Makefile.
+radio:  ## THE station: one TUI; starts background workers, stops them on quit (VOICE=B|D)
+	@integration/radio.sh
+
 jingle:  ## list jingles; NAME=<name>|all plays one; TEXT="..." speaks any text (VOICE=B|D SILENT=1 FRESH=1)
 	@if [ -n "$(TEXT)" ]; then integration/jingle.sh --text "$(TEXT)" --sting $${STING:-chime}; else integration/jingle.sh $(NAME); fi
 

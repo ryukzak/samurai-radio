@@ -22,3 +22,9 @@ own file and reloads it on change. Fixture: `fixtures/settings/voice.settings.js
 Live radio effect: a segment may set `"effect": "am_1930s"`, meaning its audio is dry speech and the
 player applies the 1930s radio chain live (mpv lavfi), using the "Radio sound" group of `config/player.toml`
 (hiss, crackle, hum, band, saturation, echo, wow/flutter). Changes are heard immediately.
+
+## Jingle library (on demand)
+
+`segments/library/<id>.segment.json` (+ its audio beside it) are predefined jingles. They never air
+automatically: the player lists them in its Jingles panel and airs one only when the user picks it.
+Same segment v1 format; `expires_at` far in the future.
