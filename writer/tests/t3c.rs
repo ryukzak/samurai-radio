@@ -787,3 +787,39 @@ fn polish_says_rate_limited_with_the_reason() {
         "{msg}"
     );
 }
+
+/// W-8: a repo without a commit is no news, not an error.
+#[test]
+fn an_empty_repo_is_no_news() {
+    let t = dir("empty-repo");
+    let r = t.join("emp");
+    std::fs::create_dir_all(&r).unwrap();
+    git(&r, &["init", "-q", "-b", "master"]);
+    let o = run(
+        &t.join("home"),
+        &[
+            "git-news",
+            "--repo",
+            r.to_str().unwrap(),
+            "--since",
+            "2d",
+            "--out-dir",
+            t.join("out").to_str().unwrap(),
+            "--offline",
+        ],
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(written(&o).is_empty());
+}
+
+/// W-9: a usage error with --json-progress names what is missing.
+#[test]
+fn a_json_usage_error_names_the_missing_argument() {
+    let o = run(
+        &dir("usage-json").join("home"),
+        &["git-news", "--json-progress"],
+    );
+    assert_eq!(o.status.code(), Some(64));
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("--out-dir"), "{out}");
+}

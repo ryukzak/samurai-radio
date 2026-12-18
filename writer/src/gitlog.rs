@@ -366,6 +366,13 @@ impl Repo {
 
     /// All newsworthy events since `since`, best first.
     pub fn events(&self, since: DateTime<Utc>, now: DateTime<Utc>) -> Result<Vec<GitEvent>> {
+        // A repo without a commit yet (`git init` only): no history, no news (W-8).
+        if self
+            .git(&["rev-parse", "--verify", "--quiet", "HEAD"])
+            .is_err()
+        {
+            return Ok(vec![]);
+        }
         let default = self.default_branch()?;
         let since_arg = format!("--since={}", since.to_rfc3339());
         // Nothing after `now`: a retro for a past day must not count later work.

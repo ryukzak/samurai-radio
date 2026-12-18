@@ -431,13 +431,16 @@ fn main() {
             }
             if json_args {
                 progress::init(true);
+                // The lines up to "Usage:" (the missing argument names follow the first, W-9).
                 let msg = e.to_string();
-                let first = msg
+                let text = msg
                     .lines()
-                    .next()
-                    .unwrap_or("")
-                    .trim_start_matches("error: ");
-                progress::fail("usage", first, exit::USAGE);
+                    .map(str::trim)
+                    .take_while(|l| !l.starts_with("Usage:"))
+                    .filter(|l| !l.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                progress::fail("usage", text.trim_start_matches("error: "), exit::USAGE);
             }
             let _ = e.print();
             std::process::exit(exit::USAGE);

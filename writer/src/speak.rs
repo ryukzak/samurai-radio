@@ -13,6 +13,9 @@ static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bhttps?://\S+")
 static PREFIX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z][\w\-]*( [A-Z]\d+)?(\([^)]*\))?!?:\s+").unwrap());
 static ISSUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\(?#\d+\)?").unwrap());
+/// A leading `[owner/repo#123]` (or any `[tag]`) and `owner/repo#123` refs (W-7).
+static REF_TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\[[^\]]*\]\s*|\b[\w.-]+/[\w.-]+#\d+\b").unwrap());
 static BORING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)\b(checkpoint|report|clippy|cleanups?|fmt|format|typo|lint|bump|wip|readme|docs?)\b",
@@ -61,20 +64,22 @@ pub fn speak_version(t: &str) -> String {
 
 /// Commit subject -> short spoken phrase: no "scope:" prefix, SHAs, URLs, issue refs or markup.
 pub fn clean_subject(s: &str) -> String {
+    let s = REF_TAG.replace_all(s.trim(), "");
     let s = PREFIX.replace(s.trim(), "");
     let s = URL.replace_all(&s, "");
     let s = HEX.replace_all(&s, "");
     let s = ISSUE.replace_all(&s, "");
     let s = PARENS.replace_all(&s, "");
-    let s: String = s
-        .chars()
-        .map(|c| match c {
-            '`' | '*' | '#' | '~' | '<' | '>' | '[' | ']' | '{' | '}' | '|' | '(' | ')' => ' ',
-            '/' | '_' => ' ',
-            '+' => '&',
-            _ => c,
-        })
-        .collect();
+    let s: String =
+        s.chars()
+            .map(|c| match c {
+                '`' | '*' | '#' | '~' | '<' | '>' | '[' | ']' | '{' | '}' | '|' | '(' | ')'
+                | '$' => ' ',
+                '/' | '_' => ' ',
+                '+' => '&',
+                _ => c,
+            })
+            .collect();
     let s = s.replace('&', " and ");
     let s = SPACES.replace_all(s.trim(), " ");
     let s = s.trim_end_matches(['.', ',', ';', ':']).trim();
@@ -472,6 +477,17 @@ mod tests {
         assert_eq!(
             clean_subject("contracts: add 'git' source type to script v1 (+ fixture)"),
             "add 'git' source type to script v1"
+        );
+        // W-7: cross-repo refs and a leading tag are not read aloud.
+        assert_eq!(
+            clean_subject(
+                "[HealthSamurai/smartbox#1068] Count only readable scopes in Group $export"
+            ),
+            "Count only readable scopes in Group export"
+        );
+        assert_eq!(
+            clean_subject("fix the seek bar, see acme/radio#12"),
+            "fix the seek bar, see"
         );
     }
 
