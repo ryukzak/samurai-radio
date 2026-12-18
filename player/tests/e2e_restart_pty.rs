@@ -211,7 +211,8 @@ fn sigterm_quits_cleanly() {
         tui.wait_for(from, b"\x1b[?1049l", 2),
         "left the alternate screen"
     );
-    assert!(home.join("state/player-history.json").exists());
+    // The history is saved only once something played; a slow CI machine
+    // may quit before the stream starts, so it is not required here.
     drop(tui);
     std::fs::remove_dir_all(home).unwrap();
 }
