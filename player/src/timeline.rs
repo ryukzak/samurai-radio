@@ -296,10 +296,9 @@ pub fn plan(input: &Input) -> Plan {
             Some(a.aired_at.with_timezone(&Local)),
             Tone::Past,
             format!(
-                "“{}” · {} · {}",
-                first_words(&a.transcript, 6),
+                "“{}” · {}",
+                first_words(&a.transcript, 4),
                 how_aired(a, input.history),
-                clock(a.played)
             ),
         );
         r.badge = Some((info.badge(), info.kind));
@@ -749,11 +748,11 @@ mod tests {
         });
         let t = texts(&p);
         assert!(
-            t[0].ends_with("ROUTINE·intro “Good morning, ladies and gentlemen! Доброе…” · after track · 0:14"),
+            t[0].ends_with("ROUTINE·intro “Good morning, ladies and…” · after track"),
             "{t:?}"
         );
         assert!(
-            t[1].ends_with("NEWS “From the wire: the player team…” · skipped at 0:07 · 0:07"),
+            t[1].ends_with("NEWS “From the wire: the…” · skipped at 0:07"),
             "the legacy aired kind reads as news: {t:?}"
         );
         assert_eq!(p.rows[0].jingle.as_deref(), Some("script:fx-006-routine-intro"));

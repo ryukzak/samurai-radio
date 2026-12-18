@@ -915,7 +915,7 @@ impl Studio {
                             started: Instant::now(),
                             failed: None,
                         });
-                        format!(" for {}", slot.said)
+                        format!(" ({})", slot.said)
                     }
                     None => String::new(),
                 };

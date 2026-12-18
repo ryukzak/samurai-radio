@@ -110,6 +110,9 @@ pub struct Jobs {
     rx: Receiver<(JobKind, bool, String, bool)>,
     /// Some(false) once the voice said it cannot render.
     pub render_available: Option<bool>,
+    /// The binary per tool ("writer", "voice") when set (tests and demos
+    /// point these at the stand-ins); else it is looked up.
+    pub bins: HashMap<&'static str, PathBuf>,
     children: Arc<Mutex<Children>>,
 }
 
@@ -151,6 +154,7 @@ impl Jobs {
             tx,
             rx,
             render_available: None,
+            bins: HashMap::new(),
             children: Arc::default(),
         }
     }
@@ -248,7 +252,11 @@ impl Jobs {
         if matches!(kind, JobKind::Render(_)) && self.render_available == Some(false) {
             return Err(NO_RENDER.into());
         }
-        let bin = match crate::settings::locate(kind.tool()) {
+        let found = match self.bins.get(kind.tool()) {
+            Some(bin) => Ok(bin.clone()),
+            None => crate::settings::locate(kind.tool()),
+        };
+        let bin = match found {
             Ok(bin) => bin,
             Err(why) if matches!(kind, JobKind::Render(_)) => {
                 return Err(format!("{NO_RENDER} ({why})"));

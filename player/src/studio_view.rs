@@ -839,7 +839,7 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
                 b.style = Style::default()
                     .fg(kind_color(*kind, badge))
                     .add_modifier(BOLD);
-                b.content = format!("{badge} ").into();
+                b.content = badge.clone().into();
             } else {
                 spans.push(Span::styled("♪ ", style));
             }

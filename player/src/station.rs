@@ -1295,6 +1295,78 @@ mod tests {
     }
 
     #[test]
+    fn seek_inside_a_jingle_and_skip_it() {
+        println!("seek inside a jingle, then skip it:");
+        let Rig { mut s, t0, dir } = rig("jingle-seek", &["fx-001-breaking"]);
+        s.tick(t0, at(NOW));
+        let out = s.tick(ms(t0, 700), at(NOW));
+        assert_eq!(logs(&out), ["on_air"]);
+        s.segment_event(&Event::Position(2.), ms(t0, 2700));
+        let (pos, length, badge) = s.jingle_progress().expect("a jingle airs");
+        println!("  on air: {badge} at {pos} of {length} s (the header bar is the jingle's)");
+        assert_eq!((pos, badge.as_str()), (2., "BREAKING"));
+        // → seeks the jingle (not the music): +5 s.
+        let out = s.key(Key::Forward, Some(600.), 10, ms(t0, 2800));
+        println!("  → : {out:?}");
+        assert!(out.contains(&Out::SegmentSeek(7.)), "{out:?}");
+        assert!(!out.iter().any(|o| matches!(o, Out::Music(_))), "the music stays");
+        // ← twice: back to the start (clamped).
+        s.key(Key::Back, None, 10, ms(t0, 2900));
+        let out = s.key(Key::Back, None, 10, ms(t0, 3000));
+        assert!(out.contains(&Out::SegmentSeek(0.)), "{out:?}");
+        // A click on the bar: 80 % of the jingle.
+        let out = s.seek_jingle_to(0.8 * length);
+        let to = out.iter().find_map(|o| match o {
+            Out::SegmentSeek(t) => Some(*t),
+            _ => None,
+        });
+        println!("  bar click at 80 %: seek to {to:?}");
+        assert!((to.unwrap() - 0.8 * length).abs() < 0.01);
+        // Past the end is clamped inside the jingle.
+        let out = s.seek_jingle_to(999.);
+        assert!(out.contains(&Out::SegmentSeek(((length - 0.2) * 100.).round() / 100.)));
+        s.seek_jingle_to(6.5);
+        s.segment_event(&Event::Position(6.5), ms(t0, 3100));
+        // k: fade out, stop, aired as skipped at 0:06, the music comes back.
+        let out = s.skip_jingle(ms(t0, 3200));
+        assert_eq!(logs(&out), ["skip"]);
+        let out = s.tick(ms(t0, 3400), at(NOW));
+        let fading: Vec<f64> = out
+            .iter()
+            .filter_map(|o| match o {
+                Out::SegmentVolume(v) => Some(*v),
+                _ => None,
+            })
+            .collect();
+        assert!(fading.len() == 1 && fading[0] < 80. && fading[0] > 0., "{fading:?}");
+        let out = s.tick(ms(t0, 3700), at(NOW));
+        println!("  skip: {:?}", logs(&out));
+        assert!(out.contains(&Out::SegmentStop), "{out:?}");
+        assert_eq!(logs(&out), ["aired", "unduck"]);
+        assert!(s.jingle_progress().is_none());
+        let aired = std::fs::read_to_string(dir.join("aired/fx-001-breaking.aired.json")).unwrap();
+        println!("  aired/fx-001-breaking.aired.json: {}", aired.replace('\n', " "));
+        assert!(
+            aired.contains(r#""completed": false"#) && aired.contains(r#""played_seconds": 6.5"#),
+            "{aired}"
+        );
+        assert!(says(&s, "skipped fx-001-breaking at 0:06"));
+        let Some(Past::Jingle { how, completed, .. }) = s.history.last() else {
+            panic!()
+        };
+        assert_eq!((how.as_deref(), *completed), (Some("auto"), false));
+        // With nothing on air, → seeks the music again.
+        let out = s.key(Key::Forward, Some(600.), 10, ms(t0, 9000));
+        assert!(out.iter().any(|o| matches!(o, Out::Music(Command::SeekTo(_)))));
+        assert!(s.skip_jingle(ms(t0, 9100)).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn says(s: &Station, text: &str) -> bool {
+        s.log_lines.iter().any(|(_, t)| t.contains(text))
+    }
+
+    #[test]
     fn airs_by_priority_ducks_and_writes_aired() {
         let Rig { mut s, t0, dir } = rig(
             "airs",
