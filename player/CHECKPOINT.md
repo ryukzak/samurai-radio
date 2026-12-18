@@ -1,3 +1,121 @@
+# Player: checkpoint E2E, "a merge becomes news on the air" (G3 restart + air_asap)
+
+Branch `track/player-asap` (its own worktree), from master `e866897`. Changed: `player/` (new `src/restart.rs`,
+`src/asap.rs`, small hooks in `station.rs`, `tui.rs`, `headless.rs`, `main.rs`, `timeline.rs`, `studio_view.rs`,
+`player_settings.rs`), `integration/station.sh` (one field), the new `integration/tests/e2e_merge_news.sh`, and
+`make demo-e2e` in the root Makefile. Nothing in `contracts/`, `writer/` or `voice/`.
+
+## Run it
+
+```
+cd /Users/samurai/src/samurai-radio-wt/player-asap && make demo-e2e          # silent, ~50 s, stub voice
+cd /Users/samurai/src/samurai-radio-wt/player-asap && REAL=1 make demo-e2e   # silent, ~75 s, real radio-voice watch
+```
+
+**How you hear it for real:** run `make station` (from master, once this branch is merged), leave it playing, and
+have the orchestrator merge any small change into master. About 10 s after the merge (one poll, the background
+build), the music fades out for 1 s, the player restarts on the new build, fades back in where it was, and the header
+and LOG say "back on air after update <sha>". The timeline shows "merge news: writing…", then "merge news: voicing…
+<title>". When the voice is done, a row "news from the update" goes on the timeline 3 s later and airs with the
+radio break-in, even in manual mode.
+
+## What was built
+
+1. **restart.json** (`src/restart.rs`): the TUI and headless loops poll `$RADIO_HOME/control/restart.json` every
+   1 s. On a request, the player saves the resume point and a marker (`state/player-restart.json`: commit, URL,
+   episode, position; player-private), fades the music out over 1 s, deletes the request and exits **75**. The
+   schedule is already on disk. On start, a fresh marker (under 10 min old, used once) resumes the same audio at the
+   saved spot minus the usual 3 s rewind (episode or `--url`, headless too). The music fades in over 1.5 s, and
+   "back on air after update <short sha>" appears in the LOG and as a green badge in the header for 10 s.
+2. **air_asap** (`src/asap.rs`, ticked from `Station::tick` every 1 s in both air modes): a voiced segment whose
+   segment or script says `"air_asap": true`, with no aired/ record and not expired, is scheduled when first seen at
+   that moment plus **`asap_delay_seconds`**. This is a new Player setting ("On air > Merge news delay", default 3 s,
+   0 to 60, saved in config/player.toml like the others). It becomes a normal timed schedule row, said "news from the
+   update", that you can move or remove like any row. Several at once: by priority, one after another, each
+   (length + 3 s) after the previous one. Each segment id is scheduled once (`state/player-asap.json`), so a removed
+   row does not come back. It airs through the normal `air_due` path, so it uses the normal break-in (PFX). The
+   player's `aired` event carries `"reason": "asap"` (or `scheduled` or `direct`), and the LOG says "aired <id> (news
+   from the update)". **The voice does not copy `air_asap` into the segment** (checked on the real REAL=1 output), so
+   the player reads it from `scripts/<script_id>.script.json`.
+3. **Placeholder rows:** while `state/station.json` has `news_since` and a `last_start` at most 2 min before this
+   player started, the timeline gets a row right after NOW. It reads "♪ merge news: writing…" when there is no
+   air_asap script yet (for at most 3 min), or "♪ merge news: voicing… <title>" for each air_asap script newer than
+   the request that has no segment yet. Changes are also logged (`merge_news` event, LOG line).
+   `integration/station.sh` now writes `news_since` into state/station.json when it runs
+   `git-news --since-commit` (additive).
+4. **E2E test** `integration/tests/e2e_merge_news.sh` (`make demo-e2e`). It uses a throwaway git repo as master and a
+   temp RADIO_HOME. Real parts: `integration/station.sh`, the player built from this checkout, the writer from the
+   main checkout (offline templates), git, and mpv `--ao null` on a 10 min generated tone. Stand-ins: cargo (the
+   "build" after the merge, like g3_test) and, unless `REAL=1`, the voice (a stub that turns each script into a
+   segment with the fixture audio after 3 s). It makes a real `git merge --no-ff`, then checks and prints every step.
+5. **Unit tests:** restart (request seen once and deleted, broken file still counts, marker round-trip/used
+   once/stale), station (fade-out to 0 in 1 s, silent start then fade-in, banner for 10 s), asap (+3 s; three at once
+   by priority with gaps; aired, expired and handled skipped; handled ids persist across a restart; manual mode airs
+   the asap one through the break-in but not the plain ready fx-001; a removed row stays removed; the delay setting),
+   placeholders (writing, voicing, nothing, old request, writer wrote nothing), timeline rows. Also a real-TUI pty
+   test, `tests/e2e_restart_pty.rs`: restart.json makes it exit 75 after the fade, the file is deleted, the marker is
+   written, the next start shows the banner and q exits 0.
+
+## How it was tested (real output)
+
+`make demo-e2e` (stub voice):
+```
+16:20:37 + 17s  binaries         player 036d01a (this checkout), writer from /Users/samurai/src/samurai-radio
+16:20:38 + 18s  on air           station up, master 223181a, player pid 79588, manual mode
+16:20:42 + 22s  merge            Merge track/e2e-demo: the studio whistles -> master ab6f9fe
+16:20:43 + 23s  build            station.sh: cargo build --release --locked (writer, voice, player) while the music plays
+16:20:43 + 23s  restart.json     {"v":1,"reason":"merge","commit":"ab6f9fea803485d0047e37b1d69b84d2e926f1df","requested_at":"2026-12-18T15:20:43Z"}
+16:20:45 + 25s  exit 75          player saved its spot (5.8 s), faded out 1 s, deleted restart.json, exited 75
+16:20:45 + 25s  relaunch         station.sh started the new build
+16:20:46 + 26s  resume           start_at 2.8 s (saved 5.8 - 3 s rewind), fade-in; LOG/header: back on air after update ab6f9fe
+16:20:46 + 26s  git-news         merge news: master moved 223181a4b -> ab6f9fea8; writer git-news --since-commit
+16:20:46 + 26s  script           scripts/git-merge-b60a66322067a61d.script.json: air_asap true, priority 95
+16:20:48 + 28s  segment          segments/git-merge-b60a66322067a61d.segment.json (+ audio), voiced
+16:20:48 + 28s  scheduled        timeline row 'news from the update' at 2026-12-18T15:20:51.923Z (~+3 s; delay setting 3 s), manual mode
+16:20:54 + 34s  on air           ON AIR git-merge-b60a66322067a61d with the radio break-in (static in, music ducks, voice)
+16:21:09 + 49s  aired            aired/git-merge-b60a66322067a61d.aired.json, player event reason asap: {"completed":true,"event":"aired",...
+16:21:09 + 49s  placeholders     timeline showed: merge news: voicing… Merge track/e2e-demo into master (1 commits): Merge track/e2e-demo: the studio whistles;merge news: writing…;
+16:21:09 + 49s  contracts        scripts/, segments/ validate; aired/: INVALID (see CHECKPOINT)
+PASS: merge -> news on the air in 49 s
+```
+The player's own events from that run (headless JSON lines, abridged):
+```
+{"commit":"ab6f9fea80…","event":"restart","fade_seconds":1.0,"t":6.108}
+{"event":"summary","restart":{"exit_code":75},"stopped_by":"restart",...}
+{"event":"started","start_at":2.8,...}
+{"banner":"back on air after update ab6f9fe","event":"resumed_after_update","fade_in_seconds":1.5}
+{"event":"merge_news","placeholders":["merge news: writing…"],"t":0.024}
+{"event":"merge_news","placeholders":["merge news: voicing… Merge track/e2e-demo into master (1 commits): ..."],"t":1.033}
+{"at":"2026-12-18T15:20:51.923Z","delay_seconds":3.0,"event":"scheduled","id":"git-merge-b60a66322067a61d","reason":"asap","t":3.051}
+{"event":"duck","style":"break_in","id":"git-merge-b60a66322067a61d","static_in":1.2,"overlap":0.8,"voice_in":2.0,"t":6.053}
+{"event":"on_air","id":"git-merge-b60a66322067a61d","kind":"news","priority":95,"scheduled":true,"t":8.064}
+{"completed":true,"event":"aired","id":"git-merge-b60a66322067a61d","played_seconds":15.5,"reason":"asap","t":23.157}
+```
+`REAL=1` (the real `radio-voice watch`, voice B, 7 lines rendered in ~40 s): the same steps, `script` at +9 s,
+`segment` at +49 s, `scheduled` at +50 s (15:22:31), `on air` at +55 s, `aired` (reason asap) at +74 s.
+PASS in 75 s.
+
+Also run: `cargo test` (all suites, including the new pty test), `cargo fmt --check`, `cargo clippy --all-targets
+-- -D warnings`, and `make demo-g3` (PASS: 13 checks). `tests/p3.rs airs_by_priority_with_the_live_effect_and_fades`
+failed once under load in the first full run (an event read one line too early). It passed on its own twice and in
+the next full run. It is timing, not this change.
+
+## Decisions needed / contract proposals
+
+1. **aired v1 `kind` enum** is `breaking|roundup|aside|station_id`, but the writer's merge news has `kind: "news"`,
+   so the player's aired/ record for it fails `validate.py` ("'news' is not one of ..."). This already happens on
+   master for any news segment. Proposal: aired v1 takes the same kind list as segment v1.
+2. **aired v1 `reason`**: the record cannot say "asap" (`additionalProperties: false`). For now the reason is in the
+   player's `aired` event and LOG only. Proposal: optional `"reason": "asap"|"scheduled"|"direct"|"auto"`.
+3. **state/station.json `news_since`** (written by station.sh, read by the player for the placeholder): document it
+   in contracts/README.md "Live station".
+4. **The voice does not copy `air_asap`** into the segment (not in its `Desk` pass-through). The player handles it
+   through the script, but the contract says segments carry it: a one-line voice fix.
+5. On restart, a jingle that is on air is cut (recorded as interrupted, `completed: false`). Should the player wait
+   for it to end first? The supervisor waits only 10 s before it SIGTERMs.
+
+---
+
 # Player: checkpoint PFX, "Radio break-in" (music -> jingle -> music)
 
 Branch `track/player-fx` (its own worktree), crate `player/`, 4 small commits on top of master `e8b3474`. Only
