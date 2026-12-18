@@ -30,11 +30,15 @@
     },
     "kind": {
       "enum": [
+        "routine",
+        "news",
         "breaking",
+        "retro",
         "roundup",
         "aside",
         "station_id"
-      ]
+      ],
+      "description": "What the jingle is. routine: station furniture (intro, closing, station id, weather, time check; see `routine`). news: one or a few fresh items. breaking: urgent news, airs first. retro: looks back at a day or week (see `covers`). Older values stay valid: roundup and aside mean news, station_id means routine with routine=station_id."
     },
     "priority": {
       "type": "integer",
@@ -66,6 +70,39 @@
         "none",
         "am_1930s"
       ]
+    },
+    "routine": {
+      "enum": [
+        "intro",
+        "closing",
+        "station_id",
+        "weather",
+        "time_check"
+      ],
+      "description": "For kind=routine: which piece of station furniture."
+    },
+    "covers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to"
+      ],
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "to": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "label": {
+          "type": "string",
+          "description": "How the announcer names the period, e.g. 'today', 'this week'."
+        }
+      },
+      "description": "For kind=retro: the period the jingle looks back on."
     }
   }
 }

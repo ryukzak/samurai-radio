@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "id": "fx-008-retro-day",
+  "kind": "retro",
+  "covers": {
+    "from": "2026-12-18T08:00:00Z",
+    "to": "2026-12-18T17:00:00Z",
+    "label": "today"
+  },
+  "priority": 30,
+  "created_at": "2026-12-18T10:00:00Z",
+  "expires_at": "2030-01-01T00:00:00Z",
+  "target_seconds": 30,
+  "text": "And now, a look back at today on Samurai Radio! Twelve merges, three new voices, and one station that learned to speak Spanish. ¡Buen trabajo, amigos! A fine day's work.",
+  "sources": [
+    {
+      "type": "git",
+      "title": "day summary"
+    }
+  ]
+}
