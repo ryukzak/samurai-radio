@@ -1,0 +1,532 @@
+//! The jingle studio's files: what can air, and the user's edits.
+//!
+//! A jingle is one of:
+//! - a **library** item, `segments/library/<id>.segment.json` (+ audio):
+//!   predefined, never deleted, never aired on its own;
+//! - a **script** in `scripts/` (written by `radio-writer` or by hand in
+//!   the studio): "text only" until a segment in `segments/` has its
+//!   `script_id`, then "voiced";
+//! - a **segment** in `segments/` whose script is not in `scripts/`.
+//!
+//! The studio writes scripts itself (script v1, tmp + rename), rewrites a
+//! script's text, and deletes scripts with their segments. A voiced
+//! script whose text changes is text only again: its old segment is moved
+//! aside to `state/replaced/`.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context as _, Result, bail, ensure};
+use chrono::{DateTime, TimeDelta, Utc};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::segments::{self, Ready, SEGMENT_SUFFIX};
+
+pub const SCRIPT_SUFFIX: &str = ".script.json";
+/// The kinds a script may have (script v1).
+pub const KINDS: [&str; 4] = ["breaking", "roundup", "aside", "station_id"];
+/// A hand-written script expires this long after it is written.
+pub const HAND_WRITTEN_DAYS: i64 = 7;
+/// script v1 allows this much text.
+pub const MAX_TEXT: usize = 4000;
+
+/// The folders the studio reads and writes.
+#[derive(Clone, Debug)]
+pub struct Dirs {
+    pub scripts: PathBuf,
+    pub segments: PathBuf,
+    pub library: PathBuf,
+    pub state: PathBuf,
+}
+
+impl Dirs {
+    pub fn under(home: &Path) -> Self {
+        Self {
+            scripts: home.join("scripts"),
+            segments: home.join("segments"),
+            library: home.join("segments").join("library"),
+            state: home.join("state"),
+        }
+    }
+
+    pub fn default_dirs() -> Self {
+        Self::under(&crate::home::radio_home())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    Library,
+    Script,
+    /// A segment with no script in scripts/.
+    Segment,
+}
+
+/// One item in the studio's list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Jingle {
+    /// "lib:<segment id>", "script:<script id>" or "seg:<segment id>":
+    /// what the schedule remembers.
+    pub key: String,
+    pub origin: Origin,
+    /// The script id (scripts) or the segment id.
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub text: String,
+    pub created: Option<DateTime<Utc>>,
+    pub script: Option<PathBuf>,
+    pub segment_json: Option<PathBuf>,
+    /// Ready to air (its audio is there).
+    pub ready: Option<Ready>,
+}
+
+impl Jingle {
+    pub fn voiced(&self) -> bool {
+        self.ready.is_some()
+    }
+
+    pub fn duration(&self) -> Option<f64> {
+        self.ready.as_ref().map(|r| r.segment.duration_seconds)
+    }
+
+    pub fn deletable(&self) -> bool {
+        self.origin != Origin::Library
+    }
+
+    pub fn editable(&self) -> bool {
+        self.script.is_some()
+    }
+
+    /// The first line of its text (for the timeline).
+    pub fn first_line(&self) -> &str {
+        self.text
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("")
+    }
+}
+
+#[derive(Deserialize)]
+struct ScriptFile {
+    id: String,
+    kind: String,
+    #[serde(default)]
+    created_at: Option<String>,
+    text: String,
+    #[serde(default)]
+    sources: Vec<Value>,
+}
+
+fn files(dir: &Path, suffix: &str) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return vec![];
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(suffix))
+        })
+        .collect();
+    paths.sort();
+    paths
+}
+
+fn parse_time(s: Option<&str>) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(s?)
+        .ok()
+        .map(|t| t.with_timezone(&Utc))
+}
+
+/// A short title: the script's first source title, else its id.
+fn title_of(id: &str, sources: &[Value]) -> String {
+    sources
+        .iter()
+        .find_map(|s| s["title"].as_str())
+        .filter(|t| !t.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| id.to_string())
+}
+
+/// A library id without its `lib-` prefix and voice suffix:
+/// "lib-weather-B" → "weather".
+fn library_title(id: &str) -> String {
+    let t = id.strip_prefix("lib-").unwrap_or(id);
+    match t.rsplit_once('-') {
+        Some((name, v)) if v.len() <= 2 && !name.is_empty() => name.to_string(),
+        _ => t.to_string(),
+    }
+}
+
+/// Everything the studio lists: scripts (newest first), segments without
+/// a script, then the library.
+pub fn list(dirs: &Dirs) -> Vec<Jingle> {
+    // Segments in segments/ by script id (a newer file wins).
+    let mut by_script: HashMap<String, (PathBuf, Option<Ready>)> = HashMap::new();
+    let mut loose = vec![];
+    for path in files(&dirs.segments, SEGMENT_SUFFIX) {
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
+            continue;
+        };
+        let script_id = v["script_id"].as_str().unwrap_or_default().to_string();
+        let ready = segments::read_segment(&path).ok().flatten();
+        by_script.insert(script_id, (path.clone(), ready));
+        loose.push((path, v));
+    }
+    let mut out = vec![];
+    let mut scripted = std::collections::HashSet::new();
+    for path in files(&dirs.scripts, SCRIPT_SUFFIX) {
+        let Some(s) = std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<ScriptFile>(&b).ok())
+        else {
+            continue;
+        };
+        scripted.insert(s.id.clone());
+        let (segment_json, ready) = match by_script.get(&s.id) {
+            Some((p, r)) => (Some(p.clone()), r.clone()),
+            None => (None, None),
+        };
+        out.push(Jingle {
+            key: format!("script:{}", s.id),
+            origin: Origin::Script,
+            title: title_of(&s.id, &s.sources),
+            id: s.id,
+            kind: s.kind,
+            text: s.text,
+            created: parse_time(s.created_at.as_deref()),
+            script: Some(path),
+            segment_json,
+            ready,
+        });
+    }
+    out.sort_by(|a, b| b.created.cmp(&a.created).then(a.id.cmp(&b.id)));
+    for (path, v) in loose {
+        let script_id = v["script_id"].as_str().unwrap_or_default();
+        if scripted.contains(script_id) {
+            continue;
+        }
+        let id = v["id"].as_str().unwrap_or_default().to_string();
+        out.push(Jingle {
+            key: format!("seg:{id}"),
+            origin: Origin::Segment,
+            title: id.clone(),
+            kind: v["kind"].as_str().unwrap_or("aside").to_string(),
+            text: v["transcript"].as_str().unwrap_or_default().to_string(),
+            created: None,
+            script: None,
+            ready: segments::read_segment(&path).ok().flatten(),
+            segment_json: Some(path),
+            id,
+        });
+    }
+    for path in files(&dirs.library, SEGMENT_SUFFIX) {
+        let Ok(Some(ready)) = segments::read_segment(&path) else {
+            continue;
+        };
+        let id = ready.segment.id.clone();
+        out.push(Jingle {
+            key: format!("lib:{id}"),
+            origin: Origin::Library,
+            title: library_title(&id),
+            kind: ready.segment.kind.clone(),
+            text: ready.segment.transcript.clone(),
+            created: None,
+            script: None,
+            segment_json: Some(path),
+            ready: Some(ready),
+            id,
+        });
+    }
+    out
+}
+
+/// The jingle with this key, looked up afresh.
+pub fn find(dirs: &Dirs, key: &str) -> Option<Jingle> {
+    list(dirs).into_iter().find(|j| j.key == key)
+}
+
+/// About how long a text takes to read on air (2.5 words a second),
+/// within script v1's 3–180 s.
+pub fn target_seconds(text: &str) -> f64 {
+    let words = text.split_whitespace().count() as f64;
+    (words / 2.5).round().clamp(3., 180.)
+}
+
+fn priority_of(kind: &str) -> u32 {
+    match kind {
+        "breaking" => 80,
+        "roundup" => 50,
+        "aside" => 30,
+        _ => 10,
+    }
+}
+
+fn check_text(text: &str) -> Result<String> {
+    let text = text.trim().to_string();
+    ensure!(!text.is_empty(), "the text is empty");
+    ensure!(
+        text.chars().count() <= MAX_TEXT,
+        "the text is longer than {MAX_TEXT} characters"
+    );
+    Ok(text)
+}
+
+/// Writes a hand-written script v1 to `scripts/` (tmp + rename). Returns
+/// its id and path.
+pub fn write_script(
+    dirs: &Dirs,
+    kind: &str,
+    text: &str,
+    now: DateTime<Utc>,
+) -> Result<(String, PathBuf)> {
+    ensure!(KINDS.contains(&kind), "unknown kind `{kind}`");
+    let text = check_text(text)?;
+    let mut id = format!("hand-{}", now.format("%Y%m%d-%H%M%S"));
+    let mut n = 1;
+    while dirs.scripts.join(format!("{id}{SCRIPT_SUFFIX}")).exists() {
+        n += 1;
+        id = format!("hand-{}-{n}", now.format("%Y%m%d-%H%M%S"));
+    }
+    let script = json!({
+        "v": 1,
+        "id": id,
+        "kind": kind,
+        "priority": priority_of(kind),
+        "created_at": segments::timestamp(now),
+        "expires_at": segments::timestamp(now + TimeDelta::days(HAND_WRITTEN_DAYS)),
+        "target_seconds": target_seconds(&text),
+        "text": text,
+        "sources": [{"type": "station", "title": "written by hand"}],
+    });
+    let path = dirs.scripts.join(format!("{id}{SCRIPT_SUFFIX}"));
+    write_json(&path, &script)?;
+    Ok((id, path))
+}
+
+fn write_json(path: &Path, value: &Value) -> Result<()> {
+    let mut bytes = serde_json::to_vec_pretty(value)?;
+    bytes.push(b'\n');
+    crate::home::write_atomically(path, &bytes)
+        .with_context(|| format!("cannot write {}", path.display()))
+}
+
+/// What an edit did.
+#[derive(Debug, PartialEq)]
+pub struct Edited {
+    /// Where the old segment went, if the script had been voiced.
+    pub moved_aside: Option<PathBuf>,
+}
+
+/// Rewrites a script's text (and its target length). If it was voiced,
+/// its segment (JSON and audio) moves to `state/replaced/`, so it is text
+/// only again.
+pub fn edit_script(dirs: &Dirs, jingle: &Jingle, text: &str) -> Result<Edited> {
+    let Some(path) = &jingle.script else {
+        bail!("{} has no script to edit", jingle.id);
+    };
+    let text = check_text(text)?;
+    let mut script: Value = serde_json::from_slice(
+        &std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?,
+    )
+    .context("not a script")?;
+    script["text"] = json!(text);
+    script["target_seconds"] = json!(target_seconds(&text));
+    write_json(path, &script)?;
+    let moved_aside = match &jingle.segment_json {
+        Some(seg) => Some(move_aside(dirs, seg)?),
+        None => None,
+    };
+    Ok(Edited { moved_aside })
+}
+
+/// The audio file a segment JSON names, if it says.
+fn audio_of(segment_json: &Path) -> Option<PathBuf> {
+    let v: Value = serde_json::from_slice(&std::fs::read(segment_json).ok()?).ok()?;
+    let audio = v["audio"].as_str()?;
+    (!audio.contains('/') && !audio.starts_with('.'))
+        .then(|| segment_json.parent().unwrap_or(Path::new(".")).join(audio))
+}
+
+/// Moves a segment and its audio to `state/replaced/<stamp>/`.
+fn move_aside(dirs: &Dirs, segment_json: &Path) -> Result<PathBuf> {
+    let to = dirs
+        .state
+        .join("replaced")
+        .join(Utc::now().format("%Y%m%d-%H%M%S%.3f").to_string());
+    std::fs::create_dir_all(&to)?;
+    let audio = audio_of(segment_json);
+    for file in std::iter::once(segment_json.to_path_buf()).chain(audio) {
+        if file.exists() {
+            let name = file.file_name().context("a file name")?;
+            std::fs::rename(&file, to.join(name))
+                .with_context(|| format!("cannot move {} aside", file.display()))?;
+        }
+    }
+    Ok(to)
+}
+
+/// Deletes a script and its segment (JSON and audio). Library items
+/// cannot be deleted.
+pub fn delete(jingle: &Jingle) -> Result<Vec<PathBuf>> {
+    ensure!(
+        jingle.deletable(),
+        "{} is in the library and cannot be deleted",
+        jingle.title
+    );
+    let mut removed = vec![];
+    let audio = jingle.segment_json.as_deref().and_then(audio_of);
+    for file in [jingle.segment_json.clone(), audio, jingle.script.clone()]
+        .into_iter()
+        .flatten()
+    {
+        match std::fs::remove_file(&file) {
+            Ok(()) => removed.push(file),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => bail!("cannot delete {}: {e}", file.display()),
+        }
+    }
+    Ok(removed)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::segments::tests::fixtures;
+    use crate::settings::tests::temp_dir;
+
+    pub(crate) fn seed(name: &str) -> (PathBuf, Dirs) {
+        let home = temp_dir(&format!("jingles-{name}"));
+        let dirs = Dirs::under(&home);
+        for d in [&dirs.scripts, &dirs.segments, &dirs.library] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        // The library: the station id, as a library item.
+        let seg = std::fs::read_to_string(fixtures().join("fx-003-station-id.segment.json"))
+            .unwrap()
+            .replace("fx-003-station-id\"", "lib-station-id-B\"")
+            .replace("fx-003-station-id.m4a", "lib-station-id-B.m4a");
+        std::fs::write(dirs.library.join("lib-station-id-B.segment.json"), seg).unwrap();
+        std::fs::copy(
+            fixtures().join("fx-003-station-id.m4a"),
+            dirs.library.join("lib-station-id-B.m4a"),
+        )
+        .unwrap();
+        (home, dirs)
+    }
+
+    pub(crate) fn voice(dirs: &Dirs, script_id: &str) {
+        let seg = json!({
+            "v": 1, "id": format!("{script_id}-seg"), "script_id": script_id,
+            "kind": "aside", "priority": 30, "expires_at": "2099-01-01T00:00:00Z",
+            "audio": format!("{script_id}.m4a"), "duration_seconds": 2.9,
+            "loudness_lufs": -16, "transcript": "x", "effect": "am_1930s",
+        });
+        std::fs::copy(
+            fixtures().join("fx-003-station-id.m4a"),
+            dirs.segments.join(format!("{script_id}.m4a")),
+        )
+        .unwrap();
+        std::fs::write(
+            dirs.segments.join(format!("{script_id}-seg.segment.json")),
+            seg.to_string(),
+        )
+        .unwrap();
+    }
+
+    fn t(s: &str) -> DateTime<Utc> {
+        crate::segments::tests::at(s)
+    }
+
+    #[test]
+    fn write_edit_voice_and_delete() {
+        let (home, dirs) = seed("cycle");
+        let list0 = list(&dirs);
+        assert_eq!(list0.len(), 1);
+        assert_eq!(list0[0].origin, Origin::Library);
+        assert_eq!(list0[0].title, "station-id");
+        assert!(list0[0].voiced());
+        assert!(!list0[0].deletable());
+        assert!(delete(&list0[0]).is_err(), "the library stays");
+
+        let (id, path) = write_script(
+            &dirs,
+            "aside",
+            "  ¡Hola, amigos! ¿Qué tal?\n\nДобрый вечер.  ",
+            t("2026-12-18T12:00:00Z"),
+        )
+        .unwrap();
+        assert_eq!(id, "hand-20261218-120000");
+        let v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(v["text"], "¡Hola, amigos! ¿Qué tal?\n\nДобрый вечер.");
+        assert_eq!(v["expires_at"], "2026-12-25T12:00:00.000Z");
+        assert_eq!(v["sources"][0]["type"], "station");
+        assert_eq!(v["sources"][0]["title"], "written by hand");
+        assert_eq!(v["target_seconds"], 3.0);
+        assert!(!dirs.scripts.join(format!("{id}.script.json.tmp")).exists());
+        // A second one in the same second gets its own id.
+        let (id2, _) = write_script(&dirs, "breaking", "Two", t("2026-12-18T12:00:00Z")).unwrap();
+        assert_eq!(id2, "hand-20261218-120000-2");
+        assert!(write_script(&dirs, "weather", "x", Utc::now()).is_err());
+        assert!(write_script(&dirs, "aside", "   ", Utc::now()).is_err());
+
+        let j = find(&dirs, &format!("script:{id}")).unwrap();
+        assert!(!j.voiced(), "text only");
+        assert_eq!(j.title, "written by hand");
+        assert_eq!(j.first_line(), "¡Hola, amigos! ¿Qué tal?");
+        voice(&dirs, &id);
+        let j = find(&dirs, &format!("script:{id}")).unwrap();
+        assert_eq!(j.duration(), Some(2.9), "voiced");
+
+        // Editing a voiced script: new text, the segment moved aside.
+        let e = edit_script(&dirs, &j, "Nuevo texto").unwrap();
+        let aside = e.moved_aside.unwrap();
+        assert!(aside.join(format!("{id}-seg.segment.json")).exists());
+        assert!(aside.join(format!("{id}.m4a")).exists());
+        let j = find(&dirs, &format!("script:{id}")).unwrap();
+        assert_eq!((j.voiced(), j.text.as_str()), (false, "Nuevo texto"));
+
+        voice(&dirs, &id);
+        let j = find(&dirs, &format!("script:{id}")).unwrap();
+        let gone = delete(&j).unwrap();
+        assert_eq!(gone.len(), 3, "{gone:?}");
+        assert!(find(&dirs, &format!("script:{id}")).is_none());
+        assert!(!dirs.segments.join(format!("{id}.m4a")).exists());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn scripts_newest_first_then_loose_segments_then_the_library() {
+        let (home, dirs) = seed("order");
+        write_script(&dirs, "aside", "old", t("2026-12-18T10:00:00Z")).unwrap();
+        write_script(&dirs, "aside", "new", t("2026-12-18T11:00:00Z")).unwrap();
+        std::fs::copy(
+            fixtures().join("fx-001-breaking.segment.json"),
+            dirs.segments.join("fx-001-breaking.segment.json"),
+        )
+        .unwrap();
+        std::fs::copy(
+            fixtures().join("fx-001-breaking.m4a"),
+            dirs.segments.join("fx-001-breaking.m4a"),
+        )
+        .unwrap();
+        let keys: Vec<String> = list(&dirs).into_iter().map(|j| j.key).collect();
+        assert_eq!(
+            keys,
+            [
+                "script:hand-20261218-110000",
+                "script:hand-20261218-100000",
+                "seg:fx-001-breaking",
+                "lib:lib-station-id-B"
+            ]
+        );
+        std::fs::remove_dir_all(home).unwrap();
+    }
+}

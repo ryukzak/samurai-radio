@@ -59,12 +59,9 @@ impl Tab {
 
     /// The writer's or the voice's tab: runs `<binary> settings --schema`.
     pub fn discover(track: &str) -> Self {
-        let source = match settings::find_binary(track) {
-            None => Source::Missing(format!(
-                "not installed: radio-{track} is not on PATH and {} is not set",
-                settings::bin_env(track)
-            )),
-            Some(bin) => match settings::describe(&bin, track) {
+        let source = match settings::locate(track) {
+            Err(why) => Source::Missing(why),
+            Ok(bin) => match settings::describe(&bin, track) {
                 Ok(d) => return Self::ready(d, &settings::config_path(track), Some(bin)),
                 Err(e) => Source::Missing(format!("{}: {e:#}", bin.display())),
             },
@@ -461,7 +458,7 @@ pub(crate) mod tests {
         for _ in 0..30 {
             f.key(FormKey::Down);
         }
-        assert_eq!(f.selected().unwrap().0.key, "fade_seconds");
+        assert_eq!(f.selected().unwrap().0.key, "news_repo");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

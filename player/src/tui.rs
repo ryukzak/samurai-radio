@@ -23,6 +23,8 @@ use crate::player_settings::{self, PlayerSettings};
 use crate::settings::FileWatch;
 use crate::settings_view;
 use crate::station::{Out, Station};
+use crate::studio::{Dialog, Handled, Studio};
+use crate::studio_view::{View as WideView, WIDE_FROM, draw_dialogs, draw_wide};
 
 /// How often the resume point is saved while playing.
 pub const SAVE_EVERY: Duration = Duration::from_secs(10);
@@ -58,21 +60,21 @@ fn progress_text(app: &App) -> String {
 pub fn key_of(code: KeyCode, modifiers: KeyModifiers) -> Option<Key> {
     Some(match code {
         KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => Key::Quit,
-        KeyCode::Char('q') | KeyCode::Char('Q') | KeyCode::Esc => Key::Quit,
+        KeyCode::Char('q') | KeyCode::Char('Q') => Key::Quit,
         KeyCode::Char(' ') => Key::PlayPause,
         KeyCode::Right => Key::Forward,
         KeyCode::Left => Key::Back,
         KeyCode::Char('n') => Key::Next,
-        KeyCode::Char('p') => Key::Previous,
+        KeyCode::Char('b') => Key::Previous,
         KeyCode::Char('+') | KeyCode::Char('=') => Key::VolumeUp,
         KeyCode::Char('-') | KeyCode::Char('_') => Key::VolumeDown,
         KeyCode::Char('l') | KeyCode::Tab | KeyCode::BackTab => Key::ToggleList,
-        KeyCode::Up | KeyCode::Char('k') => Key::Up,
-        KeyCode::Down | KeyCode::Char('j') => Key::Down,
+        KeyCode::Up => Key::Up,
+        KeyCode::Down => Key::Down,
         KeyCode::PageUp => Key::PageUp,
         KeyCode::PageDown => Key::PageDown,
-        KeyCode::Home | KeyCode::Char('g') => Key::Home,
-        KeyCode::End | KeyCode::Char('G') => Key::End,
+        KeyCode::Home => Key::Home,
+        KeyCode::End => Key::End,
         KeyCode::Enter => Key::Enter,
         KeyCode::Char('c') => Key::Current,
         _ => return None,
@@ -107,12 +109,28 @@ pub fn draw(frame: &mut Frame, station: &mut Station, now: Instant) -> usize {
     .horizontal_margin(2)
     .areas(area);
 
-    frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(
+    let mut title = vec![
+        Span::styled(
             "SAMURAI RADIO",
             Style::default().fg(Color::Red).add_modifier(BOLD),
-        )))
-        .alignment(Alignment::Center),
+        ),
+        Span::raw("  "),
+        Span::styled(
+            station.settings.air_mode.label(),
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Cyan)
+                .add_modifier(BOLD),
+        ),
+    ];
+    if let Some(next) = crate::studio_view::next_text(station) {
+        title.push(Span::styled(
+            format!("  {next}"),
+            Style::default().fg(Color::Yellow),
+        ));
+    }
+    frame.render_widget(
+        Paragraph::new(Line::from(title)).alignment(Alignment::Center),
         header,
     );
     draw_help(frame, &station.app, help);
@@ -216,7 +234,7 @@ fn status_line(app: &App, now: Instant) -> Line<'static> {
 
 /// "ON AIR · breaking fx-001-breaking · radio effect", or what the
 /// station waits for, or its latest note.
-fn air_line(station: &Station, now: Instant) -> Line<'static> {
+pub(crate) fn air_line(station: &Station, now: Instant) -> Line<'static> {
     if let Some(item) = station.on_air() {
         let mut spans = vec![
             Span::styled(
@@ -269,7 +287,7 @@ pub fn now_line(station: &Station, now: Instant) -> Line<'static> {
     line
 }
 
-fn draw_list(frame: &mut Frame, app: &mut App, area: Rect) -> usize {
+pub(crate) fn draw_list(frame: &mut Frame, app: &mut App, area: Rect) -> usize {
     let block = Block::default()
         .borders(Borders::TOP)
         .border_style(dim())
@@ -335,22 +353,24 @@ fn draw_help(frame: &mut Frame, app: &App, area: Rect) {
             Span::raw(" play/pause  "),
             key("←/→"),
             Span::raw(" -30s/+30s  "),
-            key("n/p"),
+            key("n/b"),
             Span::raw(" next/prev  "),
             key("+/-"),
             Span::raw(" volume  "),
-            key("s"),
-            Span::raw(" settings"),
+            key("j"),
+            Span::raw(" studio"),
         ]),
         Line::from(vec![
-            key("↑/↓ home/end"),
-            Span::raw(" select  "),
+            key("↑/↓"),
+            Span::raw(" select "),
             key("enter"),
             Span::raw(" play it  "),
-            key("l"),
+            key("l/p"),
             Span::raw(" list  "),
+            key("s"),
+            Span::raw(" settings  "),
             key("q"),
-            Span::raw(" quit   "),
+            Span::raw(" quit  "),
             Span::styled(app.source.clone(), dim()),
         ]),
     ];
@@ -362,13 +382,6 @@ fn save(station: &Station, deck: &Deck, state_path: Option<&Path>) {
         // Losing a resume point is not worth stopping the music for.
         let _ = crate::state::save(path, &saved);
     }
-}
-
-/// Which screen is up.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Screen {
-    Player,
-    Settings,
 }
 
 /// The settings form's key for a terminal key, while the form is up.
@@ -399,6 +412,16 @@ pub fn form_key_of(code: KeyCode, editing: bool) -> Option<FormKey> {
 /// How often the player's config file is checked for outside changes.
 const WATCH_EVERY: Duration = Duration::from_secs(1);
 
+/// The repo `g` reads: the News repo setting, else the start folder's
+/// git top level.
+pub fn news_repo(settings: &PlayerSettings) -> Option<std::path::PathBuf> {
+    if settings.news_repo.is_empty() {
+        crate::home::git_toplevel()
+    } else {
+        Some(std::path::PathBuf::from(&settings.news_repo))
+    }
+}
+
 /// Runs the UI until q, starting the current episode at `start` seconds.
 /// Saves the resume point to `state_path` every [`SAVE_EVERY`] and on the
 /// way out. `ratatui::init` puts the terminal back on panic; the terminal
@@ -425,10 +448,11 @@ pub fn run(
     let player_toml = crate::settings::config_path("player");
     let mut watch = FileWatch::new(&player_toml);
     let mut last_watch = Instant::now();
+    let mut studio = Studio::default_dirs(news_repo(&station.settings));
+    let home = crate::home::radio_home();
     let mut terminal = ratatui::init();
     let mut last_save = Instant::now();
     let mut page = 10;
-    let mut screen = Screen::Player;
     let result = (|| -> Result<()> {
         loop {
             let now = Instant::now();
@@ -456,7 +480,12 @@ pub fn run(
                     form.reload("player");
                     let outs = station.set_settings(PlayerSettings::load(), Instant::now());
                     run_all(outs, &mut logs)?;
+                    studio.repo = news_repo(&station.settings);
                 }
+            }
+            studio.tick(&mut station, Instant::now());
+            if let Some(note) = studio.take_note() {
+                station.say(note);
             }
             run_all(station.tick(Instant::now(), Utc::now()), &mut logs)?;
             // The deck's verdicts on filter changes: shown as a note.
@@ -469,16 +498,33 @@ pub fn run(
                 save(&station, deck, state_path);
                 last_save = Instant::now();
             }
-            terminal.draw(|f| match screen {
-                Screen::Player => {
+            let wide = terminal.size()?.width >= WIDE_FROM;
+            terminal.draw(|f| {
+                let view = WideView {
+                    form: &form,
+                    now: Instant::now(),
+                    local: chrono::Local::now(),
+                    home: &home,
+                };
+                let shown = if wide {
+                    draw_wide(f, &mut station, &studio, &view)
+                } else if studio.dialog == Some(Dialog::Settings) {
+                    settings_view::draw(f, &form, &station, Instant::now());
+                    0
+                } else {
                     let shown = draw(f, &mut station, Instant::now());
-                    if shown > 0 {
-                        page = shown.saturating_sub(1).max(1);
+                    let dialog = draw_dialogs(f, &mut station, &studio, &view);
+                    if studio.dialog == Some(Dialog::Playlist) {
+                        dialog
+                    } else {
+                        shown
                     }
+                };
+                if shown > 0 {
+                    page = shown.saturating_sub(1).max(1);
                 }
-                Screen::Settings => settings_view::draw(f, &form, &station, Instant::now()),
             })?;
-            let wait = if station.busy(now) {
+            let wait = if station.busy(now) || studio.jobs.any_running() {
                 RAMP_TICK
             } else {
                 IDLE_TICK
@@ -494,72 +540,136 @@ pub fn run(
             }
             let ctrl_c =
                 press.code == KeyCode::Char('c') && press.modifiers.contains(KeyModifiers::CONTROL);
-            if screen == Screen::Settings && !ctrl_c {
-                if let Some(k) = form_key_of(press.code, form.editing.is_some()) {
-                    match form.key(k) {
-                        FormOut::Nothing => {}
-                        FormOut::Changed { track, .. } => {
-                            if track == "player"
-                                && let Some(config) = form.config("player")
-                            {
-                                let new = PlayerSettings::from_config(
-                                    &player_settings::descriptor(),
-                                    config,
-                                );
-                                let outs = station.set_settings(new, Instant::now());
-                                run_all(outs, &mut logs)?;
-                                watch.changed(&player_toml); // our own write
-                            }
-                        }
-                        FormOut::Preview { track, argv } => {
-                            form.say_now(format!("rendering a {track} preview..."));
-                            spawn_preview(track, argv, preview_tx.clone());
-                        }
-                        FormOut::PreviewEffect => {
-                            match crate::segments::latest_effect_audio(&station.spool.segments) {
-                                Some(audio) => {
-                                    let outs = station.preview("player", audio, true, Instant::now());
+            let mut action = None;
+            match studio.dialog.clone() {
+                _ if ctrl_c => {}
+                Some(Dialog::Settings) => {
+                    if let Some(k) = form_key_of(press.code, form.editing.is_some()) {
+                        match form.key(k) {
+                            FormOut::Nothing => {}
+                            FormOut::Changed { track, .. } => {
+                                if track == "player"
+                                    && let Some(config) = form.config("player")
+                                {
+                                    let new = PlayerSettings::from_config(
+                                        &player_settings::descriptor(),
+                                        config,
+                                    );
+                                    let outs = station.set_settings(new, Instant::now());
                                     run_all(outs, &mut logs)?;
+                                    studio.repo = news_repo(&station.settings);
+                                    watch.changed(&player_toml); // our own write
                                 }
-                                None => form.say_now(
-                                    "no am_1930s segment in segments/ to preview the radio sound with",
-                                ),
+                            }
+                            FormOut::Preview { track, argv } => {
+                                form.say_now(format!("rendering a {track} preview..."));
+                                spawn_preview(track, argv, preview_tx.clone());
+                            }
+                            FormOut::PreviewEffect => {
+                                match crate::segments::latest_effect_audio(&station.spool.segments) {
+                                    Some(audio) => {
+                                        let outs =
+                                            station.preview("player", audio, true, Instant::now());
+                                        run_all(outs, &mut logs)?;
+                                    }
+                                    None => form.say_now(
+                                        "no am_1930s segment in segments/ to preview the radio sound with",
+                                    ),
+                                }
                             }
                         }
+                        continue;
                     }
-                    continue;
+                    if form.editing.is_some() {
+                        continue;
+                    }
+                    if matches!(press.code, KeyCode::Esc | KeyCode::Char('s')) {
+                        studio.dialog = None;
+                        continue;
+                    }
                 }
-                if form.editing.is_some() {
-                    continue;
+                Some(Dialog::Write(_)) => {
+                    if let Handled::Act(a) = studio.editor_key(press.code, press.modifiers) {
+                        action = Some(a);
+                    } else {
+                        continue;
+                    }
                 }
-                if matches!(press.code, KeyCode::Esc | KeyCode::Char('s')) {
-                    screen = Screen::Player;
-                    continue;
+                Some(Dialog::Schedule(_)) => {
+                    if let Handled::Act(a) = studio.picker_key(press.code, Utc::now()) {
+                        action = Some(a);
+                    } else {
+                        continue;
+                    }
                 }
-            } else if press.code == KeyCode::Char('s') {
-                form.rediscover_missing();
-                screen = Screen::Settings;
+                Some(Dialog::Playlist) => {
+                    if matches!(press.code, KeyCode::Esc | KeyCode::Char('p')) {
+                        studio.dialog = None;
+                        continue;
+                    }
+                    if press.code == KeyCode::Enter {
+                        let outs =
+                            station.key(Key::Enter, deck.music.time_pos(), page, Instant::now());
+                        studio.dialog = None;
+                        run_all(outs, &mut logs)?;
+                        continue;
+                    }
+                }
+                Some(Dialog::Overlay) | None => {
+                    if press.code == KeyCode::Char('s') {
+                        form.rediscover_missing();
+                        studio.dialog = Some(Dialog::Settings);
+                        continue;
+                    }
+                    match studio.key(press.code, &station, wide) {
+                        Handled::Yes => continue,
+                        Handled::Act(a) => action = Some(a),
+                        Handled::No => {}
+                    }
+                }
+            }
+            if let Some(a) = action {
+                let (outs, _) = studio.act(a, &mut station, Instant::now(), Utc::now());
+                run_all(outs, &mut logs)?;
                 continue;
             }
             let Some(key) = key_of(press.code, press.modifiers) else {
                 continue;
             };
-            if screen == Screen::Settings
-                && !matches!(
-                    key,
-                    Key::Quit
-                        | Key::PlayPause
-                        | Key::VolumeUp
-                        | Key::VolumeDown
-                        | Key::Next
-                        | Key::Previous
-                )
-            {
+            let in_dialog = studio.dialog.is_some();
+            let music_key = matches!(
+                key,
+                Key::Quit
+                    | Key::PlayPause
+                    | Key::VolumeUp
+                    | Key::VolumeDown
+                    | Key::Next
+                    | Key::Previous
+            );
+            let list_key = matches!(
+                key,
+                Key::Up
+                    | Key::Down
+                    | Key::PageUp
+                    | Key::PageDown
+                    | Key::Home
+                    | Key::End
+                    | Key::Current
+            );
+            if in_dialog && !music_key && !(studio.dialog == Some(Dialog::Playlist) && list_key) {
+                continue;
+            }
+            if wide && !in_dialog && (list_key || key == Key::Enter || key == Key::ToggleList) {
+                // On the wide screen the episode list lives in the playlist dialog.
+                if key == Key::ToggleList {
+                    studio.dialog = Some(Dialog::Playlist);
+                }
                 continue;
             }
             // The list keys open the list when it does not fit under now
             // playing.
-            if matches!(key, Key::Up | Key::Down | Key::Home | Key::End | Key::Enter)
+            if !wide
+                && matches!(key, Key::Up | Key::Down | Key::Home | Key::End | Key::Enter)
                 && station.app.view == View::NowPlaying
                 && !station.app.single_url
                 && terminal.size()?.height < list_fits_from()
@@ -670,10 +780,12 @@ pub(crate) mod tests {
                 "1:01:20",
                 "space play/pause",
                 "←/→ -30s/+30s",
-                "n/p next/prev",
+                "n/b next/prev",
+                "j studio",
+                "MANUAL",
                 "+/- volume",
                 "enter play it",
-                "l list",
+                "l/p list",
                 "q quit",
                 "feed: fetched now",
             ],
@@ -732,5 +844,8 @@ pub(crate) mod tests {
         );
         assert_eq!(key_of(KeyCode::Char('c'), none), Some(Key::Current));
         assert_eq!(key_of(KeyCode::Char('x'), none), None);
+        assert_eq!(key_of(KeyCode::Char('b'), none), Some(Key::Previous));
+        assert_eq!(key_of(KeyCode::Esc, none), None, "esc no longer quits");
+        assert_eq!(key_of(KeyCode::Char('j'), none), None, "j is the studio");
     }
 }

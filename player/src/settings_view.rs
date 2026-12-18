@@ -54,12 +54,19 @@ fn control(s: &Setting, v: &SettingValue, editing: Option<&str>) -> String {
 }
 
 pub fn draw(frame: &mut Frame, form: &Form, station: &Station, now: Instant) {
+    draw_in(frame, frame.area(), form, station, now);
+}
+
+/// The settings screen inside `whole` (a centered dialog on the wide
+/// screen).
+pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, now: Instant) {
     let outer = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Double)
         .border_style(Style::default().fg(Color::Red));
-    let area = outer.inner(frame.area());
-    frame.render_widget(outer, frame.area());
+    let area = outer.inner(whole);
+    frame.render_widget(ratatui::widgets::Clear, whole);
+    frame.render_widget(outer, whole);
     let [header, playing, _, tabs, _, body, _, help, note, keys] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
@@ -400,7 +407,7 @@ mod tests {
     fn a_short_terminal_scrolls_to_the_selection() {
         let dir = temp_dir("view-scroll");
         let mut form = form_in(&dir);
-        for _ in 0..11 {
+        for _ in 0..12 {
             form.key(FormKey::Down);
         }
         let s = screen_of(&form, &station(), 100, 22);

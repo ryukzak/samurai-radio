@@ -103,7 +103,7 @@ pub fn scan(dir: &Path, now: DateTime<Utc>, done: &HashSet<String>) -> Scan {
 }
 
 /// A segment file; None while its audio is missing.
-fn read_segment(path: &Path) -> Result<Option<Ready>> {
+pub fn read_segment(path: &Path) -> Result<Option<Ready>> {
     let bytes = std::fs::read(path)?;
     let segment: Segment = serde_json::from_slice(&bytes).context("not a segment v1")?;
     anyhow::ensure!(segment.v == 1, "v is {}, not 1", segment.v);
@@ -233,7 +233,10 @@ pub fn timestamp(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-/// Writes `aired/<id>.aired.json` (aired v1) atomically.
+/// Writes `aired/<id>.aired.json` (aired v1) atomically. A segment that
+/// aired before (a library jingle aired twice) keeps its first file; the
+/// repeat goes to `aired/<id>.<aired_at stamp>.aired.json`, so every airing
+/// is recorded (readers take the id from the content).
 pub fn write_aired(
     dir: &Path,
     segment: &Segment,
@@ -251,7 +254,18 @@ pub fn write_aired(
         "completed": completed,
         "transcript": segment.transcript,
     });
-    let path = dir.join(format!("{}{AIRED_SUFFIX}", segment.id));
+    let mut path = dir.join(format!("{}{AIRED_SUFFIX}", segment.id));
+    let stamp = aired_at.format("%Y%m%dT%H%M%S%3fZ");
+    let mut n = 1;
+    while path.exists() {
+        let extra = if n == 1 {
+            String::new()
+        } else {
+            format!("-{n}")
+        };
+        path = dir.join(format!("{}.{stamp}{extra}{AIRED_SUFFIX}", segment.id));
+        n += 1;
+    }
     let mut bytes = serde_json::to_vec_pretty(&record)?;
     bytes.push(b'\n');
     crate::home::write_atomically(&path, &bytes)
@@ -342,6 +356,19 @@ pub(crate) mod tests {
             "{text}"
         );
         assert!(text.contains(r#""played_seconds": 2.95"#), "{text}");
+        // Airing it again keeps the first record.
+        let again = write_aired(&dir, &seg, at("2026-12-18T12:30:00Z"), 2.9, true).unwrap();
+        assert!(
+            again.ends_with("fx-003-station-id.20261218T123000000Z.aired.json"),
+            "{again:?}"
+        );
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("12:00:00.500Z")
+        );
+        assert_eq!(read_aired(&dir).airings.len(), 2);
+        std::fs::remove_file(&again).unwrap();
         let log = read_aired(&dir);
         assert!(log.ids.contains("fx-003-station-id"));
         let policy = Policy {

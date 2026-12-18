@@ -1,0 +1,755 @@
+//! The jingle studio's model: the list (schedule + jingles), the
+//! selection, the dialogs (write/edit, schedule, playlist, settings), and
+//! the actions (generate, write, edit, voice, air now, schedule, delete).
+//! The music keeps playing through all of it: commands run as child
+//! processes ([`crate::jobs`]) and files are written tmp + rename.
+//!
+//! No terminal here: [`crate::studio_view`] draws it, the TUI routes keys
+//! to it, and headless mode calls [`Studio::act`] directly.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Local, TimeDelta, Utc};
+use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+use serde_json::json;
+
+use crate::jingles::{self, Dirs, Jingle, KINDS};
+use crate::jobs::{self, JobKind, Jobs};
+use crate::schedule::{self, When};
+use crate::station::{Out, Station};
+
+/// How often the list is read again from disk.
+pub const REFRESH_EVERY: Duration = Duration::from_secs(1);
+/// A second x within this long deletes.
+pub const CONFIRM_FOR: Duration = Duration::from_secs(3);
+
+/// What the user asked the studio to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    GitNews,
+    Intro,
+    Write {
+        kind: String,
+        text: String,
+    },
+    Edit {
+        key: String,
+        text: String,
+    },
+    Voice {
+        key: String,
+    },
+    AirNow {
+        key: String,
+    },
+    Schedule {
+        key: String,
+        when: When,
+        said: String,
+    },
+    Unschedule {
+        n: u64,
+    },
+    Delete {
+        key: String,
+    },
+}
+
+/// A row of the studio's list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Sel {
+    Entry(u64),
+    Jingle(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Text,
+    Kind,
+}
+
+/// The write / edit dialog.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Editor {
+    /// Editing this jingle's script (None: a new one).
+    pub key: Option<String>,
+    pub title: String,
+    pub kind: usize,
+    pub text: String,
+    pub field: Field,
+    /// The text cursor, in chars from the start.
+    pub cursor: usize,
+}
+
+impl Editor {
+    pub fn new(key: Option<String>, title: String, kind: usize, text: String) -> Self {
+        let cursor = text.chars().count();
+        Self {
+            key,
+            title,
+            kind,
+            text,
+            field: Field::Text,
+            cursor,
+        }
+    }
+
+    pub fn kind(&self) -> &'static str {
+        KINDS[self.kind % KINDS.len()]
+    }
+
+    /// The byte offset of char `n`.
+    fn byte(&self, n: usize) -> usize {
+        self.text
+            .char_indices()
+            .nth(n)
+            .map(|(b, _)| b)
+            .unwrap_or(self.text.len())
+    }
+
+    /// (line, column) of the cursor, in chars.
+    pub fn line_col(&self) -> (usize, usize) {
+        let before: String = self.text.chars().take(self.cursor).collect();
+        let line = before.matches('\n').count();
+        let col = before.rsplit('\n').next().map_or(0, |l| l.chars().count());
+        (line, col)
+    }
+
+    /// The cursor at (line, col), col clamped to the line.
+    fn go(&mut self, line: usize, col: usize) {
+        let mut n = 0;
+        for (i, l) in self.text.split('\n').enumerate() {
+            let len = l.chars().count();
+            if i == line {
+                self.cursor = n + col.min(len);
+                return;
+            }
+            n += len + 1;
+        }
+    }
+
+    fn insert(&mut self, c: char) {
+        let b = self.byte(self.cursor);
+        self.text.insert(b, c);
+        self.cursor += 1;
+    }
+
+    /// A key in the text field.
+    fn text_key(&mut self, code: KeyCode) {
+        let chars = self.text.chars().count();
+        self.cursor = self.cursor.min(chars);
+        let (line, col) = self.line_col();
+        let lines = self.text.split('\n').count();
+        match code {
+            KeyCode::Left => self.cursor = self.cursor.saturating_sub(1),
+            KeyCode::Right => self.cursor = (self.cursor + 1).min(chars),
+            KeyCode::Up if line > 0 => self.go(line - 1, col),
+            KeyCode::Up => self.cursor = 0,
+            KeyCode::Down if line + 1 < lines => self.go(line + 1, col),
+            KeyCode::Down => self.cursor = chars,
+            KeyCode::Home => self.go(line, 0),
+            KeyCode::End => self.go(line, usize::MAX),
+            KeyCode::Backspace if self.cursor > 0 => {
+                let b = self.byte(self.cursor - 1);
+                self.text.remove(b);
+                self.cursor -= 1;
+            }
+            KeyCode::Delete if self.cursor < chars => {
+                let b = self.byte(self.cursor);
+                self.text.remove(b);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The schedule dialog.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picker {
+    pub key: String,
+    pub title: String,
+    pub kind: String,
+    /// 0 after this track, 1 in N minutes, 2 at HH:MM.
+    pub choice: usize,
+    pub minutes: u32,
+    pub clock: String,
+    pub error: Option<String>,
+    /// The minutes were typed (not the preset): digits add to them.
+    pub minutes_typed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Dialog {
+    Write(Editor),
+    Schedule(Picker),
+    Playlist,
+    Settings,
+    /// The studio over the compact screen.
+    Overlay,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Focus {
+    Timeline,
+    Studio,
+}
+
+pub struct Studio {
+    pub dirs: Dirs,
+    pub jobs: Jobs,
+    pub list: Vec<Jingle>,
+    pub selected: Option<Sel>,
+    pub dialog: Option<Dialog>,
+    pub focus: Focus,
+    /// The timeline's scroll (rows above the default view).
+    pub timeline_scroll: i32,
+    /// The repo `g` reads (None: no git top level and no setting).
+    pub repo: Option<PathBuf>,
+    next_refresh: Instant,
+    confirm_delete: Option<(String, Instant)>,
+    pending_note: Option<String>,
+}
+
+/// What a key did.
+#[derive(Debug, PartialEq)]
+pub enum Handled {
+    /// Not a studio key.
+    No,
+    Yes,
+    Act(Action),
+}
+
+impl Studio {
+    pub fn new(dirs: Dirs, jobs: Jobs, repo: Option<PathBuf>) -> Self {
+        let mut s = Self {
+            dirs,
+            jobs,
+            list: vec![],
+            selected: None,
+            dialog: None,
+            focus: Focus::Timeline,
+            timeline_scroll: 0,
+            repo,
+            next_refresh: Instant::now(),
+            confirm_delete: None,
+            pending_note: None,
+        };
+        s.refresh();
+        s
+    }
+
+    pub fn default_dirs(repo: Option<PathBuf>) -> Self {
+        Self::new(Dirs::default_dirs(), Jobs::default_dirs(), repo)
+    }
+
+    /// Reads the folders again.
+    pub fn refresh(&mut self) {
+        self.list = jingles::list(&self.dirs);
+        self.next_refresh = Instant::now() + REFRESH_EVERY;
+    }
+
+    pub fn find(&self, key: &str) -> Option<&Jingle> {
+        self.list.iter().find(|j| j.key == key)
+    }
+
+    /// The rows: schedule entries, then jingles.
+    pub fn rows(&self, station: &Station) -> Vec<Sel> {
+        station
+            .schedule
+            .entries
+            .iter()
+            .map(|e| Sel::Entry(e.n))
+            .chain(self.list.iter().map(|j| Sel::Jingle(j.key.clone())))
+            .collect()
+    }
+
+    /// The selected row's index (the first jingle when nothing is chosen).
+    pub fn index(&self, station: &Station) -> Option<usize> {
+        let rows = self.rows(station);
+        let first_jingle = rows.iter().position(|r| matches!(r, Sel::Jingle(_)));
+        match &self.selected {
+            Some(sel) => rows.iter().position(|r| r == sel).or(first_jingle),
+            None => first_jingle.or(if rows.is_empty() { None } else { Some(0) }),
+        }
+    }
+
+    /// The selected jingle (for a schedule row: its jingle).
+    pub fn selected_jingle(&self, station: &Station) -> Option<&Jingle> {
+        let rows = self.rows(station);
+        match rows.get(self.index(station)?)? {
+            Sel::Jingle(key) => self.find(key),
+            Sel::Entry(n) => {
+                let e = station.schedule.entries.iter().find(|e| e.n == *n)?;
+                self.find(&e.jingle)
+            }
+        }
+    }
+
+    pub fn select(&mut self, sel: Sel) {
+        self.selected = Some(sel);
+    }
+
+    fn step(&mut self, station: &Station, by: i32) {
+        let rows = self.rows(station);
+        if rows.is_empty() {
+            return;
+        }
+        let at = self.index(station).unwrap_or(0) as i32;
+        let to = (at + by).clamp(0, rows.len() as i32 - 1) as usize;
+        self.selected = Some(rows[to].clone());
+    }
+
+    /// Script ids being voiced, with seconds so far.
+    pub fn voicing(&self, now: Instant) -> HashMap<String, u64> {
+        self.jobs
+            .rendering()
+            .into_iter()
+            .map(|(id, since)| (id, now.saturating_duration_since(since).as_secs()))
+            .collect()
+    }
+
+    /// Time passes: finished jobs report, the list is re-read.
+    pub fn tick(&mut self, station: &mut Station, now: Instant) -> Vec<serde_json::Value> {
+        let mut logs = vec![];
+        let done = self.jobs.poll(now);
+        if !done.is_empty() || now >= self.next_refresh {
+            self.refresh();
+        }
+        for d in done {
+            logs.push(json!({
+                "event": "job_done",
+                "job": d.kind.name(),
+                "tool": d.kind.tool(),
+                "ok": d.ok,
+                "message": d.message,
+                "no_render": d.no_render,
+            }));
+            station.say(d.message);
+        }
+        logs
+    }
+
+    /// Carries out an action. Returns the station's outs (airing) and a
+    /// JSON line for headless mode.
+    pub fn act(
+        &mut self,
+        action: Action,
+        station: &mut Station,
+        now: Instant,
+        utc: DateTime<Utc>,
+    ) -> (Vec<Out>, serde_json::Value) {
+        let mut outs = vec![];
+        // The station already said it (a refused air now): no second line.
+        let mut already_said = false;
+        let (ok, message) = match &action {
+            Action::GitNews => match &self.repo {
+                None => (
+                    false,
+                    "git-news: no repo (start the player in a git repo or set News repo in settings)"
+                        .to_string(),
+                ),
+                Some(repo) => {
+                    let args = jobs::git_news_args(repo, &self.dirs.scripts);
+                    match self.jobs.start(JobKind::GitNews, args) {
+                        Ok(()) => (true, format!("git-news: reading {}...", repo.display())),
+                        Err(e) => (false, e),
+                    }
+                }
+            },
+            Action::Intro => match self.jobs.start(JobKind::Intro, jobs::intro_args(&self.dirs.scripts)) {
+                Ok(()) => (true, "intro: writing...".to_string()),
+                Err(e) => (false, e),
+            },
+            Action::Write { kind, text } => {
+                match jingles::write_script(&self.dirs, kind, text, utc) {
+                    Ok((id, _)) => {
+                        self.refresh();
+                        self.selected = Some(Sel::Jingle(format!("script:{id}")));
+                        (true, format!("wrote {id} (text only: press v to voice it)"))
+                    }
+                    Err(e) => (false, format!("not written: {e:#}")),
+                }
+            }
+            Action::Edit { key, text } => match self.find(key).cloned() {
+                None => (false, "that jingle is gone".to_string()),
+                Some(j) if !j.editable() => (false, format!("{} has no script to edit", j.title)),
+                Some(j) => match jingles::edit_script(&self.dirs, &j, text) {
+                    Ok(e) => {
+                        self.refresh();
+                        let extra = if e.moved_aside.is_some() {
+                            " (old voice moved aside: text only again)"
+                        } else {
+                            ""
+                        };
+                        (true, format!("edited {}{extra}", j.id))
+                    }
+                    Err(e) => (false, format!("not saved: {e:#}")),
+                },
+            },
+            Action::Voice { key } => match self.find(key).cloned() {
+                None => (false, "that jingle is gone".to_string()),
+                Some(j) => match &j.script {
+                    None => (false, format!("{} is already voiced", j.title)),
+                    Some(script) => {
+                        let args = jobs::render_args(script, &self.dirs.segments);
+                        match self.jobs.start(JobKind::Render(j.id.clone()), args) {
+                            Ok(()) => (true, format!("voicing {}...", j.id)),
+                            Err(e) => (false, e),
+                        }
+                    }
+                },
+            },
+            Action::AirNow { key } => match self.find(key).cloned() {
+                None => (false, "that jingle is gone".to_string()),
+                Some(j) => {
+                    outs = station.air_now(&j, now);
+                    let refused = outs.iter().any(|o| matches!(o, Out::Log(v) if v.get("refused").is_some()));
+                    if refused {
+                        already_said = true;
+                        let why = station
+                            .log_lines
+                            .back()
+                            .map(|(_, t)| t.clone())
+                            .unwrap_or_else(|| "refused".into());
+                        (false, why)
+                    } else {
+                        (true, format!("air now: {}", j.title))
+                    }
+                }
+            },
+            Action::Schedule { key, when, said } => match self.find(key).cloned() {
+                None => (false, "that jingle is gone".to_string()),
+                Some(j) => {
+                    station
+                        .schedule
+                        .add(&j.key, &j.title, &j.kind, when.clone(), said, utc);
+                    match station.schedule.error.clone() {
+                        Some(err) => (false, format!("scheduled, but not saved: {err}")),
+                        None => (true, format!("scheduled {} {said}", j.title)),
+                    }
+                }
+            },
+            Action::Unschedule { n } => match station.schedule.remove(*n) {
+                Some(e) => (true, format!("unscheduled {} ({})", e.title, e.said)),
+                None => (false, "not in the schedule".to_string()),
+            },
+            Action::Delete { key } => match self.find(key).cloned() {
+                None => (false, "that jingle is gone".to_string()),
+                Some(j) => match jingles::delete(&j) {
+                    Ok(files) => {
+                        let unscheduled = station.schedule.forget(&j.key);
+                        self.refresh();
+                        let extra = if unscheduled > 0 {
+                            format!(", {unscheduled} unscheduled")
+                        } else {
+                            String::new()
+                        };
+                        (true, format!("deleted {} ({} files{extra})", j.title, files.len()))
+                    }
+                    Err(e) => (false, format!("{e:#}")),
+                },
+            },
+        };
+        if !already_said {
+            station.say(message.clone());
+        }
+        let mut log = json!({"event": "studio", "ok": ok, "message": message});
+        log["action"] = action_json(&action);
+        (outs, log)
+    }
+
+    /// A key on the main screen (no dialog open). `wide`: the two-column
+    /// screen.
+    pub fn key(&mut self, code: KeyCode, station: &Station, wide: bool) -> Handled {
+        let focus_studio =
+            (wide && self.focus == Focus::Studio) || self.dialog == Some(Dialog::Overlay);
+        let selected = self.selected_jingle(station).cloned();
+        let row = self
+            .index(station)
+            .and_then(|i| self.rows(station).get(i).cloned());
+        match code {
+            KeyCode::Tab | KeyCode::BackTab if wide => {
+                self.focus = match self.focus {
+                    Focus::Timeline => Focus::Studio,
+                    Focus::Studio => Focus::Timeline,
+                };
+                Handled::Yes
+            }
+            KeyCode::Char('j') => {
+                if wide {
+                    self.focus = Focus::Studio;
+                } else {
+                    self.dialog = Some(Dialog::Overlay);
+                }
+                Handled::Yes
+            }
+            KeyCode::Esc if self.dialog == Some(Dialog::Overlay) => {
+                self.dialog = None;
+                Handled::Yes
+            }
+            KeyCode::Esc if focus_studio => {
+                self.focus = Focus::Timeline;
+                Handled::Yes
+            }
+            KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown if focus_studio => {
+                let by = match code {
+                    KeyCode::Up => -1,
+                    KeyCode::Down => 1,
+                    KeyCode::PageUp => -10,
+                    _ => 10,
+                };
+                self.step(station, by);
+                Handled::Yes
+            }
+            KeyCode::Up | KeyCode::Down if wide => {
+                self.timeline_scroll += if code == KeyCode::Up { 1 } else { -1 };
+                Handled::Yes
+            }
+            KeyCode::Enter if focus_studio => match (&row, &selected) {
+                (_, Some(j)) => Handled::Act(Action::AirNow { key: j.key.clone() }),
+                _ => Handled::Yes,
+            },
+            KeyCode::Char('g') => Handled::Act(Action::GitNews),
+            KeyCode::Char('i') => Handled::Act(Action::Intro),
+            KeyCode::Char('w') => {
+                self.dialog = Some(Dialog::Write(Editor::new(
+                    None,
+                    "WRITE A JINGLE".into(),
+                    2,
+                    String::new(),
+                )));
+                Handled::Yes
+            }
+            KeyCode::Char('e') => {
+                match &selected {
+                    Some(j) if j.editable() => {
+                        self.dialog = Some(Dialog::Write(Editor::new(
+                            Some(j.key.clone()),
+                            format!("EDIT {}", j.id),
+                            KINDS.iter().position(|k| *k == j.kind).unwrap_or(2),
+                            j.text.clone(),
+                        )));
+                        Handled::Yes
+                    }
+                    Some(j) => {
+                        self.flash_reason(format!("{} has no script to edit (library and voice-only items cannot be edited)", j.title));
+                        Handled::Yes
+                    }
+                    None => Handled::Yes,
+                }
+            }
+            KeyCode::Char('v') => match &selected {
+                Some(j) => Handled::Act(Action::Voice { key: j.key.clone() }),
+                None => Handled::Yes,
+            },
+            KeyCode::Char('t') => match &selected {
+                Some(j) => {
+                    let soon = (Local::now() + TimeDelta::minutes(10)).format("%H:%M");
+                    self.dialog = Some(Dialog::Schedule(Picker {
+                        key: j.key.clone(),
+                        title: j.title.clone(),
+                        kind: j.kind.clone(),
+                        choice: 0,
+                        minutes: 5,
+                        clock: soon.to_string(),
+                        error: None,
+                        minutes_typed: false,
+                    }));
+                    Handled::Yes
+                }
+                None => Handled::Yes,
+            },
+            KeyCode::Char('x') => match (&row, &selected) {
+                (Some(Sel::Entry(n)), _) => Handled::Act(Action::Unschedule { n: *n }),
+                (_, Some(j)) if !j.deletable() => {
+                    self.flash_reason(format!(
+                        "{} is in the library and cannot be deleted",
+                        j.title
+                    ));
+                    Handled::Yes
+                }
+                (_, Some(j)) => {
+                    let confirmed = self
+                        .confirm_delete
+                        .as_ref()
+                        .is_some_and(|(k, at)| *k == j.key && at.elapsed() < CONFIRM_FOR);
+                    if confirmed {
+                        self.confirm_delete = None;
+                        Handled::Act(Action::Delete { key: j.key.clone() })
+                    } else {
+                        self.confirm_delete = Some((j.key.clone(), Instant::now()));
+                        self.flash_reason(format!("press x again to delete {}", j.title));
+                        Handled::Yes
+                    }
+                }
+                _ => Handled::Yes,
+            },
+            KeyCode::Char('p') => {
+                self.dialog = Some(Dialog::Playlist);
+                Handled::Yes
+            }
+            _ => Handled::No,
+        }
+    }
+
+    /// A message waiting to be said (the TUI passes it to the station).
+    fn flash_reason(&mut self, text: String) {
+        self.pending_note = Some(text);
+    }
+
+    /// A key while the write / edit dialog is up.
+    pub fn editor_key(&mut self, code: KeyCode, mods: KeyModifiers) -> Handled {
+        let Some(Dialog::Write(ed)) = &mut self.dialog else {
+            return Handled::No;
+        };
+        let save = (mods.contains(KeyModifiers::CONTROL) && code == KeyCode::Char('s'))
+            || (ed.field == Field::Kind && code == KeyCode::Enter);
+        if save {
+            let action = match &ed.key {
+                Some(key) => Action::Edit {
+                    key: key.clone(),
+                    text: ed.text.clone(),
+                },
+                None => Action::Write {
+                    kind: ed.kind().to_string(),
+                    text: ed.text.clone(),
+                },
+            };
+            if ed.text.trim().is_empty() {
+                self.pending_note = Some("the text is empty".into());
+                return Handled::Yes;
+            }
+            self.dialog = None;
+            return Handled::Act(action);
+        }
+        match code {
+            KeyCode::Esc => self.dialog = None,
+            KeyCode::Tab | KeyCode::BackTab => {
+                ed.field = match ed.field {
+                    Field::Text if ed.key.is_none() => Field::Kind,
+                    _ => Field::Text,
+                }
+            }
+            KeyCode::Left | KeyCode::Right if ed.field == Field::Kind => {
+                let n = KINDS.len();
+                ed.kind = if code == KeyCode::Left {
+                    (ed.kind + n - 1) % n
+                } else {
+                    (ed.kind + 1) % n
+                };
+            }
+            // In the kind field, a kind's first letter picks it.
+            KeyCode::Char(c) if ed.field == Field::Kind => {
+                if let Some(i) = KINDS.iter().position(|k| k.starts_with(c)) {
+                    ed.kind = i;
+                }
+            }
+            KeyCode::Enter if ed.text.chars().count() < jingles::MAX_TEXT => ed.insert('\n'),
+            KeyCode::Char(c)
+                if ed.field == Field::Text
+                    && !mods.contains(KeyModifiers::CONTROL)
+                    && ed.text.chars().count() < jingles::MAX_TEXT =>
+            {
+                ed.insert(c);
+            }
+            code if ed.field == Field::Text => ed.text_key(code),
+            _ => {}
+        }
+        Handled::Yes
+    }
+
+    /// A key while the schedule dialog is up.
+    pub fn picker_key(&mut self, code: KeyCode, utc: DateTime<Utc>) -> Handled {
+        let Some(Dialog::Schedule(p)) = &mut self.dialog else {
+            return Handled::No;
+        };
+        match code {
+            KeyCode::Esc => self.dialog = None,
+            KeyCode::Up => p.choice = p.choice.saturating_sub(1),
+            KeyCode::Down | KeyCode::Tab => p.choice = (p.choice + 1).min(2),
+            KeyCode::Left if p.choice == 1 => p.minutes = p.minutes.saturating_sub(1).max(1),
+            KeyCode::Right if p.choice == 1 => p.minutes = (p.minutes + 1).min(24 * 60),
+            KeyCode::Char(c) if p.choice == 1 && c.is_ascii_digit() => {
+                // The first digit replaces the preset; later ones add.
+                let typed = if p.minutes_typed {
+                    format!("{}{c}", p.minutes)
+                } else {
+                    c.to_string()
+                };
+                p.minutes_typed = true;
+                p.minutes = typed.parse::<u32>().unwrap_or(p.minutes).clamp(1, 24 * 60);
+                p.error = None;
+            }
+            KeyCode::Backspace if p.choice == 1 => {
+                p.minutes_typed = true;
+                p.minutes = (p.minutes / 10).max(1);
+            }
+            KeyCode::Char(c) if p.choice == 2 && (c.is_ascii_digit() || c == ':') => {
+                // A full "HH:MM" starts over on the next key.
+                if p.clock.len() >= 5 {
+                    p.clock.clear();
+                }
+                if c == ':' {
+                    // One colon, after the hour: "9:" or "13:" (the colon
+                    // after two digits is already there).
+                    if !p.clock.is_empty() && !p.clock.contains(':') {
+                        p.clock.push(':');
+                    }
+                } else {
+                    p.clock.push(c);
+                    if p.clock.len() == 2 && !p.clock.contains(':') {
+                        p.clock.push(':');
+                    }
+                }
+                p.error = None;
+            }
+            KeyCode::Backspace if p.choice == 2 => {
+                p.clock.pop();
+            }
+            KeyCode::Enter => {
+                let (when, said) = match p.choice {
+                    0 => (When::AfterTrack, "after this track".to_string()),
+                    1 => (
+                        schedule::in_minutes(p.minutes, utc),
+                        format!("in {} min", p.minutes),
+                    ),
+                    _ => match schedule::at_clock(&p.clock, utc) {
+                        Ok(w) => (w, format!("at {}", p.clock.trim())),
+                        Err(e) => {
+                            p.error = Some(format!("{e:#}"));
+                            return Handled::Yes;
+                        }
+                    },
+                };
+                let key = p.key.clone();
+                self.dialog = None;
+                return Handled::Act(Action::Schedule { key, when, said });
+            }
+            _ => {}
+        }
+        Handled::Yes
+    }
+
+    /// A note the last key left for the screen.
+    pub fn take_note(&mut self) -> Option<String> {
+        self.pending_note.take()
+    }
+}
+
+fn action_json(a: &Action) -> serde_json::Value {
+    match a {
+        Action::GitNews => json!({"do": "git-news"}),
+        Action::Intro => json!({"do": "intro"}),
+        Action::Write { kind, text } => json!({"do": "write", "kind": kind, "text": text}),
+        Action::Edit { key, text } => json!({"do": "edit", "jingle": key, "text": text}),
+        Action::Voice { key } => json!({"do": "voice", "jingle": key}),
+        Action::AirNow { key } => json!({"do": "air_now", "jingle": key}),
+        Action::Schedule { key, said, .. } => {
+            json!({"do": "schedule", "jingle": key, "when": said})
+        }
+        Action::Unschedule { n } => json!({"do": "unschedule", "entry": n}),
+        Action::Delete { key } => json!({"do": "delete", "jingle": key}),
+    }
+}

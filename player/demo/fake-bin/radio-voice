@@ -1,0 +1,44 @@
+#!/bin/sh
+# Stand-in for radio-voice in the player's tests and demos: no model.
+#   settings --schema   the voice settings fixture
+#   preview             prints a fixture clip
+#   render SCRIPT --out-dir DIR
+#                       writes DIR/<script id>.segment.json + .m4a (a copy of
+#                       the station-id fixture clip, "effect": "am_1930s"),
+#                       tmp + rename. FAKE_VOICE_SLEEP (default 0.5) pretends
+#                       to render. FAKE_VOICE_NO_RENDER=1 behaves like a voice
+#                       without the render command (before voice V2).
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+fx="$here/../../../contracts/fixtures"
+case "${1:-}" in
+  settings) cat "$fx/settings/voice.settings.json" ;;
+  preview) sleep 1; echo "$fx/segments/fx-003-station-id.m4a" ;;
+  render)
+    if [ -n "${FAKE_VOICE_NO_RENDER:-}" ]; then
+      echo "error: unrecognized subcommand 'render'" >&2; exit 2
+    fi
+    if [ "${2:-}" = "--help" ]; then echo "radio-voice render SCRIPT --out-dir DIR"; exit 0; fi
+    script=${2:?script}; shift 2
+    out=""
+    while [ $# -gt 0 ]; do
+      case "$1" in --out-dir) out=$2; shift 2 ;; *) shift ;; esac
+    done
+    [ -n "$out" ] || { echo "fake radio-voice: --out-dir is required" >&2; exit 2; }
+    id=$(sed -n 's/^ *"id": *"\([^"]*\)".*/\1/p' "$script" | head -1)
+    kind=$(sed -n 's/^ *"kind": *"\([^"]*\)".*/\1/p' "$script" | head -1)
+    [ -n "$id" ] || { echo "fake radio-voice: no id in $script" >&2; exit 1; }
+    echo "fake voice: rendering $id" >&2
+    sleep "${FAKE_VOICE_SLEEP:-0.5}"
+    mkdir -p "$out"
+    cp "$fx/segments/fx-003-station-id.m4a" "$out/$id.m4a.tmp"
+    mv "$out/$id.m4a.tmp" "$out/$id.m4a"
+    cat > "$out/$id.segment.json.tmp" <<JSON
+{"v": 1, "id": "$id", "script_id": "$id", "kind": "${kind:-aside}", "priority": 50,
+ "expires_at": "2099-01-01T00:00:00Z", "audio": "$id.m4a", "duration_seconds": 2.9,
+ "loudness_lufs": -16, "transcript": "(fake voice) $id", "effect": "am_1930s"}
+JSON
+    mv "$out/$id.segment.json.tmp" "$out/$id.segment.json"
+    echo "$out/$id.segment.json" ;;
+  *) echo "fake radio-voice: settings --schema | preview | render" >&2; exit 2 ;;
+esac
