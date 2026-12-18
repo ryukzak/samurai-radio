@@ -674,9 +674,13 @@ fn committed_fixtures_hold_no_secrets() {
 fn preview_render_lists_kept_and_dropped() {
     let (fx, events) = replay();
     let ev = evaluate(events, &fx.cfg, fx.recorded_at).unwrap();
-    let text = radio_writer::preview::render(&ev, fx.recorded_at, true);
-    assert!(text.contains(&format!("WOULD ANNOUNCE ({})", ev.kept.len())));
-    assert!(text.contains(&format!("NEVER ANNOUNCE ({})", ev.dropped.len())));
-    assert!(text.contains("why: "));
-    assert!(text.contains("<- bot author dependabot[bot]"));
+    let opts = radio_writer::preview::Opts {
+        show_dropped: true,
+        verbose: true,
+        ..Default::default()
+    };
+    let text = radio_writer::preview::render(&ev, &fx.cfg, fx.recorded_at, &opts);
+    assert!(text.contains(&format!("Dropped {}:", ev.dropped.len())));
+    assert!(text.contains("score "));
+    assert!(text.contains("— dependabot[bot] [bot author dependabot[bot]]"));
 }

@@ -101,6 +101,15 @@ enum Cmd {
         /// List every dropped event with the rule that dropped it.
         #[arg(long)]
         show_dropped: bool,
+        /// Show every item (default: the top 5 of each kind).
+        #[arg(long)]
+        all: bool,
+        /// Show each item's link.
+        #[arg(long)]
+        links: bool,
+        /// Exact scores and reasons, the repo list, and links.
+        #[arg(long, short)]
+        verbose: bool,
         /// Machine-readable output.
         #[arg(long)]
         json: bool,
@@ -376,6 +385,9 @@ fn run() -> Result<()> {
             from_db,
             fixtures,
             show_dropped,
+            all,
+            links,
+            verbose,
             json,
         } => {
             let (cfg, now, ev, warnings) = if let Some(dir) = fixtures {
@@ -406,12 +418,17 @@ fn run() -> Result<()> {
                 let out = serde_json::json!({"now": now, "days": days, "kept": ev.kept, "dropped": dropped, "warnings": warnings});
                 println!("{}", serde_json::to_string_pretty(&out)?);
             } else {
-                print!("{}", preview::header(&cfg, days, now));
-                for w in &warnings {
-                    println!("  warning: {w}");
-                }
-                println!();
-                print!("{}", preview::render(&ev, now, show_dropped));
+                let opts = preview::Opts {
+                    all,
+                    show_dropped,
+                    links,
+                    verbose,
+                    ..preview::Opts::for_stdout()
+                };
+                print!(
+                    "{}",
+                    preview::report(&cfg, days, now, &ev, &warnings, &opts)
+                );
             }
         }
         Cmd::DumpFixtures {

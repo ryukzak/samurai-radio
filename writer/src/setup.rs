@@ -403,13 +403,16 @@ pub fn run(home: &Path, args: &SetupArgs) -> Result<Config> {
     };
     if go {
         let now = Utc::now();
-        print!("{}", crate::preview::header(&cfg, args.preview_days, now));
         let (ev, warnings) = crate::preview::live(&cfg, args.preview_days, now)?;
-        for w in warnings {
-            println!("  warning: {w}");
-        }
-        println!();
-        print!("{}", crate::preview::render(&ev, now, args.show_dropped));
+        let opts = crate::preview::Opts {
+            show_dropped: args.show_dropped,
+            ..crate::preview::Opts::for_stdout()
+        };
+        let days = args.preview_days;
+        print!(
+            "{}",
+            crate::preview::report(&cfg, days, now, &ev, &warnings, &opts)
+        );
     } else {
         println!(
             "  deferred: run `radio-writer preview --days {}`",
