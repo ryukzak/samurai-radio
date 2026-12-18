@@ -1,0 +1,306 @@
+//! CAL end to end with the fake calendar (RADIO_WRITER_FAKE_CALENDAR): `calendar --json`,
+//! `reminder --next` (once per meeting), and the watch worker writing each reminder once and
+//! retracting a moved meeting's reminder. Outputs are kept in target/test-cal/ for
+//! contracts/validate.py (make test). Never the real calendar, never claude.
+
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+const BIN: &str = env!("CARGO_BIN_EXE_radio-writer");
+
+fn out_dir(name: &str) -> PathBuf {
+    let d = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/test-cal")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn now_rfc() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+/// A fake calendar anchored at now: a stand-up in 12 min (due now: 12 - 5 lead - 10 margin < 0),
+/// a 1:1 with a deny word in 14 min, an all-day day off, a declined meeting, a free slot, and a
+/// meeting in a calendar that does not match.
+fn fake(home: &Path, standup_in: f64) -> PathBuf {
+    let p = home.join("fake-calendar.json");
+    let doc = serde_json::json!({
+        "anchor": now_rfc(),
+        "calendars": [
+            {"id": "work", "title": "someone@health-samurai.io", "account": "Google"},
+            {"id": "home", "title": "Personal", "account": "iCloud"}
+        ],
+        "events": [
+            {"uid": "standup@google.com", "calendar": "work", "title": "Daily stand-up",
+             "starts_in_minutes": standup_in, "minutes": 15, "location": "Kyoto room"},
+            {"uid": "doc@google.com", "calendar": "work", "title": "Doctor visit",
+             "starts_in_minutes": 14, "minutes": 30, "location": "Main street 5, Valencia"},
+            {"uid": "off@google.com", "calendar": "work", "title": "Day off",
+             "starts_in_minutes": 0, "minutes": 1440, "all_day": true},
+            {"uid": "nope@google.com", "calendar": "work", "title": "Optional sync",
+             "starts_in_minutes": 13, "declined": true},
+            {"uid": "free@google.com", "calendar": "work", "title": "Focus time",
+             "starts_in_minutes": 13, "availability": "free"},
+            {"uid": "gym@icloud.com", "calendar": "home", "title": "Gym",
+             "starts_in_minutes": 12}
+        ]
+    });
+    std::fs::write(&p, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+    p
+}
+
+fn run(home: &Path, fake: &Path, args: &[&str]) -> (i32, String, String) {
+    let o = Command::new(BIN)
+        .arg("--home")
+        .arg(home)
+        .args(args)
+        .env("RADIO_WRITER_FAKE_CALENDAR", fake)
+        .env("RADIO_WRITER_CLAUDE", "/nonexistent/claude")
+        .output()
+        .unwrap();
+    (
+        o.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&o.stdout).into(),
+        String::from_utf8_lossy(&o.stderr).into(),
+    )
+}
+
+fn scripts(home: &Path) -> Vec<Value> {
+    let mut v: Vec<Value> = std::fs::read_dir(home.join("scripts"))
+        .map(|rd| {
+            rd.flatten()
+                .filter(|f| f.file_name().to_string_lossy().ends_with(".script.json"))
+                .map(|f| serde_json::from_str(&std::fs::read_to_string(f.path()).unwrap()).unwrap())
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort_by_key(|j: &Value| j["id"].as_str().unwrap_or("").to_string());
+    v
+}
+
+fn validate(dir: &Path) {
+    let v = Path::new(env!("CARGO_MANIFEST_DIR")).join("../contracts/validate.py");
+    let has = Command::new("python3")
+        .args(["-c", "import jsonschema"])
+        .status()
+        .is_ok_and(|s| s.success());
+    if !has {
+        eprintln!("python3 jsonschema missing: validate.py skipped");
+        return;
+    }
+    let out = Command::new("python3").arg(v).arg(dir).output().unwrap();
+    assert!(
+        out.status.success(),
+        "validate.py: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn calendar_json_lists_only_the_work_calendar_with_skips() {
+    let home = out_dir("list");
+    let f = fake(&home, 12.0);
+    let (code, out, err) = run(&home, &f, &["calendar", "--json", "--all"]);
+    assert_eq!(code, 0, "{err}");
+    let j: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        j["calendars"],
+        serde_json::json!(["someone@health-samurai.io"])
+    );
+    let ev = j["events"].as_array().unwrap();
+    let uids: Vec<&str> = ev.iter().map(|e| e["uid"].as_str().unwrap()).collect();
+    assert!(
+        !uids.contains(&"gym@icloud.com"),
+        "other calendars are never read"
+    );
+    let by = |u: &str| ev.iter().find(|e| e["uid"] == u).unwrap();
+    assert_eq!(by("off@google.com")["skip"], "all-day");
+    assert_eq!(by("nope@google.com")["skip"], "declined");
+    assert_eq!(by("free@google.com")["skip"], "free");
+    assert_eq!(by("doc@google.com")["title_on_air"], Value::Null);
+    let s = by("standup@google.com");
+    assert_eq!(s["skip"], Value::Null);
+    assert_eq!(s["title_on_air"], "Daily stand-up");
+    assert_eq!(s["place"], "in the Kyoto room");
+    assert!(s["id"].as_str().unwrap().starts_with("reminder-"));
+    assert!(s["will_remind_at"].is_string());
+    // Without --all only the meetings that get a reminder.
+    let (_, out, _) = run(&home, &f, &["calendar", "--json"]);
+    let j: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(j["events"].as_array().unwrap().len(), 2);
+    // A match that finds nothing: exit 2.
+    std::fs::write(
+        home.join("config.toml"),
+        "[writer]\n[writer.calendar]\nmatch = [\"nothing-like-this\"]\n",
+    )
+    .unwrap();
+    let (code, _, err) = run(&home, &f, &["calendar"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("no calendar title contains"), "{err}");
+}
+
+#[test]
+fn reminder_next_writes_once_and_validates() {
+    let home = out_dir("reminder");
+    let f = fake(&home, 12.0);
+    let (code, out, err) = run(&home, &f, &["reminder", "--next", "--offline"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.trim().ends_with(".script.json"), "{out}");
+    let s = scripts(&home);
+    assert_eq!(s.len(), 1);
+    let j = &s[0];
+    assert_eq!(j["kind"], "routine");
+    assert_eq!(j["routine"], "reminder");
+    assert_eq!(j["air_hint"]["mode"], "at");
+    assert_eq!(j["event"]["uid"], "standup@google.com");
+    assert_eq!(j["expires_at"], j["event"]["starts_at"]);
+    let text = j["text"].as_str().unwrap();
+    assert!(
+        text.contains("Daily stand-up") && text.contains("Kyoto room"),
+        "{text}"
+    );
+    // Again: same meeting, same time = no second script.
+    let (code, _, err) = run(&home, &f, &["reminder", "--next", "--offline"]);
+    assert_eq!(code, 0);
+    assert!(err.contains("not written again"), "{err}");
+    assert_eq!(scripts(&home).len(), 1);
+    // The deny-word meeting: written as "a meeting", no title, no address anywhere.
+    let (code, _, err) = run(
+        &home,
+        &f,
+        &["reminder", "--uid", "doc@google.com", "--offline"],
+    );
+    assert_eq!(code, 0, "{err}");
+    let all = scripts(&home);
+    let doc = all
+        .iter()
+        .find(|j| j["event"]["uid"] == "doc@google.com")
+        .unwrap();
+    let raw = serde_json::to_string(doc).unwrap();
+    assert!(
+        !raw.contains("Doctor") && !raw.contains("Valencia"),
+        "{raw}"
+    );
+    // A declined one is refused (exit 2) unless --force.
+    let (code, _, _) = run(
+        &home,
+        &f,
+        &["reminder", "--uid", "nope@google.com", "--offline"],
+    );
+    assert_eq!(code, 2);
+    // No permission: exit 3 with the hint line.
+    let denied = home.join("denied.json");
+    std::fs::write(&denied, r#"{"access": "denied"}"#).unwrap();
+    let (code, _, err) = run(&home, &denied, &["reminder", "--next", "--offline"]);
+    assert_eq!(code, 3);
+    assert!(
+        err.contains("calendar: no permission (System Settings > Privacy & Security > Calendars"),
+        "{err}"
+    );
+    validate(&home.join("scripts"));
+}
+
+struct Kill(std::process::Child);
+impl Drop for Kill {
+    fn drop(&mut self) {
+        let _ = Command::new("kill")
+            .arg("-TERM")
+            .arg(self.0.id().to_string())
+            .status();
+        let _ = self.0.wait();
+    }
+}
+
+fn wait_for(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
+    let t = Instant::now();
+    while !f() {
+        assert!(t.elapsed() < Duration::from_secs(secs), "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn watch_writes_each_reminder_once_and_retracts_a_moved_meeting() {
+    let home = out_dir("watch");
+    let f = fake(&home, 12.0);
+    std::fs::write(
+        home.join("config.toml"),
+        "[writer]\nintro_on_start = false\ninterval_seconds = 3600\n[writer.calendar]\npoll_seconds = 1\n",
+    )
+    .unwrap();
+    let repo = home.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["commit", "-q", "--allow-empty", "-m", "start"][..],
+    ] {
+        let ok = Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .unwrap();
+        assert!(ok.success());
+    }
+    let log = std::fs::File::create(home.join("watch.log")).unwrap();
+    let _w = Kill(
+        Command::new(BIN)
+            .arg("--home")
+            .arg(&home)
+            .args(["watch", "--offline", "--repo"])
+            .arg(&repo)
+            .env("RADIO_WRITER_FAKE_CALENDAR", &f)
+            .env("RADIO_WRITER_CLAUDE", "/nonexistent/claude")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(log)
+            .spawn()
+            .unwrap(),
+    );
+    // Both work meetings within 15 minutes are due: the stand-up and the hidden one.
+    wait_for("two reminders", 20, || scripts(&home).len() == 2);
+    std::thread::sleep(Duration::from_secs(3)); // three more polls
+    let s = scripts(&home);
+    assert_eq!(s.len(), 2, "written once each");
+    let old = s
+        .iter()
+        .find(|j| j["event"]["uid"] == "standup@google.com")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // The stand-up moves 40 minutes later: its old (not voiced) script is deleted, the new
+    // time is not due yet.
+    let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+    doc["events"][0]["starts_in_minutes"] = 52.into();
+    std::fs::write(&f, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+    let gone = home.join("scripts").join(format!("{old}.script.json"));
+    wait_for("old reminder retracted", 20, || !gone.exists());
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(scripts(&home).len(), 1);
+    let logtext = std::fs::read_to_string(home.join("watch.log")).unwrap();
+    assert!(logtext.contains("moved or was cancelled"), "{logtext}");
+    assert!(
+        !logtext.contains("Daily stand-up") && !logtext.contains("Doctor"),
+        "titles are not logged: {logtext}"
+    );
+    let st: Value = serde_json::from_str(
+        &std::fs::read_to_string(home.join("status/writer.status.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        st["message"].as_str().unwrap().contains("calendar: "),
+        "{st}"
+    );
+    validate(&home.join("scripts"));
+}

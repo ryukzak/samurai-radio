@@ -118,7 +118,10 @@ fn event(e: &EKEvent) -> CalEvent {
                 .URL()
                 .and_then(|u| u.absoluteString())
                 .map(|s| s.to_string()),
-            calendar: e.calendar().map(|c| c.title().to_string()).unwrap_or_default(),
+            calendar: e
+                .calendar()
+                .map(|c| c.title().to_string())
+                .unwrap_or_default(),
             availability: availability(e.availability()),
             declined: declined(e),
             cancelled: e.status() == EKEventStatus::Canceled,
@@ -219,13 +222,9 @@ mod tests {
         let m = crate::calendar::matched(&cals, &cfg.matches);
         eprintln!("{} calendars, {} matched", cals.len(), m.len());
         let now = Utc::now();
-        let (_, ev) = crate::calendar::read_events(
-            &k,
-            &cfg.matches,
-            now,
-            now + chrono::Duration::hours(36),
-        )
-        .unwrap();
+        let (_, ev) =
+            crate::calendar::read_events(&k, &cfg.matches, now, now + chrono::Duration::hours(36))
+                .unwrap();
         for e in &ev {
             assert!(e.ends_at >= e.starts_at);
             assert!(!e.uid.is_empty());

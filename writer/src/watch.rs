@@ -657,7 +657,10 @@ impl Worker {
     /// The idle line: "watching 1 repo, 11 events today, last scan 40 s ago".
     fn refresh_idle(&mut self) {
         if let Some(e) = &self.last_error {
-            let msg = format!("error: {e}");
+            let mut msg = format!("error: {e}");
+            if let Some(c) = &self.cal_note {
+                msg.push_str(&format!("; {c}"));
+            }
             self.set(State::Error, msg, None);
             return;
         }

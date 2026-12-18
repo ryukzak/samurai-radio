@@ -96,7 +96,7 @@ const TENS: [&str; 10] = [
 fn number(n: u32) -> String {
     match n {
         0..=19 => NUMBERS[n as usize].into(),
-        20..=99 if n % 10 == 0 => TENS[(n / 10) as usize].into(),
+        20..=99 if n.is_multiple_of(10) => TENS[(n / 10) as usize].into(),
         20..=99 => format!("{}-{}", TENS[(n / 10) as usize], NUMBERS[(n % 10) as usize]),
         _ => n.to_string(),
     }
@@ -150,10 +150,7 @@ pub fn said(u: &Upcoming, now: DateTime<Utc>, local: ToLocal) -> Said {
     let from = u.remind_at.max(now);
     let l = local(u.event.starts_at);
     Said {
-        subject: u
-            .title_on_air
-            .clone()
-            .unwrap_or_else(|| "a meeting".into()),
+        subject: u.title_on_air.clone().unwrap_or_else(|| "a meeting".into()),
         when: in_minutes(minutes_until(u.event.starts_at, from)),
         clock: spoken_time(l.hour(), l.minute()),
         place: u.place.spoken(),
@@ -211,13 +208,24 @@ pub fn prompt(u: &Upcoming, s: &Said) -> String {
 }
 
 /// The reminder script for one upcoming event (claude words, or the template).
-pub fn script(g: &Gen, u: &Upcoming, now: DateTime<Utc>, local: ToLocal) -> (ReminderScript, Origin) {
+pub fn script(
+    g: &Gen,
+    u: &Upcoming,
+    now: DateTime<Utc>,
+    local: ToLocal,
+) -> (ReminderScript, Origin) {
     let s = said(u, now, local);
     let mut required: Vec<&str> = vec![s.clock.as_str()];
     if let Some(t) = &u.title_on_air {
         required.push(t.as_str());
     }
-    let (text, origin) = g.text(&prompt(u, &s), TARGET_SECONDS, template(u, &s), None, &required);
+    let (text, origin) = g.text(
+        &prompt(u, &s),
+        TARGET_SECONDS,
+        template(u, &s),
+        None,
+        &required,
+    );
     let text = crate::news::no_flash(text);
     let e = &u.event;
     let title = match &u.title_on_air {

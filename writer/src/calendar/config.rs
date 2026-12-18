@@ -3,9 +3,7 @@
 //! the TUI its form). Absent keys = defaults; a wrong type or range = a bad file (the last good
 //! settings stay); unknown keys = warnings.
 
-use anyhow::{Context, Result};
 use serde_json::{Value, json};
-use std::path::Path;
 
 /// Default `match`: the user's Health Samurai work calendar (its title is the work e-mail).
 pub const DEFAULT_MATCH: &str = "health-samurai.io";
@@ -225,44 +223,6 @@ pub fn section_text() -> String {
         s.push_str(&format!("# {k} = {}\n", toml_default(k, &d["default"])));
     }
     s
-}
-
-/// The config.toml has a `[writer]` table but no `[writer.calendar]`: append the documented
-/// table (all defaults commented out), tmp + rename, only if the file did not change meanwhile.
-/// A file that does not parse is left alone. Returns a note when it wrote.
-pub fn complete_file(home: &Path) -> Result<Option<String>> {
-    let p = crate::cfgfile::path(home);
-    let Ok(text) = std::fs::read_to_string(&p) else {
-        return Ok(None);
-    };
-    let Ok(t) = text.parse::<toml::Table>() else {
-        return Ok(None);
-    };
-    let Some(w) = t.get("writer").and_then(|w| w.as_table()) else {
-        return Ok(None);
-    };
-    if w.contains_key("calendar") {
-        return Ok(None);
-    }
-    let mut out = text.clone();
-    if !out.ends_with('\n') {
-        out.push('\n');
-    }
-    out.push('\n');
-    out.push_str(&section_text());
-    out.parse::<toml::Table>()
-        .context("config.toml with [writer.calendar] does not parse (bug)")?;
-    let tmp = p.with_extension(format!("toml.cal.{}.tmp", std::process::id()));
-    std::fs::write(&tmp, &out).with_context(|| format!("write {}", tmp.display()))?;
-    if std::fs::read_to_string(&p).unwrap_or_default() != text {
-        let _ = std::fs::remove_file(&tmp);
-        return Ok(None);
-    }
-    std::fs::rename(&tmp, &p).with_context(|| format!("rename to {}", p.display()))?;
-    Ok(Some(format!(
-        "added [writer.calendar] (documented defaults) to {}",
-        p.display()
-    )))
 }
 
 #[cfg(test)]

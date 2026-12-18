@@ -254,9 +254,7 @@ pub fn plan(events: &[CalEvent], cfg: &CalendarCfg, now: DateTime<Utc>) -> Vec<U
             }
         })
         .collect();
-    v.sort_by(|a, b| {
-        (a.event.starts_at, &a.event.uid).cmp(&(b.event.starts_at, &b.event.uid))
-    });
+    v.sort_by(|a, b| (a.event.starts_at, &a.event.uid).cmp(&(b.event.starts_at, &b.event.uid)));
     v
 }
 
@@ -302,10 +300,8 @@ mod tests {
         let ended = ev("g", now - Duration::hours(2));
         let cfg = CalendarCfg::default();
         let p = plan(&[a, b, c, d, e, f, ended], &cfg, now);
-        let got: Vec<(&str, Option<Skip>)> = p
-            .iter()
-            .map(|u| (u.event.uid.as_str(), u.skip))
-            .collect();
+        let got: Vec<(&str, Option<Skip>)> =
+            p.iter().map(|u| (u.event.uid.as_str(), u.skip)).collect();
         assert_eq!(
             got,
             [
@@ -365,15 +361,15 @@ mod tests {
             Place::of(Some("Room 4 (8)"), None).spoken(),
             "in the Room 4"
         );
-        assert_eq!(
-            Place::of(Some("https://zoom.us/j/123"), None),
-            Place::Video
-        );
+        assert_eq!(Place::of(Some("https://zoom.us/j/123"), None), Place::Video);
         assert_eq!(
             Place::of(None, Some("https://meet.google.com/x")),
             Place::Video
         );
-        assert_eq!(Place::of(None, Some("https://example.com/event")), Place::None);
+        assert_eq!(
+            Place::of(None, Some("https://example.com/event")),
+            Place::None
+        );
         assert_eq!(
             Place::of(Some("Calle Colon 10, 46004 Valencia, Spain"), None).spoken(),
             "at Calle Colon 10"
@@ -418,14 +414,20 @@ mod tests {
             ..CalendarCfg::default()
         };
         let u = &plan(&[ev("d", start)], &cfg, start - Duration::hours(1))[0];
-        assert_eq!(u.remind_at, Utc.with_ymd_and_hms(2027, 3, 28, 0, 55, 0).unwrap());
+        assert_eq!(
+            u.remind_at,
+            Utc.with_ymd_and_hms(2027, 3, 28, 0, 55, 0).unwrap()
+        );
         assert_eq!(u.remind_at + Duration::minutes(10), u.event.starts_at);
     }
 
     #[test]
     fn ids_are_stable_and_change_when_the_meeting_moves() {
         let t = at("2026-12-18T10:30:00Z");
-        assert_eq!(reminder_id("abc@google.com", t), reminder_id("abc@google.com", t));
+        assert_eq!(
+            reminder_id("abc@google.com", t),
+            reminder_id("abc@google.com", t)
+        );
         assert_eq!(
             reminder_id("abc@google.com", t),
             reminder_id("abc@google.com", at("2026-12-18T11:30:00+01:00"))

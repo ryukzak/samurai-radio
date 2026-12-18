@@ -814,16 +814,6 @@ fn retire(files: &[PathBuf]) -> Vec<String> {
 /// created it) and the writer's old files are still there, the writer's section is appended.
 /// An existing `[writer]` is never touched. Returns a note when something was written.
 pub fn ensure(home: &Path) -> Result<Option<String>> {
-    let note = ensure_file(home)?;
-    // CAL: a file from before the calendar gets its documented [writer.calendar] table.
-    let cal = crate::calendar::config::complete_file(home)?;
-    Ok(match (note, cal) {
-        (Some(a), Some(b)) => Some(format!("{a}; {b}")),
-        (a, b) => a.or(b),
-    })
-}
-
-fn ensure_file(home: &Path) -> Result<Option<String>> {
     let p = path(home);
     if p.exists() {
         return complete(home);

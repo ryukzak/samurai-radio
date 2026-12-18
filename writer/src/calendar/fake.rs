@@ -63,6 +63,9 @@ fn granted() -> String {
     "granted".into()
 }
 
+/// What one read of the fake calendar gives: access, calendars, (calendar id, event).
+type Loaded = (Access, Vec<CalInfo>, Vec<(String, CalEvent)>);
+
 pub struct FakeSource {
     file: Option<PathBuf>,
     pub access: Access,
@@ -104,12 +107,12 @@ impl FakeSource {
         self
     }
 
-    fn load(&self) -> Result<(Access, Vec<CalInfo>, Vec<(String, CalEvent)>)> {
+    fn load(&self) -> Result<Loaded> {
         let Some(p) = &self.file else {
             return Ok((self.access.clone(), self.cals.clone(), self.events.clone()));
         };
-        let text = std::fs::read_to_string(p)
-            .with_context(|| format!("fake calendar {}", p.display()))?;
+        let text =
+            std::fs::read_to_string(p).with_context(|| format!("fake calendar {}", p.display()))?;
         let doc: FileDoc = serde_json::from_str(&text)
             .with_context(|| format!("fake calendar {} is not valid", p.display()))?;
         let anchor = match doc.anchor {
@@ -123,7 +126,9 @@ impl FakeSource {
             "granted" => Access::Granted,
             "denied" => Access::Denied,
             "not_determined" => Access::NotDetermined,
-            other => bail!("fake calendar: access {other:?}: want granted, denied or not_determined"),
+            other => {
+                bail!("fake calendar: access {other:?}: want granted, denied or not_determined")
+            }
         };
         let cals = doc
             .calendars

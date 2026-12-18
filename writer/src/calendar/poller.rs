@@ -305,7 +305,11 @@ mod tests {
         // The next polls write nothing, also after a restart (state on disk).
         assert!(run(&mut p, home, at("2026-12-18T10:16:00Z")).due.is_empty());
         let mut p2 = Poller::new(home, src(&[ev("standup", start)]));
-        assert!(run(&mut p2, home, at("2026-12-18T10:17:00Z")).due.is_empty());
+        assert!(
+            run(&mut p2, home, at("2026-12-18T10:17:00Z"))
+                .due
+                .is_empty()
+        );
         let n = std::fs::read_dir(home.join("scripts")).unwrap().count();
         assert_eq!(n, 1);
     }
@@ -375,7 +379,12 @@ mod tests {
         let mut denied = FakeSource::new();
         denied.access = Access::Denied;
         p.src = Box::new(denied);
-        let e = p.poll(&CalendarCfg::default(), at("2026-12-18T10:17:00Z")).unwrap_err();
-        assert!(e.starts_with("calendar: no permission (System Settings > Privacy"), "{e}");
+        let e = p
+            .poll(&CalendarCfg::default(), at("2026-12-18T10:17:00Z"))
+            .unwrap_err();
+        assert!(
+            e.starts_with("calendar: no permission (System Settings > Privacy"),
+            "{e}"
+        );
     }
 }

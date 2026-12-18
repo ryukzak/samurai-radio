@@ -25,12 +25,24 @@ pub struct CalendarArgs {
     /// List every calendar title (to pick the `match` text of [writer.calendar]); no events read.
     #[arg(long)]
     pub calendars: bool,
+    /// Print the documented [writer.calendar] table (every key at its default) to paste into
+    /// config.toml; reads no calendar.
+    #[arg(long)]
+    pub print_config: bool,
     /// Pretend it is this time (RFC 3339).
     #[arg(long)]
     pub now: Option<String>,
     /// Read this fake calendar JSON instead of macOS Calendar (tests, demo).
     #[arg(long, hide = true)]
     pub fake: Option<PathBuf>,
+}
+
+/// config.toml has its own `[writer.calendar]` table (else the defaults apply).
+fn has_table(home: &Path) -> bool {
+    std::fs::read_to_string(crate::cfgfile::path(home))
+        .ok()
+        .and_then(|t| t.parse::<toml::Table>().ok())
+        .is_some_and(|t| t.get("writer").and_then(|w| w.get("calendar")).is_some())
 }
 
 #[derive(clap::Args, Debug)]
@@ -159,6 +171,10 @@ fn read_plan(
 }
 
 pub fn calendar_cmd(home: &Path, a: CalendarArgs) -> Result<()> {
+    if a.print_config {
+        print!("{}", super::config::section_text());
+        return Ok(());
+    }
     let cfg = crate::cfgfile::load_or_exit(home)?.calendar;
     let now = parse_now(a.now.as_deref())?;
     let src = source(a.fake.as_deref());
@@ -183,7 +199,10 @@ pub fn calendar_cmd(home: &Path, a: CalendarArgs) -> Result<()> {
                 .iter()
                 .map(|c| json!({"title": c.title, "account": c.account, "matched": m.contains(c)}))
                 .collect();
-            println!("{}", serde_json::to_string_pretty(&json!({"v": 1, "calendars": v}))?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({"v": 1, "calendars": v}))?
+            );
         } else {
             println!(
                 "{} calendars; [writer.calendar] match = {:?} reads the ones marked *:",
@@ -198,10 +217,7 @@ pub fn calendar_cmd(home: &Path, a: CalendarArgs) -> Result<()> {
         return Ok(());
     }
     let (cals, p) = read_plan(src.as_ref(), &cfg, now, a.json);
-    let shown: Vec<&Upcoming> = p
-        .iter()
-        .filter(|u| a.all || u.skip.is_none())
-        .collect();
+    let shown: Vec<&Upcoming> = p.iter().filter(|u| a.all || u.skip.is_none()).collect();
     if a.json {
         let events: Vec<_> = shown
             .iter()
@@ -249,6 +265,12 @@ pub fn calendar_cmd(home: &Path, a: CalendarArgs) -> Result<()> {
         cfg.lookahead_hours,
         cfg.lead_minutes
     );
+    if !has_table(home) {
+        println!(
+            "  (default settings: `radio-writer calendar --print-config >> {}` adds the documented [writer.calendar] table)",
+            crate::cfgfile::path(home).display()
+        );
+    }
     if shown.is_empty() {
         println!("  no meetings ahead");
     }

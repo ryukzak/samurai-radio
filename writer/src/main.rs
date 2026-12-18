@@ -640,6 +640,15 @@ fn run() -> Result<()> {
                         gh.github.orgs.join(", "),
                         if gh.blog.enabled { "on" } else { "off" }
                     );
+                    let k = &c.calendar;
+                    println!(
+                        "calendar reminders {}: calendars matching {:?}, {} min before, next {} h, titles {}",
+                        if k.enabled { "on" } else { "off" },
+                        k.matches,
+                        k.lead_minutes,
+                        k.lookahead_hours,
+                        if k.read_titles { "read" } else { "not read" }
+                    );
                     println!(
                         "weather window {} h, languages {}",
                         c.settings.weather_window_hours,
