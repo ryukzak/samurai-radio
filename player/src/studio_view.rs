@@ -107,8 +107,25 @@ pub fn centered(area: Rect, w: u16, h: u16) -> Rect {
 }
 
 /// "next: weather after this track", "next: news at 14:30".
+/// A timed entry due before this track ends comes first (as in the
+/// timeline), else the first after-track entry.
 pub fn next_text(station: &Station) -> Option<String> {
-    let e = station.schedule.next_up()?;
+    let app = &station.app;
+    let left = app.duration.unwrap_or(app.position).max(app.position) - app.position;
+    let track_end = if station.between_tracks() {
+        Utc::now()
+    } else {
+        Utc::now() + chrono::TimeDelta::milliseconds((left.max(0.) * 1000.) as i64)
+    };
+    let timed = station.schedule.timed().into_iter().next();
+    let after = station.schedule.after_track().into_iter().next();
+    let e = match (timed, after) {
+        (Some(t), Some(a)) => match t.when {
+            When::At { at } if at <= track_end => t,
+            _ => a,
+        },
+        (t, a) => t.or(a)?,
+    };
     Some(match e.when {
         When::AfterTrack => format!("next: {} after this track", e.title),
         When::At { at } => format!(
@@ -218,28 +235,57 @@ pub fn draw_dialogs(
             ])
             .horizontal_margin(1)
             .areas(inner);
-            let mut kind_style = Style::default();
-            if ed.field == Field::Kind {
-                kind_style = kind_style.add_modifier(Modifier::REVERSED);
-            }
             let kind_line = if ed.key.is_some() {
                 Line::from(vec![Span::styled("kind: ", dim()), Span::raw(ed.kind())])
             } else {
-                Line::from(vec![
-                    Span::styled("kind: ", dim()),
-                    Span::styled(format!("‹ {} ›", ed.kind()), kind_style),
-                    Span::styled("   breaking · roundup · aside · station_id", dim()),
-                ])
+                // Every kind, the chosen one marked; reversed while the
+                // kind field has focus.
+                let mut v = vec![Span::styled("kind: ", dim())];
+                for (i, k) in crate::jingles::KINDS.iter().enumerate() {
+                    let on = i == ed.kind % crate::jingles::KINDS.len();
+                    let style = match (on, ed.field == Field::Kind) {
+                        (true, true) => Style::default().add_modifier(Modifier::REVERSED | BOLD),
+                        (true, false) => Style::default().add_modifier(BOLD | Modifier::UNDERLINED),
+                        _ => dim(),
+                    };
+                    v.push(Span::styled(
+                        if on {
+                            format!("‹ {k} ›")
+                        } else {
+                            format!("  {k}  ")
+                        },
+                        style,
+                    ));
+                    v.push(Span::raw(" "));
+                }
+                v.push(Span::styled(
+                    if ed.field == Field::Kind {
+                        "  ←/→ or first letter"
+                    } else {
+                        "  tab to change"
+                    },
+                    dim(),
+                ));
+                Line::from(v)
             };
             frame.render_widget(Paragraph::new(kind_line), kind);
-            let cursor = if ed.field == Field::Text { "▏" } else { "" };
-            let body: Vec<Line> = format!("{}{cursor}", ed.text)
+            // The text with the cursor drawn at its place.
+            let at = ed
+                .text
+                .char_indices()
+                .nth(ed.cursor)
+                .map(|(b, _)| b)
+                .unwrap_or(ed.text.len());
+            let mark = if ed.field == Field::Text { "▏" } else { "" };
+            let shown = format!("{}{mark}{}", &ed.text[..at], &ed.text[at..]);
+            let body: Vec<Line> = shown
                 .split('\n')
                 .map(|l| Line::from(l.to_string()))
                 .collect();
-            // Keep the end in view.
-            let wrapped = wrapped_height(&ed.text, text.width.max(1) as usize);
-            let scroll = wrapped.saturating_sub(text.height as usize) as u16;
+            // Keep the cursor in view.
+            let w = text.width.saturating_sub(1).max(1) as usize;
+            let upto = wrapped_height(&ed.text[..at], w);
+            let scroll = upto.saturating_sub(text.height as usize) as u16;
             frame.render_widget(
                 Paragraph::new(body)
                     .wrap(Wrap { trim: false })
@@ -249,9 +295,11 @@ pub fn draw_dialogs(
             );
             let hint = match ed.field {
                 Field::Text if ed.key.is_none() => {
-                    "type · enter new line · tab kind · ctrl+s save · esc cancel"
+                    "type · arrows/home/end move · enter new line · tab kind · ctrl+s save · esc cancel"
                 }
-                Field::Text => "type · enter new line · ctrl+s save · esc cancel",
+                Field::Text => {
+                    "type · arrows/home/end move · enter new line · ctrl+s save · esc cancel"
+                }
                 Field::Kind => "←/→ kind · enter save · tab back to the text · esc cancel",
             };
             frame.render_widget(
@@ -571,7 +619,7 @@ pub fn draw_studio(
         Constraint::Min(3),
         Constraint::Length(1),
         Constraint::Length(text_rows),
-        Constraint::Length(1),
+        Constraint::Length(2),
         Constraint::Length(2),
     ])
     .horizontal_margin(1)
@@ -699,9 +747,18 @@ pub fn draw_studio(
 
     // Running jobs.
     let running: Vec<String> = studio.jobs.summary(now);
+    // Else the latest result or error (the compact screen has no LOG pane).
+    let fresh = station
+        .log_lines
+        .back()
+        .filter(|(at, _)| (Local::now() - *at).num_seconds() < RESULT_FOR_SECS);
     let jobs_line = if running.is_empty() {
-        match studio.jobs.render_available {
-            Some(false) => Line::from(Span::styled(crate::jobs::NO_RENDER, red())),
+        match (fresh, studio.jobs.render_available) {
+            (Some((_, text)), _) => Line::from(Span::styled(
+                format!("› {text}"),
+                Style::default().fg(Color::Yellow),
+            )),
+            (None, Some(false)) => Line::from(Span::styled(crate::jobs::NO_RENDER, red())),
             _ => Line::from(""),
         }
     } else {
@@ -714,7 +771,7 @@ pub fn draw_studio(
             Style::default().fg(Color::Yellow),
         ))
     };
-    frame.render_widget(Paragraph::new(jobs_line), jobs);
+    frame.render_widget(Paragraph::new(jobs_line).wrap(Wrap { trim: true }), jobs);
     let key = |k: &'static str| Span::styled(k, Style::default().add_modifier(BOLD));
     frame.render_widget(
         Paragraph::new(vec![
@@ -829,28 +886,32 @@ fn draw_station(frame: &mut Frame, station: &Station, studio: &Studio, view: &Vi
     );
 }
 
+/// How long the studio shows the latest result line.
+const RESULT_FOR_SECS: i64 = 20;
+
 fn draw_log(frame: &mut Frame, station: &Station, area: Rect) {
     let block = panel("LOG", false);
-    let inner = block.inner(area);
+    let inner = block.inner(area).inner(ratatui::layout::Margin::new(1, 0));
     frame.render_widget(block, area);
     let n = inner.height as usize;
-    let lines: Vec<Line> = station
-        .log_lines
-        .iter()
-        .rev()
-        .take(n)
-        .rev()
-        .map(|(at, text)| {
-            Line::from(vec![
-                Span::styled(format!("{} ", at.format("%H:%M:%S")), dim()),
-                Span::raw(text.clone()),
-            ])
-        })
-        .collect();
-    frame.render_widget(
-        Paragraph::new(lines),
-        inner.inner(ratatui::layout::Margin::new(1, 0)),
-    );
+    let width = (inner.width as usize).max(1);
+    // Newest last; long lines wrap, so take as many as fit wrapped.
+    let mut used = 0;
+    let mut lines: Vec<Line> = vec![];
+    for (at, text) in station.log_lines.iter().rev() {
+        let line = format!("{} {text}", at.format("%H:%M:%S"));
+        let h = wrapped_height(&line, width);
+        if used + h > n && !lines.is_empty() {
+            break;
+        }
+        used += h;
+        lines.push(Line::from(vec![
+            Span::styled(format!("{} ", at.format("%H:%M:%S")), dim()),
+            Span::raw(text.clone()),
+        ]));
+    }
+    lines.reverse();
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
 fn draw_keys(frame: &mut Frame, area: Rect) {
@@ -974,7 +1035,7 @@ mod tests {
         for part in [
             "SAMURAI RADIO",
             "MANUAL",
-            "next: station-id after this track",
+            "next: written by hand at ",
             "NOW",
             "PLAYING",
             "next jingle in 12 min",
@@ -1007,7 +1068,7 @@ mod tests {
 
     #[test]
     fn compact_screen_with_the_studio_overlay_and_the_write_dialog() {
-        use crate::studio::{Dialog, Editor, Field};
+        use crate::studio::{Dialog, Editor};
         let (home, mut station, mut studio) = rig("compact");
         let s = render(&mut station, &studio, &home, 100, 34);
         assert!(s.contains("MANUAL") && s.contains("j studio"), "{s}");
@@ -1021,13 +1082,12 @@ mod tests {
         ] {
             assert!(s.contains(part), "missing {part:?} in\n{s}");
         }
-        studio.dialog = Some(Dialog::Write(Editor {
-            key: None,
-            title: "WRITE A JINGLE".into(),
-            kind: 0,
-            text: "Экстренный выпуск! ¡Atención, por favor! ".repeat(4),
-            field: Field::Text,
-        }));
+        studio.dialog = Some(Dialog::Write(Editor::new(
+            None,
+            "WRITE A JINGLE".into(),
+            0,
+            "Экстренный выпуск! ¡Atención, por favor! ".repeat(4),
+        )));
         let s = render(&mut station, &studio, &home, 170, 60);
         for part in [
             "WRITE A JINGLE",
@@ -1040,6 +1100,111 @@ mod tests {
         for line in s.lines() {
             assert_eq!(line.width(), 170, "{line}");
         }
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    fn picker(studio: &mut Studio, choice: usize) {
+        studio.dialog = Some(Dialog::Schedule(crate::studio::Picker {
+            key: "lib:lib-station-id-B".into(),
+            title: "station-id".into(),
+            kind: "station_id".into(),
+            choice,
+            minutes: 5,
+            clock: String::new(),
+            error: None,
+            minutes_typed: false,
+        }));
+    }
+
+    fn typed(studio: &mut Studio, keys: &str) -> Option<crate::studio::Action> {
+        use ratatui::crossterm::event::KeyCode;
+        let mut act = None;
+        for c in keys.chars() {
+            let code = if c == '\n' {
+                KeyCode::Enter
+            } else {
+                KeyCode::Char(c)
+            };
+            if let crate::studio::Handled::Act(a) = studio.picker_key(code, Utc::now()) {
+                act = Some(a);
+            }
+        }
+        act
+    }
+
+    #[test]
+    fn at_hh_mm_takes_the_colon_typed_or_not() {
+        let (home, _station, mut studio) = rig("picker-clock");
+        for keys in ["13:41", "1341", "9:05"] {
+            picker(&mut studio, 2);
+            let Some(crate::studio::Action::Schedule { said, .. }) =
+                typed(&mut studio, &format!("{keys}\n"))
+            else {
+                panic!("{keys}: not scheduled: {:?}", studio.dialog);
+            };
+            let want = if keys == "1341" { "13:41" } else { keys };
+            assert_eq!(said, format!("at {want}"), "{keys}");
+        }
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn typed_minutes_replace_the_preset() {
+        let (home, _station, mut studio) = rig("picker-minutes");
+        for (keys, want) in [("1", "in 1 min"), ("12", "in 12 min"), ("", "in 5 min")] {
+            picker(&mut studio, 1);
+            let Some(crate::studio::Action::Schedule { said, .. }) =
+                typed(&mut studio, &format!("{keys}\n"))
+            else {
+                panic!("not scheduled");
+            };
+            assert_eq!(said, want, "{keys}");
+        }
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn the_write_dialog_moves_its_cursor() {
+        use crate::studio::{Editor, Handled};
+        use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+        let (home, _station, mut studio) = rig("editor");
+        studio.dialog = Some(Dialog::Write(Editor::new(
+            None,
+            "W".into(),
+            2,
+            String::new(),
+        )));
+        let none = KeyModifiers::NONE;
+        let mut key = |code| studio.editor_key(code, none);
+        for c in "Добрый вечер".chars() {
+            key(KeyCode::Char(c));
+        }
+        key(KeyCode::Enter);
+        for c in "¿qué?".chars() {
+            key(KeyCode::Char(c));
+        }
+        // Up to the first line, its start, and a word in front.
+        key(KeyCode::Up);
+        key(KeyCode::Home);
+        for c in "¡Hola! ".chars() {
+            key(KeyCode::Char(c));
+        }
+        // To the end of the second line, delete back one.
+        key(KeyCode::Down);
+        key(KeyCode::End);
+        key(KeyCode::Backspace);
+        key(KeyCode::Left);
+        key(KeyCode::Delete);
+        // Tab to the kind, pick by first letter.
+        key(KeyCode::Tab);
+        key(KeyCode::Char('b'));
+        let Handled::Act(crate::studio::Action::Write { kind, text }) =
+            studio.editor_key(KeyCode::Char('s'), KeyModifiers::CONTROL)
+        else {
+            panic!("not saved");
+        };
+        assert_eq!(kind, "breaking");
+        assert_eq!(text, "¡Hola! Добрый вечер\n¿qu");
         std::fs::remove_dir_all(home).unwrap();
     }
 }

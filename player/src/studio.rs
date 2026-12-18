@@ -79,11 +79,89 @@ pub struct Editor {
     pub kind: usize,
     pub text: String,
     pub field: Field,
+    /// The text cursor, in chars from the start.
+    pub cursor: usize,
 }
 
 impl Editor {
+    pub fn new(key: Option<String>, title: String, kind: usize, text: String) -> Self {
+        let cursor = text.chars().count();
+        Self {
+            key,
+            title,
+            kind,
+            text,
+            field: Field::Text,
+            cursor,
+        }
+    }
+
     pub fn kind(&self) -> &'static str {
         KINDS[self.kind % KINDS.len()]
+    }
+
+    /// The byte offset of char `n`.
+    fn byte(&self, n: usize) -> usize {
+        self.text
+            .char_indices()
+            .nth(n)
+            .map(|(b, _)| b)
+            .unwrap_or(self.text.len())
+    }
+
+    /// (line, column) of the cursor, in chars.
+    pub fn line_col(&self) -> (usize, usize) {
+        let before: String = self.text.chars().take(self.cursor).collect();
+        let line = before.matches('\n').count();
+        let col = before.rsplit('\n').next().map_or(0, |l| l.chars().count());
+        (line, col)
+    }
+
+    /// The cursor at (line, col), col clamped to the line.
+    fn go(&mut self, line: usize, col: usize) {
+        let mut n = 0;
+        for (i, l) in self.text.split('\n').enumerate() {
+            let len = l.chars().count();
+            if i == line {
+                self.cursor = n + col.min(len);
+                return;
+            }
+            n += len + 1;
+        }
+    }
+
+    fn insert(&mut self, c: char) {
+        let b = self.byte(self.cursor);
+        self.text.insert(b, c);
+        self.cursor += 1;
+    }
+
+    /// A key in the text field.
+    fn text_key(&mut self, code: KeyCode) {
+        let chars = self.text.chars().count();
+        self.cursor = self.cursor.min(chars);
+        let (line, col) = self.line_col();
+        let lines = self.text.split('\n').count();
+        match code {
+            KeyCode::Left => self.cursor = self.cursor.saturating_sub(1),
+            KeyCode::Right => self.cursor = (self.cursor + 1).min(chars),
+            KeyCode::Up if line > 0 => self.go(line - 1, col),
+            KeyCode::Up => self.cursor = 0,
+            KeyCode::Down if line + 1 < lines => self.go(line + 1, col),
+            KeyCode::Down => self.cursor = chars,
+            KeyCode::Home => self.go(line, 0),
+            KeyCode::End => self.go(line, usize::MAX),
+            KeyCode::Backspace if self.cursor > 0 => {
+                let b = self.byte(self.cursor - 1);
+                self.text.remove(b);
+                self.cursor -= 1;
+            }
+            KeyCode::Delete if self.cursor < chars => {
+                let b = self.byte(self.cursor);
+                self.text.remove(b);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -98,6 +176,8 @@ pub struct Picker {
     pub minutes: u32,
     pub clock: String,
     pub error: Option<String>,
+    /// The minutes were typed (not the preset): digits add to them.
+    pub minutes_typed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -261,6 +341,8 @@ impl Studio {
         utc: DateTime<Utc>,
     ) -> (Vec<Out>, serde_json::Value) {
         let mut outs = vec![];
+        // The station already said it (a refused air now): no second line.
+        let mut already_said = false;
         let (ok, message) = match &action {
             Action::GitNews => match &self.repo {
                 None => (
@@ -324,7 +406,17 @@ impl Studio {
                 Some(j) => {
                     outs = station.air_now(&j, now);
                     let refused = outs.iter().any(|o| matches!(o, Out::Log(v) if v.get("refused").is_some()));
-                    (!refused, format!("air now: {}", j.title))
+                    if refused {
+                        already_said = true;
+                        let why = station
+                            .log_lines
+                            .back()
+                            .map(|(_, t)| t.clone())
+                            .unwrap_or_else(|| "refused".into());
+                        (false, why)
+                    } else {
+                        (true, format!("air now: {}", j.title))
+                    }
                 }
             },
             Action::Schedule { key, when, said } => match self.find(key).cloned() {
@@ -360,7 +452,9 @@ impl Studio {
                 },
             },
         };
-        station.say(message.clone());
+        if !already_said {
+            station.say(message.clone());
+        }
         let mut log = json!({"event": "studio", "ok": ok, "message": message});
         log["action"] = action_json(&action);
         (outs, log)
@@ -420,25 +514,23 @@ impl Studio {
             KeyCode::Char('g') => Handled::Act(Action::GitNews),
             KeyCode::Char('i') => Handled::Act(Action::Intro),
             KeyCode::Char('w') => {
-                self.dialog = Some(Dialog::Write(Editor {
-                    key: None,
-                    title: "WRITE A JINGLE".into(),
-                    kind: 2,
-                    text: String::new(),
-                    field: Field::Text,
-                }));
+                self.dialog = Some(Dialog::Write(Editor::new(
+                    None,
+                    "WRITE A JINGLE".into(),
+                    2,
+                    String::new(),
+                )));
                 Handled::Yes
             }
             KeyCode::Char('e') => {
                 match &selected {
                     Some(j) if j.editable() => {
-                        self.dialog = Some(Dialog::Write(Editor {
-                            key: Some(j.key.clone()),
-                            title: format!("EDIT {}", j.id),
-                            kind: KINDS.iter().position(|k| *k == j.kind).unwrap_or(2),
-                            text: j.text.clone(),
-                            field: Field::Text,
-                        }));
+                        self.dialog = Some(Dialog::Write(Editor::new(
+                            Some(j.key.clone()),
+                            format!("EDIT {}", j.id),
+                            KINDS.iter().position(|k| *k == j.kind).unwrap_or(2),
+                            j.text.clone(),
+                        )));
                         Handled::Yes
                     }
                     Some(j) => {
@@ -463,6 +555,7 @@ impl Studio {
                         minutes: 5,
                         clock: soon.to_string(),
                         error: None,
+                        minutes_typed: false,
                     }));
                     Handled::Yes
                 }
@@ -547,17 +640,21 @@ impl Studio {
                     (ed.kind + 1) % n
                 };
             }
-            KeyCode::Enter => ed.text.push('\n'),
-            KeyCode::Backspace if ed.field == Field::Text => {
-                ed.text.pop();
+            // In the kind field, a kind's first letter picks it.
+            KeyCode::Char(c) if ed.field == Field::Kind => {
+                if let Some(i) = KINDS.iter().position(|k| k.starts_with(c)) {
+                    ed.kind = i;
+                }
             }
+            KeyCode::Enter if ed.text.chars().count() < jingles::MAX_TEXT => ed.insert('\n'),
             KeyCode::Char(c)
                 if ed.field == Field::Text
                     && !mods.contains(KeyModifiers::CONTROL)
                     && ed.text.chars().count() < jingles::MAX_TEXT =>
             {
-                ed.text.push(c);
+                ed.insert(c);
             }
+            code if ed.field == Field::Text => ed.text_key(code),
             _ => {}
         }
         Handled::Yes
@@ -575,25 +672,38 @@ impl Studio {
             KeyCode::Left if p.choice == 1 => p.minutes = p.minutes.saturating_sub(1).max(1),
             KeyCode::Right if p.choice == 1 => p.minutes = (p.minutes + 1).min(24 * 60),
             KeyCode::Char(c) if p.choice == 1 && c.is_ascii_digit() => {
-                let typed = format!(
-                    "{}{c}",
-                    if p.error.is_none() {
-                        p.minutes.to_string()
-                    } else {
-                        String::new()
-                    }
-                );
+                // The first digit replaces the preset; later ones add.
+                let typed = if p.minutes_typed {
+                    format!("{}{c}", p.minutes)
+                } else {
+                    c.to_string()
+                };
+                p.minutes_typed = true;
                 p.minutes = typed.parse::<u32>().unwrap_or(p.minutes).clamp(1, 24 * 60);
+                p.error = None;
             }
-            KeyCode::Backspace if p.choice == 1 => p.minutes = (p.minutes / 10).max(1),
+            KeyCode::Backspace if p.choice == 1 => {
+                p.minutes_typed = true;
+                p.minutes = (p.minutes / 10).max(1);
+            }
             KeyCode::Char(c) if p.choice == 2 && (c.is_ascii_digit() || c == ':') => {
+                // A full "HH:MM" starts over on the next key.
                 if p.clock.len() >= 5 {
                     p.clock.clear();
                 }
-                p.clock.push(c);
-                if p.clock.len() == 2 && c != ':' && !p.clock.contains(':') {
-                    p.clock.push(':');
+                if c == ':' {
+                    // One colon, after the hour: "9:" or "13:" (the colon
+                    // after two digits is already there).
+                    if !p.clock.is_empty() && !p.clock.contains(':') {
+                        p.clock.push(':');
+                    }
+                } else {
+                    p.clock.push(c);
+                    if p.clock.len() == 2 && !p.clock.contains(':') {
+                        p.clock.push(':');
+                    }
                 }
+                p.error = None;
             }
             KeyCode::Backspace if p.choice == 2 => {
                 p.clock.pop();
