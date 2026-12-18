@@ -1,0 +1,296 @@
+//! The player's own settings: its descriptor (printed by
+//! `radio-player settings --schema`) and the typed values read from
+//! `$RADIO_HOME/config/player.toml`.
+
+use serde_json::json;
+
+use crate::effect::RadioSound;
+use crate::settings::{Config, Descriptor};
+
+/// Group names, as the settings screen shows them.
+pub const RADIO_SOUND: &str = "Radio sound";
+pub const ON_AIR: &str = "On air";
+pub const PLAYBACK: &str = "Playback";
+
+/// The player's descriptor (settings v1).
+pub fn descriptor() -> Descriptor {
+    let number = |key: &str,
+                  label: &str,
+                  group: &str,
+                  default: f64,
+                  (min, max, step): (f64, f64, f64),
+                  unit: Option<&str>,
+                  live: bool,
+                  help: &str| {
+        let mut s = json!({
+            "key": key, "label": label, "group": group, "type": "number",
+            "default": default, "min": min, "max": max, "step": step,
+            "live": live, "help": help,
+        });
+        if let Some(unit) = unit {
+            s["unit"] = json!(unit);
+        }
+        s
+    };
+    let whole = |s: serde_json::Value| {
+        // Whole-number settings get integer defaults (written as integers).
+        let mut s = s;
+        let d = s["default"].as_f64().unwrap_or(0.);
+        s["default"] = json!(d as i64);
+        s
+    };
+    let settings = vec![
+        number(
+            "hiss",
+            "Hiss",
+            RADIO_SOUND,
+            0.5,
+            (0., 1., 0.05),
+            None,
+            true,
+            "Pink tube-radio hiss under the voice (400 Hz to 5 kHz).",
+        ),
+        number(
+            "crackle",
+            "Crackle",
+            RADIO_SOUND,
+            0.5,
+            (0., 1., 0.05),
+            None,
+            true,
+            "Random dust pops, like a worn transcription disc.",
+        ),
+        number(
+            "hum",
+            "Hum",
+            RADIO_SOUND,
+            0.2,
+            (0., 1., 0.05),
+            None,
+            true,
+            "A faint 60 Hz mains hum.",
+        ),
+        whole(number(
+            "low_cut",
+            "Band low cut",
+            RADIO_SOUND,
+            300.,
+            (200., 500., 10.),
+            Some("Hz"),
+            true,
+            "Voice below this is cut (two stacked high-passes). Higher sounds thinner.",
+        )),
+        whole(number(
+            "high_cut",
+            "Band high cut",
+            RADIO_SOUND,
+            3400.,
+            (2500., 5000., 100.),
+            Some("Hz"),
+            true,
+            "Voice above this is cut (two stacked low-passes). Lower sounds more muffled.",
+        )),
+        number(
+            "saturation",
+            "Saturation",
+            RADIO_SOUND,
+            0.5,
+            (0., 1., 0.05),
+            None,
+            true,
+            "Tube drive and grit: soft clipping plus a little bit-crush.",
+        ),
+        number(
+            "echo",
+            "Echo",
+            RADIO_SOUND,
+            0.5,
+            (0., 1., 0.05),
+            None,
+            true,
+            "Small boxy room: two short reflections (23 and 37 ms).",
+        ),
+        number(
+            "wow",
+            "Wow and flutter",
+            RADIO_SOUND,
+            0.3,
+            (0., 1., 0.05),
+            None,
+            true,
+            "Slow pitch wobble (0.6 Hz). 0 turns it off if it sounds seasick.",
+        ),
+        whole(number(
+            "min_gap_minutes",
+            "Min gap between jingles",
+            ON_AIR,
+            5.,
+            (0., 60., 1.),
+            Some("min"),
+            false,
+            "No jingle airs sooner than this after the last one ended.",
+        )),
+        whole(number(
+            "max_per_hour",
+            "Max jingles per hour",
+            ON_AIR,
+            8.,
+            (1., 30., 1.),
+            None,
+            false,
+            "Counted over the last 60 minutes from aired/.",
+        )),
+        whole(number(
+            "duck_level",
+            "Music under a jingle",
+            ON_AIR,
+            15.,
+            (0., 60., 5.),
+            Some("%"),
+            true,
+            "How loud the music stays under a jingle, in % of its loudness (15 % is about -16 dB).",
+        )),
+        number(
+            "fade_seconds",
+            "Fade time",
+            PLAYBACK,
+            0.7,
+            (0., 3., 0.1),
+            Some("s"),
+            false,
+            "Space fades out this long before pausing, and back in on resume. Ducking uses it too.",
+        ),
+    ];
+    let d: Descriptor = serde_json::from_value(json!({
+        "v": 1,
+        "track": "player",
+        "title": "Player",
+        "settings": settings,
+    }))
+    .expect("the player's descriptor is well-formed");
+    d.check().expect("the player's descriptor is valid");
+    d
+}
+
+/// The player's settings, typed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlayerSettings {
+    pub radio: RadioSound,
+    pub min_gap_minutes: f64,
+    pub max_per_hour: u32,
+    /// The music's level under a jingle, 0–1.
+    pub duck_level: f64,
+    pub fade_seconds: f64,
+}
+
+impl Default for PlayerSettings {
+    fn default() -> Self {
+        Self::from_config(
+            &descriptor(),
+            &Config {
+                path: Default::default(),
+                table: Default::default(),
+            },
+        )
+    }
+}
+
+impl PlayerSettings {
+    pub fn from_config(d: &Descriptor, c: &Config) -> Self {
+        let n = |key: &str| {
+            d.get(key)
+                .and_then(|s| c.value(s).as_f64())
+                .unwrap_or_default()
+        };
+        Self {
+            radio: RadioSound {
+                hiss: n("hiss"),
+                crackle: n("crackle"),
+                hum: n("hum"),
+                low_cut: n("low_cut"),
+                high_cut: n("high_cut"),
+                saturation: n("saturation"),
+                echo: n("echo"),
+                wow: n("wow"),
+            },
+            min_gap_minutes: n("min_gap_minutes"),
+            max_per_hour: n("max_per_hour").round().max(1.) as u32,
+            duck_level: n("duck_level") / 100.,
+            fade_seconds: n("fade_seconds"),
+        }
+    }
+
+    /// Reads `config/player.toml` (defaults if it is missing or broken).
+    pub fn load() -> Self {
+        Config::load(&crate::settings::config_path("player"))
+            .map(|c| Self::from_config(&descriptor(), &c))
+            .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_descriptor_round_trips_and_has_the_radio_group() {
+        let d = descriptor();
+        let json = serde_json::to_string_pretty(&d).unwrap();
+        assert_eq!(Descriptor::parse(&json).unwrap(), d);
+        let groups: Vec<String> = d.groups().into_iter().map(|(g, _)| g).collect();
+        assert_eq!(groups, [RADIO_SOUND, ON_AIR, PLAYBACK]);
+        let radio: Vec<&str> = d
+            .settings
+            .iter()
+            .filter(|s| s.group.as_deref() == Some(RADIO_SOUND))
+            .map(|s| s.key.as_str())
+            .collect();
+        assert_eq!(
+            radio,
+            [
+                "hiss",
+                "crackle",
+                "hum",
+                "low_cut",
+                "high_cut",
+                "saturation",
+                "echo",
+                "wow"
+            ]
+        );
+        assert!(
+            d.settings
+                .iter()
+                .filter(|s| s.group.as_deref() == Some(RADIO_SOUND))
+                .all(|s| s.live == Some(true))
+        );
+        let low = d.get("low_cut").unwrap();
+        assert_eq!((low.min, low.max), (Some(200.), Some(500.)));
+        let high = d.get("high_cut").unwrap();
+        assert_eq!((high.min, high.max), (Some(2500.), Some(5000.)));
+        assert!(
+            json.contains(r#""default": 300,"#),
+            "integers stay integers"
+        );
+    }
+
+    #[test]
+    fn defaults_and_file_values() {
+        let s = PlayerSettings::default();
+        assert_eq!(s.radio.low_cut, 300.);
+        assert_eq!(s.duck_level, 0.15);
+        assert_eq!(s.max_per_hour, 8);
+        let mut table = toml::Table::new();
+        table.insert("hiss".into(), toml::Value::Float(0.9));
+        table.insert("duck_level".into(), toml::Value::Integer(40));
+        table.insert("low_cut".into(), toml::Value::Integer(9000));
+        let c = Config {
+            path: Default::default(),
+            table,
+        };
+        let s = PlayerSettings::from_config(&descriptor(), &c);
+        assert_eq!(s.radio.hiss, 0.9);
+        assert_eq!(s.duck_level, 0.4);
+        assert_eq!(s.radio.low_cut, 500., "kept in range");
+    }
+}

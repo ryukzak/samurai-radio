@@ -3,10 +3,11 @@
 //! runs mpv's commands.
 
 use std::path::Path;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use chrono::Utc;
 use ratatui::Frame;
 use ratatui::crossterm::event::{self, Event as TermEvent, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
@@ -15,8 +16,13 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Cell, Gauge, Paragraph, Row, Table};
 
 pub use crate::app::{App, State};
-use crate::app::{Command, Key, View};
-use crate::mpv::Player;
+use crate::app::{Key, View};
+use crate::deck::{Deck, Events, PreviewResult, spawn_preview};
+use crate::form::{Form, FormKey, FormOut};
+use crate::player_settings::{self, PlayerSettings};
+use crate::settings::FileWatch;
+use crate::settings_view;
+use crate::station::{Out, Station};
 
 /// How often the resume point is saved while playing.
 pub const SAVE_EVERY: Duration = Duration::from_secs(10);
@@ -85,7 +91,7 @@ const MIN_LIST_ROWS: u16 = 5;
 
 /// Draws the screen. Returns how many list rows were visible (0 when the
 /// list is hidden), for paging.
-pub fn draw(frame: &mut Frame, app: &mut App, now: Instant) -> usize {
+pub fn draw(frame: &mut Frame, station: &mut Station, now: Instant) -> usize {
     let outer = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Double)
@@ -109,9 +115,9 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: Instant) -> usize {
         .alignment(Alignment::Center),
         header,
     );
-    draw_help(frame, app, help);
+    draw_help(frame, &station.app, help);
 
-    let list_area = match app.view {
+    let list_area = match station.app.view {
         View::NowPlaying => {
             let [_, now_area, list_area] = Layout::vertical([
                 Constraint::Length(1),
@@ -119,8 +125,8 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: Instant) -> usize {
                 Constraint::Min(0),
             ])
             .areas(body);
-            draw_now_playing(frame, app, now_area, now);
-            (list_area.height >= MIN_LIST_ROWS && !app.single_url).then_some(list_area)
+            draw_now_playing(frame, station, now_area, now);
+            (list_area.height >= MIN_LIST_ROWS && !station.app.single_url).then_some(list_area)
         }
         View::List => {
             let [_, line, list_area] = Layout::vertical([
@@ -129,18 +135,20 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: Instant) -> usize {
                 Constraint::Min(0),
             ])
             .areas(body);
-            draw_now_line(frame, app, line, now);
+            frame.render_widget(Paragraph::new(now_line(station, now)), line);
             Some(list_area)
         }
     };
     match list_area {
-        Some(area) => draw_list(frame, app, area),
+        Some(area) => draw_list(frame, &mut station.app, area),
         None => 0,
     }
 }
 
-fn draw_now_playing(frame: &mut Frame, app: &App, area: Rect, now: Instant) {
-    let [kicker, title, _, bar, status, error] = Layout::vertical([
+fn draw_now_playing(frame: &mut Frame, station: &Station, area: Rect, now: Instant) {
+    let app = &station.app;
+    let [kicker, title, _, bar, status, error, air] = Layout::vertical([
+        Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(1),
@@ -151,11 +159,7 @@ fn draw_now_playing(frame: &mut Frame, app: &App, area: Rect, now: Instant) {
     .areas(area);
     let mut top = vec![Span::styled("NOW PLAYING · music for programming", dim())];
     if !app.single_url {
-        let (place, total) = app.place();
-        top.push(Span::styled(
-            format!("   episode {place} of {total} in the list"),
-            dim(),
-        ));
+        top.push(Span::styled(format!("   {}", app.place_text()), dim()));
     }
     frame.render_widget(Paragraph::new(Line::from(top)), kicker);
     frame.render_widget(
@@ -173,6 +177,7 @@ fn draw_now_playing(frame: &mut Frame, app: &App, area: Rect, now: Instant) {
         bar,
     );
     frame.render_widget(Paragraph::new(status_line(app, now)), status);
+    frame.render_widget(Paragraph::new(air_line(station, now)), air);
     if let Some(e) = &app.last_error {
         frame.render_widget(
             Paragraph::new(Span::styled(
@@ -209,8 +214,39 @@ fn status_line(app: &App, now: Instant) -> Line<'static> {
     Line::from(spans)
 }
 
-/// The list view's one line about what is on.
-fn draw_now_line(frame: &mut Frame, app: &App, area: Rect, now: Instant) {
+/// "ON AIR · breaking fx-001-breaking · radio effect", or what the
+/// station waits for, or its latest note.
+fn air_line(station: &Station, now: Instant) -> Line<'static> {
+    if let Some(item) = station.on_air() {
+        let mut spans = vec![
+            Span::styled(
+                " ON AIR ",
+                Style::default()
+                    .fg(Color::White)
+                    .bg(Color::Red)
+                    .add_modifier(BOLD),
+            ),
+            Span::raw(format!(" {} · {}", item.kind, item.id)),
+        ];
+        if item.effect {
+            spans.push(Span::styled(" · 1930s radio effect", dim()));
+        }
+        spans.push(Span::styled(
+            format!(" · music at {:.0} %", station.settings.duck_level * 100.),
+            dim(),
+        ));
+        return Line::from(spans);
+    }
+    let text = station
+        .note(now)
+        .map(str::to_string)
+        .or_else(|| station.hold.clone().map(|h| format!("jingles: {h}")));
+    Line::from(Span::styled(text.unwrap_or_default(), dim()))
+}
+
+/// One line about what is on (the list view and the settings screen).
+pub fn now_line(station: &Station, now: Instant) -> Line<'static> {
+    let app = &station.app;
     let mut line = status_line(app, now);
     line.spans.splice(
         0..0,
@@ -220,16 +256,25 @@ fn draw_now_line(frame: &mut Frame, app: &App, area: Rect, now: Instant) {
             Span::raw(format!("   {}   ", progress_text(app))),
         ],
     );
-    frame.render_widget(Paragraph::new(line), area);
+    if let Some(item) = station.on_air() {
+        line.spans.push(Span::raw("   "));
+        line.spans.push(Span::styled(
+            format!(" ON AIR {} ", item.id),
+            Style::default()
+                .fg(Color::White)
+                .bg(Color::Red)
+                .add_modifier(BOLD),
+        ));
+    }
+    line
 }
 
 fn draw_list(frame: &mut Frame, app: &mut App, area: Rect) -> usize {
-    let (place, total) = app.place();
     let block = Block::default()
         .borders(Borders::TOP)
         .border_style(dim())
         .title(Span::styled(
-            format!(" EPISODES · now {place} of {total} · newest first "),
+            format!(" EPISODES · newest first · playing {} ", app.place_text()),
             dim(),
         ));
     let inner = block.inner(area);
@@ -291,9 +336,11 @@ fn draw_help(frame: &mut Frame, app: &App, area: Rect) {
             key("←/→"),
             Span::raw(" -30s/+30s  "),
             key("n/p"),
-            Span::raw(" next/prev episode  "),
+            Span::raw(" next/prev  "),
             key("+/-"),
-            Span::raw(" volume"),
+            Span::raw(" volume  "),
+            key("s"),
+            Span::raw(" settings"),
         ]),
         Line::from(vec![
             key("↑/↓ home/end"),
@@ -310,59 +357,133 @@ fn draw_help(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(Paragraph::new(lines), area);
 }
 
-/// Runs mpv's side of a command. False for Quit.
-fn execute(player: &Player, command: &Command) -> Result<bool> {
-    match command {
-        Command::Play { url, start } => player.play_from(url, *start)?,
-        Command::SeekTo(t) => player.seek_to(*t)?,
-        Command::SetPaused(p) => player.set_paused(*p)?,
-        Command::SetVolume(v) => player.set_volume(*v)?,
-        Command::Quit => return Ok(false),
-    }
-    Ok(true)
-}
-
-fn save(app: &App, player: &Player, state_path: Option<&Path>) {
-    if let (Some(path), Some(saved)) = (state_path, app.snapshot(player.time_pos())) {
+fn save(station: &Station, deck: &Deck, state_path: Option<&Path>) {
+    if let (Some(path), Some(saved)) = (state_path, station.app.snapshot(deck.music.time_pos())) {
         // Losing a resume point is not worth stopping the music for.
         let _ = crate::state::save(path, &saved);
     }
 }
+
+/// Which screen is up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    Player,
+    Settings,
+}
+
+/// The settings form's key for a terminal key, while the form is up.
+pub fn form_key_of(code: KeyCode, editing: bool) -> Option<FormKey> {
+    if editing {
+        return Some(match code {
+            KeyCode::Char(c) => FormKey::Char(c),
+            KeyCode::Backspace => FormKey::Backspace,
+            KeyCode::Enter => FormKey::Enter,
+            KeyCode::Esc => FormKey::Cancel,
+            _ => return None,
+        });
+    }
+    Some(match code {
+        KeyCode::Up | KeyCode::Char('k') => FormKey::Up,
+        KeyCode::Down | KeyCode::Char('j') => FormKey::Down,
+        KeyCode::Left | KeyCode::Char('h') => FormKey::Left,
+        KeyCode::Right | KeyCode::Char('l') => FormKey::Right,
+        KeyCode::Enter => FormKey::Enter,
+        KeyCode::Tab => FormKey::NextTab,
+        KeyCode::BackTab => FormKey::PrevTab,
+        KeyCode::Char('r') => FormKey::Reset,
+        KeyCode::Char('v') => FormKey::Preview,
+        _ => return None,
+    })
+}
+
+/// How often the player's config file is checked for outside changes.
+const WATCH_EVERY: Duration = Duration::from_secs(1);
 
 /// Runs the UI until q, starting the current episode at `start` seconds.
 /// Saves the resume point to `state_path` every [`SAVE_EVERY`] and on the
 /// way out. `ratatui::init` puts the terminal back on panic; the terminal
 /// is also restored on every return path here.
 pub fn run(
-    player: &Player,
-    events: &Receiver<crate::mpv::Event>,
-    mut app: App,
+    deck: &Deck,
+    events: &Events,
+    mut station: Station,
+    mut form: Form,
     start: f64,
     state_path: Option<&Path>,
 ) -> Result<()> {
-    player.set_volume(app.volume)?;
-    execute(player, &app.start(start))?;
+    let mut logs = vec![];
+    let run_all = |outs: Vec<Out>, logs: &mut Vec<serde_json::Value>| -> Result<bool> {
+        for out in &outs {
+            if !deck.run(out, logs)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    run_all(station.start(start, Instant::now()), &mut logs)?;
+    let (preview_tx, preview_rx) = channel::<PreviewResult>();
+    let player_toml = crate::settings::config_path("player");
+    let mut watch = FileWatch::new(&player_toml);
+    let mut last_watch = Instant::now();
     let mut terminal = ratatui::init();
     let mut last_save = Instant::now();
     let mut page = 10;
+    let mut screen = Screen::Player;
     let result = (|| -> Result<()> {
         loop {
-            while let Ok(event) = events.try_recv() {
-                if let Some(command) = app.apply(&event) {
-                    execute(player, &command)?;
+            let now = Instant::now();
+            while let Ok(event) = events.music.try_recv() {
+                let outs = station.music_event(&event);
+                run_all(outs, &mut logs)?;
+            }
+            while let Ok(event) = events.segment.try_recv() {
+                let outs = station.segment_event(&event, Instant::now());
+                run_all(outs, &mut logs)?;
+            }
+            while let Ok((track, result)) = preview_rx.try_recv() {
+                let outs = match result {
+                    Ok(path) => station.preview(&track, path, false, Instant::now()),
+                    Err(why) => {
+                        form.say_now(format!("preview failed: {why}"));
+                        vec![]
+                    }
+                };
+                run_all(outs, &mut logs)?;
+            }
+            if last_watch.elapsed() >= WATCH_EVERY {
+                last_watch = Instant::now();
+                if watch.changed(&player_toml) {
+                    form.reload("player");
+                    let outs = station.set_settings(PlayerSettings::load(), Instant::now());
+                    run_all(outs, &mut logs)?;
+                }
+            }
+            run_all(station.tick(Instant::now(), Utc::now()), &mut logs)?;
+            // The deck's verdicts on filter changes: shown as a note.
+            for log in logs.drain(..) {
+                if log["mpv"].as_str().is_some_and(|v| v != "success") {
+                    form.say_now(format!("mpv refused a filter change: {}", log["mpv"]));
                 }
             }
             if last_save.elapsed() >= SAVE_EVERY {
-                save(&app, player, state_path);
+                save(&station, deck, state_path);
                 last_save = Instant::now();
             }
-            terminal.draw(|f| {
-                let shown = draw(f, &mut app, Instant::now());
-                if shown > 0 {
-                    page = shown.saturating_sub(1).max(1);
+            terminal.draw(|f| match screen {
+                Screen::Player => {
+                    let shown = draw(f, &mut station, Instant::now());
+                    if shown > 0 {
+                        page = shown.saturating_sub(1).max(1);
+                    }
                 }
+                Screen::Settings => settings_view::draw(f, &form, &station, Instant::now()),
             })?;
-            if !event::poll(Duration::from_millis(200))? {
+            let wait = if station.busy(now) {
+                RAMP_TICK
+            } else {
+                IDLE_TICK
+            };
+            if !event::poll(wait)? {
                 continue;
             }
             let TermEvent::Key(press) = event::read()? else {
@@ -371,30 +492,96 @@ pub fn run(
             if press.kind != KeyEventKind::Press {
                 continue;
             }
+            let ctrl_c =
+                press.code == KeyCode::Char('c') && press.modifiers.contains(KeyModifiers::CONTROL);
+            if screen == Screen::Settings && !ctrl_c {
+                if let Some(k) = form_key_of(press.code, form.editing.is_some()) {
+                    match form.key(k) {
+                        FormOut::Nothing => {}
+                        FormOut::Changed { track, .. } => {
+                            if track == "player"
+                                && let Some(config) = form.config("player")
+                            {
+                                let new = PlayerSettings::from_config(
+                                    &player_settings::descriptor(),
+                                    config,
+                                );
+                                let outs = station.set_settings(new, Instant::now());
+                                run_all(outs, &mut logs)?;
+                                watch.changed(&player_toml); // our own write
+                            }
+                        }
+                        FormOut::Preview { track, argv } => {
+                            form.say_now(format!("rendering a {track} preview..."));
+                            spawn_preview(track, argv, preview_tx.clone());
+                        }
+                        FormOut::PreviewEffect => {
+                            match crate::segments::latest_effect_audio(&station.spool.segments) {
+                                Some(audio) => {
+                                    let outs = station.preview("player", audio, true, Instant::now());
+                                    run_all(outs, &mut logs)?;
+                                }
+                                None => form.say_now(
+                                    "no am_1930s segment in segments/ to preview the radio sound with",
+                                ),
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if form.editing.is_some() {
+                    continue;
+                }
+                if matches!(press.code, KeyCode::Esc | KeyCode::Char('s')) {
+                    screen = Screen::Player;
+                    continue;
+                }
+            } else if press.code == KeyCode::Char('s') {
+                form.rediscover_missing();
+                screen = Screen::Settings;
+                continue;
+            }
             let Some(key) = key_of(press.code, press.modifiers) else {
                 continue;
             };
+            if screen == Screen::Settings
+                && !matches!(
+                    key,
+                    Key::Quit
+                        | Key::PlayPause
+                        | Key::VolumeUp
+                        | Key::VolumeDown
+                        | Key::Next
+                        | Key::Previous
+                )
+            {
+                continue;
+            }
             // The list keys open the list when it does not fit under now
             // playing.
             if matches!(key, Key::Up | Key::Down | Key::Home | Key::End | Key::Enter)
-                && app.view == View::NowPlaying
-                && !app.single_url
+                && station.app.view == View::NowPlaying
+                && !station.app.single_url
                 && terminal.size()?.height < list_fits_from()
             {
-                app.view = View::List;
+                station.app.view = View::List;
                 continue;
             }
-            if let Some(command) = app.key(key, player.time_pos(), page)
-                && !execute(player, &command)?
-            {
+            let outs = station.key(key, deck.music.time_pos(), page, Instant::now());
+            if !run_all(outs, &mut logs)? {
                 return Ok(());
             }
         }
     })();
-    save(&app, player, state_path);
+    save(&station, deck, state_path);
+    let _ = run_all(station.shutdown(Instant::now()), &mut logs);
     ratatui::restore();
     result
 }
+
+/// Poll timeouts: fast while a volume ramp runs, else a few times a second.
+const RAMP_TICK: Duration = Duration::from_millis(30);
+const IDLE_TICK: Duration = Duration::from_millis(200);
 
 /// The terminal height from which the list shows under now playing.
 fn list_fits_from() -> u16 {
@@ -403,14 +590,14 @@ fn list_fits_from() -> u16 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::app::tests::episodes;
     use crate::mpv::Event;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
-    fn app() -> App {
+    pub(crate) fn app() -> App {
         let mut a = App::new(episodes(80), 2, "feed: fetched now".into(), 70);
         a.start(0.);
         a.apply(&Event::Playing);
@@ -419,13 +606,23 @@ mod tests {
         a
     }
 
+    pub(crate) fn station_of(app: App) -> Station {
+        let spool = crate::station::Spool {
+            segments: "/nonexistent/segments".into(),
+            aired: "/nonexistent/aired".into(),
+        };
+        Station::new(app, PlayerSettings::default(), spool, Instant::now())
+    }
+
     fn screen(app: &mut App, w: u16, h: u16) -> String {
+        let mut station = station_of(app.clone());
         let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
         terminal
             .draw(|f| {
-                draw(f, app, Instant::now());
+                draw(f, &mut station, Instant::now());
             })
             .unwrap();
+        *app = station.app;
         terminal
             .backend()
             .buffer()
@@ -461,18 +658,19 @@ mod tests {
             &[
                 "SAMURAI RADIO",
                 "Episode 78: Artist 78",
-                "episode 3 of 80 in the list",
+                "#78 · 3rd newest of 80",
                 "23:10 / 1:04:07",
                 "state: PLAYING",
                 "vol 70",
-                "EPISODES · now 3 of 80 · newest first",
+                "EPISODES · newest first · playing #78 · 3rd newest of 80",
+                "s settings",
                 "▶  78 Artist 78",
                 "now 23:10 / 1:04:07",
                 "80 Artist 80",
                 "1:01:20",
                 "space play/pause",
                 "←/→ -30s/+30s",
-                "n/p next/prev episode",
+                "n/p next/prev",
                 "+/- volume",
                 "enter play it",
                 "l list",

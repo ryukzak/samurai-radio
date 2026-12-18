@@ -83,6 +83,10 @@ pub enum View {
 /// How long a sent seek counts as unfinished if mpv never confirms it.
 pub const SEEK_PATIENCE: Duration = Duration::from_secs(2);
 
+/// After this many episodes fail to load in a row, the player stops
+/// skipping (the network is probably down).
+pub const MAX_FAILURES: u32 = 3;
+
 /// How long a "+30s" / "volume 70" note stays on screen.
 pub const FLASH_FOR: Duration = Duration::from_millis(1500);
 
@@ -114,6 +118,8 @@ pub struct App {
     /// A seek mpv has not finished yet, and when it was sent: the next
     /// ←/→ counts from it. It lapses after [`SEEK_PATIENCE`].
     pending_seek: Option<(f64, Instant)>,
+    /// Episodes that failed to load one after the other.
+    pub failures_in_row: u32,
 }
 
 impl App {
@@ -140,6 +146,7 @@ impl App {
             flash: None,
             start_at: 0.,
             pending_seek: None,
+            failures_in_row: 0,
         }
     }
 
@@ -174,6 +181,17 @@ impl App {
     /// length: (3, 80) for "3 of 80".
     pub fn place(&self) -> (usize, usize) {
         (self.current + 1, self.episodes.len())
+    }
+
+    /// "#78 · 3rd newest of 80" ("#80 · newest of 80" for the first).
+    pub fn place_text(&self) -> String {
+        let (place, total) = self.place();
+        let number = self.episode().number;
+        if place == 1 {
+            format!("#{number} · newest of {total}")
+        } else {
+            format!("#{number} · {} newest of {total}", ordinal(place))
+        }
     }
 
     pub fn loaded(&self) -> bool {
@@ -235,6 +253,7 @@ impl App {
             }
             Event::Playing => {
                 self.loaded = true;
+                self.failures_in_row = 0;
                 self.pending_seek = None;
                 self.state = self.settled();
             }
@@ -274,7 +293,21 @@ impl App {
             Event::Ended(End::Failed(why)) => {
                 self.loaded = false;
                 let why = self.last_error.clone().unwrap_or_else(|| why.clone());
-                self.state = State::Error(why);
+                self.failures_in_row += 1;
+                if self.single_url || self.failures_in_row >= MAX_FAILURES {
+                    let why = if self.single_url {
+                        why
+                    } else {
+                        format!("{why} ({} failed in a row, stopped)", self.failures_in_row)
+                    };
+                    self.state = State::Error(why);
+                } else {
+                    let failed = self.episode().number;
+                    let next = playlist::next_index(self.current, self.episodes.len());
+                    let command = self.play_index(next, 0.);
+                    self.note(format!("#{failed} failed ({why}), skipped"));
+                    return Some(command);
+                }
             }
             Event::Error(message) => self.last_error = Some(message.clone()),
             Event::Exited(words) => {
@@ -294,6 +327,10 @@ impl App {
     /// Takes in a key. `now` is mpv's exact position, when known (seeks
     /// count from it). `page` is how many list rows a page is.
     pub fn key(&mut self, key: Key, now: Option<f64>, page: usize) -> Option<Command> {
+        if matches!(key, Key::PlayPause | Key::Next | Key::Previous | Key::Enter) {
+            // The listener chose: a fresh count of failures.
+            self.failures_in_row = 0;
+        }
         match key {
             Key::Quit => Some(Command::Quit),
             Key::PlayPause => match self.state {
@@ -417,6 +454,18 @@ impl App {
     }
 }
 
+/// 1st, 2nd, 3rd, 4th, 11th, 12th, 13th, 21st...
+pub fn ordinal(n: usize) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
+}
+
 fn hint(episode: &Episode) -> Option<f64> {
     episode.duration_seconds.map(|d| d as f64)
 }
@@ -476,11 +525,13 @@ pub(crate) mod tests {
         a.apply(&Event::Buffering(false));
         assert_eq!(a.state, State::Playing);
         a.apply(&Event::Error("Failed to open x".into()));
+        let skip = a.apply(&Event::Ended(End::Failed("loading failed".into())));
+        assert!(matches!(skip, Some(Command::Play { .. })), "skipped");
         assert_eq!(
-            a.apply(&Event::Ended(End::Failed("loading failed".into()))),
-            None
+            a.flash(Instant::now()),
+            Some("#80 failed (Failed to open x), skipped")
         );
-        assert_eq!(a.state, State::Error("Failed to open x".into()));
+        assert_eq!(a.current, 1);
         a.apply(&Event::Loading);
         assert_eq!(a.state, State::Loading);
         assert_eq!(a.position, 0.);
@@ -646,12 +697,58 @@ pub(crate) mod tests {
             a.key(Key::PlayPause, None, 10),
             Some(Command::SetPaused(false))
         );
-        a.apply(&Event::Ended(End::Failed("x".into())));
+        for _ in 0..MAX_FAILURES {
+            a.apply(&Event::Ended(End::Failed("x".into())));
+        }
         assert_eq!(
             play_of(a.key(Key::PlayPause, None, 10)).0,
-            "https://example.invalid/3.mp3"
+            "https://example.invalid/1.mp3"
         );
         assert_eq!(a.key(Key::Quit, None, 10), Some(Command::Quit));
+    }
+
+    #[test]
+    fn failed_episodes_are_skipped_until_three_in_a_row() {
+        let mut a = App::new(episodes(80), 0, String::new(), 100);
+        a.start(0.);
+        let fail = |a: &mut App| a.apply(&Event::Ended(End::Failed("loading failed".into())));
+        assert_eq!(play_of(fail(&mut a)).0, "https://example.invalid/79.mp3");
+        assert_eq!(play_of(fail(&mut a)).0, "https://example.invalid/78.mp3");
+        assert_eq!(fail(&mut a), None, "the third in a row stops");
+        assert_eq!(
+            a.state,
+            State::Error("loading failed (3 failed in a row, stopped)".into())
+        );
+        assert_eq!(a.current, 2);
+        // n starts a fresh count.
+        a.key(Key::Next, None, 10);
+        assert!(fail(&mut a).is_some());
+        // One that plays resets it too.
+        a.apply(&Event::Playing);
+        assert_eq!(a.failures_in_row, 0);
+        // A single URL never skips.
+        let mut one = App::single("/tmp/x.m4a", 100);
+        one.start(0.);
+        assert_eq!(fail(&mut one), None);
+        assert_eq!(one.state, State::Error("loading failed".into()));
+    }
+
+    #[test]
+    fn place_and_ordinals() {
+        let ord: Vec<String> = [1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 80, 101, 111]
+            .map(ordinal)
+            .into();
+        assert_eq!(
+            ord,
+            [
+                "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "80th",
+                "101st", "111th"
+            ]
+        );
+        let mut a = App::new(episodes(80), 2, String::new(), 100);
+        assert_eq!(a.place_text(), "#78 · 3rd newest of 80");
+        a.play_index(0, 0.);
+        assert_eq!(a.place_text(), "#80 · newest of 80");
     }
 
     #[test]
