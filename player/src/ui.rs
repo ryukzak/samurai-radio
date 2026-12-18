@@ -3384,4 +3384,79 @@ mod tests {
         println!("  settings: {line}");
         assert!(line.contains("· config.toml: reloaded "), "{screen}");
     }
+
+    /// R0 safety net: the whole screen at 80 x 24 and 170 x 60, compared with
+    /// tests/snapshots/ui-<w>x<h>.txt after the clock is masked (`HH:MM`
+    /// digits, "N min ago"). `UPDATE_SNAPSHOTS=1 cargo test --lib snapshot`
+    /// rewrites them; a refactor must leave them byte-identical.
+    #[test]
+    fn screen_snapshots_at_80x24_and_170x60() {
+        for (w, h) in [(80u16, 24u16), (170, 60)] {
+            let mut r = rig(&format!("snapshot-{w}"));
+            r.ui.size = (w, h);
+            let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+            let home = r.home.clone();
+            terminal.draw(|f| r.ui.draw(f, &home)).unwrap();
+            let buf = terminal.backend().buffer().clone();
+            let mut screen = String::new();
+            for y in 0..h {
+                let mut skip = 0;
+                let mut line = String::new();
+                for x in 0..w {
+                    if skip > 0 {
+                        skip -= 1;
+                        continue;
+                    }
+                    let sym = buf[(x, y)].symbol();
+                    skip = sym.width().saturating_sub(1);
+                    line.push_str(sym);
+                }
+                screen.push_str(line.trim_end());
+                screen.push('\n');
+            }
+            let screen = mask_clock(&screen);
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("tests/snapshots/ui-{w}x{h}.txt"));
+            if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, &screen).unwrap();
+            }
+            let want = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+                panic!("{}: {e} (UPDATE_SNAPSHOTS=1 writes it)", path.display())
+            });
+            assert!(
+                screen == want,
+                "{w}x{h} screen differs from {}:\n{screen}",
+                path.display()
+            );
+        }
+    }
+
+    /// Masks what depends on the wall clock: every digit of an `H:MM` or
+    /// `HH:MM(:SS)` time and of a date-time stamp in an id becomes `#`.
+    fn mask_clock(s: &str) -> String {
+        let c: Vec<char> = s.chars().collect();
+        let mut out = c.clone();
+        let digit = |i: usize| c.get(i).is_some_and(|d| d.is_ascii_digit());
+        for i in 0..c.len() {
+            if c[i] == ':' && digit(i + 1) && digit(i + 2) && i > 0 && digit(i - 1) {
+                let mut j = i;
+                while j > 0 && digit(j - 1) && i - (j - 1) <= 2 {
+                    j -= 1;
+                    out[j] = '#';
+                }
+                out[i + 1] = '#';
+                out[i + 2] = '#';
+            }
+        }
+        // Ids stamped with the date and time: hand-20261218-205329.
+        for (i, &ch) in c.iter().enumerate() {
+            if ch == '-' && i >= 8 && (i - 8..i).all(digit) && (i + 1..i + 7).all(digit) {
+                for k in (i - 8..i).chain(i + 1..i + 7) {
+                    out[k] = '#';
+                }
+            }
+        }
+        out.into_iter().collect()
+    }
 }

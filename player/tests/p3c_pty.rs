@@ -6,13 +6,10 @@
 //! config.toml, clicks do nothing and q (the key) still quits.
 //! Silent (--ao null) and offline (a generated tone).
 
-use std::fs::File;
-use std::io::{Read as _, Write as _};
-use std::os::fd::{FromRawFd as _, OwnedFd};
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+mod common;
+use common::Tui;
+use std::io::Write as _;
+use std::path::PathBuf;
 
 /// The wide screen's key bar (its last row).
 const BAR: &str = "space play/pause  ←/→ seek (jingle ±5s)  k skip jingle  n/b next/prev  +/- vol  p playlist  j studio  tab focus  ↑/↓ pick  a add here  [/] ±1 min  s settings  q quit  ";
@@ -20,117 +17,6 @@ const BAR: &str = "space play/pause  ←/→ seek (jingle ±5s)  k skip jingle  
 /// 1-based column of `word` in the key bar (every character is one column).
 fn column(word: &str) -> usize {
     BAR[..BAR.find(word).unwrap()].chars().count() + 1
-}
-
-struct Tui {
-    child: Child,
-    input: File,
-    output: Arc<Mutex<Vec<u8>>>,
-}
-
-impl Tui {
-    fn start(home: &Path) -> Tui {
-        let mut master = 0;
-        let mut slave = 0;
-        let mut size = libc::winsize {
-            ws_row: 60,
-            ws_col: 170,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        };
-        // SAFETY: openpty fills two fresh descriptors.
-        let rc = unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &mut size,
-            )
-        };
-        assert_eq!(rc, 0, "openpty");
-        // SAFETY: each dup is a new descriptor owned by one Stdio / File.
-        let io = |fd| unsafe { OwnedFd::from_raw_fd(libc::dup(fd)) };
-        let child = Command::new(env!("CARGO_BIN_EXE_radio-player"))
-            .args([
-                "--url",
-                "av://lavfi:sine=frequency=220:sample_rate=44100",
-                "--ao",
-                "null",
-            ])
-            .env("RADIO_HOME", home)
-            .env("TERM", "xterm-256color")
-            .stdin(Stdio::from(io(slave)))
-            .stdout(Stdio::from(io(slave)))
-            .stderr(Stdio::from(io(slave)))
-            .spawn()
-            .unwrap();
-        // SAFETY: closing our copy of the slave; the child has its own.
-        unsafe { libc::close(slave) };
-        let input = File::from(io(master));
-        let mut reader = File::from(unsafe { OwnedFd::from_raw_fd(master) });
-        let output = Arc::new(Mutex::new(vec![]));
-        let sink = output.clone();
-        std::thread::spawn(move || {
-            let mut buf = [0u8; 65536];
-            while let Ok(n) = reader.read(&mut buf) {
-                if n == 0 {
-                    break;
-                }
-                sink.lock().unwrap().extend_from_slice(&buf[..n]);
-            }
-        });
-        Tui {
-            child,
-            input,
-            output,
-        }
-    }
-
-    fn len(&self) -> usize {
-        self.output.lock().unwrap().len()
-    }
-
-    /// Waits until the output since `from` contains `what` (or the time is up).
-    fn wait_for(&self, from: usize, what: &[u8], secs: u64) -> bool {
-        let end = Instant::now() + Duration::from_secs(secs);
-        while Instant::now() < end {
-            let out = self.output.lock().unwrap();
-            if out[from.min(out.len())..]
-                .windows(what.len())
-                .any(|w| w == what)
-            {
-                return true;
-            }
-            drop(out);
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        false
-    }
-
-    /// A left click (press and release) at a 1-based column and row.
-    fn click(&mut self, x: usize, y: usize) {
-        write!(self.input, "\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m").unwrap();
-        self.input.flush().unwrap();
-    }
-
-    fn exited(&mut self, secs: u64) -> Option<std::process::ExitStatus> {
-        let end = Instant::now() + Duration::from_secs(secs);
-        while Instant::now() < end {
-            if let Some(s) = self.child.try_wait().unwrap() {
-                return Some(s);
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        None
-    }
-}
-
-impl Drop for Tui {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
 }
 
 fn home(name: &str) -> PathBuf {
