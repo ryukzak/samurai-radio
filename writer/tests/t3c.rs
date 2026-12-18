@@ -683,3 +683,26 @@ fn polish_keeps_the_when_words_and_knows_when_the_draft_was_written() {
     let args = std::fs::read_to_string(&log).unwrap();
     assert!(args.contains("The draft was written at "), "{args}");
 }
+
+/// W-5: a roundup's length grows 5 s per item after the first (from the news length setting,
+/// 18 s by default), and the template keeps close to it.
+#[test]
+fn a_roundup_is_sized_for_its_items_and_the_template_fits() {
+    let t = dir("roundup-size");
+    let (r, base) = repo(&t);
+    for (n, w) in [
+        ("player", "seek and resume with a long list of small fixes"),
+        ("voice", "the announcer on Metal and a faster render"),
+        ("writer", "merge news after a restart and the polish verb"),
+        ("integration", "the live station and its supervisor"),
+        ("docs", "the about page and the history"),
+    ] {
+        merge(&r, n, w);
+    }
+    let s = written(&news(&t.join("home"), &r, &base, &t.join("out"), true));
+    assert_eq!(s.len(), 1);
+    let target = s[0]["target_seconds"].as_f64().unwrap();
+    assert_eq!(target, 38.0, "18 s + 4 × 5 s");
+    let words = s[0]["text"].as_str().unwrap().split_whitespace().count() as f64;
+    assert!(words <= target * 2.5 * 1.2, "{words} words for {target} s");
+}
