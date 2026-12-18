@@ -198,8 +198,13 @@ fn airs_by_priority_with_the_live_effect_and_fades() {
         between.windows(2).all(|w| w[1] < w[0]),
         "ramps down: {between:?}"
     );
+    // The first volume line after on_air (other lines may come between).
+    let ducked = run.events[air..]
+        .iter()
+        .find(|e| e["event"] == "volume")
+        .expect("a volume line after on_air");
     assert!(
-        (run.events[air + 1]["music"].as_f64().unwrap() - 53.13).abs() < 0.01,
+        (ducked["music"].as_f64().unwrap() - 53.13).abs() < 0.01,
         "15 % ducked"
     );
     assert_eq!(run.events[back]["volume"], 100.0);
