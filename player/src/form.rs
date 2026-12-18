@@ -294,8 +294,11 @@ impl Form {
                         *broken = None;
                     }
                     Err(e) => {
-                        errors.push(format!("{e:#} (kept the last good values)"));
-                        *broken = Some(format!("{e:#}"));
+                        // One line: the parser's first line says where.
+                        let why = format!("{e:#}");
+                        let why = why.lines().next().unwrap_or("").trim().to_string();
+                        errors.push(format!("{why} (kept the last good values)"));
+                        *broken = Some(why);
                     }
                 }
             }

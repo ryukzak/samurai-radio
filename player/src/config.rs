@@ -45,7 +45,7 @@ pub fn path() -> PathBuf {
 /// A track's table from the file's text (empty when absent). Dotted
 /// settings (`a.b`) live in sub-tables, as in TOML.
 pub fn track_table(text: &str, track: &str) -> Result<toml::Table> {
-    let all: toml::Table = text.parse().context("config.toml is not valid TOML")?;
+    let all: toml::Table = text.parse().context("not valid TOML")?;
     match all.get(track) {
         None => Ok(toml::Table::new()),
         Some(toml::Value::Table(t)) => Ok(t.clone()),
@@ -56,7 +56,7 @@ pub fn track_table(text: &str, track: &str) -> Result<toml::Table> {
 /// Reads a track's table from the file (a missing file: empty).
 pub fn read_track(path: &Path, track: &str) -> Result<toml::Table> {
     match std::fs::read_to_string(path) {
-        Ok(text) => track_table(&text, track).with_context(|| path.display().to_string()),
+        Ok(text) => track_table(&text, track),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(toml::Table::new()),
         Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
     }
@@ -1136,7 +1136,8 @@ mod tests {
         let (errors, _) = form.reload_all();
         println!("  broken: {errors:?}");
         assert!(
-            errors[0].contains("not valid TOML") && errors[0].contains("kept the last good values")
+            errors[0].starts_with("not valid TOML: TOML parse error at line 3")
+                && errors[0].ends_with("(kept the last good values)")
         );
         assert_eq!(hiss(&form), 0.5);
         assert!(!form.file_status.as_ref().unwrap().1);

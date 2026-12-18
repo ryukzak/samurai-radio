@@ -2065,4 +2065,66 @@ mod tests {
         assert!(screen.contains("is not owner/name"), "{screen}");
         println!("  -> \"not-a-repo\" refused: not owner/name");
     }
+
+    #[test]
+    fn an_outside_edit_of_config_toml_applies_live() {
+        println!("config.toml edited outside (as the 1 s watch sees it):");
+        let mut r = rig("reload");
+        let path = r.home.join("config.toml");
+        let mut warned = Default::default();
+        std::fs::write(&path, "[player]\nhiss = 0.2 # quieter\nvolume_knob = 11\n").unwrap();
+        r.ui.reload_config(&mut warned);
+        assert_eq!(r.ui.station.settings.radio.hiss, 0.2);
+        let log: Vec<String> =
+            r.ui.station
+                .log_lines
+                .iter()
+                .map(|(_, t)| t.clone())
+                .collect();
+        println!("  LOG: {log:?}");
+        assert!(
+            log.iter()
+                .any(|l| l == "config.toml: unknown key [player] volume_knob (ignored)")
+        );
+        assert!(
+            log.iter()
+                .any(|l| l == "config.toml: reloaded, player settings applied")
+        );
+        // Warned once only.
+        r.ui.reload_config(&mut warned);
+        let n =
+            r.ui.station
+                .log_lines
+                .iter()
+                .filter(|(_, t)| t.contains("volume_knob"))
+                .count();
+        assert_eq!(n, 1);
+        // Broken: the last good values stay; the settings screen says why.
+        std::fs::write(&path, "[player]\nhiss = 0.9\nwow = [\n").unwrap();
+        r.ui.reload_config(&mut warned);
+        assert_eq!(r.ui.station.settings.radio.hiss, 0.2);
+        r.press(KeyCode::Char('s'));
+        let screen = r.draw();
+        let line = screen
+            .lines()
+            .find(|l| l.contains("q quit"))
+            .unwrap_or("")
+            .trim();
+        println!("  settings: {line}");
+        assert!(
+            line.contains("config.toml: not valid TOML: TOML parse error at line 3, column 8"),
+            "{screen}"
+        );
+        std::fs::write(&path, "[player]\nhiss = 0.6\n").unwrap();
+        r.ui.reload_config(&mut warned);
+        assert_eq!(r.ui.station.settings.radio.hiss, 0.6);
+        let screen = r.draw();
+        let line = screen
+            .lines()
+            .find(|l| l.contains("q quit"))
+            .unwrap_or("")
+            .trim();
+        println!("  settings: {line}");
+        assert!(line.contains("· config.toml: reloaded "), "{screen}");
+    }
 }
