@@ -1578,7 +1578,7 @@ pub(crate) mod tests {
             "PLAYING",
             "next jingle in 12 min",
             "TIMELINE",
-            "♪  NEWS  written by hand · text only - press v",
+            "♪  NEWS  written by hand · text only - press v · ✎ just now",
             "“¡Buenas noches, señoras y señores! ¿Listos para la música?”",
             "#78 continues from 35:",
             "♪  ROUTINE·station id  station-id · ready 0:02 (library)",

@@ -206,11 +206,12 @@ fn item_row(at: DateTime<Local>, item: Item, input: &Input) -> (Row, f64, String
             let info = j
                 .map(|j| j.info.clone())
                 .unwrap_or_else(|| KindInfo::of(&e.kind));
-            let mut row = Row::new(
-                Some(at),
-                Tone::Jingle,
-                format!("{} · {}", e.title, voice_state(j, input.progress)),
-            );
+            let mut text = format!("{} · {}", e.title, voice_state(j, input.progress));
+            // When it was written (relative under 4 hours).
+            if let Some(c) = j.and_then(|j| j.created) {
+                text.push_str(&format!(" · ✎ {}", written(c, input.now)));
+            }
+            let mut row = Row::new(Some(at), Tone::Jingle, text);
             row.badge = Some((info.badge(), info.kind));
             row.detail = j
                 .map(|j| j.first_line().to_string())
