@@ -77,6 +77,15 @@ samurai-radio jingle [NAME|all|--text "..."]
 Without Homebrew: `make install PREFIX=$HOME/.local` (and `make uninstall PREFIX=...`). See
 [packaging/](packaging/) for the formula and the release steps.
 
+## Release
+
+From a clean master that matches origin: `scripts/release.sh <major|minor|patch|X.Y.Z>`. It runs
+fmt, clippy and tests for the three crates, asks, then sets the version in `player/`, `writer/`
+and `voice/` (`Cargo.toml` and `Cargo.lock`), commits "Release X.Y.Z", tags `vX.Y.Z` and pushes.
+The tag starts `.github/workflows/release.yml`: it builds and installs the tag, creates the GitHub
+release, and bumps the formula in ryukzak/homebrew-tap with `scripts/bump-formula.sh`. The first
+release is `scripts/release.sh 0.0.1` (the version is already set, so it only tags and pushes).
+
 ## Run it (from a checkout)
 
 ```sh
