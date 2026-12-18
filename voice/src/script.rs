@@ -108,6 +108,25 @@ pub struct Script {
     pub routine: Option<Routine>,
     #[serde(default)]
     pub covers: Option<Covers>,
+    /// Writer-desk fields (contract v1, optional). The voice never interprets them: it copies
+    /// them unchanged into the segment.
+    #[serde(flatten)]
+    pub desk: Desk,
+}
+
+/// Optional writer-desk fields that pass through script -> segment untouched.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Desk {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub air_hint: Option<serde_json::Value>,
 }
 
 /// Ids become file names, so they must match the contract pattern `^[A-Za-z0-9._-]{1,120}$`
@@ -188,6 +207,12 @@ pub struct Segment {
     pub kind: Kind,
     pub priority: u8,
     pub expires_at: String,
+    /// When the jingle text was generated: the script's created_at, copied as is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    /// When the voice finished rendering the audio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voiced_at: Option<String>,
     pub audio: String,
     pub duration_seconds: f64,
     pub loudness_lufs: f64,
@@ -198,6 +223,8 @@ pub struct Segment {
     pub routine: Option<Routine>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub covers: Option<Covers>,
+    #[serde(flatten)]
+    pub desk: Desk,
 }
 
 pub fn segment_path(dir: &Path, id: &str) -> PathBuf {
@@ -425,6 +452,8 @@ mod tests {
             kind: Kind::StationId,
             priority: 10,
             expires_at: "2030-01-01T00:00:00Z".into(),
+            created_at: None,
+            voiced_at: None,
             audio: "x.wav".into(),
             duration_seconds: 1.5,
             loudness_lufs: -16.0,
@@ -432,8 +461,20 @@ mod tests {
             effect: Some("am_1930s".into()),
             routine: None,
             covers: None,
+            desk: Desk::default(),
         };
         let j = serde_json::to_value(&s).unwrap();
+        for k in [
+            "created_at",
+            "voiced_at",
+            "title",
+            "draft",
+            "origin",
+            "replaces",
+            "air_hint",
+        ] {
+            assert!(j.get(k).is_none(), "{k} must be absent when unset");
+        }
         assert_eq!(j["effect"], "am_1930s");
         assert_eq!(j["kind"], "station_id");
         s.effect = None;

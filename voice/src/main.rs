@@ -360,6 +360,7 @@ fn cmd_preview(text: &str, device: &str) -> Result<()> {
         text: text.to_string(),
         routine: None,
         covers: None,
+        desk: Default::default(),
     };
     if s.text.trim().is_empty() {
         bail!("nothing to say: text is empty");
