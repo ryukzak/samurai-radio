@@ -185,7 +185,9 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
     draw_timeline(frame, &plan, studio, timeline_area);
     let [studio_area, station_area, log_area] = Layout::vertical([
         Constraint::Min(12),
-        Constraint::Length(5),
+        Constraint::Length(
+            5 + u16::from(update_line(view.home, view.local.with_timezone(&Utc)).is_some()),
+        ),
         Constraint::Length(10),
     ])
     .areas(right);
@@ -1123,6 +1125,12 @@ fn draw_station(frame: &mut Frame, station: &Station, studio: &Studio, view: &Vi
     let utc = view.local.with_timezone(&Utc);
     let width = inner.width.saturating_sub(12) as usize;
     let mut lines = vec![];
+    if let Some((text, ok)) = update_line(view.home, utc) {
+        lines.push(Line::from(vec![
+            Span::styled(fit("update", 8), Style::default().add_modifier(BOLD)),
+            Span::styled(fit(&text, width), if ok { Style::default() } else { red() }),
+        ]));
+    }
     for track in ["writer", "voice"] {
         let (mut text, ok) = worker_line(view.home, track, utc);
         let running: Vec<String> = studio
@@ -1220,6 +1228,50 @@ fn draw_keys(frame: &mut Frame, area: Rect) {
         spans.push((Span::raw(format!(" {what}  ")), None));
     }
     frame.render_widget(Paragraph::new(hot_line(area, spans)), area);
+}
+
+/// The live station (make station): "on master a71ee43 since 14:33 · building 5d1c2e0…",
+/// "error: build failed …". None when the station supervisor is not running.
+pub fn update_line(home: &Path, now: DateTime<Utc>) -> Option<(String, bool)> {
+    let bytes = std::fs::read(home.join("status/station.status.json")).ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let state = v["state"].as_str().unwrap_or("?");
+    if state == "stopped" {
+        return None;
+    }
+    let message = v["message"].as_str().unwrap_or("");
+    let since = std::fs::read(home.join("state/station.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .map(|s| {
+            let commit: String = s["last_commit"]
+                .as_str()
+                .unwrap_or("")
+                .chars()
+                .take(7)
+                .collect();
+            let at = s["last_start"]
+                .as_str()
+                .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+                .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
+                .unwrap_or_default();
+            format!("master {commit} since {at} · ")
+        })
+        .unwrap_or_default();
+    let age = v["updated_at"]
+        .as_str()
+        .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| (now - t.with_timezone(&Utc)).num_seconds())
+        .unwrap_or(0);
+    let stale = if age > 300 {
+        " (station not answering)"
+    } else {
+        ""
+    };
+    Some((
+        format!("{since}{state} · {message}{stale}"),
+        state != "error" && stale.is_empty(),
+    ))
 }
 
 #[cfg(test)]
