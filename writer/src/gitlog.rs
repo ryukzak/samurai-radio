@@ -234,39 +234,16 @@ impl Repo {
         let mut ev = Vec::new();
 
         // 1. Merges into the default branch (first-parent line only: the trunk's own story).
-        for (sha, parents, ts, subj) in self.log(&[
+        for c in self.log(&[
             &default,
             "--first-parent",
             "--merges",
             &since_arg,
             &until_arg,
         ])? {
-            if parents.len() < 2 {
-                continue;
+            if let Some(e) = self.merge_event(&default, c) {
+                ev.push(e);
             }
-            let range = format!("{}..{}", parents[0], parents[1]);
-            let merged = self.log(&["--no-merges", &range]).unwrap_or_default();
-            let branch = merged_branch_name(&subj).unwrap_or_else(|| "a side branch".into());
-            ev.push(GitEvent {
-                id: hash_id(GitKind::Merge, &sha),
-                kind: GitKind::Merge,
-                title: format!(
-                    "Merge {branch} into {default} ({} commits): {subj}",
-                    merged.len()
-                ),
-                subject: branch,
-                // The merge message's own summary ("Merge x: what it brings") leads the details.
-                details: subj
-                    .split_once(": ")
-                    .map(|(_, tail)| tail.to_string())
-                    .into_iter()
-                    .chain(merged.iter().take(8).map(|c| c.3.clone()))
-                    .collect(),
-                count: merged.len(),
-                ts,
-                score: 0,
-                commits: vec![],
-            });
         }
 
         // 2. Commits made straight on the default branch (no merge), batched.
@@ -310,38 +287,10 @@ impl Repo {
         }
 
         // 4. Tags (creation date: tagger date for annotated, commit date for light tags).
-        let tags = self.git(&[
-            "for-each-ref",
-            "--format=%(refname:short)%1f%(creatordate:iso-strict)%1f%(objectname)%1f%(contents:subject)",
-            "refs/tags",
-        ])?;
-        for l in tags.lines() {
-            let f: Vec<&str> = l.splitn(4, FS).collect();
-            if f.len() < 4 {
-                continue;
+        for e in self.tag_events(&[])? {
+            if e.ts >= since && e.ts <= now {
+                ev.push(e);
             }
-            let Ok(ts) = DateTime::parse_from_rfc3339(f[1]) else {
-                continue;
-            };
-            let ts = ts.with_timezone(&Utc);
-            if ts < since || ts > now {
-                continue;
-            }
-            ev.push(GitEvent {
-                id: hash_id(GitKind::Tag, &format!("{}\0{}", f[0], f[2])),
-                kind: GitKind::Tag,
-                title: format!("Tag {}", f[0]),
-                subject: f[0].to_string(),
-                details: if f[3].is_empty() {
-                    vec![]
-                } else {
-                    vec![f[3].to_string()]
-                },
-                count: 0,
-                ts,
-                score: 0,
-                commits: vec![],
-            });
         }
 
         // 5. Linked worktrees (the main one is the repo itself, never news).
@@ -357,6 +306,135 @@ impl Repo {
                 .then(a.id.cmp(&b.id))
         });
         Ok(ev)
+    }
+
+    /// Whether `rev` names a commit in this repo (a full or abbreviated sha, or a ref).
+    pub fn has_commit(&self, rev: &str) -> bool {
+        !rev.is_empty()
+            && !rev.starts_with('-')
+            && self
+                .git(&[
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    &format!("{rev}^{{commit}}"),
+                ])
+                .is_ok()
+    }
+
+    /// The full sha of `rev` (a commit).
+    pub fn resolve(&self, rev: &str) -> Result<String> {
+        if rev.starts_with('-') {
+            bail!("bad commit {rev:?}");
+        }
+        Ok(self
+            .git(&[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{rev}^{{commit}}"),
+            ])
+            .with_context(|| format!("unknown commit {rev}"))?
+            .trim()
+            .to_string())
+    }
+
+    /// The common git dir: clones differ, worktrees of one clone share it.
+    pub fn common_dir(&self) -> Result<PathBuf> {
+        let d = self.git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+        let p = PathBuf::from(d.trim());
+        Ok(std::fs::canonicalize(&p).unwrap_or(p))
+    }
+
+    /// T3c: what landed on the default branch since commit `from`: its first-parent merges
+    /// (oldest first) and the tags on the new commits (`--merged` the default branch, not merged
+    /// in `from`). Same ids as [`Repo::events`], so the watch worker's and these never differ.
+    pub fn merges_since_commit(&self, from: &str, now: DateTime<Utc>) -> Result<Vec<GitEvent>> {
+        let from = self.resolve(from)?;
+        let default = self.default_branch()?;
+        let range = format!("{from}..{default}");
+        let mut ev: Vec<GitEvent> = self
+            .log(&[&range, "--first-parent", "--merges", "--reverse"])?
+            .into_iter()
+            .filter_map(|c| self.merge_event(&default, c))
+            .collect();
+        let mut tags = self.tag_events(&[
+            &format!("--merged={default}"),
+            &format!("--no-merged={from}"),
+        ])?;
+        tags.sort_by(|a, b| a.ts.cmp(&b.ts).then(a.id.cmp(&b.id)));
+        ev.extend(tags);
+        for e in &mut ev {
+            e.score = score(e, now);
+        }
+        Ok(ev)
+    }
+
+    /// A first-parent merge commit as a [`GitKind::Merge`] event (`None` for a non-merge).
+    fn merge_event(&self, default: &str, c: Commit) -> Option<GitEvent> {
+        let (sha, parents, ts, subj) = c;
+        if parents.len() < 2 {
+            return None;
+        }
+        let range = format!("{}..{}", parents[0], parents[1]);
+        let merged = self.log(&["--no-merges", &range]).unwrap_or_default();
+        let branch = merged_branch_name(&subj).unwrap_or_else(|| "a side branch".into());
+        Some(GitEvent {
+            id: hash_id(GitKind::Merge, &sha),
+            kind: GitKind::Merge,
+            title: format!(
+                "Merge {branch} into {default} ({} commits): {subj}",
+                merged.len()
+            ),
+            subject: branch,
+            // The merge message's own summary ("Merge x: what it brings") leads the details.
+            details: subj
+                .split_once(": ")
+                .map(|(_, tail)| tail.to_string())
+                .into_iter()
+                .chain(merged.iter().take(8).map(|c| c.3.clone()))
+                .collect(),
+            count: merged.len(),
+            ts,
+            score: 0,
+            commits: vec![],
+        })
+    }
+
+    /// Tags (filtered by extra `for-each-ref` args) as [`GitKind::Tag`] events, any date.
+    fn tag_events(&self, filter: &[&str]) -> Result<Vec<GitEvent>> {
+        let mut args = vec![
+            "for-each-ref",
+            "--format=%(refname:short)%1f%(creatordate:iso-strict)%1f%(objectname)%1f%(contents:subject)",
+        ];
+        args.extend_from_slice(filter);
+        args.push("refs/tags");
+        let mut v = Vec::new();
+        for l in self.git(&args)?.lines() {
+            let f: Vec<&str> = l.splitn(4, FS).collect();
+            if f.len() < 4 {
+                continue;
+            }
+            let Ok(ts) = DateTime::parse_from_rfc3339(f[1]) else {
+                continue;
+            };
+            v.push(GitEvent {
+                id: hash_id(GitKind::Tag, &format!("{}\0{}", f[0], f[2])),
+                kind: GitKind::Tag,
+                title: format!("Tag {}", f[0]),
+                subject: f[0].to_string(),
+                details: if f[3].is_empty() {
+                    vec![]
+                } else {
+                    vec![f[3].to_string()]
+                },
+                count: 0,
+                ts: ts.with_timezone(&Utc),
+                score: 0,
+                commits: vec![],
+            });
+        }
+        Ok(v)
     }
 
     /// Who committed in the window (all branches, no merges, bots left out): (name, commits),

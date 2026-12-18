@@ -34,6 +34,9 @@ pub struct WatchSettings {
     pub breaking_score: u32,
     /// T3b: the repo weather report looks back this many hours.
     pub weather_window_hours: u32,
+    /// T3c: a story younger than this many hours is told relative to the writing time ("twenty
+    /// minutes ago"); older ones by the time of day or the day ("yesterday evening").
+    pub relative_hours: f64,
     /// T3: when the daily retro is due (local "HH:MM"); used by later automation only.
     pub retro_daily_at: String,
     /// T3: weekday of the weekly retro (mon..sun); used by later automation only.
@@ -61,6 +64,7 @@ impl Default for WatchSettings {
             roundup_max_branches: 6,
             breaking_score: crate::news::DEFAULT_BREAKING_SCORE,
             weather_window_hours: 6,
+            relative_hours: crate::when::DEFAULT_RELATIVE_HOURS,
             retro_daily_at: "17:30".into(),
             retro_weekly_day: "fri".into(),
         }
@@ -110,6 +114,8 @@ pub fn descriptor() -> Value {
               "min": 0, "max": 101, "step": 1, "live": false, "help": "Git events scoring at least this are breaking news (priority 90, airs first); the rest are plain news (priority 50). 85 = fresh merges into the main branch and release tags. 101 = never breaking." },
             { "key": "weather_window_hours", "label": "Repo weather looks back", "group": "Routine", "type": "number", "default": d.weather_window_hours,
               "min": 1, "max": 48, "step": 1, "unit": "h", "live": false, "help": "The weather in the repos (CI, pull requests, commits) covers this many hours: green builds are sunny, red ones storms." },
+            { "key": "relative_hours", "label": "Relative times under", "group": "Words", "type": "number", "default": d.relative_hours,
+              "min": 0, "max": 24, "step": 0.5, "unit": "h", "live": false, "help": "Every jingle says when its story happened. Younger than this: relative to the moment of writing (\"twenty minutes ago\"); older: the time of day or the day (\"at half past nine this morning\", \"yesterday evening\"). 0 = always the time of day." },
             { "key": "retro_daily_at", "label": "Daily retro at", "group": "Retro", "type": "text", "default": d.retro_daily_at,
               "live": false, "help": "Local time (HH:MM) of the look back at the day. Not automatic yet: run `radio-writer retro --period day` from the studio." },
             { "key": "retro_weekly_day", "label": "Weekly retro on", "group": "Retro", "type": "choice", "default": d.retro_weekly_day,
@@ -154,6 +160,7 @@ const KEYS: &[(&str, KeyKind)] = &[
     ("roundup_max_branches", KeyKind::Num(1.0, 100.0)),
     ("breaking_score", KeyKind::Num(0.0, 101.0)),
     ("weather_window_hours", KeyKind::Num(1.0, 168.0)),
+    ("relative_hours", KeyKind::Num(0.0, 168.0)),
     ("retro_daily_at", KeyKind::Text),
     ("retro_weekly_day", KeyKind::Choice(&WEEKDAYS)),
 ];
@@ -314,6 +321,9 @@ pub fn from_table(
     }
     if let Some(n) = num(t, "weather_window_hours") {
         s.weather_window_hours = n.round() as u32;
+    }
+    if let Some(n) = num(t, "relative_hours") {
+        s.relative_hours = n;
     }
     if let Some(v) = t.get("retro_daily_at").and_then(|v| v.as_str()) {
         s.retro_daily_at = v.trim().to_string();
@@ -481,6 +491,7 @@ mod tests {
             "roundup_max_branches",
             "breaking_score",
             "weather_window_hours",
+            "relative_hours",
             "retro_daily_at",
             "retro_weekly_day",
         ] {

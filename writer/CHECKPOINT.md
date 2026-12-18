@@ -1,272 +1,210 @@
-# Writer track: checkpoint T3b "One config.toml, live" (writer part) + "Weather in the repos"
+# Writer track: checkpoint T3c "News after a restart", "Polish my draft", "Say when"
 
-Branch `track/writer`, merged with master at `6f3df9b`. Code commit `6932d1f`. Only `writer/` changed.
-The writer now reads `$RADIO_HOME/config.toml` (contracts/README.md "Settings (v1)") instead of
-`writer.toml` and `config/writer.toml`. The weather report is now about the repos, not the sky.
+Branch `track/writer` (up to date with master `a71ee43`). Only `writer/` changed.
+
+Three things the user asked for:
+
+1. "after restart ... news about what we merged before last rerun" -> `git-news --since-commit <sha> --air-asap`.
+2. "When I manually write a jingle -- i would like to adjust my draft by claude" -> `polish`.
+3. "Add to jingle generation time (if less than 4 hour -- related)" -> every generated jingle says
+   WHEN its story happened: relative under 4 hours, the time of day or the day beyond.
 
 ## Try it
 
 ```
-cd writer && make demo-t3b             # migration, live reload, the repo weather (claude words, real gh)
-cd writer && make demo-t3b OFFLINE=1   # same with template words (gh is still asked for CI)
+cd writer && make demo-t3c             # real claude words + a real polish
+cd writer && make demo-t3c OFFLINE=1   # template words, a stub claude for polish
 ```
 
-The demo uses a throwaway `RADIO_HOME`. It never touches `~/.samurai-radio` or the repo.
-
-## ACTION NEEDED: your config.toml has a typo on line 1
-
-`~/.samurai-radio/config.toml` starts with a stray `r` before the first `#`
-(`r# Samurai Radio settings: ...`). Because of it, the file does not parse:
-
-```
-$ radio-writer --home ~/.samurai-radio config
-~/.samurai-radio/config.toml: config.toml does not parse: line 1, column 2: expected `.`, `=`
-```
-
-Delete that `r`. I did not change your file. With the `r` removed (I checked a scratch copy), the
-writer reads it with one warning:
-
-```
-warning: writer.sources.filters.excluded_allow_bot_releases: unknown key, ignored
-repos (4):
-  HealthSamurai/sansara        GitHub news, CI weather + local git news (12 clones)
-  atomic-ehr/codegen           GitHub news, CI weather + local git news (1 clone)
-  ryukzak/wtf                  GitHub news, CI weather + local git news (1 clone)
-  ryukzak/samurai-radio        GitHub news, CI weather + local git news (9 clones)
-sources: orgs [HealthSamurai], blog on
-weather window 6 h, languages ru,es
-```
-
-`excluded_allow_bot_releases = true` looks like two lines that got merged: `excluded_repos = []` and
-`allow_bot_releases = true`. Both are defaults, so you can delete the line or split it.
+The demo uses a throwaway repo and `RADIO_HOME` in `$TMPDIR`. It never touches `~/.samurai-radio`
+or the repo.
 
 ## What was built
 
-### config.toml: reading (`src/cfgfile.rs`, `src/settings.rs`)
+### 1. `radio-writer git-news --since-commit <sha> [--air-asap]` (`src/merges.rs`)
 
-- **`[writer]`** holds the flat settings from the descriptor.
-  - A missing key means the default.
-  - An unknown key gives a warning, and so do old `weather_*` keys.
-  - A wrong type, an out-of-range value or bad TOML is an error. The program keeps its last good
-    values and reports the line and column, e.g.
-    `config.toml does not parse: line 1, column 2: …`.
-  - The range check uses the worker's hard limits, which are wider than the TUI form. For
-    example, `interval_seconds` accepts 1 to 86400, because the tests use 1 s.
-- **`[[writer.repos]]`** lists the repos, each with an optional `github = "owner/name"` and an
-  optional `paths`.
-  - `paths` is one folder or a list. `~` and globs are expanded. A glob only matches git
-    checkouts, so `~/src/sansara-*` skips a `sansara-notes` folder.
-  - Clones are de-duplicated by their real path. The same commit seen in several clones counts
-    once (by event id for news, by hash for the weather).
-  - `github` feeds the GitHub collectors (`collect`, `preview`, `dump-fixtures`) and the CI
-    weather. `paths` feeds local git news (`watch`) and the weather's commit counts.
-  - The old `[writer] repos = "a, b"` still works, with a warning.
-- **`[writer.sources.*]`** replaces the old top-level writer.toml: `github`, `events`, `filters`,
-  `blog` and `collect`. Unknown keys give warnings. `[writer.sources.github] repos` still works,
-  with a warning.
-- **`radio-writer config`** is new. It prints the file's status and its warnings. For each repo it
-  shows the paths, every clone the paths expand to (`git` or `NOT A GIT REPO`, plus its origin)
-  and the news it gives.
+- Looks in every repo path of config.toml `[[writer.repos]]` plus `--repo` (default: the current
+  repo). A repo that does not know `<sha>` is skipped; clones of one repo count once.
+- Items: the merges on the first-parent line of the default branch after `<sha>`, plus tags on the
+  new commits.
+- Up to 3 items: one `news` script each, with the watch worker's id (`git-merge-<hex>`), so the
+  worker never announces the same merge again. More than 3: ONE roundup `git-merges-<hex of the
+  member ids>`, with `covers` (oldest..newest item, label "the 5 changes since the last restart")
+  and one `sources` entry per item.
+- `--air-asap`: `"air_asap": true` and priority 95 (only the intro, 100, airs first).
+- Re-running is idempotent: an item is skipped when it is in the ledger
+  `state/writer/merge-news.json`, or its script is already in `scripts/`, `segments/` or `aired/`.
+  "nothing new to announce: no script written" on stderr, exit 0.
+- Unknown `<sha>`: `error: unknown commit "...": not in <dirs>`, exit 2.
+- Words by Claude, template fallback (as before). `integration/station.sh` detects the flag with
+  `git-news --help | grep -q -- --since-commit` (a test keeps that true), so after this merge it
+  uses the real flag instead of `--since 1h`.
 
-### Live reload
+### 2. `radio-writer polish` (`src/polish.rs`): for the player's jingle editor (P3e)
 
-- `ConfigWatch` checks the file's mtime and size at most once a second. The watch worker applies
-  every change live.
-- A bad edit puts this at the front of the worker's status:
-  `config.toml: <error> (keeping the last good settings); …`. It also goes to the worker log.
-  Fixing the file clears it.
-- One-shot commands read the file once at start.
+```
+radio-writer polish --kind K [--routine R] (--text T | --text-file F | --text-file - | --json-in SCRIPT)
+                    [--instruction "make it funnier"] [--target-seconds N] [--language ru,es]
+```
 
-### Migration
+- Prints ONE line of JSON on stdout: `{"text": "...", "notes": "...", "seconds": 10.8}`. It writes
+  no file.
+- Claude rewrites the draft with the house style (`llm::HOUSE_STYLE`, the same 1930s mid-Atlantic
+  announcer). The prompt lists the facts that must stay: links, numbers, names, Cyrillic phrases.
+  It asks for at most `target * 2.5` words; the default length comes from the kind (news 20 s,
+  breaking 18, routine 10, station id / time check 6, retro 30). Phrases in the team languages are
+  kept untranslated and spelled correctly.
+- A name or link that the reply lost is flagged in `notes` ("Check: the draft's "Anna Petrova" is
+  not in the text.").
+- `--json-in`: the script's `text`, `kind`, `routine` and `target_seconds` are the defaults; its
+  `created_at` tells Claude when the time words were true.
+- No template fallback. Exit 4 (one line on stderr) when there is no claude, it fails, times out
+  or is not signed in. Exit 5 when the reply is not the asked JSON.
 
-The first writer command that finds no config.toml creates one from `writer.toml` and
-`config/writer.toml`:
+How the player should call it (P3e), for example from the "write a jingle" editor:
 
-- The header comment is the one from the contract fixture.
-- `[writer]` lists every setting, each under its descriptor comment:
-  `# <label>: <help> (<range>, default <d>).` Changed values are live lines. The rest are
-  commented-out defaults. Old values that are invalid are dropped.
-- `github.repos` and the old paths become `[[writer.repos]]`. A path joins a repo's entry when its
-  `origin` remote points at that repo. Otherwise it gets its own paths-only entry.
-- The other tables go under `[writer.sources]`.
-- `[player]` and `[voice]` are copied as they are from `config/player.toml` and
-  `config/voice.toml`, under the comment "radio-<track> owns this table". Those two files are left
-  in place.
-- The writer's old files are renamed to `*.migrated`.
+```
+radio-writer --home "$RADIO_HOME" polish --kind news --text-file - --instruction "make it funnier"
+  (draft on stdin)
+-> exit 0, stdout: {"text":"...","notes":"...","seconds":17.2}
+-> exit 4, stderr: error: polish needs the Claude CLI: ...       (show it, keep the draft)
+-> exit 5, stderr: error: claude's reply is malformed: ...       (offer "try again")
+```
 
-Safety rules:
+To edit an existing script: `radio-writer polish --json-in <scripts/x.script.json> [--instruction ...]`.
+The player then writes the new `text` into its own script copy. A call takes 5 to 30 s, so run it
+off the UI thread.
 
-- **Race-safe:** the finished file is hard-linked into place, which fails if the file already
-  exists, so the first program wins and the others just read its file. A test starts 8 threads at
-  once, 5 times, and checks for exactly one creator and no leftover tmp files.
-- **An existing config.toml is never rewritten.** If it has no `[writer]` table (another program
-  created it) and the old writer files still exist, the writer section is appended once. Your
-  real file has `[writer]`, so nothing happens to it and your old files stay where they are.
+### 3. Every jingle says when (`src/when.rs`, setting `relative_hours`, default 4)
 
-### Writing (`radio-writer setup`)
-
-- The wizard now saves `[writer.sources.*]` and `[[writer.repos]]` with toml_edit:
-  - only keys that changed are written
-  - comments, key order and the other tables stay as they were
-  - repo entries that are still listed keep their tables and comments
-  - saved with tmp + rename, and only if nobody changed the file in the meantime
-- After you pick repos, it scans `~/src` two levels deep (`--src-dir`, `--no-local`) for checkouts
-  whose origin is one of them, and offers the new ones (all checked; `--yes` takes them all).
-- If you deselect a GitHub repo that has local paths, its paths stay as a paths-only entry.
-
-### Weather in the repos (`src/weather.rs`, `radio-writer routine weather`)
-
-Open-Meteo is gone: the network code, the recorded reply, and the `weather_city`, `weather_lat`
-and `weather_lon` settings. The new setting is `weather_window_hours` (default 6, range 1 to 48).
-`--window-hours` overrides it.
-
-Data per repo, over the window:
-
-- **CI** (`gh run list`): all green is sunny. A workflow whose latest run on a branch is red is a
-  storm. Flaky runs (one commit both red and green, or green only on a re-run) are scattered
-  showers, and so are red runs that cleared up.
-- **Pull requests** (`gh pr list --state all`): merged PRs mean the pressure is rising. Five or
-  more open PRs is a front moving in.
-- **Local git** (every clone, `git log --all`, collapsed by hash): commits are the wind (a light
-  breeze, a gentle breeze, a stiff wind, a gale). Reverts and merge conflicts are lightning.
-- A repo with none of these is calm seas in its harbour.
-- A local merge "Merge pull request #41 …" and GitHub's PR #41 count as one merged PR.
-
-How it runs:
-
-- Without `gh`, or for a repo `gh` cannot see, the report says "no CI reports" and goes on.
-- With no repos configured, the command uses the git repo it runs in. With none, it exits 3.
-- Claude writes the words, with the template as fallback. Every repo name must appear verbatim.
-- The script is `routine/weather`, priority 20, id `routine-weather-YYYYMMDD-HH`, and expires
-  after 3 h. There is one `sources` entry per repo: `github` when gh data was used, else `git`.
-- Repos are ordered storms first, calm last. Calm repos share one sentence.
-
-### T3 verifier minors
-
-- **Retro labels.** A retro for a past `--now` day now has `covers.label` "on Friday" and is
-  spoken as "a look back at Friday". Weeks are "this week", "last week" or "the week of
-  November 30".
-- **No empty summary.** A quiet retro's source title is "… summary: a quiet period, no commits",
-  never "summary: ".
-- **No "Flash" in routine or retro.** Every routine and retro prompt now ends with "Do not open
-  with "Flash" or "This just in": this is not news." If claude still opens with "Flash!", it is
-  removed and the next word is capitalised (`news::no_flash`). "Flashing lights …" is left alone.
+- Less than `relative_hours` before the moment of writing: relative words. "just a moment ago"
+  (< 2 min), "just a few minutes ago" (< 13 min), "twenty minutes ago", "half an hour ago",
+  "about an hour and a half ago", "about four hours ago" (half hours, rounded).
+- Older: the time of day or the day, in local time. "at half past nine this morning", "at two
+  o'clock in the small hours", "yesterday evening", "early yesterday morning", "on Tuesday
+  afternoon", "last week, on Friday", "on the eighteenth of November".
+- In the Claude prompt: each item carries its when-words, the event time and the writing time
+  ("It happened twenty minutes ago (event time Friday 18 December 2026, 13:40; this is written at
+  Friday 18 December 2026, 14:00).", or `[when: ...]` per roundup line), plus the rule ("if it
+  happened less than four hours before the time of writing, say it relative to now ...; if it is
+  older, give the time of day or the day ...; never read out digits, dates or time zones").
+- In the templates: the same words ("The voice track was merged into the main line about an hour
+  and a half ago, ..."; roundups give each item its own).
+- Covered: `git-news` (single and `--since-commit`), the watch worker's news and roundups, and
+  `polish`. Polish keeps every time mention pointing at the same moment, and restates it as of now.
+  Example: a script written at 12:10 that says "just landed", polished at 14:40, becomes "about
+  two and a half hours ago".
+- `relative_hours = 0` in `[writer]` = always the time of day. It is in the settings descriptor
+  (group "Words", 0 to 24 h, step 0.5); the parser accepts 0 to 168.
+- Not covered: the repo weather already says its window ("since half past eleven"), and retro and
+  routine jingles have no single event. No GitHub event is turned into a script yet (the GitHub
+  collectors only fill the store), so nothing changed there.
 
 ## How it was tested (real output)
 
-`make test`: all 91 tests pass (lib 39; t3b 9; watch 6; t3 3; git_news 5; llm 2; offline 18;
-preview 9), and contracts/validate.py finds 0 errors in every output dir.
-`ci/run.sh writer`: fmt, clippy -D warnings, build, test, cargo-deny: PASS. `ci/run.sh shell`
-and `ci/run.sh hygiene` also pass. The new dependencies are `toml_edit` 0.22 (already in the lock
-through `toml`) and `glob` 0.3.
+`make test`: all 114 tests pass (lib 47; t3c 15; git_news 5; llm 2; offline 18; preview 9; t3 3;
+t3b 9; watch 6). contracts/validate.py finds 0 errors in every output dir, including
+`target/test-t3c/{singles,roundup,when}/out`. `cargo fmt --check` and
+`cargo clippy --all-targets -- -D warnings` are clean.
 
-New tests in `tests/t3b.rs`, offline: no claude, no gh, no network.
+New tests:
 
-- **Migration from fixture files** (writer.toml + config/writer.toml with a bad `phrase_chance`
-  + player/voice). Checks:
-  - every descriptor key is in the file, under a comment that starts with its label and contains
-    "default"
-  - exactly `max_per_hour` and `languages` are live, and the bad value is not carried over
-  - a clone with origin `git@github.com:HealthSamurai/hyper-fhir-studio.git` joined its entry
-  - the other folder became a paths-only entry
-  - the sources moved, and `[player]`/`[voice]` were copied
-  - `*.migrated` renames happened, and a second run changes nothing
-- **Concurrency:** 8 threads × 5 rounds, exactly one creator. An existing file stays byte for
-  byte the same. A player-made file without `[writer]` gets the section appended, once. A fresh
-  home gets a file of commented defaults.
-- **Reload:**
-  - an in-place same-size write and a rename are both picked up in ≤ 1.3 s
-  - four bad edits (wrong type, out of range, broken TOML, bad `github`) each keep the old
-    values and give a "keeping the last good settings" note
-  - fixing the file applies it, and an unknown key is only a warning
-- **Wizard save** on the contract fixture: a clone under `src/` is found by its origin and offered
-  for `atomic-ehr/codegen`. Checks:
-  - orgs, blog and the repos are written
-  - `[player]` and `[voice]` are byte-identical
-  - the hand-written comments, including the trailing `# every local clone; globs allowed`, are
-    still there
-  - a repo that is no longer chosen keeps its paths
-  - saving again reports 0 changes
-- **Repo weather** from recorded `gh` JSON (`tests/data/repo-weather/`) and a git repo built with
-  fixed dates. The repo has two clones (one matched by a glob) and a non-repo folder. The test
-  checks the whole template text and the sources:
+- `src/when.rs` (unit): 10 min, 20 min, 90 min, 3 h 59 (relative, "about four hours ago"), 4 h 01
+  ("at ten o'clock this morning"), yesterday ("yesterday evening", "early yesterday morning"), 3
+  days ("on Tuesday afternoon"), last week ("last week, on Friday"), a month. The window as a
+  setting (1 h, 0, 24 h), and the prompt rule and line.
+- `tests/t3c.rs` (throwaway git repos, stub `claude` on PATH, never the real one):
+  - since-commit: singles with air_asap and watch ids; more than 3 = one roundup; a rerun writes
+    nothing; one more merge = one single; already voiced or aired = skipped; the config.toml
+    repos are searched; unknown sha = exit 2; the station's `--help` detection.
+  - when: merges dated 26 h ago, 90 min ago and now get "yesterday ...", "about an hour and a half
+    ago" and "just a moment ago". With `relative_hours = 0` in config.toml there is no " ago". The
+    roundup template has one when per item. The Claude prompt contains the event time, the writing
+    time and the rule.
+  - polish: the instruction, length, facts, languages, draft and house style are in the call; the
+    default length comes from the kind; lost facts are flagged; `--json-in`; exit 4 (missing, and
+    `is_error` "Not logged in"); exit 5 (prose, no `text`, non-JSON); time words are kept, and
+    the draft's `created_at` is passed.
 
-  > And now the weather in the repos! A storm front over codegen: two red builds since eleven
-  > o'clock. A front is moving in: six pull requests open. Sunny skies over sansara, eleven green
-  > builds and a gentle breeze of commits. Pressure is rising with two merged pull requests.
-  > Lightning on the horizon: one revert! Calm seas at the wtf harbour. That's the weather in the
-  > repos on Samurai Radio. Back to the music!
-
-  Here the local merge of PR #41 and GitHub's #41 count once (2 merged, not 3), and the 7 commits
-  are counted once across the two clones. A 2-hour window turns codegen calm.
-- **Exit 3** when there are no repos and no git repo.
-- **Watch tests** now write `config.toml` `[writer]` (including the rename reload).
-- **The T3 retro test** no longer depends on today's date.
-
-`make demo-t3b` (real claude, real gh, this machine; `$H` = the throwaway home):
+`make demo-t3c` with the real claude (abridged):
 
 ```
-== 1. migration: an old-style home at $H
-created $H/config.toml from the old settings ($H/config/writer.toml -> $H/config/writer.toml.migrated, $H/writer.toml -> $H/writer.toml.migrated)
-$H/config.toml: ok
-repos (3):
-  HealthSamurai/sansara        GitHub news, CI weather
-  atomic-ehr/codegen           GitHub news, CI weather
-  ryukzak/samurai-radio        GitHub news, CI weather + local git news (1 clone)
-    paths: /Users/samurai/src/samurai-radio
-      git ~/src/samurai-radio, origin ryukzak/samurai-radio
-config.toml, the [writer] part:
-  | [writer]
-  | # Look back: Events older than this are never news (1 to 30 days, default 2).
-  | # since_days = 2
-  | ...
-  | # Most jingles per hour: Rate limit on news scripts (the station intro does not count). Extra news waits for the next hour (1 to 30, default 6).
-  | max_per_hour = 4
-  | ...
-  | # Repo weather looks back: The weather in the repos (CI, pull requests, commits) covers this many hours: green builds are sunny, red ones storms (1 to 48 h, default 6).
-  | # weather_window_hours = 6
+== 1. a station repo: base commit, then 4 merges (26 h, 90 min, 20 min ago, now) and a tag
+--- git-merges-1ad83752a89e5c6e (news, ~37.0 s) ---
+Flash! Ladies and gentlemen, Samurai Radio is back on the air with a fresh build and a bundle of
+news! Yesterday afternoon, the player learned to seek, keep a playlist and resume where it left
+off. About an hour and a half ago, the announcer's voice moved onto the graphics chip. Twenty
+minutes ago, the writer learned to gather the news after a restart. Just a moment ago, the station
+learned to restart itself when new work is merged... and version zero point three point zero, the
+live station, has arrived! Back to the music!
+1 files checked, 0 errors
 
-== 2. live reload: radio-writer watch (offline words, scan every hour)
-  status: idle     watching 1 repo, 37 events today, 0/4 scripts this hour, last scan 1 s ago
-  edited in place: max_per_hour = 2
-  status: idle     watching 1 repo, 37 events today, 0/2 scripts this hour, last scan 2 s ago
-  bad edit: max_per_hour = "lots"
-  status: idle     config.toml: writer.max_per_hour: want a number, got string (keeping the last good settings); watching 1 repo, 37 events today, 0/2 scripts this hour, last scan 4 s ago
-  fixed: max_per_hour = 3
-  status: idle     watching 1 repo, 37 events today, 0/3 scripts this hour, last scan 5 s ago
+== 2. the same range again: 5 item(s), 0 new, 5 already announced
+  nothing new to announce: no script written
+one more merge, then a restart: 6 item(s), 1 new, 5 already announced
+--- git-merge-4a2f0f8a1b8fe954 (news, ~18.0 s) ---
+Flash! Ladies and gentlemen, Samurai Radio is back on the air with something new! Just a moment
+ago, the workshop's writers delivered a brand new about page, telling the story of who we are and
+how we came to be. And now... back to the music!
 
-== 3. the weather in the repos (last 6 h; words: claude)
-  samurai-radio      sky: scattered showers, 2 green builds, 3 red builds, 157 commits, 19 merged, 0 pull requests open, 0 opened
-  sansara            sky: fair, 0 green builds, 0 red builds, 0 commits, 1 merged, 18 pull requests open, 6 opened
-  codegen            sky: calm, 0 green builds, 0 red builds, 0 commits, 2 pull requests open, 0 opened
---- routine-weather-20261218-15 (routine, ~19.0 s) ---
-And now the weather in the repos... Over samurai-radio, scattered showers: two green builds, three red, a wind of 157 commits, and 19 merges lifting the pressure. sansara stays fair, with 18 pull requests open, a front moving in. codegen lies calm in harbour. Back to the music!
+¡Buen trabajo, amigos!
+an unknown commit:
+error: unknown commit "0123456789abcdef": not in .../repo
+exit code 2
+
+== 3. polish a hand-written draft
+draft: hey everyone, Anna shipped the new player today. 3 panels now and resume finally works.
+docs: https://github.com/ryukzak/samurai-radio . Отличная работа!
+$ radio-writer polish --kind news --text "$DRAFT" --instruction "make it funnier" --language ru,es
+{"text":"Flash! This just in, ladies and gentlemen! Earlier today, Anna shipped the new player...
+three panels now, and resume finally works. Yes, finally! Wander off mid-tune and it waits for you
+like a faithful old hound.\n\nThe documents are at https://github.com/ryukzak/samurai-radio.
+Отличная работа!","notes":"I rewrote it as a 1930s bulletin and added a 'faithful old hound' joke
+about resume. I kept 'today' as 'earlier today', and the link and Russian sign-off are exactly as
+written (42 words).","seconds":17.2}
+no claude at all:
+error: polish needs the Claude CLI: start /nonexistent/claude (is Claude Code installed and signed in?): No such file or directory (os error 2)
+exit code 4
 ```
 
-The same run over your real repo list (a scratch copy of your config.toml with the `r` removed;
-12 sansara clones and 9 samurai-radio worktrees collapsed), words by claude, valid script:
+`polish --json-in fx-010` (created_at 12:10Z, "just landed") at about 14:40Z, real claude:
 
-> And now the weather in the repos... samurai-radio sees scattered showers, two green builds,
-> three red, a gale of 157 commits and 19 merges raising pressure. sansara stays fair, one commit,
-> one merge, 18 open pull requests rolling in. codegen and wtf... calm seas. Back to the music!
+```
+{"text":"Flash! ... About two and a half hours ago, the player landed on master: seek, playlist and
+resume, in one mighty merge! ... Back to the music!","notes":"I swapped the opener for a punchier
+'Flash!' and restated 'just landed' as 'about two and a half hours ago', since it happened at ten
+past one. ...","seconds":10.8}
+```
 
-## Decisions needed
+A draft with a clock time ("voice track merged at 13:05 ... thanks Ivan!"):
 
-1. **Fix line 1 of your config.toml** (see above). Until then every writer command reports the
-   parse error and uses the defaults (one-shot commands) or its last good settings (watch).
-2. **The player TUI still writes `config/writer.toml`.** The writer no longer reads that file, so
-   TUI edits of writer settings have no effect until the player's CFG part lands. That part writes
-   `[writer]` in config.toml and needs a repos list editor. `radio-writer config` shows what the
-   editor needs per repo; a `--json` form for the TUI would be a small follow-up.
-3. **Contract tweak (proposal):** in a migration, each program renames only its own old files and
-   copies the others' tables as they are. Today the writer leaves `config/player.toml` and
-   `config/voice.toml` in place, because those programs own them. The README says "renames those
-   to *.migrated" without saying who renames what.
-4. **Descriptor `live` flags** are still `false`, but the watch worker now applies every change
-   within a second. Should they become `true`?
-5. **Range check:** the file is checked against the worker's hard limits (e.g. interval 1 to 86400
-   s), not the TUI form's (10 to 3600). Should the file be held to the form's ranges instead?
-6. **Local merge vs GitHub PR as one story** is only done in the weather. The watch worker reads
-   local git only, and collect/preview read GitHub only, so no single news pipeline sees both yet.
-7. **Nothing runs on a schedule:** the weather (like the other routines) is a manual
-   `radio-writer routine weather`. The watch worker does not schedule it.
+```
+{"text":"This just in, ladies and gentlemen! About two and a half hours ago, the voice track was
+merged... and your announcer now renders on Metal, twice as fast as before! Our warmest thanks to
+Ivan!","notes":"... The merge at 13:05 was less than four hours ago, so the station's rule required
+'about two and a half hours ago' instead of reading the time aloud ...","seconds":14.0}
+```
+
+`make demo-t3c OFFLINE=1`, the template roundup:
+
+```
+Welcome back, ladies and gentlemen ... Samurai Radio returns on a fresh build, with five pieces of
+news from the workshop ... Merge of the player track yesterday afternoon, with seek, playlist and
+resume, merge of the voice track about an hour and a half ago, with the announcer renders on Metal,
+merge of the writer track twenty minutes ago, ..., and new milestone version 0 point 3 point 0 just
+a moment ago, with live station. ... That is the news. Now, back to the music!
+```
+
+## Follow-ups and decisions needed
+
+- **Time words go stale on air (follow-up for the desk / player).** The words are fixed when the
+  script is written, and the voiced jingle may air much later ("twenty minutes ago" airing three
+  hours later). The writer does not re-render. Proposal for the desk's Send (P3e or later): before
+  sending a queued script that is older than ~15 min, run `radio-writer polish --json-in <script>`
+  (it gets `created_at` and restates the time as of now, as shown above), then re-voice. An
+  alternative is a contract change: an optional `event_at` field in script v1, so any track can
+  tell a script's time words are stale. Not done: `contracts/` is not mine.
+- Roundup ids hash the member ids, so a range already announced as a roundup stays de-duplicated.
+  But if some items of a roundup had aired as singles earlier (from the watch worker), only the
+  rest go into a new script. I think this is right; say if you want otherwise.
+- `relative_hours` default 4, as asked. Set it in `[writer]` in config.toml.

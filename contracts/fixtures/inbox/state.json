@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "updated_at": "2026-12-18T14:35:00Z",
+  "items": {
+    "ci:HealthSamurai/codegen:run:8812": {"state": "seen", "changed_at": "2026-12-18T14:33:00Z"},
+    "git:ryukzak/samurai-radio:sha:4b0d2e1": {"state": "archived", "changed_at": "2026-12-18T14:35:00Z"}
+  }
+}

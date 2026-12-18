@@ -147,8 +147,9 @@ pub fn highlights(e: &GitEvent, max: usize) -> Vec<String> {
     out
 }
 
-/// Deterministic radio bulletin for one git event (the offline / fallback path).
-pub fn template_news(e: &GitEvent) -> String {
+/// Deterministic radio bulletin for one git event (the offline / fallback path). `when` is the
+/// event's when-words ("twenty minutes ago", "yesterday evening": [`crate::when::Clock::say`]).
+pub fn template_news(e: &GitEvent, when: &str) -> String {
     let who = speak_subject(e);
     let hl = highlights(e, 2);
     let among = if hl.is_empty() {
@@ -165,21 +166,23 @@ pub fn template_news(e: &GitEvent) -> String {
     };
     let body = match e.kind {
         GitKind::Merge => format!(
-            "Flash! From the Samurai workshop ... {} has just been merged into the main line, {} in all.{among}",
+            "Flash! From the Samurai workshop ... {} was merged into the main line {when}, {} in all.{among}",
             capital(&who),
             commits(e.count)
         ),
         GitKind::Tag => {
-            format!("Flash! A new milestone is marked in the Samurai workshop: {who}.{among}")
+            format!(
+                "Flash! A new milestone was marked in the Samurai workshop {when}: {who}.{among}"
+            )
         }
         GitKind::NewBranch => {
-            format!("This just in from the Samurai workshop ... work has begun on {who}.{among}")
+            format!("This just in from the Samurai workshop ... work began on {who} {when}.{among}")
         }
         GitKind::Worktree => format!(
-            "Word from the Samurai workshop ... a fresh workbench has been set up for {who}."
+            "Word from the Samurai workshop ... a fresh workbench was set up for {who} {when}."
         ),
         GitKind::Commits => format!(
-            "And now, the workshop roundup ... {} on {who}.{among}",
+            "And now, the workshop roundup ... {} on {who}, {when}.{among}",
             commits(e.count)
         ),
     };
@@ -241,8 +244,8 @@ fn group_clauses(g: &[&GitEvent]) -> Vec<String> {
     v
 }
 
-/// Prompt facts for a roundup: one line per subject.
-pub fn roundup_facts(events: &[GitEvent]) -> String {
+/// Prompt facts for a roundup: one line per subject, with when its latest event happened.
+pub fn roundup_facts(events: &[GitEvent], clock: &crate::when::Clock) -> String {
     let mut facts = String::new();
     for g in by_subject(events) {
         let mut hl: Vec<String> = Vec::new();
@@ -258,19 +261,30 @@ pub fn roundup_facts(events: &[GitEvent]) -> String {
         if !hl.is_empty() {
             facts.push_str(&format!(" (changes: {})", hl.join("; ")));
         }
+        facts.push_str(&format!(" [when: {}]", clock.say(latest(&g))));
     }
     facts
 }
 
-/// Deterministic roundup of several small events (the offline / fallback path), one sentence per subject.
-pub fn template_roundup(events: &[GitEvent]) -> String {
+/// The newest time in a group of events.
+fn latest(g: &[&GitEvent]) -> chrono::DateTime<chrono::Utc> {
+    g.iter()
+        .map(|e| e.ts)
+        .max()
+        .expect("a group is never empty")
+}
+
+/// Deterministic roundup of several small events (the offline / fallback path), one sentence per
+/// subject, each ending with when its latest event happened.
+pub fn template_roundup(events: &[GitEvent], clock: &crate::when::Clock) -> String {
     let parts: Vec<String> = by_subject(events)
         .iter()
         .map(|g| {
             format!(
-                "on {}, {}",
+                "on {}, {}, {}",
                 speak_subject(g[0]),
-                join_and(&group_clauses(g))
+                join_and(&group_clauses(g)),
+                clock.say(latest(g))
             )
         })
         .collect();

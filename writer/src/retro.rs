@@ -275,6 +275,7 @@ pub fn retro_script(
             to: ts(to),
             label: covers_label,
         }),
+        air_asap: false,
     };
     (script, origin)
 }

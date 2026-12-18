@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "n": 2,
+  "text": "Flash from the wire room, folks! ... The codegen main line has gone red: three tests out of four hundred and twelve stumbled in test-r5. ... Commit seven-c-one is under the magnifying glass. Back to the music!",
+  "title": "codegen main is red",
+  "origin": "claude-polish",
+  "parent": 1,
+  "instruction": "mention the commit, keep it under 15 seconds",
+  "words": 37,
+  "seconds_est": 14.8,
+  "created_at": "2026-12-18T14:41:12Z"
+}

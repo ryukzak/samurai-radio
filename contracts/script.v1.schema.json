@@ -63,29 +63,7 @@
     "sources": {
       "type": "array",
       "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "type"
-        ],
-        "properties": {
-          "type": {
-            "enum": [
-              "git",
-              "github",
-              "blog",
-              "discord",
-              "calendar",
-              "station"
-            ]
-          },
-          "url": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          }
-        }
+        "$ref": "#/$defs/source"
       }
     },
     "routine": {
@@ -158,6 +136,149 @@
     "air_asap": {
       "type": "boolean",
       "description": "Air as soon as it is voiced, even in manual mode (after the current jingle, with the usual ducking). Used for the news about what was merged since the station last restarted."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Optional (additive, v1). Short human title from the writer desk; never read on air."
+    },
+    "draft": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "version"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,120}$",
+          "description": "Draft id: the folder drafts/<id>/"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The drafts/<id>/v<N>.json this was made from"
+        }
+      },
+      "description": "Optional (additive, v1). The writer-desk draft and version this jingle was published from."
+    },
+    "origin": {
+      "enum": [
+        "claude",
+        "template",
+        "human",
+        "claude-polish",
+        "restore",
+        "auto"
+      ],
+      "description": "Optional (additive, v1). Who wrote the text: claude (generated), template (fallback, no LLM), human (typed in the desk), claude-polish (a human-accepted Claude edit), restore (an older version restored), auto (the one automatic path: merge news after a restart)."
+    },
+    "replaces": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,120}$",
+      "description": "Optional (additive, v1). Script id of an older version of the same jingle. The player keeps the old one in its breaks until this one is voiced, then swaps it out (a re-aired jingle airs at the chosen break)."
+    },
+    "air_hint": {
+      "$ref": "#/$defs/air_hint"
+    }
+  },
+  "$defs": {
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "git",
+            "github",
+            "blog",
+            "discord",
+            "calendar",
+            "station",
+            "ci"
+          ]
+        },
+        "url": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "Optional (additive, v1). Inbox item id (inbox.v1), e.g. ci:OWNER/NAME:run:8812"
+        },
+        "repo": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional (additive, v1). OWNER/NAME on GitHub, or a local path"
+        }
+      }
+    },
+    "air_hint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "next",
+            "at",
+            "after",
+            "pool"
+          ],
+          "description": "next: the next break. at: the first break at or after `at`. after: right after the segment/track `after`. pool: the usual pool, aired by priority."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "after": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,120}$",
+          "description": "Segment id (or track id) to air after"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "at"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "at"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "after"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "after"
+            ]
+          }
+        }
+      ],
+      "description": "Optional (additive, v1). Where the user asked this jingle to air. Absent = pool."
     }
   }
 }

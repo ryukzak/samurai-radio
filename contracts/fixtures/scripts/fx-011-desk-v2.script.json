@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "id": "fx-011-desk-v2",
+  "kind": "breaking",
+  "priority": 90,
+  "created_at": "2026-12-18T14:41:30Z",
+  "expires_at": "2030-01-01T00:00:00Z",
+  "target_seconds": 15,
+  "text": "Flash from the wire room, folks! ... The codegen main line has gone red: three tests out of four hundred and twelve stumbled in test-r5. ... Commit seven-c-one is under the magnifying glass. Back to the music!",
+  "sources": [
+    {
+      "type": "ci",
+      "id": "ci:HealthSamurai/codegen:run:8812",
+      "repo": "HealthSamurai/codegen",
+      "title": "main red: test-r5 failed (3 of 412)",
+      "url": "https://github.com/HealthSamurai/codegen/actions/runs/8812"
+    }
+  ],
+  "title": "codegen main is red",
+  "draft": {"id": "d-1218-1433-codegen-red", "version": 2},
+  "origin": "claude-polish",
+  "replaces": "fx-011-desk-v1",
+  "air_hint": {"mode": "at", "at": "2026-12-18T15:00:00Z"}
+}
