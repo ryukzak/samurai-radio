@@ -468,6 +468,7 @@ impl Ui {
                 Some(Dialog::Settings) if self.form.editing.is_some() => {
                     self.form.key(FormKey::Cancel);
                 }
+                Some(Dialog::Write(_)) => self.studio.close_write(),
                 _ => {
                     self.studio.dialog = None;
                     self.reschedule = None;
@@ -1084,5 +1085,107 @@ mod tests {
         assert!(outs.contains(&Out::Music(Command::SeekTo(0.))), "{outs:?}");
         let (j, _) = r.find(|t| *t == Target::Key(KeyCode::Char('j')));
         assert!(j.y > 30, "the help line at the bottom");
+    }
+
+    /// tui-5, tui-3: a stray click outside the write dialog (or Esc) keeps
+    /// the typed text as a draft that w brings back; a player that exits
+    /// with the dialog open opens it again on the next start.
+    #[test]
+    fn a_draft_survives_a_stray_click_esc_and_a_restart() {
+        let mut r = rig("draft");
+        let typed = |r: &mut Rig, text: &str| {
+            for c in text.chars() {
+                r.ui.key(KeyCode::Char(c), KeyModifiers::NONE, None);
+            }
+        };
+        let text = |r: &Rig| match &r.ui.studio.dialog {
+            Some(Dialog::Write(ed)) => Some(ed.text.clone()),
+            _ => None,
+        };
+        r.ui.key(KeyCode::Char('w'), KeyModifiers::NONE, None);
+        typed(&mut r, "my precious draft");
+        r.draw();
+        r.click(5, 58);
+        assert_eq!(text(&r), None, "the click closed the dialog");
+        r.ui.key(KeyCode::Char('w'), KeyModifiers::NONE, None);
+        assert_eq!(text(&r).as_deref(), Some("my precious draft"));
+        typed(&mut r, "!");
+        r.ui.key(KeyCode::Esc, KeyModifiers::NONE, None);
+        assert_eq!(text(&r), None);
+        r.ui.key(KeyCode::Char('w'), KeyModifiers::NONE, None);
+        assert_eq!(text(&r).as_deref(), Some("my precious draft!"));
+        // The player exits (a restart) with the dialog open.
+        assert!(r.ui.studio.stash_draft(true));
+        r.ui.studio.dialog = None;
+        r.ui.studio.reopen_draft();
+        assert_eq!(text(&r).as_deref(), Some("my precious draft!"));
+        // An empty new dialog closed with Esc keeps nothing.
+        r.ui.studio.dialog = None;
+        let _ = std::fs::remove_file(r.home.join("state/player-draft.json"));
+        r.ui.key(KeyCode::Char('w'), KeyModifiers::NONE, None);
+        r.ui.key(KeyCode::Esc, KeyModifiers::NONE, None);
+        assert!(!r.home.join("state/player-draft.json").exists());
+    }
+
+    /// tui-1, tui-2: a click on a row of a scrolled list selects that row
+    /// and the list stays put; the schedule scrolls to keep its selection
+    /// in view.
+    #[test]
+    fn scrolled_lists_stay_put_under_a_click_and_follow_the_selection() {
+        let mut r = rig("scroll");
+        let dirs = r.ui.studio.dirs.clone();
+        let t0 = Utc::now();
+        for i in 0..60 {
+            let at = t0 + chrono::TimeDelta::seconds(i);
+            crate::jingles::write_script(&dirs, "aside", &format!("number {i} on the air"), at)
+                .unwrap();
+        }
+        for i in 0..20 {
+            let at = t0 + chrono::TimeDelta::minutes(30 + i);
+            r.ui.station.schedule.add(
+                "lib:lib-station-id-B",
+                &format!("t{i}"),
+                "station_id",
+                crate::schedule::When::At { at },
+                "at",
+                t0,
+            );
+        }
+        r.ui.studio.refresh();
+        r.ui.studio.focus = Focus::Studio;
+        for _ in 0..70 {
+            r.ui.key(KeyCode::Down, KeyModifiers::NONE, None);
+        }
+        r.draw();
+        let first = |r: &Rig| {
+            r.ui.hits
+                .find_by(|t| matches!(t, Target::StudioRow(Sel::Jingle(_))))
+                .unwrap()
+        };
+        let (rect, top_row) = first(&r);
+        let Target::StudioRow(sel) = top_row.clone() else {
+            unreachable!()
+        };
+        assert_ne!(Some(&sel), r.ui.studio.selected.as_ref(), "scrolled down");
+        r.click(rect.x + 2, rect.y);
+        assert_eq!(r.ui.studio.selected.as_ref(), Some(&sel), "the clicked row");
+        assert_eq!(first(&r), (rect, top_row), "the list did not move");
+        // The schedule: going up to its last entries keeps the selection shown.
+        for _ in 0..200 {
+            r.ui.key(KeyCode::Up, KeyModifiers::NONE, None);
+        }
+        r.ui.key(KeyCode::Down, KeyModifiers::NONE, None);
+        let screen = r.draw();
+        assert!(screen.contains("▸ "), "the selection is shown:\n{screen}");
+        for _ in 0..20 {
+            r.ui.key(KeyCode::Down, KeyModifiers::NONE, None);
+        }
+        let screen = r.draw();
+        assert!(
+            screen
+                .lines()
+                .any(|l| l.contains("▸ ") && l.contains("t19")),
+            "the last entry, scrolled into view:\n{screen}"
+        );
     }
 }

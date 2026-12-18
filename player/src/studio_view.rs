@@ -859,6 +859,26 @@ fn state_of(j: &Jingle, studio: &Studio, now: Instant) -> (String, Style) {
 }
 
 /// The studio panel: schedule, jingles, the selected text, key hints.
+/// A list's first shown row: the last one, moved only as far as needed to
+/// show `sel`, and never past the end.
+fn scroll_top(
+    top: &std::cell::Cell<usize>,
+    sel: Option<usize>,
+    visible: usize,
+    len: usize,
+) -> usize {
+    let mut t = top.get().min(len.saturating_sub(visible));
+    if let Some(i) = sel {
+        if i < t {
+            t = i;
+        } else if visible > 0 && i >= t + visible {
+            t = i + 1 - visible;
+        }
+    }
+    top.set(t);
+    t
+}
+
 pub fn draw_studio(
     frame: &mut Frame,
     station: &Station,
@@ -871,7 +891,9 @@ pub fn draw_studio(
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let entries = &station.schedule.entries;
-    let schedule_rows = entries.len().max(1) as u16 + 1;
+    // At most a quarter of the panel (3 rows or more); it scrolls (tui-2).
+    let sched_cap = (inner.height / 4).max(3) as usize;
+    let schedule_rows = entries.len().clamp(1, sched_cap) as u16 + 1;
     let text_rows = (inner.height / 3).clamp(4, 12);
     let [sched, _, list, sep, text, jobs, hints] = Layout::vertical([
         Constraint::Length(schedule_rows),
@@ -909,8 +931,23 @@ pub fn draw_studio(
             dim(),
         )));
     }
-    for (k, e) in entries.iter().enumerate() {
-        let y = 1 + k as u16;
+    let sched_visible = sched.height.saturating_sub(1) as usize;
+    let sel_entry = entries
+        .iter()
+        .position(|e| selected == Some(Sel::Entry(e.n)));
+    let sched_top = scroll_top(
+        &studio.schedule_top,
+        sel_entry,
+        sched_visible,
+        entries.len(),
+    );
+    for (k, e) in entries
+        .iter()
+        .enumerate()
+        .skip(sched_top)
+        .take(sched_visible)
+    {
+        let y = 1 + (k - sched_top) as u16;
         if y < sched.height {
             mouse::add(
                 Rect {
@@ -964,10 +1001,9 @@ pub fn draw_studio(
         Some(Sel::Jingle(k)) => studio.list.iter().position(|j| &j.key == k),
         _ => None,
     };
-    let top = match sel_jingle {
-        Some(i) if i >= visible => i + 1 - visible,
-        _ => 0,
-    };
+    // The list keeps its scroll; it moves only to keep the selection in
+    // view, so a click does not shift the rows under the mouse (tui-1).
+    let top = scroll_top(&studio.list_top, sel_jingle, visible, studio.list.len());
     let state_w = 22;
     let kind_w = 11;
     let title_w = width.saturating_sub(state_w + kind_w + 3);

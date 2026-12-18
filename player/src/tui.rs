@@ -533,6 +533,7 @@ pub fn run(
     set_mouse(mouse_on);
     let size = terminal.size()?;
     let mut ui = Ui::new(station, studio, form, (size.width, size.height), preview_tx);
+    ui.studio.reopen_draft();
     let mut last_save = Instant::now();
     let mut restart = crate::restart::Watch::new(crate::restart::request_path(), Instant::now());
     let mut leaving: Option<crate::restart::Pending> = None;
@@ -655,6 +656,8 @@ pub fn run(
         }
     })();
     save(&ui.station, deck, state_path);
+    // An open write / edit dialog's text survives a restart (tui-3).
+    ui.studio.stash_draft(true);
     let _ = run_all(ui.station.shutdown(Instant::now()), &mut logs);
     set_mouse(false);
     ratatui::restore();
