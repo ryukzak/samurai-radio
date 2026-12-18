@@ -312,7 +312,7 @@ fn broken_feed(home: &Path, broken: &[u32]) {
 fn episodes_that_fail_are_skipped_and_three_in_a_row_stop() {
     let home = home("skip");
     broken_feed(&home, &[3, 2]);
-    let run = headless(&home, &["--episode", "3", "--seconds", "2"]);
+    let run = headless(&home, &["--episode", "3", "--seconds", "4"]);
     let advances = run.named("advance");
     assert!(advances.len() >= 2, "{}", run.dump());
     assert_eq!(

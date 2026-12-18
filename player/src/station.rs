@@ -354,6 +354,12 @@ impl Station {
             || matches!(self.air, Air::Ducking { .. } | Air::Restoring { .. })
     }
 
+    /// The music's own ramps (duck, fade) are done (the static may still
+    /// move).
+    pub fn music_settled(&self, now: Instant) -> bool {
+        self.duck.done(now) && self.fade.done(now)
+    }
+
     /// The listener paused (or a pause fade runs): nothing new airs.
     pub fn user_paused(&self) -> bool {
         self.app.paused || self.pause_at.is_some()
