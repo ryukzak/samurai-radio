@@ -36,7 +36,7 @@ hiss = 0.55
 [writer]          # keys from `radio-writer settings --schema`
 repos = ""
 
-[writer.sources]  # GitHub / blog collectors (was the top-level writer.toml)
+[writer.sources.github]  # GitHub / blog collectors: the old top-level writer.toml's tables, moved here
 orgs = ["HealthSamurai"]
 
 [voice]           # keys from `radio-voice settings --schema`
@@ -52,7 +52,7 @@ speed = 1.05
   without a restart. A file that does not parse, or a value of the wrong type or out of range, is reported
   (TUI log / worker status) and the last good values stay in force; unknown keys are ignored with a warning.
 - Migration: when `config.toml` does not exist, the first program to start creates it from the old
-  `config/<track>.toml` files and the top-level `writer.toml` (as `[writer.sources]`), then renames those to
+  `config/<track>.toml` files and the top-level `writer.toml` (its tables under `[writer.sources]`), then renames those to
   `*.migrated`. Fixture: `fixtures/settings/voice.settings.json`, `fixtures/config/config.toml`.
 
 Live radio effect: a segment may set `"effect": "am_1930s"`, meaning its audio is dry speech and the

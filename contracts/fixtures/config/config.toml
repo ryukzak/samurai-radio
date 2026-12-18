@@ -9,10 +9,18 @@ duck_level = 15
 repos = ""
 languages = "ru,es"
 
-[writer.sources]
+# GitHub / blog collectors: the tables of the old top-level writer.toml, moved under [writer.sources].
+[writer.sources.github]
 orgs = ["HealthSamurai"]
 repos = ["HealthSamurai/aidbox-docs"]
-blog = "https://www.health-samurai.io/rss.xml"
+
+[writer.sources.events]
+releases = true
+merged_prs = true
+
+[writer.sources.blog]
+enabled = true
+feed_url = "https://www.health-samurai.io/rss.xml"
 
 [voice]
 speed = 1.05
