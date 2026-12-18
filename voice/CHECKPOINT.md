@@ -1,179 +1,225 @@
-# Voice track: checkpoint V1 "Local voice spike" (all Rust)
+# Voice track: checkpoint V2 "voice worker + settings" (all Rust)
 
-Branch `track/voice`. Result: **gate passed.** Qwen3-TTS runs locally in Rust on Candle + Metal, built with
-Command Line Tools only (no Xcode). Voice design and voice cloning both work. S5 renders in **92 s**
-(gate: 180 s).
+Branch `track/voice`, 4 commits on top of master (`541b881`, `6c9b1ac`, `1f48710`, `edf607a`, plus this report).
+**Result:** scripts in `$RADIO_HOME/scripts/` now turn into contract-valid segments in
+`$RADIO_HOME/segments/`. Rendering uses station voice B and the stings, pauses and tempo from the
+jingles you approved. The voice worker runs on its own, writes its status file and stops cleanly on
+SIGTERM/SIGINT. The TTS runtime has not changed (TrevorS/qwen3-tts-rs @711ceee).
 
-**Fix round after review (V1.1):** a reviewer showed the blind mapping could be worked out from the
-per-take lengths in this report, the tracked `timings.csv` and the `make demo-v1` listing. All three are
-fixed: every blind file now has one fixed length and one format (44.1 kHz mono s16, including the
-unprocessed take), the set was reshuffled, per-take design timings live only in a gitignored file, and
-the demo prints names only. Also fixed: `radio` now removes its `.tmp` and stops ffmpeg on Ctrl-C or
-`kill`, and empty text is rejected before the model loads.
+## 1. What was built
 
-## 1. Choosing the Rust runtime
+- **Station reference committed** (`voice/ref/`). `station-B.wav` + `.txt` is the station voice
+  (spike take `V1_seed2`, blind letter B). `station-D.wav` + `.txt` is the alternative (`V1_seed1`).
+  Both are 24 kHz mono and 430–510 KB each. The transcript is `texts/s1_ident.txt`, and
+  `ref/README.md` records where each file came from. Production no longer reads anything in `spike/`.
+- **`radio-voice render SCRIPT.json --out-dir DIR`** writes `DIR/<id>.segment.json` + `DIR/<id>.wav`.
+  It is a Rust port of `integration/lib_audio.sh`:
+  1. ICL clone in the station voice: 0.6B Base, `--split sentence`, seed 7.
+  2. Layout: intro silence, then the sting for the kind + a 0.35 s gap, then the voice, then
+     [0.35 s gap + closing sting], then outro silence. `breaking` gets the flash and a closing chime.
+     `station_id` and `roundup` get the chime. `aside` gets no sting. With `stings = false` no kind
+     gets one.
+  3. One ffmpeg pass: `atempo=<speed>`, then either loudnorm alone or the full am_1930s chain
+     (`bake_effect`), then 44.1 kHz mono s16 WAV.
+     - `bake_effect = false` (the default) writes dry audio and sets `"effect": "am_1930s"`.
+     - `bake_effect = true` bakes the chain (loudnorm at the configured target) and leaves `effect` out.
+  4. Integrated loudness is measured with ffmpeg `ebur128` and written to `loudness_lufs`.
 
-| Runtime | License | Builds on CLT with Metal | VoiceDesign 1.7B | Base clone (ref clip) | Verdict |
-|---|---|---|---|---|---|
-| [TrevorS/qwen3-tts-rs](https://github.com/TrevorS/qwen3-tts-rs) @711ceee | MIT, but only in its `Cargo.toml`; the repo has no LICENSE file | **yes** (built here, runs on Metal) | **yes** (`instruct`) | **yes** (ICL with ref text, or x-vector only) | **Chosen.** It is Metal-aware: bf16 on GPU, Metal SDPA, a pre-allocated KV cache. Its README calls it "an experiment". |
-| `qwen_tts` 0.1.1 on crates.io ([danielclough](https://github.com/danielclough/qwen3-tts-rs)) | MIT OR Apache-2.0, with a LICENSE file | yes (`--features metal` lib built here in 49 s) | yes (`--voice-design`) | yes | Fallback. Clean license, but I did not test its quality or speed. |
-| [lucasjinreal/Crane](https://github.com/lucasjinreal/Crane) | MIT | not built (a large multi-model engine on candle 0.11) | **no**: it has CustomVoice and Base ICL only | yes | Rejected: no voice design, heavy dependency. |
-| [HeiSir2014/qwen3-tts-candle](https://github.com/HeiSir2014/qwen3-tts-candle) | none in the repo. Its Cargo.toml says MIT, and the README points only to the model license | yes (built here in 51 s) | yes | yes | Rejected for now: no license. It is a fork of TrevorS and adds fused Metal kernels, so it could be a later speed-up if it gets a license. |
+  Intro and outro silences are stretched by `speed` before the tempo stage, so they come out at the
+  set length. Sentence pauses use the `sentence_pause` setting: after `...` a pause is 0.23 s longer,
+  and at a blank line it is 0.48 s longer. Audio is written first and the segment JSON last, both as
+  `.tmp` + rename. An expired script is logged and skipped, and nothing is written for it.
+- **Stings in Rust** (`src/stings.rs`), synthesised sample by sample, no ffmpeg:
+  - The chime is the ascending D-major arpeggio D4 F#4 A4 D5, 180 ms apart, with an exp(−3.2t)
+    decay, 1.74 s long.
+  - The flash is a 1 kHz telegraph pattern, 1.6 s long.
 
-The dependency is `qwen3-tts` as a git dependency pinned to `rev = 711ceee`, without vendoring.
+  A unit test checks that their peak and RMS match the ffmpeg originals from `lib_audio.sh` (measured
+  with `astats`). The originals are chime −18.36 / −31.24 dB and flash −27.18 / −34.77 dB. The Rust
+  chime is within 0.32 dB, because ffmpeg evaluates the decay once per frame.
+- **`radio-voice watch`** is the long-running worker. Each cycle (default every 2 s, `--poll-ms`):
+  - it re-reads `config/voice.toml` if it changed and scans `scripts/*.script.json`;
+  - it skips any script that already has `segments/<id>.segment.json` or `aired/<id>.aired.json`;
+  - it never renders an expired script (logged once) and logs an invalid one once;
+  - it renders the best remaining script: highest priority first, then the oldest `created_at`,
+    then id. It rescans after every render, so a breaking script that arrives mid-render goes next.
 
-## 2. What was built (`voice/`, crate `radio-voice`)
+  The model and the clone prompts (one per voice) stay loaded between renders. A failed render is
+  logged and skipped until its script file changes. `--exit-when-idle` is for demos and tests.
+- **Shutdown.** On SIGTERM/SIGINT/SIGHUP a guard thread kills any running ffmpeg, removes the
+  current script's `.tmp` files and writes status `"stopped"`. `watch` then exits with 0, and
+  `render`/`preview` exit with 128+signal and write nothing.
+- **Settings.**
+  - `radio-voice settings --schema` prints the settings v1 descriptor (`track: voice`,
+    `preview: ["radio-voice","preview"]`). It has eight settings, all `live: false`: `voice` (choice
+    B|D), `speed`, `intro_silence`, `outro_silence`, `sentence_pause`, `loudness_lufs`, `stings`
+    (bool) and `bake_effect` (bool).
+  - `radio-voice settings` with no flag prints the settings currently in effect.
+  - `config/voice.toml` follows the contract: unknown keys are ignored, missing keys take the
+    default, out-of-range numbers are clamped, and bad values are logged and fall back to the default.
+  - **`radio-voice preview [--text ...]`** renders one short station-ID line with the current
+    settings, then prints the WAV path (`$RADIO_HOME/cache/voice/preview/preview.wav`).
+- **Status.** `$RADIO_HOME/status/voice.status.json` (status v1) is rewritten on every state change
+  and every 10 s.
+  - States: `starting` / `idle` / `working` / `error` (model load failed) / `stopped`.
+  - Message: e.g. `rendering fx-002-roundup (7 s), 0 queued`.
+  - `current`: the id being rendered.
+  - `counters`: `queue`, `rendered_today` (taken from today's segment files at start, reset at local
+    midnight), `failed_today` and `last_render_s`.
+  - `stopped` is final, so the render loop cannot overwrite it while the process exits.
+- **Build.** `build.rs` sets `cfg(models_absent)` when the 0.6B weights are missing, which marks the
+  real-model test `#[ignore]`. Paths can be overridden with `RADIO_VOICE_MODELS` and `RADIO_VOICE_REF`.
+- **Make targets.** `make test`, `make demo-v2` and `make preview` (all in `voice/`; `demo-v2` also
+  works from the repo root).
 
-- `radio-voice design --desc --text|--text-file --out --seed [--split sentence|paragraph|none]`: 1.7B VoiceDesign.
-- `radio-voice clone --ref WAV --ref-text TXT --text|--text-file --out [--seed]`: 0.6B Base, ICL clone.
-- `radio-voice radio IN.wav OUT.wav [--tempo 1.08]`: runs ffmpeg with the `am_1930s` graph from
-  docs/voice-research.md. A unit test checks it byte for byte against the doc. Output is 44.1 kHz at -16 LUFS
-  (measured: S5 -16.4, demo line -16.0).
-- `radio-voice split` shows how a text gets chunked. `radio-voice similarity` compares speaker embeddings.
-- Long text is rendered one sentence at a time. Sentences under 3 words are merged with a neighbour, and
-  `2.14`, `Mr.` and `crew... and` are not split. Each chunk is trimmed and faded. Pauses between chunks are
-  220 ms, 450 ms after `...`, and 700 ms at a blank line. Each chunk has a frame cap so the model cannot run
-  on forever, and every file is written as `.tmp` and then renamed.
-- Models live in `voice/models/` (gitignored). The 12 Hz speech tokenizer is stored only once, because its
-  sha256 is the same in both repos.
-- Scripts: `fetch_models.sh` (pinned HF revisions; refuses to run if less than 5 GB would be left free),
-  `timed.sh` (`/usr/bin/time -l` → `spike/timings.csv`, or `$TIMINGS_CSV`), `spike_design.sh` (per-take
-  rows to the gitignored `spike/logs/design_takes.csv`, one aggregate row to `timings.csv`), `make_blind.sh`
-  (shuffle, random 0.2–1.5 s lead-in, pad every file to the same length), `demo_v1.sh`, `pick_ref.sh`,
-  `play.sh` (`SILENT=1` → `mpv --ao=null`).
-- `radio` catches SIGINT/SIGTERM/SIGHUP, kills ffmpeg, deletes `OUT.wav.tmp` and exits 128+signal.
-  `design`/`clone` reject empty text (and `clone` a missing `--ref`) before loading the model.
-- Spike audio is gitignored. Only `spike/README.md` and `spike/timings.csv` are tracked.
+## 2. How it was tested (real output)
+
+`make test`: 43 unit tests, no model (the last one runs ffmpeg), plus 1 real-model integration test:
+```
+running 43 tests
+test audio::tests::cosine_basics ... ok
+...
+test config::tests::values_are_read_clamped_and_bad_ones_reported ... ok
+test config::tests::descriptor_has_every_key_with_its_default_and_is_not_live ... ok
+test config::tests::unknown_voice_and_broken_toml_fall_back ... ok
+test config::tests::watched_reloads_on_change ... ok
+test radio::tests::loudness_target_replaces_only_the_loudnorm_level ... ok
+test render::tests::dry_graph_has_tempo_and_loudness_only ... ok
+test render::tests::parses_ebur128_summary ... ok
+test script::tests::rejects_bad_ids_and_empty_text ... ok
+test script::tests::expiry ... ok
+test script::tests::segment_serializes_effect_only_when_set ... ok
+test script::tests::ties_break_by_age_then_id ... ok
+test script::tests::every_fixture_script_parses ... ok
+test script::tests::plan_orders_by_priority_and_skips_expired_done_and_invalid ... ok
+test status::tests::json_shape_per_state ... ok
+test stings::tests::assemble_lengths ... ok
+test stings::tests::chime_shape ... ok
+test stings::tests::flash_pattern ... ok
+test stings::tests::sting_selection_by_kind ... ok
+test stings::tests::levels_match_the_ffmpeg_originals ... ok
+test text::tests::scale_pause_keeps_extra_length ... ok
+...
+test render::tests::finish_writes_a_dry_or_baked_segment ... ok
+test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+running 1 test
+test renders_station_id_fixture_with_the_real_model ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.44s
+```
+
+- The integration test renders `fx-003-station-id` with the real model, checks every segment field
+  and the loudness (±1.5 LU), checks that no `.tmp` files are left and runs
+  `contracts/validate.py` on the output.
+- `finish_writes_a_dry_or_baked_segment` runs the whole post-model pipeline through ffmpeg with a
+  synthetic voice, in both dry and baked mode.
+- Without weights (`RADIO_VOICE_MODELS=/nonexistent`) the test prints:
+  `test renders_station_id_fixture_with_the_real_model ... ignored, Qwen3-TTS 0.6B Base not in voice/models (make models-base)`.
+
+`SILENT=1 make demo-v2` from the repo root took 1:52 wall and exited with rc 0:
+```
+id:fx-001-breaking kind:breaking priority:90 expires_at:2030-01-01T00:00:00Z
+id:fx-002-roundup kind:roundup priority:50 expires_at:2030-01-01T00:00:00Z
+id:fx-004-expired kind:aside priority:10 expires_at:2020-01-01T00:00:00Z
+id:fx-005-git-merge kind:breaking priority:80 expires_at:2030-01-01T00:00:00Z
+13:01:13 voice: model 0.6b-base loaded in 1.5 s
+13:01:13 voice: config: Config { voice: "B", speed: 1.05, intro_silence: 0.4, outro_silence: 0.6, sentence_pause: 0.22, stings: true, loudness_lufs: -16.0, bake_effect: false }
+13:01:13 voice: skip fx-004-expired: expired, never rendered
+13:01:13 voice: render fx-001-breaking (kind breaking, priority 90, voice B, 2 queued after it)
+13:01:37 voice: wrote .../segments/fx-001-breaking.segment.json (16.3 s audio, -16.2 LUFS, effect am_1930s) in 24.7 s
+13:01:37 voice: render fx-005-git-merge (kind breaking, priority 80, voice B, 1 queued after it)
+13:01:56 voice: wrote .../segments/fx-005-git-merge.segment.json (13.5 s audio, -16.4 LUFS, effect am_1930s) in 18.6 s
+13:01:56 voice: render fx-002-roundup (kind roundup, priority 50, voice B, 0 queued after it)
+13:02:28 voice: wrote .../segments/fx-002-roundup.segment.json (19.9 s audio, -16.4 LUFS, effect am_1930s) in 32.1 s
+13:02:28 voice: queue empty, exiting
+== segments/:  fx-001-breaking.{segment.json,wav}  fx-002-roundup.{...}  fx-005-git-merge.{...}
+== fx-004 (expired): no fx-004 segment: OK
+== status: {"counters":{"failed_today":0,"last_render_s":32.1,"queue":0,"rendered_today":3},
+            "message":"queue empty, exited (--exit-when-idle)","state":"stopped","track":"voice",...}
+== contracts/validate.py (dev tool): 9 files checked, 0 errors
+```
+The demo then plays `fx-001-breaking.wav` dry, and then the same file through `radio-voice radio`
+as a rough idea of the on-air sound. The 100 ms RMS envelope of `fx-001-breaking.wav` has the
+expected shape: 0.4 s of silence, the flash (3 dots, a pause, 4 dots, about −28 dB), a gap, the
+voice (−12 to −17 dB), a gap, a decaying chime and 0.6 s of silence.
+
+Live worker checks, run by hand on a temp `RADIO_HOME`:
+- **Idle status:** `"state":"idle","message":"watching scripts/, 0 rendered today"`.
+- **Config reload with the worker running:** I wrote `voice = "D"`, `bake_effect = true`,
+  `stings = false` and `speed = 1.0`. The log showed `config reloaded ... voice: "D" ... bake_effect: true`.
+  The next render used voice D and baked the chain, and its segment JSON has no `effect` key
+  (4.2 s, −15.6 LUFS).
+- **SIGTERM mid-render** (`fx-002-roundup`, 8 s into a render): the worker exited with rc 0. The
+  status file says `"state":"stopped","message":"stopped by signal 15"`, the log says
+  `stopped (abandoned fx-002-roundup)`, and no `.tmp`, worker or ffmpeg was left behind.
+- **Restart:** `fx-003` already had a segment and was not rendered again. `fx-002` was rendered.
+- **Failure:** with `RADIO_VOICE_REF=/nonexistent` the log says
+  `FAILED fx-003-station-id: reading /nonexistent/station-B.txt ... (skipped until the script changes)`,
+  the counter shows `failed_today: 1` and the worker went on. An invalid
+  `bad.script.json` was logged once as `skip invalid script`.
+- **`render` on `fx-004-expired`:** the log says `skip fx-004-expired: expired at 2020-01-01T00:00:00Z, not rendered`,
+  the exit code is 0 and no files were written. **SIGINT during `render`:** rc 130, the log says
+  `interrupted by signal 2; nothing written`, and the output folder is empty.
+- **`preview`:** it printed `.../cache/voice/preview/preview.wav` in 12.3 s wall, model load included.
+
+Speed: about 1.5× the audio length. For example, 16.3 s of audio took 24.7 s, and the model loads in
+about 1.5 s when shaders are warm.
 
 ## 3. Try it
 
 ```sh
 cd voice
-make test                  # 21 unit tests
-make demo-v1               # list the blind set, play each take with afplay, prompt in between
-make demo-v1-radio         # render one short line in the reference voice; play it dry, then on air
-make demo-v1-radio LINE="Extra, extra! The build is green!"
-SILENT=1 make demo-v1      # unattended: decodes through mpv --ao=null, no prompts
-make pick-ref TAKE=C       # make your favourite take the clone reference (then: make spike-s5)
-# rebuild from scratch: make models-design models-base spike spike-s5
+make test                       # 43 unit + 1 real-model test, silent
+make demo-v2                    # worker on a temp RADIO_HOME, then plays fx-001 (SILENT=1 for mpv --ao=null)
+make preview                    # one line with $RADIO_HOME/config/voice.toml, played
+./target/release/radio-voice settings --schema
+./target/release/radio-voice render ../contracts/fixtures/scripts/fx-001-breaking.script.json --out-dir /tmp/seg
+RADIO_HOME=~/.samurai-radio ./target/release/radio-voice watch      # the real worker (Ctrl-C to stop)
 ```
 
-`make demo-v1` also works from the repo root.
+## 4. Known limitations
 
-## 4. Spike results (real output)
+- **I could not listen.** Voice quality and how the stings balance against the voice are checked
+  only by levels and envelopes. Renders are deterministic (seed 7), so a line in voice B should
+  sound like the `make jingle` output you liked. It will not be bit-identical: the silences are new,
+  the chime is 1.74 s long, and loudnorm in dry mode replaces the radio chain.
+- **Dry mode leaves the stings quiet.** They are about 12 dB below the speech: the level ratio is
+  the original one, but the original then went through the chain's compressor, which lifted them.
+  If the player's live chain has no compressor, the stings will sound quieter than before. See decision 3.
+- **Polling, not filesystem events.** The worker scans every 2 s, so a new script waits up to 2 s
+  plus the current render. The model call cannot be interrupted, so a signal stops the process from
+  the guard thread rather than between sentences.
+- **Memory.** `preview` loads its own copy of the model, so running it alongside a busy `watch`
+  needs another 4–5 GB.
+- **Paths are baked in at build time.** The binary finds `voice/models` and `voice/ref` through
+  the build path (`CARGO_MANIFEST_DIR`), so a moved binary needs `RADIO_VOICE_MODELS` and
+  `RADIO_VOICE_REF` set.
+- **WAV output, not m4a.** That is about 88 KB/s, so a 20 s jingle is about 1.7 MB. Nobody deletes
+  aired segments yet.
+- **Defaults differ from the contract fixture.** `speed` is 1.05 and `sentence_pause` is 0.22 s,
+  the values of the jingles you liked. The sample in `contracts/fixtures/settings/voice.settings.json`
+  uses 1.08 and 0.25. The descriptor also adds `voice`, `loudness_lufs` and `bake_effect`. Treat
+  the fixture as a sample: the TUI must read the descriptor from `settings --schema`.
 
-Design round: S1 × the 3 trait-only descriptions from the research doc (`texts/v{1,2,3}.desc`) × seeds 1 and 2.
-No prompt names a real person or a character. All 6 takes stopped on their own; none hit the frame cap.
-Per-take lengths and timings are deliberately not listed here (they would reveal the blind mapping); they
-are in the gitignored `spike/logs/design_takes.csv`, next to the key.
+## 5. Decisions needed from you
 
-`spike/timings.csv` (M2 Pro, Metal; wall time and RSS from `/usr/bin/time -l`):
-
-```
-date,label,model,mode,chunks,chars,audio_s,load_s,prompt_s,synth_s,wall_s,rtf_synth,rtf_wall,max_rss_mb,peak_footprint_mb
-2026-12-18T10:42:31Z,design_S1_all_6_takes_total,1.7b-voicedesign,design,6,954,60.61,19.33,0.00,122.85,143.68,2.027,2.371,6724,9515
-2026-12-18T10:45:06Z,clone_S5_ref-provisional_sentence,0.6b-base,clone-icl,14,905,52.01,1.08,0.72,89.90,91.85,1.728,1.766,4170,10281
-2026-12-18T10:46:32Z,clone_S5_ref-provisional_single-pass,0.6b-base,clone-icl,1,918,47.84,1.11,0.06,78.22,79.77,1.635,1.667,4892,14558
-2026-12-18T10:48:00Z,design_S5_provisional-desc_sentence,1.7b-voicedesign,design,14,905,49.87,3.09,0.00,84.85,88.10,1.701,1.767,6194,8750
-2026-12-18T10:55:20Z,clone_S5_announcer-ref_sentence,0.6b-base,clone-icl,14,905,52.01,1.47,0.07,90.25,92.12,1.735,1.771,3516,9967
-```
-
-The first row sums the six design takes (S1, single pass each, about 24 s wall per take on average); its
-RSS and footprint columns are the maxima.
-
-**Gate: S5 (160 words, 52 s of audio) cloned sentence by sentence took 91.9 s and 92.1 s wall → PASS (≤ 180 s).**
-The reference for this run was a provisional pick, chosen only on objective checks: no runaway, no long gaps,
-a plausible pace. Which take it was is recorded as `announcer_ref` in `.key.csv`.
-
-`make test` (re-run after the fix round):
-```
-running 21 tests
-test audio::tests::cosine_basics ... ok
-test audio::tests::join_inserts_pauses ... ok
-test audio::tests::normalize_scales_to_peak ... ok
-test audio::tests::fade_starts_and_ends_at_zero ... ok
-test audio::tests::tmp_path_appends_suffix ... ok
-test audio::tests::trim_keeps_margin ... ok
-test radio::tests::args_have_inputs_in_order_and_wav_output ... ok
-test radio::tests::graph_matches_research_doc_exactly ... ok
-test radio::tests::tempo_is_inserted_first_and_validated ... ok
-test text::tests::closing_quotes_are_kept_with_sentence ... ok
-test text::tests::ellipsis_end_gets_longer_pause ... ok
-test text::tests::ellipsis_followed_by_lowercase_does_not_split ... ok
-test text::tests::empty_text_gives_no_chunks ... ok
-test text::tests::exclamation_before_lowercase_or_dash_stays_together ... ok
-test text::tests::frame_cap_scales_and_clamps ... ok
-test text::tests::normalize_typography ... ok
-test text::tests::paragraphs_and_pauses ... ok
-test text::tests::short_sentences_merge_forward_and_last_merges_back ... ok
-test text::tests::splits_simple_sentences ... ok
-test text::tests::version_numbers_and_abbreviations_do_not_split ... ok
-test audio::tests::wav_roundtrip ... ok
-
-test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
-```
-
-After the fix round: `SILENT=1 make demo-v1` from the repo root listed the 7 names (no durations), decoded
-each through mpv `--ao=null` and finished in 1:47. `SILENT=1 make demo-v1-radio` ran on Metal (4.5 s of
-audio, 23.6 s wall with model load); `line_radio.wav` is 44.1 kHz. A blind take measures -16.5 LUFS.
-
-Edge cases checked after the fix: `design --text "   "` fails in 0.29 s with `nothing to say: text is empty`
-(no Metal init); `clone --ref /nope.wav` fails with `reference not found`; `radio` on a 10-minute input
-interrupted with SIGINT to the parent only (rc 130), SIGTERM (rc 143) and a process-group SIGINT (rc 130)
-left no `.tmp`, no output file and no ffmpeg process; an uninterrupted run still writes the file.
-
-**Blind set** in `voice/spike/blind/`: `take_A.wav` … `take_F.wav` are the 6 design takes through the
-radio chain, in a fresh random order. `take_G_unprocessed.wav` is one of those takes without the chain
-(only resampled to 44.1 kHz), for judging the accent. All seven files are 15.0 s, 44.1 kHz mono 16-bit:
-each voice starts after a random 0.2–1.5 s lead-in and is padded with silence. The mapping is in
-`.key.csv`, so please don't open it before scoring.
-
-**Downloads** (pinned HF revisions, Apache-2.0 weights). Total: 6.35 GB, under the 7 GB budget.
-- `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign`: 4.52 GB (model 3,833 MB, speech tokenizer 682 MB, tokenizer and config about 5 MB).
-- `Qwen/Qwen3-TTS-12Hz-0.6B-Base`: 1.83 GB (model 1,829 MB plus tokenizer and config; the speech tokenizer is shared).
-- On disk: `voice/models` 5.9 GiB, `voice/target` 754 MB.
-- Free space: 14 GB at the start, 12 GB at the lowest point I saw (the other tracks were building too), 129 GB now.
-
-## 5. Known limitations
-
-- **I could not listen.** Accent, grin and intelligibility are unverified, and no local speech recognizer
-  is available to check that the words are right. The only checks were durations, gaps, levels and loudness.
-  Your ears are the real test.
-- **Slower than real time.** Rendering takes about 1.7–1.8× the audio length for both 0.6B clone and 1.7B
-  design: per-frame overhead dominates, so the smaller model is no faster on Metal. A 60 s jingle takes
-  about 1.5 min. A script at the contract maximum of 180 s would take about 5.3 min. That is fine only if
-  the voice renders well ahead of air time.
-- **Memory.** Peak footprint is about 9–10 GB in sentence mode. One-pass S5 reached 14.5 GB, so never use
-  `--split none` for long text on this 16 GB Mac. Sentence mode is the default.
-- `design`/`clone` have no signal handler: a Ctrl-C mid-render just exits. Output is written only at the
-  end (`.tmp` then rename), so a partial file is left only if the interrupt lands during that final write.
-- The first Metal run of a session compiles shaders, which adds about 10–15 s to model load.
-- Sentences are rendered independently, so intonation resets at each sentence. Pace is fixed by the
-  reference take; `radio --tempo` is the only speed knob.
-- `similarity` is a weak check. Both clones of the reference scored 0.994–0.996 against it and the other
-  designed takes scored 0.968–0.987. Cloning holds the voice, but the margin is small.
-- The blind set hides lengths and formats, but not the speech itself: the unprocessed take is
-  recognisably the same performance as one processed take (that is unavoidable and harmless). Commits on
-  this branch before the fix round logged per-take lengths, so please score before reading git history.
-- The runtime is an unpublished "experiment" repo that hasn't been updated since February 2026. It is
-  pinned to a commit.
-- Not built yet (that's the next milestone): reading `scripts/*.script.json` and writing `segments/` with
-  the contract JSON.
-
-## 6. Decisions needed from you
-
-1. **Blind scoring.** Run `make demo-v1` and score each take 1–5 on era/accent, showman energy + grin and
-   intelligibility, then run `make pick-ref TAKE=<letter>` (and `make spike-s5` / `make demo-v1-radio` to
-   hear your pick cloned). If no take has the accent, options without Python are: more design rounds with
-   reworded traits or other seeds (cheap, about 25 s per take); Qwen3 1.7B Base for higher clone fidelity
-   (3.86 GB, should be about the same speed); or accept a generic American voice under the radio mask.
-2. **Runtime license.** Keep TrevorS/qwen3-tts-rs (MIT declared only in its Cargo.toml, no LICENSE file), or
-   switch to the `qwen_tts` crate (MIT OR Apache-2.0, on crates.io, builds with Metal here, untested for
-   quality and speed). Switching would take about half a day.
-3. **Disk after your pick.** Delete the 1.7B VoiceDesign weights (3.8 GB; re-download with
-   `make models-design` if the voice is ever redesigned)? Production then needs only 0.6B Base plus the
-   tokenizer, about 2.5 GB.
-4. **Long scripts.** Accept slower-than-real-time rendering (the voice works ahead of the queue), or ask the
-   writer track to keep `target_seconds` ≤ 90 so a segment is ready in 3 min or less.
-5. **Commit the reference?** The research suggests committing the chosen `announcer.wav` (about 400 KB)
-   and its transcript into `voice/`. Today it lives in the gitignored `spike/ref/`.
+1. **Runtime license (not switched in this milestone, as asked).** We still use
+   TrevorS/qwen3-tts-rs, whose MIT license appears only in its Cargo.toml (the repo has no LICENSE
+   file). The option is the `qwen_tts` crate on crates.io (danielclough; MIT OR Apache-2.0 with a
+   LICENSE file). Its Metal build works here, but its quality and speed are untested. Switching
+   touches only `src/tts.rs` (about half a day, plus a listening check). Keep, or switch in V3?
+2. **Integration stand-in.** `integration/lib_audio.sh` could now call
+   `radio-voice render`, or rely on `radio-voice watch`, instead of chaining `clone` + ffmpeg
+   itself. Its jingle library could be rendered the same way. That file belongs to the
+   orchestrator, so I did not touch it.
+3. **Sting level in dry mode.** Keep the original ratio (stings about 12 dB under the voice), or
+   lift the stings by about 6–8 dB when `bake_effect = false`?
+4. **Preview sound.** Right now the preview follows `bake_effect`, so by default it is dry speech with no
+   radio sound. Should the preview always bake the am_1930s chain? Or should the TUI apply its
+   live effect when it plays a preview?
+5. **Cleanup and disk.** Who deletes old segments after they air: the player, or a voice
+   janitor? Should segments be m4a (smaller, but needs an AAC encode step)? The 1.7B
+   VoiceDesign weights (3.8 GB) are still on disk, untouched as instructed. Production uses only
+   the 0.6B Base model and the tokenizer.
+6. **Contract nit (proposal, `contracts/` untouched).** The description inside
+   `status.v1.schema.json` says `status/<track>.json`, but the README and `validate.py` use
+   `<track>.status.json`. I write `status/voice.status.json`.
