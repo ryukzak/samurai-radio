@@ -1,7 +1,7 @@
 # Samurai Radio, track 1: the player.
 CARGO ?= cargo
 
-.PHONY: build test demo-roll demo-pfx demo-pfx-headless demo-p1 demo-p1-headless demo-p2 demo-p2-headless demo-p3 demo-p3-headless demo-p3b demo-p3b-headless demo-p3c demo-p3c-headless demo-hotfix
+.PHONY: build test demo-roll demo-pfx demo-pfx-headless demo-p1 demo-p1-headless demo-p2 demo-p2-headless demo-p3 demo-p3-headless demo-p3b demo-p3b-headless demo-p3c demo-p3c-headless demo-hotfix demo-small demo-small-headless
 
 build:
 	$(CARGO) build --release
@@ -188,3 +188,34 @@ demo-roll:
 	@H=$$(sh demo/roll-home.sh); \
 	RADIO_HOME=$$H RADIO_VOICE_BIN=$$H/bin/radio-voice ./target/release/radio-player $${SILENT:+--ao null}; \
 	echo "RADIO_HOME was $$H"; echo "aired/:"; ls $$H/aired 2>/dev/null; echo "(rm -rf $$H when done)"
+
+# SMALL fixes: the station TUI (as demo-p3b, mouse on) with three text-only
+# scripts and the stand-in voice worker (demo/fake-bin/radio-voice watch,
+# FAKE_VOICE_SECONDS=12 a script). Watch the header badge "🎙 voicing 1 ·
+# 2 waiting", the studio and timeline labels (queued #n, ⠋ voicing 4 s
+# (≈12 s), voiced 0:02) and the LOG "ready to air: ..." as each is voiced.
+# The header's vol ▕███████░░░▏ 70 slider: click sets it, drag scrubs it,
+# the wheel steps it. Double-click a timeline row: an episode plays now
+# (the one on now resumes), a jingle airs now (a text-only one says
+# "waiting for ... to be voiced"). Never runs the real voice model.
+# make demo-small AO=null is silent.
+demo-small:
+	@$(CARGO) build --release --quiet
+	@H=$$(sh demo/small-home.sh); \
+	RADIO_HOME=$$H FAKE_VOICE_SECONDS=$${FAKE_VOICE_SECONDS:-12} demo/fake-bin/radio-voice watch 2>$$H/fake-voice.log & W=$$!; \
+	trap 'kill $$W 2>/dev/null' EXIT INT TERM; \
+	RADIO_HOME=$$H RADIO_WRITER_BIN=$$PWD/demo/fake-bin/radio-writer RADIO_VOICE_BIN=$$PWD/demo/fake-bin/radio-voice \
+	  ./target/release/radio-player $(if $(AO),--ao $(AO)); \
+	kill $$W 2>/dev/null; echo "RADIO_HOME was $$H"; ls $$H/segments; echo "(rm -rf $$H when done)"
+
+# Silent and offline: the SMALL tests with their transcript (volume slider
+# click/drag at 170x60 and 80x30, double-click on episode and jingle rows,
+# the voice queue labels and badge from status files, ready to air, a
+# failed render), then the fake worker's status files checked by
+# contracts/validate.py.
+demo-small-headless:
+	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture volume double_click voice_queue a_failed_v voicing:: 2>&1 | grep -v '^$$'
+	@H=$$(sh demo/small-home.sh --no-feed); \
+	RADIO_HOME=$$H FAKE_VOICE_SECONDS=1 FAKE_VOICE_FAIL=station demo/fake-bin/radio-voice watch 2>/dev/null & W=$$!; \
+	sleep 5; kill $$W; sleep 1.2; echo "--- fake worker: status/voice.status.json"; cat $$H/status/voice.status.json; \
+	ls $$H/segments | grep 'fx-00[135]'; python3 ../contracts/validate.py $$H/status $$H/segments; rc=$$?; rm -rf $$H; exit $$rc

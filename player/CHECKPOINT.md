@@ -1,3 +1,176 @@
+# Player: checkpoint SMALL (volume slider, double-click plays, the voice queue on screen)
+
+Branch `track/player-small` (its own worktree), from master `7a8f7fe`. Changed: `player/` only (new
+`src/voicing.rs`, `demo/small-home.sh`, a `watch` mode in the stand-in `demo/fake-bin/radio-voice`; small changes
+in `mouse.rs`, `ui.rs`, `app.rs`, `station.rs` (one `set_volume` method, no airing logic), `studio.rs`,
+`studio_view.rs`, `timeline.rs`, `jingles.rs`, `tui.rs`, `headless.rs`, `main.rs`, `Makefile`). The header's progress
+line and the NOW panel are not touched.
+
+## Run it
+
+```
+cd /Users/samurai/src/samurai-radio-wt/player-small/player && make demo-small            # out loud, stand-in voice worker
+cd /Users/samurai/src/samurai-radio-wt/player-small/player && make demo-small-headless   # silent: tests + fake worker status check
+```
+
+`make demo-small` runs the TUI with three text-only fixture scripts and `demo/fake-bin/radio-voice watch` (a shell
+stand-in for the worker, 12 s per script, writes `status/voice.status.json`). It never runs the voice model.
+
+## What was built
+
+1. **Volume slider** (`mouse::volume_parts`, `Target::VolumeBar`): `vol ▕███████░░░▏ 70` in the wide header and
+   in the compact screen's status line. A click sets it (10 cells: cell i = (i+1)×10 %, the left edge = 0), a drag
+   scrubs it (once per column, also past either end), the wheel steps it by 5 as before. The number is padded so the
+   bar does not move. It goes through `Station::set_volume`, the same outs as +/-.
+2. **Double-click a timeline row plays it now** (two clicks on the same row within 400 ms). Timeline rows now carry
+   their episode (`Row::episode`: the row on now, the "continues" rows, planned and played episodes). An episode row
+   plays that episode; the one on now resumes if it is paused (with the fade) and says "already playing" if not. A
+   jingle row airs it now with the break-in; a text-only one says "waiting for <title> to be voiced (in the voice
+   queue | press v)" and the music goes on. A single click still only picks. The studio's double-click uses the same
+   rule.
+3. **The voice queue on screen** (`src/voicing.rs`, built by `Studio::voice_queue`):
+   - header badge `🎙 voicing 1 · 2 waiting` (or `🎙 2 waiting`) while there is voice work; hidden when idle;
+   - studio list, schedule rows and timeline jingle rows: `queued #2` / `⠋ voicing 14 s (≈35 s)` / `voiced 0:12` /
+     `voice failed: <reason>` / `text only - press v` (no worker).
+   - Queue order: the worker does not publish its queue, so the player computes the worker's own order (priority
+     highest first, then oldest, then id; expired and failed scripts left out), only while the worker's status is
+     fresh. The estimate is `counters.last_render_s`, else our own last `v` render's time.
+   - Failures: a `v` render that fails shows its last stderr line; a worker failure is seen when the worker moves off
+     a script without voicing it and `counters.failed_today` went up ("see the voice log").
+   - LOG `ready to air: <title>` (headless: `{"event":"ready_to_air"}`) once when a jingle becomes voiced.
+
+## How it was tested (real output)
+
+`make test`: all green (135 lib tests, 26 integration). `cargo fmt --check`, `cargo clippy --all-targets -D warnings`
+clean. New tests: `mouse::the_volume_slider_draws_and_maps_columns`,
+`ui::the_volume_slider_clicks_and_drags_on_the_{wide_header,compact_screen}`,
+`ui::double_click_on_a_timeline_row_plays_it_now` (single click and two slow clicks do not play),
+`ui::double_click_on_a_jingle_row_airs_it_or_waits_for_its_voice`,
+`ui::the_voice_queue_shows_in_the_header_studio_and_timeline` (from the contract's status fixture: idle with two
+waiting, working with the estimate, a failure, voiced + ready to air once), `ui::a_failed_v_render_shows_why`,
+`voicing::*`, and episode indices in `timeline::tests`.
+
+`make demo-small-headless` (excerpt):
+
+```
+.the voice queue (status/voice.status.json):
+  idle worker -> badge "🎙 2 waiting", queued #1 (breaking) / #2 (aside)
+  working -> "🎙 voicing 1 · 1 waiting", ⠼ voicing 14 s (≈35 s), aside queued #1
+  breaking failed -> voice failed: ...; aside voicing
+  voiced -> LOG "ready to air: written by hand", badge gone
+.the volume slider, 80x30:
+  click   ( 28, 7) on the 4th cell
+  drag    ( 34, 7) the last cell
+  drag    ( 22, 7) past the left edge
+  drag    ( 31, 7) the 7th cell
+  -> volume 40 -> 100 -> 0 -> 70, wheel 75
+.the volume slider, 170x60 header:
+--
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 122 filtered out; finished in 0.71s
+--- fake worker: status/voice.status.json
+{"v": 1, "track": "voice", "state": "stopped", "message": "stopped", "updated_at": "2026-12-18T16:06:24Z", "pid": 95633, "counters": {"queue": 0, "rendered_today": 2, "failed_today": 1, "last_render_s": 1.0}}
+fx-001-breaking.m4a
+fx-001-breaking.segment.json
+fx-005-git-merge.m4a
+fx-005-git-merge.segment.json
+7 files checked, 0 errors
+```
+
+Real tmux captures, `make demo-small AO=null` in a 170x60 tmux pane (mouse sent as SGR bytes with `tmux send-keys
+-l`; rows cut for length).
+
+The worker voicing the first script, two waiting (first render: no estimate yet):
+
+```
+╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
+║ SAMURAI RADIO   ▶ Episode 78: Datassette    off air    MANUAL    🎙 voicing 1 · 2 waiting                                                vol ▕██░░░░░░░░▏ 15   17:03:59 ║
+│ nothing scheduled · j studio, then t to schedule or enter to air now ││ JINGLES (7)  newest first · library last                                                       │
+│                                                                      ││ ▸ breaking   Merge track/player into master                   queued #1                        │
+│                                                                      ││   breaking   Release                                          ⠼ voicing 4 s                    │
+╰──────────────────────────────────────────────────────────────────────╯│   station_id fx-003-station-id                                queued #2                        │
+┏ TIMELINE ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓│   roundup    fx-002-roundup                                   voiced 0:15                      │
+```
+
+12 s later: one voiced and logged, the estimate from `last_render_s`:
+
+```
+║ SAMURAI RADIO   ▶ Episode 78: Datassette    off air    MANUAL    🎙 voicing 1 · 1 waiting                                                vol ▕██░░░░░░░░▏ 15   17:04:14 ║
+│                                                                      ││ ▸ breaking   Merge track/player into master                   ⠼ voicing 4 s (≈12 s)            │
+│                                                                      ││   breaking   Release                                          voiced 0:02                      │
+╰──────────────────────────────────────────────────────────────────────╯│   station_id fx-003-station-id                                queued #1                        │
+┏ TIMELINE ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓│   roundup    fx-002-roundup                                   voiced 0:15                      │
+╭ LOG ─────────────────────────────────────────────────────────────────╮│                                                                                                │
+│ 17:04:09 ready to air: Release                                       ││                                                                                                │
+```
+
+fx-003 scheduled in 5 min, then a double-click on its timeline row while it is still being voiced (the music goes on):
+
+```
+║ SAMURAI RADIO   ▶ Episode 78: Datassette    off air    MANUAL    🎙 voicing 1    next: fx-003-station-id at 17:09                        vol ▕██░░░░░░░░▏ 15   17:04:31 ║
+│ PLAYING   vol 15   #78 · 3rd newest of 80                            ││ SCHEDULE (1)                                                                                   │
+│ waiting for fx-003-station-id to be voiced (in the voice queue)      ││   breaking   Merge track/player into master                   voiced 0:02                      │
+┃17:04 ▶ #78 Datassette · PLAYING 2:13 / 1:29:59                       ┃│   breaking   news-flash (library)                             voiced 0:10 (library)            │
+┃17:09 ▸ ♪ station_id · fx-003-station-id · in 5 min · ⠧ voicing 7 s (≈┃│   roundup    roundup (library)                                voiced 0:15 (library)            │
+│ 17:04:30 waiting for fx-003-station-id to be voiced (in the voice    ││                                                                                                │
+│ queue)                                                               ││ › waiting for fx-003-station-id to be voiced (in the voice queue)                              │
+```
+
+Voiced; the same double-click airs it now with the break-in:
+
+```
+║ SAMURAI RADIO   ▶ Episode 78: Datassette    ON AIR · fx-003-station-id    MANUAL   next: fx-003-station-id at 17:09                     vol ▕██░░░░░░░░▏ 15   17:04:44 ║
+│  ON AIR  station_id · fx-003-station-id · 1930s radio effect · music ││   breaking   Merge track/player into master                   voiced 0:02                      │
+┃17:04 ▶ #78 Datassette · PLAYING 2:26 / 1:29:59  ON AIR ♪ station_id ·┃│   breaking   news-flash (library)                             voiced 0:10 (library)            │
+┃17:09 ▸ ♪ station_id · fx-003-station-id · in 5 min · voiced 0:02     ┃│   roundup    roundup (library)                                voiced 0:15 (library)            │
+│ 17:04:36 ready to air: fx-003-station-id                             ││                                                                                                │
+│ 17:04:42 break-in for fx-003-station-id                              ││ [g news] [i intro] [w write] [e edit] [v voice] [▶ play] [t schedule] [x delete]               │
+│ 17:04:42 air now: fx-003-station-id                                  ││ enter air now  ↑/↓ choose  x on a schedule row unschedules  esc back                           │
+```
+
+The volume slider: a click on the 7th cell (70), then a drag to the 9th (90):
+
+```
+║ SAMURAI RADIO   ▶ Episode 78: Datassette    off air    MANUAL   next: fx-003-station-id at 17:09                                        vol ▕███████░░░▏ 70   17:04:53 ║ <- after the click
+║ SAMURAI RADIO   ▶ Episode 78: Datassette    off air    MANUAL   next: fx-003-station-id at 17:09                                        vol ▕█████████░▏ 90   17:04:54 ║
+│ PLAYING   vol 90   #78 · 3rd newest of 80   volume 90                ││ SCHEDULE (1)                                                                                   │
+```
+
+A single click on `#77 Phonaut` only picks it; a double-click plays it now:
+
+```
+║ SAMURAI RADIO   ▶ Episode 77: Phonaut    off air    MANUAL   next: fx-003-station-id at 17:09                                           vol ▕█████████░▏ 90   17:05:05 ║
+│ PLAYING   vol 90   #77 · 4th newest of 80                            ││ SCHEDULE (1)                                                                                   │
+┃17:03   #78 Datassette · played 1:37–2:43                             ┃│   breaking   news-flash (library)                             voiced 0:10 (library)            │
+┃17:04   ♪ aired station_id · fx-003-station-id · 0:02                 ┃│   roundup    roundup (library)                                voiced 0:15 (library)            │
+┃17:05 ▶ #77 Phonaut · PLAYING 0:03 / 2:00:00                          ┃│   station_id station-id (library)                             voiced 0:02 (library)            │
+```
+
+Compact 80x30 (a click on the slider's 3rd cell):
+
+```
+║  ███████████████████████      19:57 / 1:04:06                                ║
+║  state: PLAYING   vol ▕███░░░░░░░▏ 30   volume 30                            ║
+```
+
+## Known limitations
+
+- The worker does not publish its queue, so "queued #n" is the player's copy of the worker's sort rule
+  (`voice/src/script.rs sort_queue`); if that rule changes, the numbers can differ. A worker failure has no reason
+  in the status file, so it shows "voice failed: see the voice log".
+- The NOW panel still shows a plain "vol 70" (wheel only): the NOW panel belongs to the parallel
+  `track/player-roll` branch, so it was left alone here.
+- Double-click on a scheduled jingle row airs it now and leaves the schedule entry in place (as the existing studio
+  "play now" does), so it airs again at its time.
+
+## Decisions needed / contract proposals
+
+- Proposal (status v1, voice): publish the queue and the last failure, e.g. `"queue_ids": [...]` and
+  `"last_failure": {"id": ..., "reason": ...}`, so the player shows the worker's real order and reason instead of
+  recomputing them. Optional fields; nothing breaks without them.
+- Should a double-click air-now on a scheduled row also remove that schedule entry?
+
+---
+
 # Player: checkpoint ROLL, "the one position line, and the jingle's rolling headline"
 # Player HOTFIX: a jingle still being voiced never stops the music
 

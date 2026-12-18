@@ -582,6 +582,8 @@ impl Ui {
             return vec![];
         }
         self.station.app.list.jump_to(index);
+        // The rows move as the old episode joins the past: no stale pick.
+        self.studio.timeline_pick = None;
         self.station
             .key(Key::Enter, time_pos, self.page, Instant::now())
     }
