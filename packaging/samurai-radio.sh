@@ -1,0 +1,186 @@
+#!/bin/sh
+# samurai-radio: the installed entrance to Samurai Radio, a local 1930s AM radio station.
+# Installed as <prefix>/bin/samurai-radio by `make install` (the Homebrew formula runs that).
+#
+#   samurai-radio                  open the station TUI (same as `make radio` in the repo)
+#   samurai-radio radio [ARGS]     same, passing ARGS to radio-player
+#   samurai-radio models           download the voice model (~2.5 GB) into $RADIO_VOICE_MODELS
+#   samurai-radio jingle [NAME...|all|--text "..." [--sting chime|flash|none]]
+#   samurai-radio doctor           check that everything the station needs is in place
+#   samurai-radio --version
+#
+# Env: RADIO_HOME (default ~/.samurai-radio), RADIO_VOICE_MODELS (default $RADIO_HOME/models),
+# RADIO_VOICE_REF (default <share>/ref), VOICE=B|D, SILENT=1 (no sound: mpv --ao=null),
+# FRESH=1 (re-render jingles), NO_RENDER=1 (radio: skip the jingle library), TEMPO=1.05.
+set -eu
+VERSION="@VERSION@"
+
+# Where am I? Follow symlinks (Homebrew links bin/samurai-radio into $HOMEBREW_PREFIX/bin).
+self=$0
+case $self in */*) ;; *) self=$(command -v -- "$self") ;; esac
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
+done
+BIN_DIR=$(cd "$(dirname "$self")" && pwd)
+PREFIX=$(dirname "$BIN_DIR")
+SHARE=${SAMURAI_RADIO_SHARE:-$PREFIX/share/samurai-radio}
+LIBEXEC=$PREFIX/libexec/samurai-radio
+
+die() { echo "samurai-radio: $*" >&2; exit 1; }
+
+# find_bin NAME: next to this script, then libexec/samurai-radio, then PATH.
+find_bin() {
+  for p in "$BIN_DIR/$1" "$LIBEXEC/$1"; do [ -x "$p" ] && { echo "$p"; return 0; }; done
+  command -v "$1" 2>/dev/null || return 1
+}
+
+export RADIO_HOME="${RADIO_HOME:-$HOME/.samurai-radio}"
+export RADIO_VOICE_MODELS="${RADIO_VOICE_MODELS:-$RADIO_HOME/models}"
+export RADIO_VOICE_REF="${RADIO_VOICE_REF:-$SHARE/ref}"
+PLAYER_BIN=$(find_bin radio-player || true)
+RADIO_WRITER_BIN=${RADIO_WRITER_BIN:-$(find_bin radio-writer || true)}
+RADIO_VOICE_BIN=${RADIO_VOICE_BIN:-$(find_bin radio-voice || true)}
+export RADIO_WRITER_BIN RADIO_VOICE_BIN
+VOICE_BIN=$RADIO_VOICE_BIN
+[ -d "$LIBEXEC" ] && PATH="$LIBEXEC:$PATH" && export PATH
+
+models_present() {
+  [ -s "$RADIO_VOICE_MODELS/0.6b-base/model.safetensors" ] \
+    && [ -s "$RADIO_VOICE_MODELS/speech_tokenizer/model.safetensors" ]
+}
+
+load_station() {
+  [ -f "$SHARE/lib/station.sh" ] || die "data folder not found: $SHARE (set SAMURAI_RADIO_SHARE)"
+  [ -n "$VOICE_BIN" ] || die "radio-voice not found (reinstall: make install)"
+  # shellcheck source=packaging/station.sh
+  . "$SHARE/lib/station.sh"
+}
+
+usage() {
+  sed -n '2,15p' "$self" | sed 's/^# \{0,1\}//'
+}
+
+cmd_radio() {
+  [ -n "$PLAYER_BIN" ] || die "radio-player not found (reinstall: make install)"
+  mkdir -p "$RADIO_HOME/scripts" "$RADIO_HOME/segments/library" "$RADIO_HOME/aired" \
+    "$RADIO_HOME/config" "$RADIO_HOME/logs"
+  pids=""
+  cleanup() { for p in $pids; do kill "$p" 2>/dev/null || true; done; }
+  trap cleanup EXIT INT TERM
+  # Background worker: the predefined jingles, rendered into segments/library/.
+  if [ "${NO_RENDER:-0}" != 1 ]; then
+    if models_present; then
+      load_station
+      render_library >"$RADIO_HOME/logs/library.log" 2>&1 &
+      pids="$pids $!"
+    else
+      echo "voice model missing in $RADIO_VOICE_MODELS: jingles are not rendered (run: samurai-radio models)" >&2
+      sleep 1
+    fi
+  fi
+  "$PLAYER_BIN" "$@"
+}
+
+# Voice model fetch: the same pinned revisions and files as voice/scripts/fetch_models.sh (base).
+MODEL_REPO=Qwen/Qwen3-TTS-12Hz-0.6B-Base
+MODEL_REV=5d83992436eae1d760afd27aff78a71d676296fc
+MODEL_FILES="config.json generation_config.json merges.txt vocab.json tokenizer_config.json preprocessor_config.json model.safetensors"
+TOKENIZER_FILES="config.json configuration.json preprocessor_config.json model.safetensors"
+cmd_models() {
+  m=$RADIO_VOICE_MODELS; min_gb=${SAMURAI_RADIO_MIN_FREE_GB:-5}
+  need=0
+  [ -s "$m/0.6b-base/model.safetensors" ] || need=$((need + 1835))
+  [ -s "$m/speech_tokenizer/model.safetensors" ] || need=$((need + 683))
+  echo "Qwen3-TTS 0.6B Base + speech tokenizer (Apache-2.0, Hugging Face, revision ${MODEL_REV%"${MODEL_REV#???????}"})"
+  echo "into: $m"
+  echo "download size: ~$need MB (full set ~2.5 GB)"
+  mkdir -p "$m"
+  free_mb=$(df -m "$m" | awk 'NR==2 {print $4}')
+  echo "disk free now: $((free_mb / 1024)) GB"
+  if [ "$need" -gt 0 ] && [ $((free_mb - need)) -lt $((min_gb * 1024)) ]; then
+    die "refusing: the download would leave less than $min_gb GB free"
+  fi
+  get() { # repo-path dest
+    if [ -s "$2" ]; then echo "have $2"; return 0; fi
+    mkdir -p "$(dirname "$2")"
+    curl -fL --retry 3 -C - -o "$2.part" "https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REV/$1"
+    mv "$2.part" "$2"
+  }
+  for f in $MODEL_FILES; do get "$f" "$m/0.6b-base/$f"; done
+  for f in $TOKENIZER_FILES; do get "speech_tokenizer/$f" "$m/speech_tokenizer/$f"; done
+  du -sh "$m/0.6b-base" "$m/speech_tokenizer"
+  echo "voice model ready. Try: samurai-radio jingle intro"
+}
+
+cmd_jingle() {
+  load_station
+  j=$SHARE/jingles; out=$RADIO_HOME/cache/jingles; mkdir -p "$out"
+  if [ $# -eq 0 ]; then
+    echo "Jingles (voice $V). Play one: samurai-radio jingle NAME   or any text: samurai-radio jingle --text \"...\""
+    for f in "$j"/*.txt; do
+      n=$(basename "$f" .txt); printf "  %-14s %s...\n" "$n" "$(sed -n 2p "$f" | cut -c1-70)"
+    done
+    return 0
+  fi
+  models_present || die "voice model missing in $RADIO_VOICE_MODELS (run: samurai-radio models)"
+  if [ "$1" = --text ]; then
+    [ $# -ge 2 ] || die "usage: samurai-radio jingle --text \"...\" [--sting chime|flash|none]"
+    t=$2; s=chime; [ "${3:-}" = --sting ] && s=${4:-chime}
+    o=$out/custom.wav
+    echo "rendering custom jingle (about 20-40 s)..."; render_jingle "$t" "$s" "$o"
+    echo "on air: $t"; play_wav "$o"; echo "file: $o"; return 0
+  fi
+  if [ "$1" = all ]; then set --; for f in "$j"/*.txt; do set -- "$@" "$(basename "$f" .txt)"; done; fi
+  for n in "$@"; do
+    f=$j/$n.txt; [ -f "$f" ] || die "no jingle '$n' (list them: samurai-radio jingle)"
+    jingle_parts "$f"; o=$out/$n-$V.wav
+    if [ "${FRESH:-0}" = 1 ] || [ ! -f "$o" ] || [ "$f" -nt "$o" ]; then
+      echo "rendering $n (about 20-40 s)..."; render_jingle "$TEXT" "$STING" "$o"
+    fi
+    echo "on air [$n]: $TEXT"; play_wav "$o"; echo "file: $o"
+  done
+}
+
+cmd_doctor() {
+  bad=0
+  ok() { printf '  ok    %-18s %s\n' "$1" "$2"; }
+  warn() { printf '  warn  %-18s %s\n' "$1" "$2"; }
+  fail() { printf '  FAIL  %-18s %s\n' "$1" "$2"; bad=1; }
+  echo "samurai-radio $VERSION doctor"
+  for b in radio-player radio-writer radio-voice; do
+    case $b in radio-player) p=$PLAYER_BIN ;; radio-writer) p=$RADIO_WRITER_BIN ;; *) p=$RADIO_VOICE_BIN ;; esac
+    if [ -n "$p" ] && [ -x "$p" ]; then ok "$b" "$p"; else fail "$b" "not found (make install)"; fi
+  done
+  for t in mpv ffmpeg ffprobe; do
+    if p=$(command -v "$t"); then ok "$t" "$p"; else fail "$t" "missing: brew install mpv ffmpeg"; fi
+  done
+  c=${RADIO_WRITER_CLAUDE:-claude}
+  if p=$(command -v "$c"); then ok "claude" "$p (the writer needs it signed in: run 'claude' once)"
+  else warn "claude" "Claude Code CLI not found: the writer cannot write news (jingles still work)"; fi
+  if [ -f "$SHARE/lib/station.sh" ] && [ -d "$SHARE/jingles" ]; then ok "data" "$SHARE"; else fail "data" "missing: $SHARE"; fi
+  if [ -f "$RADIO_VOICE_REF/station-B.wav" ]; then ok "station voice" "$RADIO_VOICE_REF"; else fail "station voice" "missing: $RADIO_VOICE_REF/station-B.wav"; fi
+  if models_present; then ok "voice model" "$RADIO_VOICE_MODELS"
+  else warn "voice model" "missing in $RADIO_VOICE_MODELS: run 'samurai-radio models' (~2.5 GB)"; fi
+  ok "RADIO_HOME" "$RADIO_HOME"
+  size=$( (stty size </dev/tty) 2>/dev/null || true)
+  if [ -n "$size" ]; then
+    rows=${size% *}; cols=${size#* }
+    if [ "$cols" -ge 170 ] && [ "$rows" -ge 60 ]; then ok "terminal" "${cols}x${rows}"
+    else warn "terminal" "${cols}x${rows}: the TUI is laid out for 170x60 (smaller gets a compact layout)"; fi
+  else
+    warn "terminal" "no tty: the TUI is laid out for 170x60"
+  fi
+  [ "$bad" = 0 ] && echo "ready: run 'samurai-radio'" || echo "not ready: fix the FAIL lines above"
+  return "$bad"
+}
+
+case ${1:-radio} in
+  radio) [ $# -gt 0 ] && shift; cmd_radio "$@" ;;
+  models) shift; cmd_models ;;
+  jingle|jingles) shift; cmd_jingle "$@" ;;
+  doctor) cmd_doctor ;;
+  -V|--version|version) echo "samurai-radio $VERSION" ;;
+  -h|--help|help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac
