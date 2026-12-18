@@ -1,149 +1,33 @@
-//! The terminal UI: what is on, how far along, and space / q.
+//! The terminal UI: what is on and how far along, the episode list, and
+//! the keys. The rules live in [`crate::app`]; this module draws them and
+//! runs mpv's commands.
 
+use std::path::Path;
 use std::sync::mpsc::Receiver;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use ratatui::Frame;
 use ratatui::crossterm::event::{self, Event as TermEvent, KeyCode, KeyEventKind, KeyModifiers};
-use ratatui::layout::{Alignment, Constraint, Layout};
+use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Gauge, Paragraph};
+use ratatui::widgets::{Block, BorderType, Borders, Cell, Gauge, Paragraph, Row, Table};
 
-use crate::mpv::{End, Event, Player};
+pub use crate::app::{App, State};
+use crate::app::{Command, Key, View};
+use crate::mpv::Player;
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum State {
-    Loading,
-    Playing,
-    Paused,
-    Buffering,
-    Ended,
-    Error(String),
-}
+/// How often the resume point is saved while playing.
+pub const SAVE_EVERY: Duration = Duration::from_secs(10);
 
-impl State {
-    fn label(&self) -> String {
-        match self {
-            State::Loading => "LOADING".into(),
-            State::Playing => "PLAYING".into(),
-            State::Paused => "PAUSED".into(),
-            State::Buffering => "BUFFERING".into(),
-            State::Ended => "ENDED".into(),
-            State::Error(e) => format!("ERROR: {e}"),
-        }
-    }
-    fn color(&self) -> Color {
-        match self {
-            State::Loading | State::Buffering => Color::Yellow,
-            State::Playing => Color::Green,
-            State::Paused => Color::Cyan,
-            State::Ended => Color::Gray,
-            State::Error(_) => Color::Red,
-        }
-    }
-}
-
-/// What the screen shows; changed only by player events.
-#[derive(Clone, Debug)]
-pub struct App {
-    /// "Episode 80: Nicolas Tilly".
-    pub now_playing: String,
-    /// Where the list came from ("feed: cached 2h ago").
-    pub source: String,
-    pub state: State,
-    pub position: f64,
-    pub duration: Option<f64>,
-    pub paused: bool,
-    buffering: bool,
-    loaded: bool,
-    /// The last error mpv logged, shown under the bar.
-    pub last_error: Option<String>,
-}
-
-impl App {
-    pub fn new(now_playing: String, source: String, duration_hint: Option<f64>) -> Self {
-        Self {
-            now_playing,
-            source,
-            state: State::Loading,
-            position: 0.,
-            duration: duration_hint,
-            paused: false,
-            buffering: false,
-            loaded: false,
-            last_error: None,
-        }
-    }
-
-    fn settled(&self) -> State {
-        if self.buffering {
-            State::Buffering
-        } else if self.paused {
-            State::Paused
-        } else {
-            State::Playing
-        }
-    }
-
-    pub fn apply(&mut self, event: &Event) {
-        match event {
-            Event::Loading => {
-                self.loaded = false;
-                self.position = 0.;
-                self.state = State::Loading;
-            }
-            Event::Playing => {
-                self.loaded = true;
-                self.state = self.settled();
-            }
-            Event::Paused(p) => {
-                self.paused = *p;
-                if self.loaded {
-                    self.state = self.settled();
-                }
-            }
-            Event::Buffering(b) => {
-                self.buffering = *b;
-                if self.loaded {
-                    self.state = self.settled();
-                }
-            }
-            Event::Position(s) => self.position = *s,
-            Event::Duration(d) => self.duration = Some(*d),
-            Event::Ended(End::Finished) => {
-                self.loaded = false;
-                self.state = State::Ended;
-            }
-            Event::Ended(End::Stopped) => {
-                self.loaded = false;
-                self.state = State::Ended;
-            }
-            Event::Ended(End::Failed(why)) => {
-                self.loaded = false;
-                let why = self.last_error.clone().unwrap_or_else(|| why.clone());
-                self.state = State::Error(why);
-            }
-            Event::Error(message) => self.last_error = Some(message.clone()),
-            Event::Exited(words) => {
-                self.loaded = false;
-                self.state = State::Error(format!(
-                    "mpv exited{}",
-                    words
-                        .as_deref()
-                        .map(|w| format!(": {w}"))
-                        .unwrap_or_default()
-                ));
-            }
-        }
-    }
-
-    fn ratio(&self) -> f64 {
-        match self.duration {
-            Some(d) if d > 0. => (self.position / d).clamp(0., 1.),
-            _ => 0.,
-        }
+fn state_color(state: &State) -> Color {
+    match state {
+        State::Loading | State::Buffering => Color::Yellow,
+        State::Playing => Color::Green,
+        State::Paused => Color::Cyan,
+        State::Ended => Color::Gray,
+        State::Error(_) => Color::Red,
     }
 }
 
@@ -158,7 +42,50 @@ pub fn clock(seconds: f64) -> String {
     }
 }
 
-pub fn draw(frame: &mut Frame, app: &App) {
+/// "23:10 / 1:04:07".
+fn progress_text(app: &App) -> String {
+    let total = app.duration.map(clock).unwrap_or_else(|| "--:--".into());
+    format!("{} / {}", clock(app.position), total)
+}
+
+/// The key a terminal key press means, if any.
+pub fn key_of(code: KeyCode, modifiers: KeyModifiers) -> Option<Key> {
+    Some(match code {
+        KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => Key::Quit,
+        KeyCode::Char('q') | KeyCode::Char('Q') | KeyCode::Esc => Key::Quit,
+        KeyCode::Char(' ') => Key::PlayPause,
+        KeyCode::Right => Key::Forward,
+        KeyCode::Left => Key::Back,
+        KeyCode::Char('n') => Key::Next,
+        KeyCode::Char('p') => Key::Previous,
+        KeyCode::Char('+') | KeyCode::Char('=') => Key::VolumeUp,
+        KeyCode::Char('-') | KeyCode::Char('_') => Key::VolumeDown,
+        KeyCode::Char('l') | KeyCode::Tab | KeyCode::BackTab => Key::ToggleList,
+        KeyCode::Up | KeyCode::Char('k') => Key::Up,
+        KeyCode::Down | KeyCode::Char('j') => Key::Down,
+        KeyCode::PageUp => Key::PageUp,
+        KeyCode::PageDown => Key::PageDown,
+        KeyCode::Home | KeyCode::Char('g') => Key::Home,
+        KeyCode::End | KeyCode::Char('G') => Key::End,
+        KeyCode::Enter => Key::Enter,
+        KeyCode::Char('c') => Key::Current,
+        _ => return None,
+    })
+}
+
+const BOLD: Modifier = Modifier::BOLD;
+
+fn dim() -> Style {
+    Style::default().fg(Color::DarkGray)
+}
+
+/// The list needs this many rows (with its border) to be worth showing
+/// under now playing.
+const MIN_LIST_ROWS: u16 = 5;
+
+/// Draws the screen. Returns how many list rows were visible (0 when the
+/// list is hidden), for paging.
+pub fn draw(frame: &mut Frame, app: &mut App, now: Instant) -> usize {
     let outer = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Double)
@@ -166,16 +93,10 @@ pub fn draw(frame: &mut Frame, app: &App) {
     let area = outer.inner(frame.area());
     frame.render_widget(outer, frame.area());
 
-    let [header, _, now, _, bar, state, error, _, help] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(1),
-        Constraint::Length(2),
-        Constraint::Length(1),
-        Constraint::Length(1),
-        Constraint::Length(1),
+    let [header, body, help] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(0),
-        Constraint::Length(1),
+        Constraint::Length(2),
     ])
     .horizontal_margin(2)
     .areas(area);
@@ -183,44 +104,75 @@ pub fn draw(frame: &mut Frame, app: &App) {
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
             "SAMURAI RADIO",
-            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+            Style::default().fg(Color::Red).add_modifier(BOLD),
         )))
         .alignment(Alignment::Center),
         header,
     );
+    draw_help(frame, app, help);
+
+    let list_area = match app.view {
+        View::NowPlaying => {
+            let [_, now_area, list_area] = Layout::vertical([
+                Constraint::Length(1),
+                Constraint::Length(7),
+                Constraint::Min(0),
+            ])
+            .areas(body);
+            draw_now_playing(frame, app, now_area, now);
+            (list_area.height >= MIN_LIST_ROWS && !app.single_url).then_some(list_area)
+        }
+        View::List => {
+            let [_, line, list_area] = Layout::vertical([
+                Constraint::Length(1),
+                Constraint::Length(1),
+                Constraint::Min(0),
+            ])
+            .areas(body);
+            draw_now_line(frame, app, line, now);
+            Some(list_area)
+        }
+    };
+    match list_area {
+        Some(area) => draw_list(frame, app, area),
+        None => 0,
+    }
+}
+
+fn draw_now_playing(frame: &mut Frame, app: &App, area: Rect, now: Instant) {
+    let [kicker, title, _, bar, status, error] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+    let mut top = vec![Span::styled("NOW PLAYING · music for programming", dim())];
+    if !app.single_url {
+        let (place, total) = app.place();
+        top.push(Span::styled(
+            format!("   episode {place} of {total} in the list"),
+            dim(),
+        ));
+    }
+    frame.render_widget(Paragraph::new(Line::from(top)), kicker);
     frame.render_widget(
-        Paragraph::new(vec![
-            Line::from(Span::styled(
-                "NOW PLAYING · music for programming",
-                Style::default().fg(Color::DarkGray),
-            )),
-            Line::from(Span::styled(
-                app.now_playing.clone(),
-                Style::default().add_modifier(Modifier::BOLD),
-            )),
-        ]),
-        now,
+        Paragraph::new(Span::styled(
+            app.now_playing(),
+            Style::default().add_modifier(BOLD),
+        )),
+        title,
     );
-    let total = app.duration.map(clock).unwrap_or_else(|| "--:--".into());
     frame.render_widget(
         Gauge::default()
             .gauge_style(Style::default().fg(Color::Red).bg(Color::Black))
             .ratio(app.ratio())
-            .label(format!("{} / {}", clock(app.position), total)),
+            .label(progress_text(app)),
         bar,
     );
-    frame.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::raw("state: "),
-            Span::styled(
-                app.state.label(),
-                Style::default()
-                    .fg(app.state.color())
-                    .add_modifier(Modifier::BOLD),
-            ),
-        ])),
-        state,
-    );
+    frame.render_widget(Paragraph::new(status_line(app, now)), status);
     if let Some(e) = &app.last_error {
         frame.render_widget(
             Paragraph::new(Span::styled(
@@ -230,99 +182,266 @@ pub fn draw(frame: &mut Frame, app: &App) {
             error,
         );
     }
-    frame.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled("space", Style::default().add_modifier(Modifier::BOLD)),
-            Span::raw(" play/pause   "),
-            Span::styled("q", Style::default().add_modifier(Modifier::BOLD)),
-            Span::raw(" quit   "),
-            Span::styled(app.source.clone(), Style::default().fg(Color::DarkGray)),
-        ])),
-        help,
-    );
 }
 
-/// Runs the UI until q. `ratatui::init` puts the terminal back on panic;
-/// the terminal is also restored on every return path here.
-pub fn run(player: &Player, events: &Receiver<Event>, url: &str, mut app: App) -> Result<()> {
-    player.play(url)?;
+/// "state: PLAYING   vol 70   +30s".
+fn status_line(app: &App, now: Instant) -> Line<'static> {
+    let mut spans = vec![
+        Span::raw("state: "),
+        Span::styled(
+            app.state.label(),
+            Style::default()
+                .fg(state_color(&app.state))
+                .add_modifier(BOLD),
+        ),
+        Span::raw(format!("   vol {}", app.volume)),
+    ];
+    if let Some(note) = app.flash(now) {
+        spans.push(Span::raw("   "));
+        spans.push(Span::styled(
+            note.to_string(),
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Yellow)
+                .add_modifier(BOLD),
+        ));
+    }
+    Line::from(spans)
+}
+
+/// The list view's one line about what is on.
+fn draw_now_line(frame: &mut Frame, app: &App, area: Rect, now: Instant) {
+    let mut line = status_line(app, now);
+    line.spans.splice(
+        0..0,
+        [
+            Span::styled("▶ ", Style::default().fg(Color::Red).add_modifier(BOLD)),
+            Span::styled(app.now_playing(), Style::default().add_modifier(BOLD)),
+            Span::raw(format!("   {}   ", progress_text(app))),
+        ],
+    );
+    frame.render_widget(Paragraph::new(line), area);
+}
+
+fn draw_list(frame: &mut Frame, app: &mut App, area: Rect) -> usize {
+    let (place, total) = app.place();
+    let block = Block::default()
+        .borders(Borders::TOP)
+        .border_style(dim())
+        .title(Span::styled(
+            format!(" EPISODES · now {place} of {total} · newest first "),
+            dim(),
+        ));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let rows_shown = inner.height as usize;
+    let range = app.list.layout(rows_shown);
+    let progress = progress_text(app);
+    let rows: Vec<Row> = range
+        .map(|i| {
+            let episode = &app.episodes[i];
+            let is_current = i == app.current;
+            let length = episode
+                .duration_seconds
+                .map(|d| clock(d as f64))
+                .unwrap_or_default();
+            let (marker, right) = if is_current {
+                ("▶", format!("now {progress}"))
+            } else {
+                (" ", length)
+            };
+            let mut style = Style::default();
+            if is_current {
+                style = style.fg(Color::Red).add_modifier(BOLD);
+            }
+            if i == app.list.selected {
+                style = style.add_modifier(Modifier::REVERSED);
+            }
+            Row::new(vec![
+                Cell::from(marker),
+                Cell::from(
+                    Line::from(format!("{:>2}", episode.number)).alignment(Alignment::Right),
+                ),
+                Cell::from(episode.title.clone()),
+                Cell::from(Line::from(right).alignment(Alignment::Right)),
+            ])
+            .style(style)
+        })
+        .collect();
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(1),
+            Constraint::Length(3),
+            Constraint::Fill(1),
+            Constraint::Length(22),
+        ],
+    )
+    .column_spacing(1);
+    frame.render_widget(table, inner);
+    rows_shown
+}
+
+fn draw_help(frame: &mut Frame, app: &App, area: Rect) {
+    let key = |k: &'static str| Span::styled(k, Style::default().add_modifier(BOLD));
+    let lines = vec![
+        Line::from(vec![
+            key("space"),
+            Span::raw(" play/pause  "),
+            key("←/→"),
+            Span::raw(" -30s/+30s  "),
+            key("n/p"),
+            Span::raw(" next/prev episode  "),
+            key("+/-"),
+            Span::raw(" volume"),
+        ]),
+        Line::from(vec![
+            key("↑/↓ home/end"),
+            Span::raw(" select  "),
+            key("enter"),
+            Span::raw(" play it  "),
+            key("l"),
+            Span::raw(" list  "),
+            key("q"),
+            Span::raw(" quit   "),
+            Span::styled(app.source.clone(), dim()),
+        ]),
+    ];
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+/// Runs mpv's side of a command. False for Quit.
+fn execute(player: &Player, command: &Command) -> Result<bool> {
+    match command {
+        Command::Play { url, start } => player.play_from(url, *start)?,
+        Command::SeekTo(t) => player.seek_to(*t)?,
+        Command::SetPaused(p) => player.set_paused(*p)?,
+        Command::SetVolume(v) => player.set_volume(*v)?,
+        Command::Quit => return Ok(false),
+    }
+    Ok(true)
+}
+
+fn save(app: &App, player: &Player, state_path: Option<&Path>) {
+    if let (Some(path), Some(saved)) = (state_path, app.snapshot(player.time_pos())) {
+        // Losing a resume point is not worth stopping the music for.
+        let _ = crate::state::save(path, &saved);
+    }
+}
+
+/// Runs the UI until q, starting the current episode at `start` seconds.
+/// Saves the resume point to `state_path` every [`SAVE_EVERY`] and on the
+/// way out. `ratatui::init` puts the terminal back on panic; the terminal
+/// is also restored on every return path here.
+pub fn run(
+    player: &Player,
+    events: &Receiver<crate::mpv::Event>,
+    mut app: App,
+    start: f64,
+    state_path: Option<&Path>,
+) -> Result<()> {
+    player.set_volume(app.volume)?;
+    execute(player, &app.start(start))?;
     let mut terminal = ratatui::init();
+    let mut last_save = Instant::now();
+    let mut page = 10;
     let result = (|| -> Result<()> {
         loop {
             while let Ok(event) = events.try_recv() {
-                app.apply(&event);
+                if let Some(command) = app.apply(&event) {
+                    execute(player, &command)?;
+                }
             }
-            terminal.draw(|f| draw(f, &app))?;
+            if last_save.elapsed() >= SAVE_EVERY {
+                save(&app, player, state_path);
+                last_save = Instant::now();
+            }
+            terminal.draw(|f| {
+                let shown = draw(f, &mut app, Instant::now());
+                if shown > 0 {
+                    page = shown.saturating_sub(1).max(1);
+                }
+            })?;
             if !event::poll(Duration::from_millis(200))? {
                 continue;
             }
-            let TermEvent::Key(key) = event::read()? else {
+            let TermEvent::Key(press) = event::read()? else {
                 continue;
             };
-            if key.kind != KeyEventKind::Press {
+            if press.kind != KeyEventKind::Press {
                 continue;
             }
-            match key.code {
-                KeyCode::Char('q') | KeyCode::Char('Q') | KeyCode::Esc => return Ok(()),
-                KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    return Ok(());
-                }
-                KeyCode::Char(' ') => match app.state {
-                    // Ended or failed: start the episode again.
-                    State::Ended | State::Error(_) => {
-                        app.last_error = None;
-                        player.play(url)?;
-                    }
-                    _ => player.set_paused(!app.paused)?,
-                },
-                _ => {}
+            let Some(key) = key_of(press.code, press.modifiers) else {
+                continue;
+            };
+            // The list keys open the list when it does not fit under now
+            // playing.
+            if matches!(key, Key::Up | Key::Down | Key::Home | Key::End | Key::Enter)
+                && app.view == View::NowPlaying
+                && !app.single_url
+                && terminal.size()?.height < list_fits_from()
+            {
+                app.view = View::List;
+                continue;
+            }
+            if let Some(command) = app.key(key, player.time_pos(), page)
+                && !execute(player, &command)?
+            {
+                return Ok(());
             }
         }
     })();
+    save(&app, player, state_path);
     ratatui::restore();
     result
+}
+
+/// The terminal height from which the list shows under now playing.
+fn list_fits_from() -> u16 {
+    // Borders 2, header 1, blank 1, now playing 7, help 2.
+    13 + MIN_LIST_ROWS
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::tests::episodes;
+    use crate::mpv::Event;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
     fn app() -> App {
-        App::new(
-            "Episode 80: Nicolas Tilly".into(),
-            "feed: fetched now".into(),
-            Some(3847.),
-        )
+        let mut a = App::new(episodes(80), 2, "feed: fetched now".into(), 70);
+        a.start(0.);
+        a.apply(&Event::Playing);
+        a.apply(&Event::Duration(3847.2));
+        a.apply(&Event::Position(1390.));
+        a
     }
 
-    #[test]
-    fn states_follow_events() {
-        let mut a = app();
-        assert_eq!(a.state, State::Loading);
-        a.apply(&Event::Paused(false));
-        assert_eq!(a.state, State::Loading, "not loaded yet");
-        a.apply(&Event::Playing);
-        assert_eq!(a.state, State::Playing);
-        a.apply(&Event::Position(12.3));
-        a.apply(&Event::Paused(true));
-        assert_eq!(a.state, State::Paused);
-        a.apply(&Event::Paused(false));
-        a.apply(&Event::Buffering(true));
-        assert_eq!(a.state, State::Buffering);
-        a.apply(&Event::Buffering(false));
-        assert_eq!(a.state, State::Playing);
-        a.apply(&Event::Error("Failed to open x".into()));
-        a.apply(&Event::Ended(End::Failed("loading failed".into())));
-        assert_eq!(a.state, State::Error("Failed to open x".into()));
-        a.apply(&Event::Loading);
-        assert_eq!(a.state, State::Loading);
-        assert_eq!(a.position, 0.);
-        a.apply(&Event::Ended(End::Finished));
-        assert_eq!(a.state, State::Ended);
-        a.apply(&Event::Exited(Some("bye".into())));
-        assert_eq!(a.state, State::Error("mpv exited: bye".into()));
+    fn screen(app: &mut App, w: u16, h: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal
+            .draw(|f| {
+                draw(f, app, Instant::now());
+            })
+            .unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect::<Vec<_>>()
+            .chunks(w as usize)
+            .map(|row| row.concat() + "\n")
+            .collect()
+    }
+
+    fn assert_shows(screen: &str, expected: &[&str]) {
+        for e in expected {
+            assert!(screen.contains(e), "missing {e:?} in\n{screen}");
+        }
     }
 
     #[test]
@@ -334,35 +453,86 @@ mod tests {
     }
 
     #[test]
-    fn the_screen_shows_header_episode_progress_and_state() {
+    fn now_playing_with_the_list_under_it() {
         let mut a = app();
-        a.apply(&Event::Playing);
-        a.apply(&Event::Duration(3847.2));
-        a.apply(&Event::Position(754.));
-        let mut terminal = Terminal::new(TestBackend::new(70, 14)).unwrap();
-        terminal.draw(|f| draw(f, &a)).unwrap();
-        let screen: String = terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .map(|c| c.symbol())
-            .collect::<Vec<_>>()
-            .chunks(70)
-            .map(|row| row.concat() + "\n")
-            .collect();
-        for expected in [
-            "SAMURAI RADIO",
-            "Episode 80: Nicolas Tilly",
-            "12:34 / 1:04:07",
-            "state: PLAYING",
-            "space play/pause",
-            "q quit",
-        ] {
-            assert!(
-                screen.contains(expected),
-                "missing {expected:?} in\n{screen}"
-            );
-        }
+        let s = screen(&mut a, 80, 30);
+        assert_shows(
+            &s,
+            &[
+                "SAMURAI RADIO",
+                "Episode 78: Artist 78",
+                "episode 3 of 80 in the list",
+                "23:10 / 1:04:07",
+                "state: PLAYING",
+                "vol 70",
+                "EPISODES · now 3 of 80 · newest first",
+                "▶  78 Artist 78",
+                "now 23:10 / 1:04:07",
+                "80 Artist 80",
+                "1:01:20",
+                "space play/pause",
+                "←/→ -30s/+30s",
+                "n/p next/prev episode",
+                "+/- volume",
+                "enter play it",
+                "l list",
+                "q quit",
+                "feed: fetched now",
+            ],
+        );
+    }
+
+    #[test]
+    fn a_seek_flashes() {
+        let mut a = app();
+        a.key(Key::Forward, Some(1390.), 10);
+        assert_shows(&screen(&mut a, 80, 30), &["+30s", "23:40 / 1:04:07"]);
+    }
+
+    #[test]
+    fn the_list_view_scrolls_to_the_selection_and_keeps_the_marker() {
+        let mut a = app();
+        a.key(Key::ToggleList, None, 10);
+        a.key(Key::End, None, 10);
+        let s = screen(&mut a, 80, 20);
+        assert_shows(
+            &s,
+            &["▶ Episode 78: Artist 78", "23:10 / 1:04:07", "  1 Artist 1"],
+        );
+        assert!(
+            !s.contains("now 23:10"),
+            "the current row scrolled away:\n{s}"
+        );
+        a.key(Key::Current, None, 10);
+        let s = screen(&mut a, 80, 20);
+        assert_shows(&s, &["▶  78 Artist 78", "now 23:10 / 1:04:07"]);
+    }
+
+    #[test]
+    fn a_short_terminal_hides_the_list_under_now_playing() {
+        let mut a = app();
+        let s = screen(&mut a, 80, 16);
+        assert_shows(&s, &["Episode 78: Artist 78", "23:10 / 1:04:07", "q quit"]);
+        assert!(!s.contains("EPISODES"), "{s}");
+        assert!(screen(&mut a, 80, list_fits_from()).contains("EPISODES"));
+        assert!(!screen(&mut a, 80, list_fits_from() - 1).contains("EPISODES"));
+    }
+
+    #[test]
+    fn keys() {
+        let none = KeyModifiers::NONE;
+        assert_eq!(key_of(KeyCode::Right, none), Some(Key::Forward));
+        assert_eq!(key_of(KeyCode::Left, none), Some(Key::Back));
+        assert_eq!(key_of(KeyCode::Char('='), none), Some(Key::VolumeUp));
+        assert_eq!(key_of(KeyCode::Char('+'), none), Some(Key::VolumeUp));
+        assert_eq!(key_of(KeyCode::Char('-'), none), Some(Key::VolumeDown));
+        assert_eq!(key_of(KeyCode::Tab, none), Some(Key::ToggleList));
+        assert_eq!(key_of(KeyCode::Char('l'), none), Some(Key::ToggleList));
+        assert_eq!(
+            key_of(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            Some(Key::Quit)
+        );
+        assert_eq!(key_of(KeyCode::Char('c'), none), Some(Key::Current));
+        assert_eq!(key_of(KeyCode::Char('x'), none), None);
     }
 }

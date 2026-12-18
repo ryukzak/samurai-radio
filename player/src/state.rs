@@ -91,10 +91,8 @@ mod tests {
     }
 
     fn temp_path(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "radio-player-state-{name}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("radio-player-state-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir.join("state").join("player.json")
     }
@@ -111,7 +109,10 @@ mod tests {
         assert_eq!(read.position_seconds, 1390.2);
         assert_eq!(read.volume, 70);
         assert_eq!(read.title, "Artist 78");
-        assert!(!path.with_extension("json.tmp").exists(), "tmp renamed away");
+        assert!(
+            !path.with_extension("json.tmp").exists(),
+            "tmp renamed away"
+        );
         // Overwrite.
         save(&path, &Saved::new(&episode(77), 5., 100)).unwrap();
         assert_eq!(load(&path).unwrap().episode, 77);
@@ -134,8 +135,11 @@ mod tests {
             assert_eq!(load(&path), None, "{junk}");
         }
         // Optional fields may be missing.
-        std::fs::write(&path, r#"{"v":1,"episode":3,"position_seconds":1.5,"volume":5}"#)
-            .unwrap();
+        std::fs::write(
+            &path,
+            r#"{"v":1,"episode":3,"position_seconds":1.5,"volume":5}"#,
+        )
+        .unwrap();
         assert_eq!(load(&path).unwrap().episode, 3);
         std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap()).unwrap();
     }
@@ -146,7 +150,11 @@ mod tests {
         let at = |n, pos| Saved::new(&episode(n), pos, 50);
         assert_eq!(resume_point(&at(78, 1390.), &list), Some((2, 1387.)));
         assert_eq!(resume_point(&at(80, 2.), &list), Some((0, 0.)));
-        assert_eq!(resume_point(&at(12, 99.), &list), None, "gone from the feed");
+        assert_eq!(
+            resume_point(&at(12, 99.), &list),
+            None,
+            "gone from the feed"
+        );
     }
 
     #[test]

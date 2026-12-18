@@ -245,7 +245,11 @@ mod tests {
         assert_eq!(scroll_offset(0, 50, 10, 80, 2), 43);
         assert_eq!(scroll_offset(43, 45, 10, 80, 2), 43);
         assert_eq!(scroll_offset(43, 44, 10, 80, 2), 42);
-        assert_eq!(scroll_offset(43, 79, 10, 80, 2), 70, "no space after the end");
+        assert_eq!(
+            scroll_offset(43, 79, 10, 80, 2),
+            70,
+            "no space after the end"
+        );
         assert_eq!(scroll_offset(70, 0, 10, 80, 2), 0);
         // Fewer rows than the height.
         assert_eq!(scroll_offset(5, 3, 10, 4, 2), 0);
