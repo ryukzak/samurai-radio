@@ -497,7 +497,7 @@ pub fn plan(input: &Input) -> Plan {
             if back < end {
                 let pos = start_pos + (back - start).num_milliseconds() as f64 / 1000.;
                 let mut r = Row::new(
-                    Some(back),
+                    Some(whole_second(back)),
                     Tone::Music,
                     format!(
                         "{}continues from {}, {} left",
@@ -532,7 +532,8 @@ pub fn plan(input: &Input) -> Plan {
         let (row, length, badge) = item_row(cursor, item, input);
         note_next(cursor, &badge, &item_title(item));
         rows.push(row);
-        cursor += secs(length);
+        // Estimated times are whole seconds.
+        cursor = whole_second(cursor + secs(length));
     }
     // The next episodes.
     let mut next_episode = None;
@@ -553,7 +554,7 @@ pub fn plan(input: &Input) -> Plan {
                     let (row, length, badge) = item_row(cursor, item, input);
                     note_next(cursor, &badge, &item_title(item));
                     rows.push(row);
-                    cursor += secs(length);
+                    cursor = whole_second(cursor + secs(length));
                 }
             }
             let start = cursor;
@@ -612,13 +613,6 @@ pub fn plan(input: &Input) -> Plan {
             rows.push(row);
         }
     }
-    // Every estimated time shows whole seconds (the music's position
-    // wobbles by milliseconds between redraws).
-    for r in rows.iter_mut().skip(current + 1) {
-        r.time = r.time.map(whole_second);
-    }
-    let next_jingle = next_jingle.map(|(t, b, title)| (whole_second(t), b, title));
-    let next_episode = next_episode.map(|(t, l)| (whole_second(t), l));
     set_ids(&mut rows);
     Plan {
         rows,

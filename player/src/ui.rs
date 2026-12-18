@@ -317,15 +317,22 @@ impl Ui {
         let slot = row.and_then(|r| r.slot.clone());
         match slot {
             Some(when) => {
+                let boundary = matches!(when, When::BeforeEpisode { .. });
                 let mut menu = Menu::add_at(Slot::of(when));
-                // Name the place: its clock time and the row it lands before.
+                // Name the place: its clock time and the row it lands before
+                // (a track boundary already names its track).
                 if let Some(r) = row {
-                    let time = r
-                        .time
-                        .map(|t| format!("~{}, ", t.format("%H:%M")))
-                        .unwrap_or_default();
+                    let time = r.time.map(|t| format!("~{}", t.format("%H:%M")));
                     let before: String = r.text.chars().take(40).collect();
-                    menu.title = format!("{} · {time}before {before}", menu.title);
+                    menu.title = match (boundary, time) {
+                        (true, Some(t)) => format!("{} · {t}", menu.title),
+                        (true, None) => menu.title,
+                        (false, t) => format!(
+                            "{} · {}before {before}",
+                            menu.title,
+                            t.map(|t| format!("{t}, ")).unwrap_or_default()
+                        ),
+                    };
                 }
                 self.studio.dialog = Some(Dialog::Menu(menu));
             }
