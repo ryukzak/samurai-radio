@@ -288,12 +288,14 @@ pub fn calendar_cmd(home: &Path, a: CalendarArgs) -> Result<()> {
         };
         let tail = match u.skip {
             Some(s) => format!("no reminder: {}", s.as_str()),
-            None => format!(
-                "reminder at {} (written {}), {}",
-                hm(u.remind_at),
-                hm(u.write_at.max(now)),
-                spool_state(home, &u.id)
-            ),
+            None => match spool_state(home, &u.id) {
+                "upcoming" => format!(
+                    "reminder at {}, written at {}",
+                    hm(u.remind_at),
+                    hm(u.write_at.max(now))
+                ),
+                st => format!("reminder at {}, {st}", hm(u.remind_at)),
+            },
         };
         let place = u.place.spoken();
         let place = if place.is_empty() {

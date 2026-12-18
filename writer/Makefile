@@ -11,7 +11,7 @@ FIXTURE_REPOS := HealthSamurai/hyper-fhir-studio,HealthSamurai/aidbox-docs,Healt
 NEWS_REPO ?= $(abspath $(shell git rev-parse --path-format=absolute --git-common-dir)/..)
 NEWS_OUT  ?= target/demo-news-text
 
-.PHONY: build test demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline demo-t1-offline-all fixtures clean
+.PHONY: build test demo-cal demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline demo-t1-offline-all fixtures clean
 build:
 	cargo build --release --quiet
 	@# CAL: bind the embedded Info.plist (calendar usage text) to an ad-hoc signature (macOS).
@@ -28,8 +28,18 @@ test: build
 	python3 ../contracts/validate.py target/test-watch
 	python3 ../contracts/validate.py target/test-t3/routine target/test-t3/retro target/test-t3b/weather-out
 	python3 ../contracts/validate.py target/test-t3c/singles/out target/test-t3c/roundup/out target/test-t3c/when/out
+	python3 ../contracts/validate.py target/test-cal/reminder/scripts target/test-cal/watch/scripts
 	$(BIN) --home target/test-home retro --period week --repo .. --out-dir target/test-news --offline >/dev/null
 	python3 ../contracts/validate.py target/test-news
+
+# CAL: calendar reminders. Default: a FAKE work calendar (offline, silent): the coming meetings,
+# `reminder --next` twice (written once), the watch worker writing the due reminders once, a
+# moved meeting's reminder retracted. REAL=1: the real work calendar ([writer.calendar] match),
+# the next meetings and one reminder script (words by claude; OFFLINE=1: templates). Throwaway
+# RADIO_HOME; never touches ~/.samurai-radio.
+REAL ?= 0
+demo-cal: build
+	./demo_cal.sh $(abspath $(BIN)) $(REAL) $(OFFLINE)
 
 # T3c: the merge news after a station restart (git-news --since-commit <sha> --air-asap) on a
 # throwaway repo with 4 merges and a tag, then `polish` of a hand-written draft by the real claude
