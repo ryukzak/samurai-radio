@@ -272,8 +272,8 @@ impl Ui {
         }
     }
 
-    /// With the timeline focused, the jingle keys ([ ] { } R v o e x t)
-    /// act on the ▸ row only. On a music row, a row that is gone, or with
+    /// With the LOG focused, the jingle keys ([ ] { } R v o e x t) refuse.
+    /// With the timeline focused, they act on the ▸ row only. On a music row, a row that is gone, or with
     /// no pick, they refuse (true) and touch nothing: never the first
     /// jingle in the studio list.
     fn refuse_without_pick(&mut self, code: KeyCode) -> bool {
@@ -281,7 +281,17 @@ impl Ui {
             code,
             KeyCode::Char('[' | ']' | '{' | '}' | 'R' | 'v' | 'o' | 'e' | 'x' | 't')
         );
-        if !jingle_key || !self.timeline_focused() || self.studio.dialog.is_some() {
+        if !jingle_key || self.studio.dialog.is_some() {
+            return false;
+        }
+        // The LOG has no jingles: these keys never reach past it to the
+        // studio's selection.
+        if self.wide() && self.studio.focus == Focus::Log {
+            self.station
+                .say("the LOG is focused: tab to the timeline or the studio, then pick a jingle");
+            return true;
+        }
+        if !self.timeline_focused() {
             return false;
         }
         let plan = self.plan();
@@ -1130,6 +1140,27 @@ mod tests {
         let (x, y) = r.locate("←/→");
         assert_eq!(r.ui.hits.at(x, y), Some(&Target::Key(KeyCode::Left)));
         assert_eq!(r.ui.hits.at(x + 2, y), Some(&Target::Key(KeyCode::Right)));
+    }
+
+    #[test]
+    fn jingle_keys_refuse_while_the_log_is_focused() {
+        let mut r = rig("log-keys");
+        let (x, y) = r.locate("JINGLE STUDIO");
+        r.click(x, y + 1);
+        let (x, y) = r.locate("station-id (library)");
+        r.click(x, y);
+        assert!(r.ui.studio.selected.is_some());
+        let before = r.ui.station.schedule.entries.clone();
+        let (x, y) = r.locate("LOG");
+        r.click(x, y + 2);
+        assert_eq!(r.ui.studio.focus, Focus::Log);
+        for k in ['R', 'x', 'v', 't', 'e', 'o'] {
+            r.press(KeyCode::Char(k));
+            assert!(r.ui.studio.dialog.is_none(), "{k} opened nothing");
+        }
+        assert!(says(&r.ui, "the LOG is focused"));
+        assert!(!r.ui.studio.jobs.any_running(), "R wrote nothing");
+        assert_eq!(r.ui.station.schedule.entries, before);
     }
 
     #[test]
@@ -2177,6 +2208,11 @@ mod tests {
             .expect("a music row");
         r.ui.pick_row(&plan, m);
         println!("  ▸ {}", plan.rows[m].plain());
+        // The studio shows no ▸ of its own (not the first jingle).
+        let screen = r.draw();
+        let marks: Vec<&str> = screen.lines().filter(|l| l.contains('▸')).collect();
+        assert_eq!(marks.len(), 1, "only the timeline's ▸: {marks:#?}");
+        assert!(marks[0].contains("continues"), "{marks:?}");
         for picked in ["a music row", "no pick"] {
             if picked == "no pick" {
                 r.ui.studio.timeline_pick = None;

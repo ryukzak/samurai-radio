@@ -1009,7 +1009,13 @@ pub fn draw_studio(
     let width = inner.width.saturating_sub(2) as usize;
     let index = studio.index(station);
     let rows = studio.rows(station);
-    let selected = index.and_then(|i| rows.get(i).cloned());
+    // The timeline ▸ on a music row selects nothing: no studio ▸ either
+    // (not the first jingle as a stand-in).
+    let selected = if studio.selected.is_none() && studio.timeline_pick.is_some() {
+        None
+    } else {
+        index.and_then(|i| rows.get(i).cloned())
+    };
     let sel_style = |on: bool| {
         if on && focused {
             Style::default().add_modifier(Modifier::REVERSED | BOLD)
