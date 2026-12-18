@@ -4,17 +4,68 @@
   "title": "Segment v1 (voice -> player)",
   "type": "object",
   "additionalProperties": false,
-  "required": ["v", "id", "script_id", "kind", "priority", "expires_at", "audio", "duration_seconds", "loudness_lufs", "transcript"],
+  "required": [
+    "v",
+    "id",
+    "script_id",
+    "kind",
+    "priority",
+    "expires_at",
+    "audio",
+    "duration_seconds",
+    "loudness_lufs",
+    "transcript"
+  ],
   "properties": {
-    "v": { "const": 1 },
-    "id": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,120}$" },
-    "script_id": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,120}$" },
-    "kind": { "enum": ["breaking", "roundup", "aside", "station_id"] },
-    "priority": { "type": "integer", "minimum": 0, "maximum": 100 },
-    "expires_at": { "type": "string", "format": "date-time" },
-    "audio": { "type": "string", "pattern": "^[A-Za-z0-9._-]+\\.(m4a|wav|mp3)$", "description": "File name relative to the segment JSON's folder" },
-    "duration_seconds": { "type": "number", "exclusiveMinimum": 0 },
-    "loudness_lufs": { "type": "number" },
-    "transcript": { "type": "string" }
+    "v": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,120}$"
+    },
+    "script_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,120}$"
+    },
+    "kind": {
+      "enum": [
+        "breaking",
+        "roundup",
+        "aside",
+        "station_id"
+      ]
+    },
+    "priority": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "expires_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "audio": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]+\\.(m4a|wav|mp3)$",
+      "description": "File name relative to the segment JSON's folder"
+    },
+    "duration_seconds": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "loudness_lufs": {
+      "type": "number"
+    },
+    "transcript": {
+      "type": "string"
+    },
+    "effect": {
+      "description": "Optional (additive, v1). 'none' or absent: audio is already processed. 'am_1930s': audio is dry speech and the player applies the radio effect live, with the values from config/player.toml (group 'Radio sound').",
+      "enum": [
+        "none",
+        "am_1930s"
+      ]
+    }
   }
 }

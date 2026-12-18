@@ -22,7 +22,7 @@ Write files as `<name>.tmp` then rename, so readers never see half-written files
 - Never import another track's code. Talk through spool files only.
 - Test against `contracts/fixtures/`. Validate anything you write:
   `python3 contracts/validate.py <dir>` (a dev tool, not part of the product).
-- No push, no merge to `main`. The user reviews and merges every milestone.
+- No push, no merge to `master`. The user reviews and merges every milestone.
 - Disk is tight (~16 GB free): state the size before downloading anything over 1 GB, and delete
   what a spike no longer needs.
 - All Rust. Each track is a standalone crate in its folder (own Cargo.toml and Cargo.lock; no

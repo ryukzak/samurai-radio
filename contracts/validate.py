@@ -14,6 +14,7 @@ SCHEMAS = {
     ".script.json": "script.v1.schema.json",
     ".segment.json": "segment.v1.schema.json",
     ".aired.json": "aired.v1.schema.json",
+    ".settings.json": "settings.v1.schema.json",
 }
 
 

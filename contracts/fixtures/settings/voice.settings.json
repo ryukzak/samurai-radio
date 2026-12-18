@@ -1,0 +1,11 @@
+{
+  "v": 1, "track": "voice", "title": "Voice",
+  "preview": ["radio-voice", "preview"],
+  "settings": [
+    { "key": "speed", "label": "Talking speed", "group": "Delivery", "type": "number", "default": 1.08, "min": 0.8, "max": 1.3, "step": 0.02, "unit": "x", "live": false, "help": "Tempo change with pitch kept." },
+    { "key": "intro_silence", "label": "Silence before intro", "group": "Timing", "type": "number", "default": 0.4, "min": 0, "max": 3, "step": 0.1, "unit": "s", "live": false, "help": "Gap after the music ducks, before the sting." },
+    { "key": "outro_silence", "label": "Silence after outro", "group": "Timing", "type": "number", "default": 0.6, "min": 0, "max": 3, "step": 0.1, "unit": "s", "live": false, "help": "Gap before the music comes back." },
+    { "key": "sentence_pause", "label": "Pause between sentences", "group": "Timing", "type": "number", "default": 0.25, "min": 0, "max": 1.5, "step": 0.05, "unit": "s", "live": false, "help": "Silence inserted between rendered sentences." },
+    { "key": "stings", "label": "Intro and outro stings", "group": "Timing", "type": "bool", "default": true, "live": false, "help": "Play the station sting around each jingle." }
+  ]
+}
