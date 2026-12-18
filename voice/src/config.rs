@@ -31,12 +31,12 @@ impl Default for Config {
             voice: "B".into(),
             language: "auto".into(),
             speed: 1.05,
-            intro_silence: 0.4,
-            outro_silence: 0.6,
-            sentence_pause: 0.22,
+            intro_silence: 0.2,
+            outro_silence: 0.4,
+            sentence_pause: 0.0,
             stings: true,
             loudness_lufs: -16.0,
-            bake_effect: false,
+            bake_effect: true,
         }
     }
 }

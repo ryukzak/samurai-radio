@@ -250,7 +250,10 @@ mod tests {
 
     #[test]
     fn dry_graph_has_tempo_and_loudness_only() {
-        let c = Config::default();
+        let c = Config {
+            bake_effect: false,
+            ..Config::default()
+        };
         assert_eq!(
             final_graph(&c).unwrap(),
             "[0:a]atempo=1.05,loudnorm=I=-16:TP=-1.5:LRA=7,aresample=44100"
@@ -299,7 +302,12 @@ mod tests {
             })
             .collect();
         let s = script("breaking");
-        let cfg = Config::default();
+        let cfg = Config {
+            bake_effect: false,
+            intro_silence: 0.4,
+            outro_silence: 0.6,
+            ..Config::default()
+        };
         let seg = finish(&s, &voice, rate, &cfg, &dir).unwrap();
         assert_eq!(seg.kind, Kind::Breaking);
         assert_eq!(seg.effect.as_deref(), Some("am_1930s"));

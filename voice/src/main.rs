@@ -419,8 +419,10 @@ mod tests {
 
     #[test]
     fn preview_always_bakes_and_speaks_three_languages() {
-        let dry = config::Config::default();
-        assert!(!dry.bake_effect);
+        let dry = config::Config {
+            bake_effect: false,
+            ..config::Config::default()
+        };
         let p = preview_config(dry.clone());
         assert!(p.bake_effect);
         assert_eq!(
