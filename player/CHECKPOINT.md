@@ -1,7 +1,7 @@
 # Player: checkpoint P3c, "Mouse" (plus quieter noise and the breaking-news gap setting)
 
 Branch `track/player`, crate `player/` (binary `radio-player`). Master is merged in (P3b plus the
-`tests/p3_tabs.rs` fix, fast-forward to `d2b17c2`), and P3c sits on top of it in 7 small commits. Only `player/` changed.
+`tests/p3_tabs.rs` fix, fast-forward to `d2b17c2`), and P3c sits on top of it in 8 small commits. Only `player/` changed.
 
 ## Try it
 
@@ -195,7 +195,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 - Clicking inside the write dialog's text focuses the text field but does not move the cursor to the click (the
   arrows/home/end still do).
 - "Breaking" means `kind == "breaking"` (the contract has no priority-0 rule; the breaking fixture has priority 90).
-- With capture on, the terminal's own text selection needs Option-drag (iTerm2: Option; Terminal.app: fn or Option).
+- With capture on, the terminal's own text selection needs a modifier while dragging (Option in iTerm2).
   The Mouse setting turns capture off.
 
 ## Decisions needed
