@@ -1082,19 +1082,18 @@ mod tests {
                 .clone()
         };
         let (breaking, aside) = (id_of(&r, "breaking"), id_of(&r, "aside"));
-        // The worker is idle but both wait: queued #1 (breaking) and #2.
+        // The worker is idle: it found nothing it will voice (these are
+        // newer than its last look, or ones it skips), so no badge and
+        // nothing shown as queued.
         voice_status(&r.home, None, 34.6, 0);
         let screen = r.draw();
-        assert!(screen.contains(" 🎙 2 waiting "), "{screen}");
-        assert!(screen.contains("breaking   written by hand"), "{screen}");
-        for want in [
-            "queued #1",
-            "queued #2",
-            "♪ aside · written by hand · in 12 min · queued #2",
-        ] {
-            assert!(screen.contains(want), "{want}:\n{screen}");
-        }
-        println!("  idle worker -> badge \"🎙 2 waiting\", queued #1 (breaking) / #2 (aside)");
+        assert!(!screen.contains("🎙"), "idle worker: no badge\n{screen}");
+        assert!(!screen.contains("queued #"), "{screen}");
+        assert!(
+            screen.contains("♪ aside · written by hand · in 12 min · text only"),
+            "{screen}"
+        );
+        println!("  idle worker -> no badge, nothing queued");
         // It voices the breaking one: voicing with the estimate.
         voice_status(&r.home, Some(&breaking), 34.6, 0);
         r.ui.studio.tick(&mut r.ui.station, Instant::now());

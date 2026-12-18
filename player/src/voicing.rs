@@ -89,8 +89,12 @@ impl Queue {
         });
         // The worker's order (voice/src/script.rs sort_queue): priority,
         // highest first; then the oldest; then the id. It skips expired
-        // scripts and the ones that failed until they change.
-        let mut waiting: Vec<&Jingle> = if worker.is_some() {
+        // scripts and the ones that failed until they change. An idle
+        // worker found nothing it will voice: the scripts left are ones it
+        // skips (failed before, not voiceable) or newer than its last look,
+        // so nothing is shown as queued and the badge hides.
+        let busy = worker.is_some_and(|w| w.current.is_some());
+        let mut waiting: Vec<&Jingle> = if busy {
             list.iter()
                 .filter(|j| j.origin == Origin::Script && !j.voiced())
                 .filter(|j| !voicing.contains_key(&j.id) && !failed.contains_key(&j.id))
@@ -237,7 +241,21 @@ mod tests {
         w.last_render_s = None;
         let q = Queue::new(&[], HashMap::new(), Some(&w), &HashMap::new(), None, now());
         assert_eq!(q.badge(), None);
+        // An idle worker and scripts it does not take (failed before this
+        // player started, not voiceable): not queued, no badge.
+        let q = Queue::new(
+            &list,
+            HashMap::new(),
+            Some(&w),
+            &HashMap::new(),
+            None,
+            now(),
+        );
+        assert_eq!(q.badge(), None, "idle worker: no badge");
+        assert_eq!(q.label(&list[0]), Label::TextOnly);
         // A failure is forgotten while it is voiced again.
+        let mut w = worker(Some("a"));
+        w.last_render_s = None;
         let failed = HashMap::from([("a".to_string(), "x".to_string())]);
         let voicing = HashMap::from([("a".to_string(), 1)]);
         let q = Queue::new(&list, voicing, Some(&w), &failed, None, now());
