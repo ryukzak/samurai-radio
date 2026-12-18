@@ -1,10 +1,11 @@
 #!/bin/sh
-# Run a radio-voice render under /usr/bin/time -l and append one row to spike/timings.csv.
+# Run a radio-voice render under /usr/bin/time -l and append one row to $TIMINGS_CSV
+# (default spike/timings.csv).
 # Usage: scripts/timed.sh LABEL radio-voice-args...   (--stats is added automatically)
 set -eu
 cd "$(dirname "$0")/.."
 LABEL=$1; shift
-CSV=spike/timings.csv
+CSV=${TIMINGS_CSV:-spike/timings.csv}
 mkdir -p spike/logs
 LOG=spike/logs/$LABEL.log
 STATS=spike/logs/$LABEL.json
