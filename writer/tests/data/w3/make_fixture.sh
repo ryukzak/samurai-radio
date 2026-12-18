@@ -24,7 +24,9 @@ echo hi >"$R/README"; g add .; g commit -qm "Station on air"
 g checkout -qb track/old
 for i in 1 2 3 4; do
   echo $i >"$R/old$i"; g add .
-  GIT_AUTHOR_NAME="Bob Jones" GIT_AUTHOR_EMAIL=bob@example.invalid g commit -qm "old: step $i"
+  # `git` itself, not the function g: bash (macOS /bin/sh) keeps assignments made before a
+  # function call, dash does not, so Bob would author every later commit on macOS only.
+  GIT_AUTHOR_NAME="Bob Jones" GIT_AUTHOR_EMAIL=bob@example.invalid git -C "$R" commit -qm "old: step $i"
 done
 at 2026-12-13T14:30:00Z
 g checkout -q master; g merge -q --no-ff -m "Merge track/old: the old work" track/old

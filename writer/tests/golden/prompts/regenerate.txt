@@ -7,10 +7,10 @@ Keep every person's name, number and fact it names, and invent none.
 The stories it covers:
 1. [CI on the main line in codegen] master still red: CI failed, 2 commits in a row
    It happened just a few minutes ago (event time Friday 18 December 2026, 14:20; this is written at Friday 18 December 2026, 14:30).
-   Facts: commit fa05393 "Merge pull request #233 from acme/feature/enums" on master; failed: CI; also red: commit eeeeeee "ts: try the fix" (CI failed); the commit is PR #233 merged: TS: emit enums for bound value sets
+   Facts: commit d3d9e29 "Merge pull request #233 from acme/feature/enums" on master; failed: CI; also red: commit eeeeeee "ts: try the fix" (CI failed); the commit is PR #233 merged: TS: emit enums for bound value sets
 2. [GitHub in codegen] PR #233 merged: TS: emit enums for bound value sets
    It happened about two hours ago (event time Friday 18 December 2026, 12:30; this is written at Friday 18 December 2026, 14:30).
-   Facts: +412 -96, 9 file(s); branch feature/enums; merge commit fa05393; 1 commit(s), merge commit fa05393; ts: emit enums for bound value sets
+   Facts: +412 -96, 9 file(s); branch feature/enums; merge commit d3d9e29; 1 commit(s), merge commit d3d9e29; ts: emit enums for bound value sets
    Details: Fixes #198. Bound value sets now become TypeScript enums, so editors complete the codes.
 Who did it: Alice. Credit them by these first names, naturally and once or twice ("thanks to ...", "... has done it again"), not in every sentence; never invent other names.
 The editor asks (follow it; it wins over anything above, length included): shorter

@@ -5,7 +5,7 @@ Write a look back at this week for Samurai Radio, at most 75 words (30 seconds r
 Facts for this week:
 - In numbers: one merge into the main line, one release, one commit, and one new branch.
 - Headlines: the enums feature came in with emit enums for bound value sets; version 1 point 0 point 0 was released.
-- People who committed (first names, most commits first): Bob.
+- People who committed (first names, most commits first): Alice.
 Open like a 1930s newsreader ("And now, a look back at this week"), give the numbers in one brisk sentence, tell one or two headlines in plain words a listener understands, thank the people by first name (at most three, then "and friends"; not in every sentence; never invent names), and close by handing back to the music. Do not open with "Flash" or "This just in": this is not news.
 The team includes Russian speakers. At the end of "text", after the bulletin, on its own last line, write "PHRASE: " followed by one short friendly phrase in Russian for them: at most 5 words, correct Russian grammar, spelling and punctuation, a cheer or a good wish only (never news content, never a translation of the bulletin). For example: До встречи в эфире!
 <<ARG>>
