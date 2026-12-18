@@ -124,7 +124,7 @@ pub fn is_bot(name: &str, email: &str) -> bool {
 }
 
 /// Whether a git name reads like a person's name ("Ivan Petrov", "Ivan") rather than a handle
-/// or an address ("ryukzak", "ivan_p", "giga.bidze@x.io").
+/// or an address ("ryukzak", "ivan_p", "nino.beridze@x.io").
 pub fn looks_real(name: &str) -> bool {
     let n = name.trim();
     if n.is_empty() || n.contains('@') || !n.chars().any(char::is_alphabetic) {
@@ -158,7 +158,7 @@ pub fn email_handle(email: &str) -> Option<String> {
     (!local.is_empty()).then(|| local.to_string())
 }
 
-/// A speakable name from a handle or an email local part: "giga.bidze" -> "Giga",
+/// A speakable name from a handle or an email local part: "nino.beridze" -> "Nino",
 /// "ivan_p" -> "Ivan", "ryukzak" -> "Ryukzak", "ivanPetrov" -> "Ivan", "jdoe42" -> "Jdoe".
 pub fn from_handle(h: &str) -> Option<String> {
     let h = if h.contains('@') {
@@ -295,7 +295,7 @@ pub fn gather(raw: &[(String, String, usize)], best: &HashMap<String, String>) -
     v
 }
 
-/// "Ivan", "Ivan and Giga", "Ivan, Giga and Anna", "Ivan, Giga, Anna and friends".
+/// "Ivan", "Ivan and Nino", "Ivan, Nino and Anna", "Ivan, Nino, Anna and friends".
 pub fn crew_phrase(names: &[String]) -> String {
     match names.len() {
         0 => String::new(),
@@ -569,8 +569,8 @@ mod tests {
     #[test]
     fn handles_and_emails() {
         assert_eq!(
-            first_name("giga.bidze@example.com").as_deref(),
-            Some("Giga")
+            first_name("nino.beridze@example.com").as_deref(),
+            Some("Nino")
         );
         assert_eq!(first_name("ryukzak").as_deref(), Some("Ryukzak"));
         assert_eq!(first_name("ivan_p").as_deref(), Some("Ivan"));
@@ -612,11 +612,11 @@ mod tests {
     #[test]
     fn same_email_takes_the_best_name() {
         let mut best = HashMap::new();
-        best.insert(s("giga.bidze@example.com"), s("Giga Bidze"));
+        best.insert(s("nino.beridze@example.com"), s("Nino Beridze"));
         let raw = vec![
-            (s("giga.bidze@example.com"), s("giga.bidze@example.com"), 2),
+            (s("nino.beridze@example.com"), s("nino.beridze@example.com"), 2),
             (s("Ivan Petrov"), s("ivan@example.com"), 1),
-            (s("Giga Bidze"), s("giga.bidze@example.com"), 1),
+            (s("Nino Beridze"), s("nino.beridze@example.com"), 1),
             (
                 s("dependabot[bot]"),
                 s("x[bot]@users.noreply.github.com"),
@@ -625,10 +625,10 @@ mod tests {
         ];
         let p = gather(&raw, &best);
         assert_eq!(p.len(), 2);
-        assert_eq!(p[0].name, "Giga Bidze");
+        assert_eq!(p[0].name, "Nino Beridze");
         assert_eq!(p[0].commits, 3);
         let n = Namer::default();
-        assert_eq!(n.names_of(&p), vec![s("Giga"), s("Ivan")]);
+        assert_eq!(n.names_of(&p), vec![s("Nino"), s("Ivan")]);
         // Debug never shows an email.
         assert!(!format!("{p:?}").contains('@'));
         // A shared address never folds two real people into one.
@@ -741,8 +741,8 @@ mod tests {
     #[test]
     fn contacts() {
         assert_eq!(
-            parse_contact("Giga Bidze <giga.bidze@example.com>"),
-            Some((s("Giga Bidze"), s("giga.bidze@example.com")))
+            parse_contact("Nino Beridze <nino.beridze@example.com>"),
+            Some((s("Nino Beridze"), s("nino.beridze@example.com")))
         );
         assert_eq!(parse_contact("Ivan"), Some((s("Ivan"), s(""))));
         assert_eq!(parse_contact("  "), None);

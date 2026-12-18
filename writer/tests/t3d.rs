@@ -111,9 +111,9 @@ fn every_author_shape_gets_a_speakable_name() {
         line(&out, "merge of the player track"),
         format!("{:<44} Ivan, Anna", "merge of the player track")
     );
-    // Email-only name: the same address's real name (Giga Bidze) else the local part (maria.lopez).
+    // Email-only name: the same address's real name (Nino Beridze) else the local part (maria.lopez).
     assert!(
-        line(&out, "merge of the voice track").ends_with("Maria, Giga"),
+        line(&out, "merge of the voice track").ends_with("Maria, Nino"),
         "{out}"
     );
     // .mailmap (old-handle -> Olga Ivanova), a handle (kenji_s -> Kenji), the bot left out.
@@ -134,7 +134,7 @@ fn every_author_shape_gets_a_speakable_name() {
         "old-handle",
         "kenji_s",
         "Petrov",
-        "Bidze",
+        "Beridze",
     ] {
         assert!(!out.contains(bad), "{bad:?} in {out}");
     }
@@ -169,7 +169,7 @@ fn aliases_and_never_name_from_config() {
         "{out}"
     );
     assert!(
-        line(&out, "merge of the voice track").ends_with(" Giga"),
+        line(&out, "merge of the voice track").ends_with(" Nino"),
         "{out}"
     );
     assert!(!out.contains("Maria"), "{out}");
@@ -229,7 +229,7 @@ fn templates_name_the_people() {
     assert_eq!(v.len(), 3);
     for (who, story) in [
         ("Ivan and Anna", "player track"),
-        ("Maria and Giga", "voice track"),
+        ("Maria and Nino", "voice track"),
         ("Olga and Kenji", "writer track"),
     ] {
         let s = v.iter().find(|s| s.contains(story)).unwrap();
@@ -332,7 +332,7 @@ fn prompts_carry_the_names() {
     );
     let p = std::fs::read_to_string(&log).unwrap();
     assert!(p.contains("[by: Ivan and Anna]"), "{p}");
-    assert!(p.contains("[by: Maria and Giga]"), "{p}");
+    assert!(p.contains("[by: Maria and Nino]"), "{p}");
     assert!(
         p.contains("The main contributors: Ivan, Anna, Maria (and others)"),
         "{p}"
