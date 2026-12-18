@@ -2,8 +2,10 @@
 # Running programs pick up changes within a second. Missing keys use the defaults.
 
 [player]
+# Hiss: pink tube-radio hiss under the voice, 400 Hz to 5 kHz (0 to 1, default 0.35).
 hiss = 0.55
-duck_level = 15
+# Music under a jingle: how loud the music stays under a jingle, in % of its loudness; 15 % is about -16 dB (0 to 100, default 15).
+# duck_level = 15
 
 [writer]
 repos = ""
@@ -23,5 +25,7 @@ enabled = true
 feed_url = "https://www.health-samurai.io/rss.xml"
 
 [voice]
-speed = 1.05
-bake_effect = true
+# Speed: speaking rate of the announcer (0.8 to 1.3, default 1.05).
+# speed = 1.05
+# Bake radio sound into audio: render the 1930s sound into the file instead of the player adding it live (default true).
+# bake_effect = true

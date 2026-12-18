@@ -51,6 +51,11 @@ speed = 1.05
 - Every running program re-reads `config.toml` once a second (mtime/size check) and applies changed values
   without a restart. A file that does not parse, or a value of the wrong type or out of range, is reported
   (TUI log / worker status) and the last good values stay in force; unknown keys are ignored with a warning.
+- Self-documenting by default: every key in the file has a comment above it, made from the track's
+  descriptor: `# <label>: <help> (<range/choices>, default <default>)`. When the file is created (or
+  migrated), each table lists every setting of that track: changed ones as live lines, the rest as
+  commented-out defaults (`# speed = 1.05`), each with its comment. When the TUI sets a key that has no
+  comment yet, it adds one; it never rewrites a comment the user edited.
 - Migration: when `config.toml` does not exist, the first program to start creates it from the old
   `config/<track>.toml` files and the top-level `writer.toml` (its tables under `[writer.sources]`), then renames those to
   `*.migrated`. Fixture: `fixtures/settings/voice.settings.json`, `fixtures/config/config.toml`.
