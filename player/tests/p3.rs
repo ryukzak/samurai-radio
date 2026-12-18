@@ -163,12 +163,20 @@ fn airs_by_priority_with_the_live_effect_and_fades() {
     let run = headless(&home, &["--air-test", "--url", music.to_str().unwrap()]);
     assert!(run.ok, "exit status was not 0:\n{}", run.dump());
 
-    // Settings: saved through the form to config/player.toml.
-    let toml = std::fs::read_to_string(home.join("config/player.toml")).unwrap();
+    // Settings: saved through the form to [player] of config.toml.
+    let toml = std::fs::read_to_string(home.join("config.toml")).unwrap();
     assert!(toml.contains("min_gap_minutes = 0"), "{toml}");
     assert!(toml.contains("low_cut = 400"), "{toml}");
     assert!(toml.contains("wow = 0.0"), "{toml}");
-    assert!(!home.join("config/player.toml.tmp").exists());
+    assert!(toml.contains("[player]"), "{toml}");
+    assert!(
+        std::fs::read_dir(&home).unwrap().all(|e| !e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains(".tmp")),
+        "no tmp file left"
+    );
 
     // Priority 90 before priority 10; the expired one never on air.
     let on_air = run.named("on_air");

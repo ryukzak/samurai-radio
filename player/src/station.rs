@@ -51,8 +51,10 @@ pub enum Out {
     SegmentGraph(String),
     SegmentPause(bool),
     SegmentVolume(f64),
-    /// Seek the segment mpv to this many seconds.
+    /// Seek the playing segment to this position (seconds).
     SegmentSeek(f64),
+    /// Stop the segment (a skip, after its fade-out).
+    SegmentStop,
     /// Start the radio-static bed on the noise mpv, silent.
     StaticStart,
     /// The static's mpv volume (0–100).
@@ -83,6 +85,9 @@ pub struct OnAir {
     pub entry: Option<u64>,
     /// Between two episodes (the music is stopped, not ducked).
     pub between: bool,
+    /// How it went on air: "air now", "scheduled", "after track", "auto",
+    /// "preview".
+    pub how: String,
 }
 
 /// The jingle on air, as the NOW line shows it.
@@ -154,6 +159,10 @@ pub enum Past {
         title: String,
         seconds: f64,
         completed: bool,
+        /// How it went on air: "air now", "scheduled", "after track",
+        /// "auto" (older history has none).
+        #[serde(default)]
+        how: Option<String>,
     },
     Pause {
         at: DateTime<Local>,
@@ -183,6 +192,8 @@ pub enum Air {
         length: Option<f64>,
         /// When it went on air (the headline scrolls from here).
         started: Instant,
+        /// A skip's fade-out started here.
+        skip: Option<Instant>,
         /// The effect's values on the segment mpv now.
         sound: Option<RadioSound>,
     },
@@ -270,6 +281,13 @@ pub struct Station {
     /// "back on air after update abc1234", since when.
     banner: Option<(String, Instant)>,
 }
+
+/// A skipped jingle fades out this fast.
+pub const SKIP_FADE: Duration = Duration::from_millis(400);
+/// A jingle seek moves this far.
+pub const JINGLE_SEEK: f64 = 5.;
+/// The reason `finish` gets for a skip.
+const SKIPPED: &str = "skipped";
 
 /// How many timeline items are kept (across runs).
 pub const HISTORY_KEEP: usize = 300;
@@ -669,6 +687,7 @@ impl Station {
         let before = self.before();
         // The finished episode's length (apply moves on to the next one).
         let before_duration = self.app.duration;
+        let finished_url = self.app.episode().url.clone();
         let was_loaded = self.app.loaded();
         let command = self.app.apply(event);
         if matches!(event, Event::Playing) && !was_loaded && self.music_since.is_none() {
@@ -688,6 +707,9 @@ impl Station {
                     started,
                 });
             }
+            // Jingles placed before the episode that starts now air here.
+            let starting = self.app.episode().url.clone();
+            self.schedule.reach_boundary(&finished_url, &starting);
             if !self.schedule.after_track().is_empty() {
                 // The next episode waits for the jingles.
                 self.held_music = out.iter().find_map(|o| match o {
@@ -712,6 +734,15 @@ impl Station {
 
     /// A key. `time_pos` is the music's exact position.
     pub fn key(&mut self, key: Key, time_pos: Option<f64>, page: usize, now: Instant) -> Vec<Out> {
+        // While a jingle airs, ←/→ seek inside the jingle.
+        if matches!(key, Key::Forward | Key::Back) && self.jingle_progress().is_some() {
+            let by = if key == Key::Forward {
+                JINGLE_SEEK
+            } else {
+                -JINGLE_SEEK
+            };
+            return self.seek_jingle_by(by);
+        }
         let finished = matches!(self.app.state, State::Ended | State::Error(_));
         if key == Key::PlayPause && !finished {
             return self.play_pause(now);
@@ -719,6 +750,81 @@ impl Station {
         let before = self.before();
         let command = self.app.key(key, time_pos, page);
         self.command_out(command, before, time_pos, now)
+    }
+
+    /// The jingle on air: (position, length, kind badge). None when no
+    /// segment airs (or it is a settings preview).
+    pub fn jingle_progress(&self) -> Option<(f64, f64, String)> {
+        let Air::Airing {
+            item,
+            position: pos,
+            ..
+        } = &self.air
+        else {
+            return None;
+        };
+        let ready = item.ready.as_ref()?;
+        Some((
+            *pos,
+            ready.segment.duration_seconds,
+            ready.segment.info().badge(),
+        ))
+    }
+
+    /// A seek inside the jingle on air, by `delta` seconds.
+    pub fn seek_jingle_by(&mut self, delta: f64) -> Vec<Out> {
+        match self.jingle_progress() {
+            Some((pos, _, _)) => self.seek_jingle_to(pos + delta),
+            None => vec![],
+        }
+    }
+
+    /// A seek inside the jingle on air, to `target` seconds (clamped to
+    /// the jingle; a skip in progress is not moved).
+    pub fn seek_jingle_to(&mut self, target: f64) -> Vec<Out> {
+        let Some((_, length, _)) = self.jingle_progress() else {
+            return vec![];
+        };
+        let to = (target.max(0.).min((length - 0.2).max(0.)) * 100.).round() / 100.;
+        let mut out = vec![];
+        if let Air::Airing {
+            position: pos,
+            skip: None,
+            ..
+        } = &mut self.air
+        {
+            *pos = to;
+            out.push(Out::SegmentSeek(to));
+            let text = format!("jingle seek {}", crate::tui::clock(to));
+            self.log(
+                &mut out,
+                text,
+                json!({"event": "jingle_seek", "to": to, "length": length}),
+            );
+        }
+        out
+    }
+
+    /// Skips the rest of the jingle on air: it fades out, the music comes
+    /// back up, and aired/ records it as skipped where it was cut.
+    pub fn skip_jingle(&mut self, now: Instant) -> Vec<Out> {
+        let mut out = vec![];
+        if let Air::Airing {
+            skip,
+            position: pos,
+            item,
+            ..
+        } = &mut self.air
+            && skip.is_none()
+        {
+            *skip = Some(now);
+            let text = format!("skipping {} at {}", item.id, crate::tui::clock(*pos));
+            let value = json!({"event": "skip", "id": item.id, "at": *pos});
+            self.log(&mut out, text, value);
+        } else {
+            self.say("nothing on air to skip");
+        }
+        out
     }
 
     /// A seek to `target` seconds (a click or drag on the progress bar).
@@ -842,6 +948,19 @@ impl Station {
             out.push(Out::Music(Command::SetPaused(true)));
             self.log(&mut out, "paused", json!({"event": "fade", "direction": "out", "done": true, "volume": self.sent_volume}));
         }
+        if let Air::Airing {
+            skip: Some(start), ..
+        } = &self.air
+        {
+            let t = now.saturating_duration_since(*start).as_secs_f64() / SKIP_FADE.as_secs_f64();
+            if t >= 1. {
+                out.push(Out::SegmentStop);
+                self.finish(false, Some(SKIPPED.into()), now, &mut out);
+            } else {
+                let v = (f64::from(self.app.volume) * (1. - t) * 100.).round() / 100.;
+                out.push(Out::SegmentVolume(v));
+            }
+        }
         match &self.air {
             Air::Ducking { until, .. } if now >= *until => {
                 let Air::Ducking { item, .. } = std::mem::replace(&mut self.air, Air::Idle) else {
@@ -885,6 +1004,7 @@ impl Station {
                     position: 0.,
                     length: None,
                     started: now,
+                    skip: None,
                     sound,
                 };
                 self.log(&mut out, text, value);
@@ -955,6 +1075,14 @@ impl Station {
             title: j.title.clone(),
             entry,
             between,
+            how: if between {
+                "after track"
+            } else if entry.is_some() {
+                "scheduled"
+            } else {
+                "air now"
+            }
+            .into(),
         })
     }
 
@@ -1172,6 +1300,7 @@ impl Station {
                     ready: Some(best),
                     entry: None,
                     between: false,
+                    how: "auto".into(),
                 };
                 self.duck_for(item, now, out);
             }
@@ -1269,6 +1398,7 @@ impl Station {
             title: format!("{track} preview"),
             entry: None,
             between: false,
+            how: "preview".into(),
         };
         self.duck_for(item, now, &mut out);
         out
@@ -1310,11 +1440,15 @@ impl Station {
             item,
             aired_at,
             played,
+            position: pos,
             ..
         } = std::mem::replace(&mut self.air, Air::Idle)
         else {
             return;
         };
+        let skipped = error.as_deref() == Some(SKIPPED);
+        // A skip is recorded where it was cut.
+        let played = if skipped { pos } else { played };
         if item.ready.is_some() {
             self.remember(Past::Jingle {
                 at: aired_at.with_timezone(&Local),
@@ -1331,6 +1465,7 @@ impl Station {
                     played
                 },
                 completed,
+                how: Some(item.how.clone()),
             });
         }
         let reason = if self.asap_on_air.take().is_some_and(|id| id == item.id) {
@@ -1348,7 +1483,7 @@ impl Station {
                 } else {
                     played
                 };
-                if completed || played > 0.5 {
+                if completed || skipped || played > 0.5 {
                     match segments::write_aired(
                         &self.spool.aired,
                         &ready.segment,
@@ -1357,7 +1492,13 @@ impl Station {
                         completed,
                     ) {
                         Ok(path) => {
-                            let text = if reason == "asap" {
+                            let text = if skipped {
+                                format!(
+                                    "skipped {} at {}",
+                                    ready.segment.id,
+                                    crate::tui::clock(played)
+                                )
+                            } else if reason == "asap" {
                                 format!("aired {} ({})", ready.segment.id, crate::asap::LABEL)
                             } else {
                                 format!("aired {}", ready.segment.id)
@@ -1610,6 +1751,90 @@ mod tests {
         assert!(!r.done(ms(t0, 999)) && r.done(ms(t0, 1000)));
         assert_eq!(Ramp::hold(0.3, t0).at(t0), 0.3);
         assert!((duck_factor(0.15) - 0.5313).abs() < 1e-3);
+    }
+
+    #[test]
+    fn seek_inside_a_jingle_and_skip_it() {
+        println!("seek inside a jingle, then skip it:");
+        let Rig { mut s, t0, dir } = rig("jingle-seek", &["fx-001-breaking"]);
+        s.tick(t0, at(NOW));
+        let out = s.tick(ms(t0, 700), at(NOW));
+        assert_eq!(logs(&out), ["on_air"]);
+        s.segment_event(&Event::Position(2.), ms(t0, 2700));
+        let (pos, length, badge) = s.jingle_progress().expect("a jingle airs");
+        println!("  on air: {badge} at {pos} of {length} s (the NOW bar is the jingle's)");
+        assert_eq!((pos, badge.as_str()), (2., "BREAKING"));
+        // → seeks the jingle (not the music): +5 s.
+        let out = s.key(Key::Forward, Some(600.), 10, ms(t0, 2800));
+        println!("  → : {out:?}");
+        assert!(out.contains(&Out::SegmentSeek(7.)), "{out:?}");
+        assert!(
+            !out.iter().any(|o| matches!(o, Out::Music(_))),
+            "the music stays"
+        );
+        // ← twice: back to the start (clamped).
+        s.key(Key::Back, None, 10, ms(t0, 2900));
+        let out = s.key(Key::Back, None, 10, ms(t0, 3000));
+        assert!(out.contains(&Out::SegmentSeek(0.)), "{out:?}");
+        // A click on the bar: 80 % of the jingle.
+        let out = s.seek_jingle_to(0.8 * length);
+        let to = out.iter().find_map(|o| match o {
+            Out::SegmentSeek(t) => Some(*t),
+            _ => None,
+        });
+        println!("  bar click at 80 %: seek to {to:?}");
+        assert!((to.unwrap() - 0.8 * length).abs() < 0.01);
+        // Past the end is clamped inside the jingle.
+        let out = s.seek_jingle_to(999.);
+        assert!(out.contains(&Out::SegmentSeek(((length - 0.2) * 100.).round() / 100.)));
+        s.seek_jingle_to(6.5);
+        s.segment_event(&Event::Position(6.5), ms(t0, 3100));
+        // k: fade out, stop, aired as skipped at 0:06, the music comes back.
+        let out = s.skip_jingle(ms(t0, 3200));
+        assert_eq!(logs(&out), ["skip"]);
+        let out = s.tick(ms(t0, 3400), at(NOW));
+        let fading: Vec<f64> = out
+            .iter()
+            .filter_map(|o| match o {
+                Out::SegmentVolume(v) => Some(*v),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            fading.len() == 1 && fading[0] < 80. && fading[0] > 0.,
+            "{fading:?}"
+        );
+        let out = s.tick(ms(t0, 3700), at(NOW));
+        println!("  skip: {:?}", logs(&out));
+        assert!(out.contains(&Out::SegmentStop), "{out:?}");
+        assert_eq!(logs(&out), ["aired", "unduck"]);
+        assert!(s.jingle_progress().is_none());
+        let aired = std::fs::read_to_string(dir.join("aired/fx-001-breaking.aired.json")).unwrap();
+        println!(
+            "  aired/fx-001-breaking.aired.json: {}",
+            aired.replace('\n', " ")
+        );
+        assert!(
+            aired.contains(r#""completed": false"#) && aired.contains(r#""played_seconds": 6.5"#),
+            "{aired}"
+        );
+        assert!(says(&s, "skipped fx-001-breaking at 0:06"));
+        let Some(Past::Jingle { how, completed, .. }) = s.history.last() else {
+            panic!()
+        };
+        assert_eq!((how.as_deref(), *completed), (Some("auto"), false));
+        // With nothing on air, → seeks the music again.
+        let out = s.key(Key::Forward, Some(600.), 10, ms(t0, 9000));
+        assert!(
+            out.iter()
+                .any(|o| matches!(o, Out::Music(Command::SeekTo(_))))
+        );
+        assert!(s.skip_jingle(ms(t0, 9100)).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn says(s: &Station, text: &str) -> bool {
+        s.log_lines.iter().any(|(_, t)| t.contains(text))
     }
 
     #[test]
@@ -1970,6 +2195,40 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn a_jingle_before_a_later_episode_waits_for_that_boundary() {
+        let Rig { mut s, t0, dir } = manual_rig("before-episode");
+        let now = at(NOW);
+        let len = s.app.episodes.len();
+        let next = crate::playlist::next_index(s.app.current, len);
+        let later = crate::playlist::next_index(next, len);
+        let when = crate::schedule::before_episode(&s.app.episodes[later]);
+        s.schedule
+            .add(library(), "station id", "station_id", when, "before", now);
+        // This track ends: the next one starts at once (not its boundary).
+        s.music_event(&Event::Duration(3847.));
+        s.music_event(&Event::Position(3600.));
+        let out = s.music_event(&Event::Ended(End::Finished));
+        assert!(out.iter().any(|o| matches!(o, Out::Music(_))), "{out:?}");
+        assert!(!s.between_tracks());
+        assert_eq!(s.schedule.after_track().len(), 0);
+        let _ = s.music_event(&Event::Playing);
+        // A long pause and a seek back change nothing: it waits for the end
+        // of this track.
+        let _ = s.tick(ms(t0, 15_000), now + chrono::TimeDelta::seconds(15));
+        s.music_event(&Event::Duration(3000.));
+        s.music_event(&Event::Position(10.));
+        assert!(s.schedule.due(now + chrono::TimeDelta::hours(5)).is_none());
+        let out = s.music_event(&Event::Ended(End::Finished));
+        assert!(
+            !out.iter().any(|o| matches!(o, Out::Music(_))),
+            "the episode it was placed before waits for it"
+        );
+        assert_eq!(logs(&out), ["between_tracks"]);
+        assert_eq!(s.schedule.after_track().len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// The static outs: "start", "stop", volumes as numbers, sweeps as "~x".
     fn statics(out: &[Out]) -> Vec<String> {
         out.iter()
@@ -2128,6 +2387,7 @@ mod tests {
             title: title.into(),
             entry: None,
             between: false,
+            how: "air now".into(),
         };
         assert_eq!(
             headline(&item("  Weather   now ", "id", "t")),

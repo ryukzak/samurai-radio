@@ -1,5 +1,460 @@
+# Player: merge of P3d + PT onto master (ROLL, HOTFIX, E2E/asap, PFX)
+
+- P3d (track/player) and PT (track/player-time) merged onto master; every master behaviour kept:
+  no header progress bar, the one position line + rolling headline in NOW (nowline.rs), mouse seek
+  on it, music hotfix, asap/restart, left-column layout, STATION update line, voice-queue labels
+  ("in voice queue" / "voicing N s"), asap_delay_seconds 5, jingle_gain_db.
+- P3d's header jingle gauge was dropped; its hint ("←/→ ±5 s · k skip") is now in the NOW jingle
+  label. NOW grows one row: state, position, headline, next jingle, next episode, air.
+- Air::Airing carries both: position/length/started (ROLL) and skip (P3d).
+- Makefile: all targets kept (demo-roll, demo-hotfix, demo-pfx*, demo-p3d*, demo-pt).
+- The sections below are the earlier checkpoints, kept as they were.
+
 # Player: checkpoint ROLL, "the one position line, and the jingle's rolling headline"
 # Player HOTFIX: a jingle still being voiced never stops the music
+# Player: checkpoint PT, "Jingle ages" (on top of P3d)
+
+Branch `track/player-time`, rebased onto `track/player` at `a527c5a`. P3d's report follows below, unchanged.
+PT now **extends P3d's `✎` / `timeline::written()`** and does not add a second helper. The first PT
+(`src/when.rs`, a separate `Jingle.written` field) is kept only as the local branch `track/player-time-v1`
+(`e69cb43`) and is not meant to be merged. Only `player/` changed.
+
+What PT adds to P3d's "when written":
+- **One helper** in `timeline.rs`. `written(at, now, relative_hours)` gives a relative age under the setting
+  ("just now", "5 min ago", "1 h 20 min ago"; a future time is "just now"). From then on it gives
+  `clock_time()`: "14:05", "yesterday 18:30", "Tue 09:10", and "Dec 8 09:10" for older dates (P3d showed
+  "Dec 17 …" for every other day). `guess_mark` adds "~" to a time taken from a file's mtime.
+- **Voiced time.** `Jingle.voiced_at` comes from the segment's `voiced_at`, or from the segment file's mtime
+  marked "~". `Jingle.created_guessed` is set for a segment that has no `created_at`: P3d already fell back
+  to the mtime there, and PT now marks it. `Segment` also reads `created_at` / `voiced_at`.
+- **Studio list.** The mark column shows `♪ 3 min ago` once a jingle is voiced, and P3d's `✎ 25 min ago`
+  while it is text only. The column stays 17 wide: the word "voiced" did not fit without cutting titles at
+  170 columns.
+- **Text pane.** The times are on their own line under the title:
+  `written 15:56 (25 min ago) · voiced ~16:21 (just now)`. Without a stored field, the line shows the guessed
+  mtime marked "~".
+- **Timeline.** This is P3d's `· ✎ …`, now with the setting and the "~".
+- **Setting** `jingle_age_relative_hours`: Settings > Player > Studio, default 4, range 0–48, where 0 means
+  always the clock time. It lives in `[player]` of config.toml like the other settings.
+- **Headless JSON.** Each `jingles` event entry has `created_at`, `created_guessed`, `written_age`,
+  `voiced_at`, `voiced_guessed` and `voiced_age`.
+- Labels are computed at draw time, so they stay live.
+
+## Try it
+```
+cd player
+make demo-pt     # silent: helper + 170x60 render tests, then the studio flow's headless ages
+make radio       # or make demo-p3d: look at the JINGLES list and the text pane under it
+```
+
+## Real output (`make demo-pt`)
+```
+. ▸  NEWS                written by hand         ✎ just now        text only - press v
+    NEWS                written by hand         ♪ ~just now       ready 0:02
+    NEWS                written by hand         ✎ 11:21           text only - press v
+    ROUTINE·station id  station-id (library)                      ready 0:02
+┃ written 15:56 (25 min ago) · voiced ~16:21 (just now)                                ┃
+..jingle written (now Fri 15:00):
+      -20 s before: just now
+  -172800 s before: just now
+        0 s before: just now
+       59 s before: just now
+      300 s before: 5 min ago
+     4800 s before: 1 h 20 min ago
+    14340 s before: 3 h 59 min ago
+    14400 s before: 11:00
+    57600 s before: yesterday 23:00
+    73800 s before: yesterday 18:30
+   280200 s before: Tue 09:10
+   864000 s before: Dec 8 15:00
+test result: ok. 4 passed; 0 failed
+script:git-news-162204-40436  written "just now" ("2026-12-18T15:22:04.000Z")  voiced "~just now" ("2026-12-18T15:22:05.090Z")
+seg:fx-002-roundup  written "~just now" ("2026-12-18T15:22:03.948Z")  voiced "~just now" ("2026-12-18T15:22:03.948Z")
+lib:lib-news-flash-F  written null (null)  voiced null (null)
+studio test exit 0
+```
+(The fake voice writes no `voiced_at`, so its time is the mtime, marked "~". fx-002 has neither field.)
+`make test`: every suite passes (144 lib tests). `cargo fmt --check` and `cargo clippy --all-targets -D warnings`
+are clean.
+
+Tests:
+- `timeline::written_is_relative_under_four_hours`: 0 s, 59 s, 5 min, 3h59, 4h00, yesterday, weekday, last
+  week, the future, and the setting at 6 h and at 0.
+- `a_guessed_time_is_marked`.
+- `jingles::written_and_voiced_times_with_the_mtime_fallback`: script `created_at`; voiced with no `voiced_at`
+  (mtime); a segment with neither field (mtime); fx-011 with both fields (exact); the library (none).
+- `studio_view::jingle_ages_at_170_by_60`: the studio list, the timeline row and the text-pane line.
+- The settings default and read test.
+
+## Merge
+PT sits directly on `track/player` `a527c5a`. If P3d has moved on since, the only shared lines are these:
+- the studio list's mark `match` and the text-pane header in `studio_view.rs`;
+- `timeline::Input` (`age_hours`) and `item_row`'s `✎` line;
+- the test `Jingle` literal in `timeline.rs` (3 new fields);
+- `written()`, which takes a third argument now.
+
+## Decisions
+- `♪ 3 min ago` instead of the spec's "voiced 3 min ago" in the list, to keep the title column at 170 wide.
+  The words appear in the text pane.
+- Timeline rows show the written age (P3d's `✎`), not the voiced age.
+
+---
+
+# Player: checkpoint P3d, "Timeline manages jingles" (kinds, played history, one config.toml)
+
+Branch `track/player` (worktree `samurai-radio-wt/player`), crate `player/`. Master `d74dd3e` (PFX break-in, V2e,
+T3b, T3c, desk contracts, V-a, the STATION update line) is merged in. Only `player/` changed.
+
+## Try it
+
+```
+cd player
+make demo-p3d             # the station TUI in a throwaway RADIO_HOME (AO=null is silent)
+make demo-p3d-headless    # silent, offline: the P3d tests with their transcript, then the validated studio flow
+make test                 # everything (174 tests), silent and offline
+```
+`make demo-p3d` builds a fresh home with `demo/p3d-home.sh`. Its `config.toml` is the contract fixture, and `aired/`
+holds two past jingles, one of them skipped. The demo uses the real `radio-writer` / `radio-voice` when they are built,
+and the stand-ins in `demo/fake-bin/` when they are not. Your own `~/.samurai-radio/config.toml` is never read or
+written by the demo or by the tests: they use a temporary `RADIO_HOME` only. Open a 170 x 60 window and try:
+- **Timeline = the jingle manager.** Pick a planned jingle row (with keys or a click) and use the keys below. They
+  always act on the `▸` row, even after another action (such as adding a jingle) selected something else:
+  - `[` / `]` to move it ±1 min, and `{` / `}` for ±5 min. You can also drag the row onto another row. The plan
+    redraws at once with the new clock time.
+  - `t` for "after this track", "in N min" or "at HH:MM". Double-click (or `▶ air now`) airs it now.
+  - `R` writes the text again: same kind, routine and sources. The old files go to `state/replaced/`, and the jingle
+    is back to text only.
+  - `v` voices it again, `e` edits the text, `o` previews it (heard through the radio sound, not aired, no `aired/`
+    record), and `x` removes it.
+  - The right-click menu has all of these.
+- **New jingle at a place:** select a row, then press `a` or click its `[+]`. The dialog title names the place:
+  `ADD A JINGLE after this track · ~16:44, before #77 Artist 77`. A row's `[+]` means "just before this row". Pick a kind: news, a routine (intro /
+  closing / station id / time check / weather), retro (today / this week), or write your own. A placeholder row
+  shows `writing… N s`, then `voicing…`, then `ready`. The jingle is scheduled exactly there (after this track, or
+  at the row's time). A failure shows `failed: …` on the row (`x` removes it) and goes to LOG. Nothing blocks the UI.
+- **Kinds:** badges appear everywhere: `ROUTINE·intro`, `NEWS`, `BREAKING`, `RETRO·today`, `REMINDER 11:30`, and
+  `OTHER·…` for a kind this player does not know yet. In the studio, `g` is news, `i` the routine menu and `r` retro.
+  An older writer that lacks the command shows "writer: command not available".
+- **Played history:** every airing in `aired/` (this run and earlier runs) is a dimmed past row in the timeline,
+  showing how it aired (air now / scheduled / after track / skipped at 0:06). Pick one to read its full text. The
+  studio marks aired jingles (`✓ aired 14:05 ×2`). `h` hides aired jingles, and `f` cycles the kind filter.
+- **When a jingle was written (your request):** each jingle that has not aired shows `✎ 12 min ago` in the studio
+  list, and `· written 12 min ago` above its text. Timeline jingle rows end with `· ✎ 12 min ago`. The time is
+  relative under 4 hours (`just now`, `12 min ago`, `2 h 05 min ago`). After that it is the clock time (`09:12`), with
+  the date if it was another day (`Dec 17 09:12`). It is computed live and never stored.
+- **One progress bar:** only the full-width header bar is left. The NOW panel shows what comes next instead (next
+  jingle in N min · kind, next episode). While a jingle airs, the bar is the jingle's (`JINGLE · kind · 0:07 / 0:18`).
+  `←`/`→` seek ±5 s inside the jingle, a click or drag on the bar seeks too, and `k` skips the rest (fade out, music
+  back up, `aired/` records `completed: false` at mm:ss).
+- **Clock times only:** timeline rows show their clock time, with no stored "in 5 min". A live relative hint appears
+  only on the NOW "next jingle" line and in the schedule list.
+- **config.toml (CFG):** the Settings tabs write `[player]`, `[writer]` and `[voice]` in place. Comments, order and
+  other tables are kept, and the write goes through tmp + rename. The file is checked every second. An outside edit
+  applies live (LOG: `config.toml: reloaded, player settings applied`). An unknown key gets one warning. Bad TOML is
+  reported in one line (`not valid TOML: … at line 3, column 8`) and the last good values stay. The Settings footer
+  shows `config.toml: reloaded 15:47:13` or the error. On first run the old `config/<track>.toml` and `writer.toml`
+  are migrated (race-safe), and every key is documented with a comment.
+- **Writer tab, repos list:** this edits `[[writer.repos]]`, the `github = "owner/name"` entries and their local
+  `paths` (`~` and globs work). `enter` edits, `x` removes, and `[+]` adds. Each entry checks its paths:
+  `2 git clones ✓` or `✗ not a git repo: ~/src/x`. The save message says the same.
+
+## Test output (real, `make demo-p3d-headless` and the CFG tests)
+
+```
+=== kinds, badges, timeline (aired rows, slots, clock-only times)
+  fx-001-breaking.script.json        breaking  BREAKING           aired kind breaking
+  fx-002-roundup.script.json         news      NEWS               aired kind roundup
+  fx-003-station-id.script.json      routine   ROUTINE·station id aired kind station_id
+  fx-004-expired.script.json         news      NEWS               aired kind aside
+  fx-005-git-merge.script.json       breaking  BREAKING           aired kind breaking
+  fx-006-routine-intro.script.json   routine   ROUTINE·intro      aired kind station_id
+  fx-007-news.script.json            news      NEWS               aired kind roundup
+  fx-008-retro-day.script.json       retro     RETRO·today        aired kind roundup
+  fx-009-reminder.script.json        routine   REMINDER 11:30     aired kind station_id
+  fx-010-redeploy-news.script.json   news      NEWS               aired kind roundup
+....jingle written (now 15:00):
+     -20 s before: just now
+      40 s before: just now
+     750 s before: 12 min ago
+    3900 s before: 1 h 05 min ago
+   14340 s before: 3 h 59 min ago
+   14400 s before: 11:00
+   57600 s before: Dec 17 23:00
+.
+=== jingle seek (±5 s) and skip (fade, aired as skipped)
+seek inside a jingle, then skip it:
+  on air: BREAKING at 2 of 10.7 s (the header bar is the jingle's)
+  → : [SegmentSeek(7.0), Log(Object {"event": String("jingle_seek"), "length": Number(10.7), "to": Number(7.0)})]
+  bar click at 80 %: seek to Some(8.56)
+  skip: ["aired", "unduck"]
+  aired/fx-001-breaking.aired.json: {   "aired_at": "2026-12-18T12:00:00.000Z",   "completed": false,   "id": "fx-001-breaking",   "kind": "breaking",   "played_seconds": 6.5,   "script_id": "fx-001-breaking",   "transcript": "Stop the presses, Samurai listeners! ... Fresh off the wire: Aidbox just shipped a brand new release! The changelog is longer than my mustache, and twice as handsome. ... Back to the music!",   "v": 1 } 
+.
+=== the timeline manages jingles (regenerate, move, add at a slot, drag, older writer, marks, filter, suggestions, when written)
+ ▸  NEWS                written by hand         ✎ just now        text only - press v
+  NEWS  written by hand · hand-20261218-144236 · written just now
+.jingle written (now 15:00):
+     -20 s before: just now
+      40 s before: just now
+     750 s before: 12 min ago
+    3900 s before: 1 h 05 min ago
+   14340 s before: 3 h 59 min ago
+   14400 s before: 11:00
+   57600 s before: Dec 17 23:00
+.generate at a place in the timeline:
+  placeholder: ROUTINE·time check writing… 0 s
+  landed: ROUTINE·time check intro · ready 0:02 · ✎ just now
+  retro at 15:54:46: RETRO·this week day summary · ready 0:02 · ✎ just now
+  write my own: NEWS written by hand · ready 0:02 · ✎ just now
+.  failed placeholder: ROUTINE·closing failed: writer: command not available (routine closing) · x removes
+.mouse: drag a planned jingle, [+]:
+  press   (  9,14) on Some(TimelineRow { index: 1, entry: Some(2), jingle: Some("script:hand-20261218-144240") })
+  release (  9,19) on Some(TimelineRow { index: 4, entry: None, jingle: None })
+  -> moved to after this track
+  click   ( 78,13) on AddAt(0)
+  click   ( 79,13) on Some(AddAt(0))
+..move ±1 / ±5 min and after this track:
+  ]: 15:55 NEWS written by hand · text only - press v · ✎ just now
+  }: 16:00 NEWS written by hand · text only - press v · ✎ just now
+  [: 15:59 NEWS written by hand · text only - press v · ✎ just now
+  {: 15:54 NEWS written by hand · text only - press v · ✎ just now
+  ] on the after-track jingle: at 16:24
+  t + after this track: back after the track
+.regenerate (fake writer and voice):
+  R on the timeline row: ROUTINE·intro intro · writing… · ✎ 11:00
+  new text: (intro, 15:42:40) Good morning, ladies and gentlemen! Доброе утро, друзья! ¡Buenos días, amigos! This is Samurai Radio, warming up the tubes for another day at Health Samurai. Stay tuned!
+  state/replaced/: ["intro-1.m4a", "intro-1.script.json", "intro-1-seg.segment.json"]
+  v: ROUTINE·intro intro · ready 0:02 · ✎ just now
+  hand-written and library: refused with a reason
+..aired marks, ×N, h and f:
+  ✓ aired 15:37 ×2; timeline rows for both airings
+  h hides aired; f: routine → news → breaking → retro → all
+  after a restart: ["ROUTINE·station id “You're listening to Samurai…” · aired", "ROUTINE·station id “You're listening to Samurai…” · skipped at 0:01"]
+.
+=== config.toml
+  in-place write seen after 11.167µs
+  rename-over seen after 6.25µs
+.repos: is each path a git repo?
+  ["<tmp>/sansara"] -> Ok("git repo ✓")
+  ["<tmp>/sansara", "<tmp>/sansara-*"] -> Ok("3 git clones ✓")
+  ["<tmp>/sansara-?"] -> Ok("2 git clones ✓")
+  ["<tmp>/notes"] -> Err("not a git repo: <tmp>/notes")
+  ["<tmp>/gone-*"] -> Err("nothing at <tmp>/gone-*")
+  [] -> Ok("")
+.config.toml edited outside (as the 1 s watch sees it):
+  LOG: ["ready", "config.toml: unknown key [player] volume_knob (ignored)", "config.toml: reloaded, player settings applied"]
+  settings: ┃                      ║  s/esc back  space play/pause  +/- volume  q quit   config.toml: not valid TOML: TOML parse error at line 3, column 8 (  ║                      │
+  settings: ┃                      ║  s/esc back  space play/pause  +/- volume  q quit   saved to config.toml at once · config.toml: reloaded 15:47:13        ║                      │
+.writer tab: repos list ([[writer.repos]]):
+  |┃16:28   ♪  ROUTINE·sta║  Repos  github = GitHub news, paths = local clones (globs ok); enter edit, x remove                                      ║                      │
+  |┃         “You're liste║    HealthSamurai/sansara      ~/src/sansara, ~/src/sansara-*  2 git clones ✓                                             ║                      │
+  |┃17:29   #76 Artist 76 ║    ryukzak/samurai-radio      ~/src/samurai-radio, ~/src/samurai-radio-wt/*  10 git clones ✓                             ║                      │
+  |┃18:30   #75 Artist 75 ║    [+] add a repo (owner/name: ~/src/clone, …)                                                                           ║                      │
+  click   ( 28,21) on Some(SettingRow(4))
+  -> added healthsamurai/aidbox: ~/src/aidbox
+  click   ( 28,19) on Some(SettingRow(2))
+  click   ( 28,20) on Some(SettingRow(3))
+  -> ["HealthSamurai/sansara: ~/src/sansara, ~/src/sansara-*", "atomic-ehr/codegen: ~/src/codegen", "healthsamurai/aidbox: ~/src/aidbox"]
+  click   ( 28,21) on Some(SettingRow(4))
+  -> "not-a-repo" refused: not owner/name
+.
+=== the studio flow, validated
+--- python3 contracts/validate.py scripts/ segments/ aired/
+9 files checked, 0 errors
+studio test exit 0, validate exit 0
+```
+
+## Fix round 3 (verifier findings: boundary order, pending rows, overlapping writes)
+
+1. **A jingle at a later track boundary is tied to the track, not to a time.** The `[+]` on `#78` used to store an
+   absolute time (`When::At`), so after a 15 s pause or a seek back the jingle slid inside the previous track
+   (`#79 continues … 0:12 left`). The slot is now `When::BeforeEpisode { url, label }`. In the schedule file it is
+   `{"type": "before_episode", "url": "…78-datassette.mp3", "label": "#78 Datassette"}`. The timeline puts the jingle
+   right before that episode's row, whatever the estimates. The station turns it into an "after this track" entry
+   when that episode is the one starting (`Schedule::reach_boundary`). It also does this if the listener skipped
+   past the boundary, so the jingle airs at the next track end. Only "in N min", "at HH:MM" and rows inside a track
+   still store a clock time. The `[+]` on the next episode stays "after this track". **Old schedule files still load**
+   (the new variant is additive; tested with a v1 file).
+2. **Pending rows have a stable id.** Each add-at-slot write gets an id from a counter. The row id is
+   `pending:<id>`, not its list position, so when an earlier write finishes the `▸` stays on its own row.
+   `DropPending { id }` drops that write only. `x` on a pending row now asks first:
+   `press x again to drop routine closing for before #77 Phonaut`.
+3. **Each add-at-slot write has its own out dir** (`state/gen/<id>/`), as Regenerate does with `state/regen/<id>/`.
+   When the write ends, its one script is renamed into `scripts/` and scheduled at its slot. Diffing `scripts/` before
+   and after is gone for these writes, so two overlapping writes can no longer get each other's script. A dropped
+   write's dir is removed, and what its job writes later is never scheduled. `g`/`i`/`r` without a slot still write
+   straight into `scripts/`.
+4. **Minors.** With the LOG focused, `[ ] { } R v o e x t` refuse (`the LOG is focused: tab to the timeline or the
+   studio, then pick a jingle`) instead of acting on the studio selection. While the timeline `▸` is on a music
+   row, the studio shows no `▸` (it showed the first jingle as a stand-in). All estimated times are whole seconds:
+   track starts, the jingles between tracks, and "continues" rows. A stored clock time is shown exactly. The add
+   dialog at a boundary names the place once: `ADD A JINGLE before #77 Phonaut · ~22:23`.
+
+Tests (new; all in `make demo-p3d-headless`):
+- `a_jingle_at_a_track_boundary_keeps_its_place_and_the_pick_its_row` (timeline, extended): `#78`'s slot is
+  `BeforeEpisode`. Besides the 50 jittered redraws, it also covers a 15 s pause, a 10 min seek back, both together,
+  and a 5 min pause with a seek forward. In every case the jingle stays right before `#78`:
+  ```
+  50 redraws with ±1 s jitter: #78 estimated at 3 different seconds; the jingle stayed before it, every pick on its row
+  pause 15 s, position 1800: [… "18:01 #79 continues from 31:07, 30:12 left", "18:32 NEWS boundary · …", "18:32 #78 Artist 78 (1:01:18)", …]
+  pause 15 s, position 1200: [… "18:01 #79 continues from 21:07, 40:12 left", "18:42 NEWS boundary · …", "18:42 #78 Artist 78 (1:01:18)", …]
+  ```
+- `a_jingle_before_a_later_episode_waits_for_that_boundary` (station): a jingle placed before the episode after next
+  does not hold the first track end. After a pause and a seek back it is still not due. At the next track end it
+  holds the music (`between_tracks`) and airs.
+- `old_files_load_and_a_boundary_slot_waits_for_its_track` (schedule): a file with `after_track` and `at` entries
+  loads. A `before_episode` entry round-trips, is never timed or due, and becomes after-track only at its boundary.
+- `a_pending_pick_survives_an_earlier_write_finishing` (ui): two writes at slots (time check 0.2 s, retro 3 s, set
+  with FAKE_WRITER_SLEEP through a small wrapper), with `▸` on the retro's row. The time check lands, and `▸` is
+  still on the retro (`after the time check landed, ▸ pending:2 = RETRO·this week writing… 0 s`). The first `x` asks,
+  the second drops the retro, and the time check stays scheduled. The retro's script is never scheduled, and
+  `state/gen/` ends up empty.
+- `two_overlapping_writes_schedule_their_own_scripts` (ui): both writes take 1 s, and the studio looks only after
+  both are done. Before this fix, both new scripts would have been in `scripts/` at that point. Now each lands at its
+  own slot exactly once: `time check: AfterTrack`, `retro week: BeforeEpisode { …76.mp3, "#76 Artist 76" }`.
+- `jingle_keys_refuse_while_the_log_is_focused` (ui): a studio jingle is selected and the LOG is focused. `R x v t e
+  o` open nothing, start no job, and leave the schedule as it was.
+- `on_a_music_row_the_jingle_keys_refuse_and_touch_nothing` (extended): with `▸` on a music row, only one `▸` is on
+  the screen (the timeline's). It fails without the fix.
+- `an_older_writer_says_command_not_available`: `x` on the failed placeholder now needs two presses.
+
+Driven in tmux at 170x60 (`radio-player --ao null` in a `demo/p3d-home.sh` home, fake writer and voice,
+FAKE_WRITER_SLEEP=6):
+- I added a time check at `#78`'s `[+]` and then a retro "this week" at `#77`'s `[+]` while the first was still
+  writing. Both landed in their own places (`before #78 Datassette` and `before #77 Phonaut` in SCHEDULE), each
+  voiced (`ready 0:02`).
+- Then I paused for 16 s and seeked back 12 × 30 s (20:14 to 14:21). The order was unchanged:
+  `21:43 ROUTINE·time check` was right before `21:43 #78 Datassette`, and the retro was right before `#77`.
+  Estimated times moved by 6 min as a block.
+- I started a station-id write after this track and, 3 s later, a "closing" write before `#77`, with `▸` on the
+  closing row. The station id landed and `▸` stayed on `ROUTINE·closing writing… 4 s`. The first `x` showed
+  `press x again to drop routine closing for before #77 Phonaut`, and the second `routine closing for before #77
+  Phonaut: removed`. When its job ended, nothing was scheduled and `state/gen/` was empty.
+- With `tab tab` to the LOG, `R` gave `the LOG is focused: tab to the timeline or the studio, then pick a jingle`.
+- `state/player-schedule.json` held `before_episode` entries (with url and label) next to `after_track` ones.
+
+All green: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` clean, `make test` 174 passed,
+`make demo-p3d-headless` exit 0.
+
+Seen, not fixed (not in this round's list): with fast repeated seeks, the timeline's past part gets one
+zero-length row per seek (`#80 Nicolas Tilly · played 19:50–19:50`). This was already the case before this round.
+
+## Fix round 2 (verifier findings in the real TUI)
+
+1. **Timeline keys no longer hit a jingle that is not on the `▸` row.** Before, with `▸` on a music row the studio
+   selection was empty, and `Studio::index()` fell back to the first jingle in the list, so `R` / `x` / `v` / `o` / `e`
+   hit it (at 170x60: `▸` on `#79 Corticyte`, `R` rewrote the scheduled 22:21 intro). Now, with the timeline focused,
+   the jingle keys (`[ ] { } R v o e x t`) resolve only from the `▸` row. On a music row, a row that is gone, or with
+   no pick, they refuse with `pick a jingle in the timeline first` and touch nothing. `R` and `x` never fall back to
+   the first studio jingle anywhere (the studio pane included). `R` on a voiced jingle now asks first:
+   `press R again to write intro again (its voice is dropped)`. `x` already asked before deleting (unscheduling a
+   timeline entry stays one key: it deletes no file).
+2. **The `▸` pick is a row identity, not an index.** Each timeline row has a stable `id` (`entry:7`, `pending:0`,
+   `now`, `ep:#78 Datassette`, `cont:entry:7` for the music after entry 7, aired/past rows by their fixed time). The
+   pick stores the id and is resolved to a row at draw and key time, so `] { }` and drawing land on the same row as
+   estimates move. **Boundary order is stable:** estimated track ends are rounded to whole seconds, equal times keep
+   a fixed order (older entry first), and a timed jingle within 5 s after an estimated track start stays *before*
+   that track (shown at the boundary). A jingle placed "before #77" stays before it.
+3. **config.toml warnings:** `[[writer.repos]]`, `[writer.sources.*]`, `[writer.calendar]`, `[writer.desk]` and
+   `[writer.people]` are the writer's own tables and are no longer reported as unknown keys on reload. A real typo
+   (`tyop`) still is.
+
+Tests (new or changed):
+- `on_a_music_row_the_jingle_keys_refuse_and_touch_nothing` (ui): a voiced, scheduled intro; `▸` on a music row,
+  then with no pick: `R R x x v o e t ] {` each refuse, open no dialog, and leave the schedule, `scripts/`,
+  `segments/` and `state/replaced/` unchanged. The studio pane with nothing chosen: `R x` refuse too. Real output:
+  ```
+  ▸ on a music row (or no pick): R v o e x t [ ] refuse:
+    ▸ #78 continues from 26:12, 37:54 left
+    a music row: R R x x v o e t ] { -> 'pick a jingle in the timeline first', nothing changed
+    no pick: R R x x v o e t ] { -> 'pick a jingle in the timeline first', nothing changed
+    studio pane, nothing chosen: R x refuse too
+    ▸ on the voiced intro: R asks first (press R again ...)
+  ```
+- `timeline_keys_act_on_the_picked_row_after_generating_at_a_slot` (kept; it now runs on the id-based pick): pick A,
+  generate a time check at another `[+]`, then `]` moves A and `x` unschedules A.
+- `a_jingle_at_a_track_boundary_keeps_its_place_and_the_pick_its_row` (timeline): a jingle at `#78`'s slot, plus one
+  mid-`#79` (so a "continues" row exists). It runs 50 redraws with the position jittered by -1.0 to +1.0 s. The
+  jingle stays right before `#78`, and the picks (the jingle, `#78`, `#79 continues`) resolve to the same rows every
+  time: `50 redraws with ±1 s jitter: #78 estimated at 3 different seconds; the jingle stayed before it, every pick on
+  its row`. With the 5 s slack set to 0, the test fails (`jitter 0.6: … #78 …, NEWS boundary …`).
+- `the_writers_own_tables_are_not_unknown_keys` (config): the fixture `[writer]` plus calendar/desk/people tables
+  gives `unknown ["tyop"]` only.
+- `regenerate_replaces_the_text_and_resets_the_voice` and `move_a_planned_jingle_by_keys` now pick the row in the
+  timeline (they used to select in the studio with the timeline focused, which is now refused), and press `R` twice
+  on the voiced intro.
+
+Driven in tmux at 170x60 (`make demo-p3d AO=null`, the fake writer and voice):
+- `▸` on `#77 Phonaut`, `a` and then routine: intro. The intro row sits at 22:35, before `#77`, and `▸` stays on `#77`.
+  Then `R x v o e` on `#77`: LOG `pick a jingle in the timeline first` ×5, nothing changed.
+- `↑` to the intro, then `R`: `press R again to write intro again (its voice is dropped)`. A second `R`: `regenerated …
+  (old files in state/replaced/…)`. `]`: `moved intro at 22:36`, and `▸` follows it. `↓` to `#77 continues`, then `x`:
+  refused. `↑`, then `x`: `unscheduled intro`.
+- A time check at `#78`'s `[+]`: 20 captures, 1 s apart, all show the same order (`time check` before `▸ #78`).
+- An outside edit of `config.toml`, adding `[writer.calendar]`: LOG `config.toml: reloaded, player settings applied`,
+  with no unknown-key warning.
+
+All green: `cargo fmt`, `cargo clippy --all-targets -- -D warnings` clean, `make test` 169 passed,
+`make demo-p3d-headless` exit 0 (`9 files checked, 0 errors`; it now runs the music-row test too).
+
+## Fix round (verifier findings)
+
+- **Blocking: timeline keys hit the wrong jingle.** The `▸` row came from `timeline_pick`, but `[ ] { } x R v o e t`
+  acted on `studio.selected`. Adding a jingle at a slot moved `selected` to the new jingle, and a picked music row left
+  `selected` on an old jingle. Fix (`ui.rs`, `sync_pick`): before every key while the timeline has focus, the
+  selection is set from the `▸` row. A jingle row selects its entry or jingle, and a music row selects nothing, so
+  `]` and `x` do nothing there. A right-click on a timeline row also selects that row, so the menu's keys act on it.
+  New test `timeline_keys_act_on_the_picked_row_after_generating_at_a_slot` (in `demo-p3d-headless`). Without the
+  fix it fails. Real output:
+  ```
+  ▸ row A, generate at another slot, then ] and x act on A:
+    ▸ NEWS written by hand · text only - press v · ✎ just now
+    [+] AddAt(0)
+    click   ( 79,13) on Some(AddAt(0))
+    ]: A 16:16:02 -> 16:17:02, the time check stays At { at: 2026-12-18T15:05:02.777478Z }
+    x: unscheduled written by hand; the time check stays
+    ▸ on a music row: ] and x leave the schedule alone
+  ```
+- **Branch behind master:** master (`b4025f3` T3c, `a71ee43`, the desk contracts, V-a, `d74dd3e`) is merged in.
+  Master's new fixture `fx-011-desk-v2` (a breaking script with draft, origin, replaces and air_hint) is read as
+  `BREAKING`, and the fixture-count test is now 11.
+- **Which boundary `[+]` means:** the add dialog's title now names the clock time and the row the jingle lands
+  before. Real output: `title: ADD A JINGLE after this track · ~16:44, before #77 Artist 77 (1:01:17)`.
+- **`state/replaced/` stamp:** the folder name now uses local time (`20261218-155127.666`), the same clock as LOG and
+  the UI.
+- **Hermetic writer-tab test:** tests point `~` at the temp home (a test-only thread-local in `config.rs`; the
+  product still uses `$HOME`). The test makes `src/sansara` and `src/sansara-2` there and expects
+  `2 git clones ✓`. The real home is no longer read.
+- **Fake writer titles:** `demo/fake-bin/radio-writer` titles its jingles after the request:
+  `ROUTINE·time check time check`, `RETRO·this week this week in review`. These were `intro` / `day summary` before.
+- **"When written" (your request: relative if under 4 hours):** this was already done and is unchanged. Rows show
+  `✎ just now / 12 min ago / 3 h 59 min ago`, then a clock time, then a date once the jingle is older than a day.
+- All green after the merge: `cargo fmt --check`, `cargo clippy --all-targets` clean, `make test` 166 passed,
+  `make demo-p3d-headless` exit 0 (`9 files checked, 0 errors`).
+
+## Merge with master (PFX)
+
+- Kept both sides in `station.rs` and `deck.rs`: P3d's `SegmentSeek`/`SegmentStop` and PFX's `Static*` outs.
+- Master's voice-queue labels: P3d's `timeline::Progress` gained `auto_voice`. With `radio-voice watch` running, a
+  text-only jingle shows `in voice queue` (timeline, studio, headless snapshot), and a new script logs `wrote …: in the
+  voice queue`. Failed and writing states still take precedence.
+- `kind.rs` test: master added fixture fx-010 (news), so the fixture count is now 10.
+
+## Known limitations
+
+- Drag-to-move drops the jingle at the target row's slot (its time, or "after this track"). There is no
+  minute-precise drag; use `[ ] { }` for that.
+- A segment (`seg:`) has no `created_at` in the contract, so its "written" time is the segment file's mtime. Library
+  jingles show none.
+- The git check is a filesystem test (`<path>/.git` exists) and does not run `git`. Globs work only in the last path
+  part (`~/src/sansara-*`).
+
+## Decisions needed
+
+- Contract (proposal): an optional `created_at` on segment v1. Today the player falls back to the file mtime.
+- Is "written" wanted on aired jingles in the studio list too? Today that column shows the `✓ aired` mark once a
+  jingle has aired, and the written time stays above its text.
+
+# Previous milestone: PFX, "Radio break-in" (music -> jingle -> music)
 
 Branch `track/player-hotfix`, from master `7a8f7fe`. Only `player/` changed (`src/station.rs`, `src/studio.rs`,
 `Makefile`).

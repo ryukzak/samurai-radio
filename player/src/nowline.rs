@@ -95,7 +95,7 @@ pub fn draw_position(frame: &mut Frame, station: &Station, area: Rect) {
     let mut parts: Vec<(Span<'static>, Option<Target>)> = vec![];
     let (prefix_w, time, ratio) = if let Some(j) = station.jingle_now() {
         let label = format!(
-            " JINGLE · {} · {} / {} ",
+            " JINGLE · {} · {} / {} · ←/→ ±5 s · k skip ",
             j.kind.replace('_', " ").to_uppercase(),
             clock(j.position),
             clock(j.duration)
