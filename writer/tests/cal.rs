@@ -288,6 +288,12 @@ fn watch_writes_each_reminder_once_and_retracts_a_moved_meeting() {
     wait_for("old reminder retracted", 20, || !gone.exists());
     std::thread::sleep(Duration::from_secs(2));
     assert_eq!(scripts(&home).len(), 1);
+    // ... and moves back: the same reminder (same id) is written again, once.
+    doc["events"][0]["starts_in_minutes"] = 12.into();
+    std::fs::write(&f, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+    wait_for("reminder back after the move back", 20, || gone.exists());
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(scripts(&home).len(), 2);
     let logtext = std::fs::read_to_string(home.join("watch.log")).unwrap();
     assert!(logtext.contains("moved or was cancelled"), "{logtext}");
     assert!(

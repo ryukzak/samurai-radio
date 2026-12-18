@@ -88,7 +88,7 @@ pub enum Retract {
 /// Take back the reminder `id` (see the module docs).
 pub fn retract(home: &Path, id: &str, now: DateTime<Utc>) -> Result<Retract> {
     let script = crate::reminder::path(&home.join("scripts"), id);
-    if home.join("aired").join(format!("{id}.aired.json")).exists() {
+    if home_has_aired(home, id) {
         return Ok(Retract::Nothing);
     }
     let voiced = home
@@ -110,6 +110,10 @@ pub fn retract(home: &Path, id: &str, now: DateTime<Utc>) -> Result<Retract> {
     t.push('\n');
     write_atomic(&script, t.as_bytes())?;
     Ok(Retract::Expired)
+}
+
+fn home_has_aired(home: &Path, id: &str) -> bool {
+    home.join("aired").join(format!("{id}.aired.json")).exists()
 }
 
 /// The result of one poll.
@@ -178,6 +182,7 @@ impl Poller {
             Err(e) => return Err(format!("calendar: read failed: {e:#}")),
         };
         let p = plan::plan(&events, cfg, now);
+        let mut restored_only = false;
         let mut out = Poll {
             upcoming: p.iter().filter(|u| u.skip.is_none()).count(),
             ..Default::default()
@@ -205,11 +210,25 @@ impl Poller {
             out.retracted.push((id, what));
         }
         for u in p {
-            if !u.due(now) {
+            if !u.due(now) || out.due.iter().any(|d| d.id == u.id) {
                 continue;
             }
-            if self.state.reminders.contains_key(&u.id) {
-                continue;
+            match self.state.reminders.get_mut(&u.id) {
+                Some(r) if r.retracted_at.is_none() => continue,
+                Some(r) => {
+                    // Retracted earlier (moved and moved back, declined then accepted, a sync
+                    // blip) and live again: bring it back. An aired one stays aired; otherwise
+                    // the script is written again (a voiced segment of the same id and start is
+                    // still right).
+                    if home_has_aired(&self.home, &u.id) {
+                        r.retracted_at = None;
+                        restored_only = true;
+                        continue;
+                    }
+                    out.due.push(u);
+                    continue;
+                }
+                None => {}
             }
             if crate::reminder::present(&self.home, &u.id) {
                 // Written by `radio-writer reminder` (or an earlier state was lost): remember it.
@@ -218,7 +237,7 @@ impl Poller {
             }
             out.due.push(u);
         }
-        if !out.retracted.is_empty() {
+        if !out.retracted.is_empty() || restored_only {
             self.save(now);
         }
         Ok(out)
@@ -334,6 +353,79 @@ mod tests {
         assert_eq!(r.due.len(), 1);
         assert_ne!(r.due[0].id, old);
         assert!(r.retracted.is_empty(), "retracted once");
+    }
+
+    #[test]
+    fn a_meeting_moved_and_moved_back_gets_its_reminder_again() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path();
+        let start = at("2026-12-18T10:30:00Z");
+        let mut p = Poller::new(home, src(&[ev("m1", start)]));
+        let r = run(&mut p, home, at("2026-12-18T10:18:00Z"));
+        let id = r.due[0].id.clone();
+        let script = home.join(format!("scripts/{id}.script.json"));
+        // Moved to 11:08: the unvoiced script is deleted.
+        p.src = src(&[ev("m1", start + Duration::minutes(38))]);
+        let r = run(&mut p, home, at("2026-12-18T10:19:00Z"));
+        assert_eq!(r.retracted, [(id.clone(), Retract::Deleted)]);
+        assert!(!script.exists());
+        // Moved back to 10:30 (or a sync blip ended): the same reminder is written again, once.
+        p.src = src(&[ev("m1", start)]);
+        let r = run(&mut p, home, at("2026-12-18T10:20:00Z"));
+        assert_eq!(r.due.len(), 1);
+        assert_eq!(r.due[0].id, id);
+        assert!(script.exists());
+        assert!(p.state.reminders[&id].retracted_at.is_none());
+        assert!(run(&mut p, home, at("2026-12-18T10:21:00Z")).due.is_empty());
+        // After a restart too.
+        let mut p2 = Poller::new(home, src(&[ev("m1", start)]));
+        assert!(
+            run(&mut p2, home, at("2026-12-18T10:22:00Z"))
+                .due
+                .is_empty()
+        );
+        // Voiced, then cancelled (expired), then back: the script is rewritten without the
+        // early expiry.
+        std::fs::create_dir_all(home.join("segments")).unwrap();
+        std::fs::write(home.join(format!("segments/{id}.segment.json")), "{}").unwrap();
+        let mut gone = ev("m1", start);
+        gone.declined = true;
+        p2.src = src(&[gone]);
+        let r = run(&mut p2, home, at("2026-12-18T10:23:00Z"));
+        assert_eq!(r.retracted, [(id.clone(), Retract::Expired)]);
+        p2.src = src(&[ev("m1", start)]);
+        let r = run(&mut p2, home, at("2026-12-18T10:24:00Z"));
+        assert_eq!(r.due.len(), 1);
+        let j: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&script).unwrap()).unwrap();
+        assert_eq!(j["expires_at"], "2026-12-18T10:30:00Z");
+        // Aired, retracted, back: nothing is written again.
+        std::fs::create_dir_all(home.join("aired")).unwrap();
+        std::fs::write(home.join(format!("aired/{id}.aired.json")), "{}").unwrap();
+        p2.src = src(&[]);
+        run(&mut p2, home, at("2026-12-18T10:25:00Z"));
+        p2.state.reminders.get_mut(&id).unwrap().retracted_at = Some(at("2026-12-18T10:25:00Z"));
+        p2.src = src(&[ev("m1", start)]);
+        assert!(
+            run(&mut p2, home, at("2026-12-18T10:26:00Z"))
+                .due
+                .is_empty()
+        );
+        assert!(p2.state.reminders[&id].retracted_at.is_none());
+    }
+
+    #[test]
+    fn duplicate_events_in_two_matched_calendars_are_written_once() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path();
+        let start = at("2026-12-18T10:30:00Z");
+        let s = FakeSource::new()
+            .calendar("a", "me@health-samurai.io")
+            .calendar("b", "team@health-samurai.io")
+            .event("a", ev("m1", start))
+            .event("b", ev("m1", start));
+        let mut p = Poller::new(home, Box::new(s));
+        assert_eq!(run(&mut p, home, at("2026-12-18T10:18:00Z")).due.len(), 1);
     }
 
     #[test]

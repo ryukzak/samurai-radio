@@ -121,6 +121,10 @@ Every run uses a throwaway `RADIO_HOME` in `$TMPDIR`. Nothing touches `~/.samura
   - voiced but not aired: the script's `expires_at` is set to now;
   - aired: nothing is done.
   - If the calendar read fails, or no calendar matches, nothing is retracted.
+- A retracted reminder whose meeting is live and due again (moved and moved back, declined then
+  accepted, a `skip_*` toggled off and on, a sync blip that hid the event) is written again with
+  the same id, once; `retracted_at` is cleared. If it already aired, it is not written again.
+- The same meeting (uid + start) in two matched calendars is written once.
 - Reminders do not count against `max_per_hour` (they are not news).
 - The status line gains `; calendar: N meeting(s) ahead, M reminder(s) written`, or the
   permission line.
@@ -136,7 +140,7 @@ Every run uses a throwaway `RADIO_HOME` in `$TMPDIR`. Nothing touches `~/.samura
 
 ## How it was tested
 
-- `make test`, green: 65 unit tests (1 ignored = the real calendar), plus the integration tests.
+- `make test`, green: 67 unit tests (1 ignored = the real calendar), plus the integration tests.
   New ones:
   - `plan.rs`: the match filter; all-day, free, declined, cancelled and started events skipped;
     deny words and `read_titles`; places; lead, write and expiry math; across midnight; across
@@ -144,7 +148,10 @@ Every run uses a throwaway `RADIO_HOME` in `$TMPDIR`. Nothing touches `~/.samura
   - `reminder.rs`: the words; a hidden title is never in the text, the prompt or the JSON; the
     script fields; clock words across midnight and DST.
   - `poller.rs`: written once (also after a restart); a moved meeting deletes its old script; a
-    cancelled voiced one expires; no match or no permission is an error and retracts nothing.
+    cancelled voiced one expires; no match or no permission is an error and retracts nothing;
+    a meeting moved and moved back gets its reminder again (once, also after a restart), a
+    declined-then-accepted voiced one is rewritten without the early expiry, an aired one is
+    never rewritten; a duplicate in two matched calendars is written once.
   - `config.rs`: defaults, overrides, errors, warnings; the documented table parses back to the
     defaults.
   - `tests/cal.rs`, end to end through the binary with the fake calendar:
@@ -152,7 +159,8 @@ Every run uses a throwaway `RADIO_HOME` in `$TMPDIR`. Nothing touches `~/.samura
     - `reminder --next` twice gives one file; the deny-word meeting has no "Doctor" or "Valencia"
       anywhere; a declined meeting exits 2; denied access exits 3 with the hint line;
     - `watch`, polling every second, writes 2 reminders once each, then the meeting moves and
-      the old script is deleted. The log has no titles.
+      the old script is deleted; it moves back and the same reminder is written again. The log
+      has no titles.
   - `validate.py` checks `target/test-cal/{reminder,watch}/scripts`: 0 errors.
 - `cargo test --lib real_calendar -- --ignored --nocapture` (the real calendar, from this
   terminal):
@@ -251,6 +259,11 @@ reminder reminder-20261218T1525Z-06d258f7 is already written (same meeting, same
    days off) is not matched.
 
 ## Merge notes (W1 runs in parallel on `track/writer`)
+
+- master (5152cff, T3d + desk W1) now conflicts textually in `CHECKPOINT.md`, `Makefile`,
+  `src/lib.rs`, `src/main.rs` and `src/settings.rs`; all are both-sides additions (union merge).
+  After the merge, `SUBTABLES` must be `[&str; 4] = ["repos", "sources", "people", "calendar"]`.
+  A trial merge resolved this way passed `cargo test` (verifier).
 
 - New files: `src/calendar/*`, `src/reminder.rs`, `tests/cal.rs`, `demo_cal.sh`, `build.rs`,
   `Info.plist`.
