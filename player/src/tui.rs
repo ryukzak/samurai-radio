@@ -21,7 +21,6 @@ use crate::deck::{Deck, Events, PreviewResult};
 use crate::form::{Form, FormKey};
 use crate::mouse::{self, Pane, Target};
 use crate::player_settings::PlayerSettings;
-use crate::settings::FileWatch;
 use crate::station::{Out, Station};
 use crate::studio::Studio;
 use crate::ui::Ui;
@@ -500,8 +499,8 @@ pub fn run(
     };
     run_all(station.start(start, Instant::now()), &mut logs)?;
     let (preview_tx, preview_rx) = channel::<PreviewResult>();
-    let player_toml = crate::settings::config_path("player");
-    let mut watch = FileWatch::new(&player_toml);
+    let mut watch = crate::config::Watch::new(&crate::config::path());
+    let mut warned: std::collections::HashSet<String> = Default::default();
     let mut last_watch = Instant::now();
     let studio = Studio::default_dirs(news_repo(&station.settings));
     let home = crate::home::radio_home();
@@ -535,17 +534,13 @@ pub fn run(
             }
             if ui.own_write {
                 ui.own_write = false;
-                watch.changed(&player_toml); // our own write
+                watch.ours(); // our own write
             }
             if last_watch.elapsed() >= WATCH_EVERY {
                 last_watch = Instant::now();
-                if watch.changed(&player_toml) {
-                    ui.form.reload("player");
-                    let outs = ui
-                        .station
-                        .set_settings(PlayerSettings::load(), Instant::now());
+                if watch.poll() {
+                    let outs = ui.reload_config(&mut warned);
                     run_all(outs, &mut logs)?;
-                    ui.studio.repo = news_repo(&ui.station.settings);
                 }
             }
             if ui.station.settings.mouse != mouse_on {

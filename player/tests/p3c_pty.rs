@@ -3,7 +3,7 @@
 //! them): mouse capture is turned on, a click on the key bar opens the
 //! settings, a click outside closes them, a click on "q" quits, and the
 //! capture is released on the way out. With `mouse = false` in
-//! config/player.toml, clicks do nothing and q (the key) still quits.
+//! config.toml, clicks do nothing and q (the key) still quits.
 //! Silent (--ao null) and offline (a generated tone).
 
 use std::fs::File;
@@ -193,7 +193,7 @@ fn clicks_in_a_real_pty_open_settings_close_them_and_quit() {
 #[test]
 fn with_the_mouse_setting_off_clicks_do_nothing_and_keys_still_work() {
     let home = home("off");
-    std::fs::write(home.join("config/player.toml"), "mouse = false\n").unwrap();
+    std::fs::write(home.join("config.toml"), "[player]\nmouse = false\n").unwrap();
     let mut tui = Tui::start(&home);
     assert!(tui.wait_for(0, b"JINGLE", 10), "drawn");
     assert!(

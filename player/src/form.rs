@@ -1,7 +1,8 @@
 //! The settings screen's model: one tab per track, each a generic form
 //! drawn from that track's settings descriptor. A number is a slider
 //! (←/→ by its step), a bool a toggle, a choice cycles, a text is edited in
-//! place. Every change is saved at once to `config/<track>.toml`.
+//! place. Every change is saved at once to the track's table of
+//! `config.toml` (format-preserving: comments and other tables stay).
 //!
 //! No terminal and no mpv here: [`crate::settings_view`] draws it and the
 //! TUI routes keys to it.
@@ -13,6 +14,7 @@ use crate::settings::{self, Config, Descriptor, Kind, Setting, SettingValue};
 
 /// Where a tab's form comes from.
 #[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum Source {
     Ready {
         descriptor: Descriptor,
@@ -36,11 +38,12 @@ pub struct Tab {
 impl Tab {
     /// A tab from a descriptor and the track's config file.
     pub fn ready(descriptor: Descriptor, path: &Path, bin: Option<PathBuf>) -> Self {
-        let (config, broken) = match Config::load(path) {
+        let (config, broken) = match Config::load(path, &descriptor.track) {
             Ok(c) => (c, None),
             Err(e) => (
                 Config {
                     path: path.to_path_buf(),
+                    track: descriptor.track.clone(),
                     table: Default::default(),
                 },
                 Some(format!("{e:#}")),
@@ -140,6 +143,8 @@ pub struct Form {
     /// The text being typed, while editing a text setting.
     pub editing: Option<String>,
     note: Option<(String, Instant)>,
+    /// "config.toml: reloaded 14:32:05", or what is wrong with it.
+    pub file_status: Option<(String, bool)>,
 }
 
 impl Form {
@@ -150,19 +155,47 @@ impl Form {
             row: 0,
             editing: None,
             note: None,
+            file_status: None,
         }
     }
 
     /// The player's tab (built in) plus the writer's and the voice's, if
     /// their binaries are found.
     pub fn discover() -> Self {
-        let mut tabs = vec![Tab::ready(
-            crate::player_settings::descriptor(),
-            &settings::config_path("player"),
-            None,
-        )];
-        tabs.extend(["writer", "voice"].map(Tab::discover));
-        Self::new(tabs)
+        let player = crate::player_settings::descriptor();
+        let others = ["writer", "voice"].map(|t| (t, settings::locate(t).ok()));
+        let described: Vec<Descriptor> = others
+            .iter()
+            .filter_map(|(t, bin)| bin.as_ref().and_then(|b| settings::describe(b, t).ok()))
+            .collect();
+        // config.toml is created (from the old files) before it is read.
+        let mut all = vec![&player];
+        all.extend(described.iter());
+        let created = crate::config::ensure(&crate::home::radio_home(), &all);
+        let mut tabs = vec![Tab::ready(player.clone(), &crate::config::path(), None)];
+        for (t, bin) in others {
+            tabs.push(match described.iter().find(|d| d.track == t) {
+                Some(d) => Tab::ready(d.clone(), &crate::config::path(), bin),
+                None => Tab::discover(t),
+            });
+        }
+        let mut f = Self::new(tabs);
+        f.file_status = Some(match created {
+            Ok(crate::config::Ensured::Created(from)) if from.is_empty() => (
+                "config.toml: created with every setting listed".into(),
+                true,
+            ),
+            Ok(crate::config::Ensured::Created(from)) => (
+                format!(
+                    "config.toml: made from {} old file(s), renamed *.migrated",
+                    from.len()
+                ),
+                true,
+            ),
+            Ok(_) => ("config.toml: read".into(), true),
+            Err(e) => (format!("config.toml: {e:#}"), false),
+        });
+        f
     }
 
     pub fn current_tab(&self) -> &Tab {
@@ -216,22 +249,80 @@ impl Form {
         })
     }
 
-    /// Re-reads a track's config file (it changed on disk).
-    pub fn reload(&mut self, track: &str) {
+    /// Re-reads a track's table (the file changed on disk). A file that
+    /// does not parse leaves the last good values in force (and the tab
+    /// refuses to save over it); a value that does not fit (type or range)
+    /// keeps its last good value. Returns what is wrong, and unknown keys
+    /// (warnings).
+    pub fn reload(&mut self, track: &str) -> (Vec<String>, Vec<String>) {
+        let mut errors = vec![];
+        let mut unknown = vec![];
         for t in &mut self.tabs {
             if t.track != track {
                 continue;
             }
-            if let Source::Ready { config, broken, .. } = &mut t.source {
-                match Config::load(&config.path) {
-                    Ok(c) => {
+            if let Source::Ready {
+                config,
+                broken,
+                descriptor,
+                ..
+            } = &mut t.source
+            {
+                match Config::load(&config.path, track) {
+                    Ok(mut c) => {
+                        let (unk, bad) = crate::config::problems(descriptor, &c.table);
+                        for b in &bad {
+                            // Keep the last good value of a key that does not fit.
+                            let key = b.split(':').next().unwrap_or("").to_string();
+                            if let Some(s) = descriptor.get(&key).cloned() {
+                                match config.is_set(&s) {
+                                    true => c.set(&s, &config.value(&s)),
+                                    false => c.reset(&s),
+                                }
+                            }
+                        }
+                        errors.extend(
+                            bad.into_iter()
+                                .map(|b| format!("[{track}] {b} (kept the last good value)")),
+                        );
+                        unknown.extend(unk.into_iter().map(|k| format!("[{track}] {k}")));
                         *config = c;
                         *broken = None;
                     }
-                    Err(e) => *broken = Some(format!("{e:#}")),
+                    Err(e) => {
+                        errors.push(format!("{e:#} (kept the last good values)"));
+                        *broken = Some(format!("{e:#}"));
+                    }
                 }
             }
         }
+        (errors, unknown)
+    }
+
+    /// Re-reads every track's table; notes the result for the settings
+    /// screen. Returns (errors, unknown keys).
+    pub fn reload_all(&mut self) -> (Vec<String>, Vec<String>) {
+        let tracks: Vec<String> = self.tabs.iter().map(|t| t.track.clone()).collect();
+        let mut errors = vec![];
+        let mut unknown = vec![];
+        for t in tracks {
+            let (e, u) = self.reload(&t);
+            errors.extend(e);
+            unknown.extend(u);
+        }
+        let mut errs: Vec<String> = errors.clone();
+        errs.dedup();
+        self.file_status = Some(match errs.first() {
+            None => (
+                format!(
+                    "config.toml: reloaded {}",
+                    chrono::Local::now().format("%H:%M:%S")
+                ),
+                true,
+            ),
+            Some(e) => (format!("config.toml: {e}"), false),
+        });
+        (errs, unknown)
     }
 
     fn rows(&self) -> usize {
@@ -398,7 +489,16 @@ impl Form {
         if next == *config {
             return FormOut::Nothing;
         }
-        match next.save() {
+        // Only this key changes: the rest of the table comes from the file
+        // as it is now (an edit made by hand since the last reload stays).
+        if let Ok(mut fresh) = Config::load(&config.path, &config.track) {
+            match &value {
+                Some(v) => fresh.set(&s, v),
+                None => fresh.reset(&s),
+            }
+            next = fresh;
+        }
+        match next.save_with(descriptor) {
             Ok(()) => {
                 *config = next;
                 let shown = s.show(&config.value(&s));
@@ -437,12 +537,12 @@ pub(crate) mod tests {
     pub(crate) fn form_in(dir: &Path) -> Form {
         let player = Tab::ready(
             crate::player_settings::descriptor(),
-            &dir.join("config/player.toml"),
+            &dir.join("config.toml"),
             None,
         );
         let voice = Tab::ready(
             Descriptor::parse(&voice_fixture()).unwrap(),
-            &dir.join("config/voice.toml"),
+            &dir.join("config.toml"),
             Some(PathBuf::from("/opt/fake/radio-voice")),
         );
         let writer = Tab {
@@ -452,8 +552,27 @@ pub(crate) mod tests {
         Form::new(vec![player, writer, voice])
     }
 
-    fn file(dir: &Path, track: &str) -> String {
-        std::fs::read_to_string(dir.join(format!("config/{track}.toml"))).unwrap_or_default()
+    /// The live lines of `[track]` in config.toml (comments left out).
+    pub(crate) fn file(dir: &Path, track: &str) -> String {
+        let text = std::fs::read_to_string(dir.join("config.toml")).unwrap_or_default();
+        let mut on = false;
+        let mut out = String::new();
+        for l in text.lines() {
+            let t = l.trim();
+            if t.starts_with('[') {
+                on = t == format!("[{track}]") || t.starts_with(&format!("[{track}."));
+                if on && t != format!("[{track}]") {
+                    out.push_str(l);
+                    out.push('\n');
+                }
+                continue;
+            }
+            if on && !t.is_empty() && !t.starts_with('#') {
+                out.push_str(l);
+                out.push('\n');
+            }
+        }
+        out
     }
 
     #[test]
@@ -603,7 +722,7 @@ pub(crate) mod tests {
         name.default = serde_json::json!("Samurai Radio");
         d.settings.push(name);
         d.check().unwrap();
-        let mut f = Form::new(vec![Tab::ready(d, &dir.join("config/voice.toml"), None)]);
+        let mut f = Form::new(vec![Tab::ready(d, &dir.join("config.toml"), None)]);
         f.key(FormKey::Right);
         assert!(file(&dir, "voice").contains("mood = \"calm\""));
         f.key(FormKey::Down);
@@ -630,16 +749,22 @@ pub(crate) mod tests {
     #[test]
     fn a_broken_file_is_not_overwritten() {
         let dir = temp_dir("form-broken");
-        std::fs::create_dir_all(dir.join("config")).unwrap();
-        std::fs::write(dir.join("config/player.toml"), "hiss = [").unwrap();
+        std::fs::write(dir.join("config.toml"), "[player]\nhiss = [").unwrap();
         let mut f = form_in(&dir);
         assert_eq!(f.key(FormKey::Right), FormOut::Nothing);
         assert!(f.note(Instant::now()).unwrap().starts_with("not saved:"));
-        assert_eq!(file(&dir, "player"), "hiss = [");
-        std::fs::write(dir.join("config/player.toml"), "hiss = 0.1\n").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("config.toml")).unwrap(),
+            "[player]\nhiss = ["
+        );
+        std::fs::write(dir.join("config.toml"), "[player]\nhiss = 0.1 # mine\n").unwrap();
         f.reload("player");
         assert!(matches!(f.key(FormKey::Right), FormOut::Changed { .. }));
-        assert_eq!(file(&dir, "player"), "hiss = 0.15\n");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("config.toml")).unwrap(),
+            "[player]\nhiss = 0.15 # mine\n",
+            "in place, the trailing comment kept"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

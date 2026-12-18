@@ -340,10 +340,20 @@ pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, n
                     text(" volume  "),
                     key("q"),
                     text(" quit   "),
-                    vec![(
-                        Span::styled("saved to config/<track>.toml at once", dim()),
-                        None,
-                    )],
+                    vec![match &form.file_status {
+                        Some((text, true)) => (
+                            Span::styled(format!("saved to config.toml at once · {text}"), dim()),
+                            None,
+                        ),
+                        Some((text, false)) => (
+                            Span::styled(
+                                text.clone(),
+                                Style::default().fg(Color::Black).bg(Color::Red),
+                            ),
+                            None,
+                        ),
+                        None => (Span::styled("saved to config.toml at once", dim()), None),
+                    }],
                 ]
                 .concat(),
             ),

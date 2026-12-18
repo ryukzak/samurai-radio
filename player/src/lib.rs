@@ -1,6 +1,7 @@
 //! Samurai Radio's player (track 1).
 
 pub mod app;
+pub mod config;
 pub mod deck;
 pub mod effect;
 pub mod feed;

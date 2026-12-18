@@ -52,10 +52,17 @@ fn the_voice_tab_comes_from_its_binary_and_the_writer_is_not_installed() {
             key: "speed".into()
         }
     );
-    assert_eq!(
-        std::fs::read_to_string(dir.join("config/voice.toml")).unwrap(),
-        "speed = 1.1\n"
+    // config.toml was created at discovery with every known setting
+    // listed (commented-out defaults); setting speed made its line live
+    // under its comment.
+    let text = std::fs::read_to_string(dir.join("config.toml")).unwrap();
+    assert!(
+        text.contains("[voice]\n# Talking speed: Tempo change with pitch kept (0.8 to 1.3 x, default 1.08).\nspeed = 1.1\n"),
+        "{text}"
     );
+    assert!(text.contains("\n# stings = true\n"), "{text}");
+    assert!(text.contains("[player]\n# Hiss: "), "{text}");
+    assert!(!text.contains("# speed = "), "{text}");
     match form.key(FormKey::Preview) {
         FormOut::Preview { argv, .. } => {
             assert_eq!(argv, [fake.display().to_string(), "preview".into()])

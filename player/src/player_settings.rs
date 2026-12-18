@@ -1,6 +1,6 @@
 //! The player's own settings: its descriptor (printed by
 //! `radio-player settings --schema`) and the typed values read from
-//! `$RADIO_HOME/config/player.toml`.
+//! `[player]` in `$RADIO_HOME/config.toml`.
 
 use serde_json::json;
 
@@ -236,6 +236,7 @@ impl Default for PlayerSettings {
             &descriptor(),
             &Config {
                 path: Default::default(),
+                track: "player".into(),
                 table: Default::default(),
             },
         )
@@ -285,9 +286,10 @@ impl PlayerSettings {
         }
     }
 
-    /// Reads `config/player.toml` (defaults if it is missing or broken).
+    /// Reads `[player]` of config.toml (defaults if it is missing or
+    /// broken).
     pub fn load() -> Self {
-        Config::load(&crate::settings::config_path("player"))
+        Config::load(&crate::config::path(), "player")
             .map(|c| Self::from_config(&descriptor(), &c))
             .unwrap_or_default()
     }
@@ -364,6 +366,7 @@ mod tests {
         table.insert("breaking_skips_gap".into(), toml::Value::Boolean(false));
         let c = Config {
             path: Default::default(),
+            track: "player".into(),
             table,
         };
         let s = PlayerSettings::from_config(&descriptor(), &c);

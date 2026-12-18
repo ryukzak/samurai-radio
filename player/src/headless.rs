@@ -6,7 +6,7 @@
 //! Two scripted checks:
 //! - `--seek-test` presses → then ← and reports where each seek landed.
 //! - `--air-test` goes through the settings form (sets the min gap to 0 and
-//!   saves `config/player.toml`), airs what is ready in `segments/`, moves
+//!   saves `[player]` in `config.toml`), airs what is ready in `segments/`, moves
 //!   radio-effect sliders while a segment with `"effect": "am_1930s"`
 //!   plays (mpv's verdict on each filter change is printed), then presses
 //!   space twice to check the pause fade-out and the fade-in.
@@ -252,8 +252,10 @@ pub fn run(options: &Options, app: App, plan: &Plan, out: &mut impl Write) -> Re
         on: plan.air_test,
         ..AirTest::default()
     };
+    let player = player_settings::descriptor();
+    let _ = crate::config::ensure(&crate::home::radio_home(), &[&player]);
     let mut form = Form::new(vec![Tab::ready(
-        player_settings::descriptor(),
+        player,
         &crate::settings::config_path("player"),
         None,
     )]);
@@ -646,7 +648,8 @@ impl StudioTest {
             })
             .collect();
         (carrier.line)(out, json!({"event": "jingles", "list": list}))?;
-        let plan = crate::studio_view::plan_at(station, studio, Instant::now(), chrono::Local::now(), 2);
+        let plan =
+            crate::studio_view::plan_at(station, studio, Instant::now(), chrono::Local::now(), 2);
         let rows: Vec<String> = plan
             .rows
             .iter()
