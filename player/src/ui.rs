@@ -357,7 +357,7 @@ impl Ui {
             .map(|t| t.with_timezone(&Utc));
         let base = match e.when {
             When::At { at } => planned.unwrap_or(at).max(at),
-            When::AfterTrack => planned.unwrap_or_else(Utc::now),
+            When::AfterTrack | When::BeforeEpisode { .. } => planned.unwrap_or_else(Utc::now),
         };
         let at = (base + chrono::TimeDelta::minutes(minutes))
             .max(Utc::now() + chrono::TimeDelta::seconds(5));
@@ -415,7 +415,10 @@ impl Ui {
             }
             KeyCode::Char('x') => {
                 let pending = self.picked_index(&plan).and_then(|i| plan.rows[i].pending);
-                pending.map(|i| self.act(Action::DropPending { i }))
+                pending.map(|id| match self.studio.drop_pending_key(id) {
+                    Some(action) => self.act(action),
+                    None => vec![],
+                })
             }
             _ => None,
         }
@@ -1857,8 +1860,166 @@ mod tests {
         );
         r.ui.studio.focus = Focus::Timeline;
         r.ui.pick_row(&plan, i);
+        // x asks first, the second x drops it.
+        r.press(KeyCode::Char('x'));
+        assert_eq!(r.ui.studio.pending.len(), 1, "the first x only asks");
         r.press(KeyCode::Char('x'));
         assert!(r.ui.studio.pending.is_empty());
+    }
+
+    /// The fake writer, slowed per command: `routine` sleeps `routine_s`,
+    /// every other command `other_s` (FAKE_WRITER_SLEEP).
+    fn slow_writer(r: &Rig, routine_s: &str, other_s: &str) -> PathBuf {
+        let path = r.home.join("slow-writer");
+        std::fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\ncase \"$1\" in routine) FAKE_WRITER_SLEEP={routine_s} ;; *) FAKE_WRITER_SLEEP={other_s} ;; esac\nexport FAKE_WRITER_SLEEP\nexec '{}' \"$@\"\n",
+                fake("writer").display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        path
+    }
+
+    /// Starts "routine: time check" after this track and "retro: this
+    /// week" before the episode after next. Returns that slot.
+    fn two_writes_at_slots(r: &mut Rig) -> crate::schedule::When {
+        r.ui.studio.focus = Focus::Timeline;
+        let plan = r.ui.plan();
+        let eps: Vec<usize> = plan
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.tone == crate::timeline::Tone::Episode)
+            .map(|(i, _)| i)
+            .collect();
+        r.ui.pick_row(&plan, eps[0]);
+        r.press(KeyCode::Char('a'));
+        r.menu_pick("routine: time check");
+        let plan = r.ui.plan();
+        let later = plan
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.tone == crate::timeline::Tone::Episode)
+            .map(|(i, _)| i)
+            .nth(1)
+            .unwrap();
+        let slot = plan.rows[later].slot.clone().unwrap();
+        assert!(matches!(slot, crate::schedule::When::BeforeEpisode { .. }));
+        r.ui.pick_row(&plan, later);
+        r.press(KeyCode::Char('a'));
+        r.menu_pick("retro: this week");
+        assert_eq!(r.ui.studio.pending.len(), 2, "{:?}", r.ui.station.log_lines);
+        slot
+    }
+
+    #[test]
+    fn a_pending_pick_survives_an_earlier_write_finishing() {
+        let mut r = with_fakes("pending-pick");
+        let slow = slow_writer(&r, "0.2", "3");
+        r.ui.studio.jobs.bins.insert("writer", slow);
+        let _ = two_writes_at_slots(&mut r);
+        // Pick the second write's row (the retro, still writing).
+        let plan = r.ui.plan();
+        let retro = r.ui.studio.pending[1].id;
+        let i = plan
+            .rows
+            .iter()
+            .position(|row| row.pending == Some(retro))
+            .unwrap();
+        r.ui.pick_row(&plan, i);
+        let picked = plan.rows[i].id.clone();
+        // The time check finishes first: its row goes.
+        let until = Instant::now() + Duration::from_secs(10);
+        while r.ui.studio.pending.len() == 2 {
+            assert!(Instant::now() < until, "the time check did not finish");
+            r.ui.studio.tick(&mut r.ui.station, Instant::now());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        r.draw();
+        let plan = r.ui.plan();
+        let at = r.ui.picked_index(&plan).expect("the pick is still there");
+        println!(
+            "  after the time check landed, ▸ {} = {}",
+            picked,
+            plan.rows[at].plain()
+        );
+        assert_eq!(plan.rows[at].pending, Some(retro), "still the retro's row");
+        assert!(plan.rows[at].plain().contains("RETRO"));
+        // x asks, x again drops the retro: never the landed time check.
+        r.press(KeyCode::Char('x'));
+        assert_eq!(r.ui.studio.pending.len(), 1);
+        assert!(
+            says(&r.ui, "press x again to drop retro week"),
+            "{:?}",
+            r.ui.station.log_lines
+        );
+        r.press(KeyCode::Char('x'));
+        assert!(r.ui.studio.pending.is_empty());
+        let e = r.entry_of("script:time-check-");
+        assert_eq!(e.when, crate::schedule::When::AfterTrack);
+        r.settle();
+        assert!(
+            !r.ui
+                .station
+                .schedule
+                .entries
+                .iter()
+                .any(|e| e.jingle.starts_with("script:retro-week-")),
+            "the dropped write is never scheduled"
+        );
+        let gen_dir = r.ui.studio.dirs.state.join("gen");
+        let left: Vec<_> = std::fs::read_dir(&gen_dir)
+            .map(|d| d.filter_map(|e| e.ok()).map(|e| e.path()).collect())
+            .unwrap_or_default();
+        assert!(left.is_empty(), "its dir is gone: {left:?}");
+    }
+
+    #[test]
+    fn two_overlapping_writes_schedule_their_own_scripts() {
+        let mut r = with_fakes("overlap");
+        // Both write for 1 s; the studio looks only after both are done,
+        // so both new scripts are there when it does.
+        let slow = slow_writer(&r, "1", "1");
+        r.ui.studio.jobs.bins.insert("writer", slow);
+        let later = two_writes_at_slots(&mut r);
+        std::thread::sleep(Duration::from_millis(2500));
+        r.settle();
+        let tc = r.entry_of("script:time-check-");
+        let retro = r.entry_of("script:retro-week-");
+        println!(
+            "  time check: {:?}\n  retro week: {:?}",
+            tc.when, retro.when
+        );
+        assert_eq!(tc.when, crate::schedule::When::AfterTrack);
+        assert_eq!(retro.when, later);
+        let written = |prefix: &str| {
+            r.ui.station
+                .schedule
+                .entries
+                .iter()
+                .filter(|e| e.jingle.starts_with(prefix))
+                .count()
+        };
+        assert_eq!(
+            (written("script:time-check-"), written("script:retro-week-")),
+            (1, 1),
+            "each scheduled once: {:?}",
+            r.ui.station.schedule.entries
+        );
+        // Both moved into scripts/; no write dir left behind.
+        let gen_dir = r.ui.studio.dirs.state.join("gen");
+        let left: Vec<_> = std::fs::read_dir(&gen_dir)
+            .map(|d| d.filter_map(|e| e.ok()).map(|e| e.path()).collect())
+            .unwrap_or_default();
+        assert!(left.is_empty(), "{left:?}");
+        assert!(
+            r.ui.studio.find(&tc.jingle).is_some() && r.ui.studio.find(&retro.jingle).is_some()
+        );
     }
 
     #[test]

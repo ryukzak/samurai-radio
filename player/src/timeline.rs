@@ -47,15 +47,16 @@ pub struct Row {
     pub entry: Option<u64>,
     /// The jingle (its key) this row airs or aired, if known.
     pub jingle: Option<String>,
-    /// A jingle being written for this place (its index in the studio's
-    /// pending list).
-    pub pending: Option<usize>,
+    /// A jingle being written for this place (its job id, stable while
+    /// other writes finish).
+    pub pending: Option<u64>,
     /// Where a jingle added at this row lands (None: a past row).
     pub slot: Option<When>,
     /// An aired row: its full transcript and the airing's header.
     pub aired: Option<(String, String)>,
     /// What this row is, stable across redraws (a pick keeps it while
-    /// estimated times move): `entry:7`, `now`, `ep:#77 …`, `cont:entry:7`.
+    /// estimated times move): `entry:7`, `pending:3` (a write's job id),
+    /// `now`, `ep:#77 …`, `cont:entry:7`.
     pub id: String,
 }
 
@@ -88,6 +89,8 @@ impl Row {
 /// A jingle the writer is writing for a place in the timeline.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PendingRow {
+    /// The write's id (the studio's [`crate::studio::Pending::id`]).
+    pub id: u64,
     pub when: When,
     pub info: KindInfo,
     /// "writing 4 s", "failed: ..."
@@ -191,14 +194,14 @@ pub fn first_words(text: &str, n: usize) -> String {
 #[derive(Clone, Copy)]
 enum Item<'a> {
     Entry(&'a Entry),
-    Pending(usize, &'a PendingRow),
+    Pending(&'a PendingRow),
 }
 
 impl Item<'_> {
     fn when(&self) -> &When {
         match self {
             Item::Entry(e) => &e.when,
-            Item::Pending(_, p) => &p.when,
+            Item::Pending(p) => &p.when,
         }
     }
 }
@@ -225,10 +228,10 @@ fn item_row(at: DateTime<Local>, item: Item, input: &Input) -> (Row, f64, String
             row.slot = Some(e.when.clone());
             (row, length_of(j), info.badge())
         }
-        Item::Pending(i, p) => {
+        Item::Pending(p) => {
             let mut row = Row::new(Some(at), Tone::Jingle, p.state.clone());
             row.badge = Some((p.info.badge(), p.info.kind));
-            row.pending = Some(i);
+            row.pending = Some(p.id);
             row.slot = Some(p.when.clone());
             (row, 0., p.info.badge())
         }
@@ -238,7 +241,7 @@ fn item_row(at: DateTime<Local>, item: Item, input: &Input) -> (Row, f64, String
 fn item_title(item: Item) -> String {
     match item {
         Item::Entry(e) => e.title.clone(),
-        Item::Pending(_, p) => p.state.clone(),
+        Item::Pending(p) => p.state.clone(),
     }
 }
 
@@ -406,13 +409,7 @@ pub fn plan(input: &Input) -> Plan {
 
     // The plan: schedule entries and jingles being written.
     let mut items: Vec<Item> = input.schedule.entries.iter().map(Item::Entry).collect();
-    items.extend(
-        input
-            .pending
-            .iter()
-            .enumerate()
-            .map(|(i, p)| Item::Pending(i, p)),
-    );
+    items.extend(input.pending.iter().map(Item::Pending));
     let mut timed: Vec<Item> = items
         .iter()
         .copied()
@@ -423,19 +420,40 @@ pub fn plan(input: &Input) -> Plan {
     timed.sort_by_key(|i| {
         let at = match i.when() {
             When::At { at } => *at,
-            When::AfterTrack => chrono::DateTime::<chrono::Utc>::MAX_UTC,
+            _ => chrono::DateTime::<chrono::Utc>::MAX_UTC,
         };
         let seq = match i {
             Item::Entry(e) => (0, e.n),
-            Item::Pending(k, _) => (1, *k as u64),
+            Item::Pending(p) => (1, p.id),
         };
         (at, seq)
     });
+    // Between this track and the next: "after this track", a slot before
+    // the next episode, and one before this episode (skipped past: it
+    // airs at this track's end, as the station does).
+    let next_url = (!app.single_url && !app.episodes.is_empty()).then(|| {
+        app.episodes[playlist::next_index(app.current, app.episodes.len())]
+            .url
+            .clone()
+    });
+    let this_url = ep.url.clone();
+    let mut before_ep: Vec<Item> = items
+        .iter()
+        .copied()
+        .filter(|i| matches!(i.when(), When::BeforeEpisode { .. }))
+        .collect();
     let after: Vec<Item> = items
         .iter()
         .copied()
-        .filter(|i| matches!(i.when(), When::AfterTrack))
+        .filter(|i| match i.when() {
+            When::AfterTrack => true,
+            When::BeforeEpisode { url, .. } => {
+                *url == this_url || next_url.as_deref() == Some(url.as_str())
+            }
+            When::At { .. } => false,
+        })
         .collect();
+    before_ep.retain(|i| !matches!(i.when(), When::BeforeEpisode { url, .. } if *url == this_url || next_url.as_deref() == Some(url.as_str())));
     let mut next_jingle: Option<(DateTime<Local>, String, String)> = None;
     let mut note_next = |at: DateTime<Local>, badge: &str, title: &str| {
         if next_jingle.as_ref().is_none_or(|(t, _, _)| at < *t) {
@@ -524,6 +542,20 @@ pub fn plan(input: &Input) -> Plan {
             index = playlist::next_index(index, app.episodes.len());
             let e = &app.episodes[index];
             let length = e.duration_seconds.map(|d| d as f64);
+            // Jingles placed before this episode: between the tracks,
+            // whatever the estimated times (a pause or a seek moves them
+            // all together).
+            if k > 0 {
+                for item in before_ep.extract_if(
+                    ..,
+                    |i| matches!(i.when(), When::BeforeEpisode { url, .. } if *url == e.url),
+                ) {
+                    let (row, length, badge) = item_row(cursor, item, input);
+                    note_next(cursor, &badge, &item_title(item));
+                    rows.push(row);
+                    cursor += secs(length);
+                }
+            }
             let start = cursor;
             let label = format!("{}{}", number(e.number), e.title);
             if k == 0 {
@@ -542,9 +574,7 @@ pub fn plan(input: &Input) -> Plan {
             r.slot = Some(if k == 0 {
                 When::AfterTrack
             } else {
-                When::At {
-                    at: start.with_timezone(&chrono::Utc),
-                }
+                crate::schedule::before_episode(e)
             });
             rows.push(r);
             let Some(length) = length else { break };
@@ -564,6 +594,15 @@ pub fn plan(input: &Input) -> Plan {
             cursor = end;
         }
     }
+    // Jingles before an episode past the plan: last, untimed.
+    for item in before_ep {
+        let (mut row, _, _) = item_row(cursor, item, input);
+        row.time = None;
+        if let When::BeforeEpisode { label, .. } = item.when() {
+            row.text.push_str(&format!(" · before {label}"));
+        }
+        rows.push(row);
+    }
     // Timed jingles past the plan.
     for item in timed {
         if let When::At { at } = item.when() {
@@ -573,6 +612,13 @@ pub fn plan(input: &Input) -> Plan {
             rows.push(row);
         }
     }
+    // Every estimated time shows whole seconds (the music's position
+    // wobbles by milliseconds between redraws).
+    for r in rows.iter_mut().skip(current + 1) {
+        r.time = r.time.map(whole_second);
+    }
+    let next_jingle = next_jingle.map(|(t, b, title)| (whole_second(t), b, title));
+    let next_episode = next_episode.map(|(t, l)| (whole_second(t), l));
     set_ids(&mut rows);
     Plan {
         rows,
@@ -593,7 +639,7 @@ fn whole_second(t: DateTime<Local>) -> DateTime<Local> {
 }
 
 /// Gives every row its identity: what it is, not where it is or when it
-/// is estimated (`entry:7`, `pending:0`, `now`, `ep:#77 Artist 77#0`,
+/// is estimated (`entry:7`, `pending:3` (a write's job id), `now`, `ep:#77 Artist 77#0`,
 /// `cont:entry:7` for the music going on after entry 7). A repeat gets
 /// `#k`.
 fn set_ids(rows: &mut [Row]) {
@@ -752,7 +798,7 @@ mod tests {
             "Hello there, folks.",
         )];
         let progress = Progress::default();
-        let plan_with = |schedule: &Schedule, position: f64| {
+        let plan_at = |schedule: &Schedule, position: f64, now: DateTime<Local>| {
             let mut app = App::new(episodes(80), 0, String::new(), 100);
             app.start(0.);
             app.apply(&Event::Playing);
@@ -772,6 +818,7 @@ mod tests {
                 episodes_ahead: 3,
             })
         };
+        let plan_with = |schedule: &Schedule, position: f64| plan_at(schedule, position, now);
         // Where #78 starts, and its slot ("add a jingle here").
         let base = plan_with(&Schedule::default(), 1800.);
         let ep78 = base
@@ -779,9 +826,15 @@ mod tests {
             .iter()
             .find(|r| r.text.starts_with("#78 "))
             .unwrap();
-        let Some(When::At { at: t78 }) = ep78.slot.clone() else {
-            panic!("#78 has a timed slot")
-        };
+        // The slot is the boundary itself, not an estimated time.
+        assert_eq!(
+            ep78.slot,
+            Some(When::BeforeEpisode {
+                url: "https://example.invalid/78.mp3".into(),
+                label: "#78 Artist 78".into()
+            })
+        );
+        let t78 = ep78.time.unwrap().with_timezone(&Utc);
         let mut schedule = Schedule::default();
         let b = schedule.add(
             "script:b",
@@ -835,6 +888,24 @@ mod tests {
             seen.len()
         );
         assert!(seen.len() > 1, "the jitter moved the estimate");
+        // A 15 s pause (now moves on, the position does not), a seek back
+        // of 10 min, a seek forward, and both: the jingle stays right
+        // before #78, never inside #79.
+        for (pause, position) in [(15, 1800.), (0, 1200.), (15, 1200.), (300, 2400.)] {
+            let p = plan_at(&schedule, position, now + TimeDelta::seconds(pause));
+            let at = |id: &str| p.rows.iter().position(|r| r.id == id).expect(id);
+            println!(
+                "pause {pause} s, position {position}: {:?}",
+                texts(&p)[p.current..].to_vec()
+            );
+            assert_eq!(at(&pick_b) + 1, at(&pick_ep), "{:?}", texts(&p));
+            assert!(
+                !p.rows[at(&pick_b) - 1].text.contains("#78 continues")
+                    && !p.rows[at(&pick_b)].time.is_none(),
+                "{:?}",
+                texts(&p)
+            );
+        }
     }
 
     #[test]
@@ -939,7 +1010,11 @@ mod tests {
         assert!(matches!(p.rows[1].slot, Some(When::At { .. })));
         assert_eq!(p.rows[4].slot, Some(When::AfterTrack));
         assert_eq!(p.rows[5].slot, Some(When::AfterTrack));
-        assert!(matches!(p.rows[6].slot, Some(When::At { .. })));
+        // A later boundary is tied to its episode, not to a time.
+        assert!(matches!(
+            p.rows[6].slot,
+            Some(When::BeforeEpisode { ref label, .. }) if label == "#78 Artist 78"
+        ));
     }
 
     #[test]

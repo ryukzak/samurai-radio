@@ -124,6 +124,7 @@ impl Slot {
         let said = match &when {
             When::AfterTrack => "after this track".to_string(),
             When::At { at } => format!("at {}", at.with_timezone(&Local).format("%H:%M")),
+            When::BeforeEpisode { label, .. } => format!("before {label}"),
         };
         Self { when, said }
     }
@@ -132,7 +133,13 @@ impl Slot {
 /// A jingle the writer is writing for a place (or failed to).
 #[derive(Clone, Debug)]
 pub struct Pending {
+    /// Stable for the row's life (the timeline's `pending:<id>`, x drops
+    /// this write and no other).
+    pub id: u64,
     pub job: JobKind,
+    /// `state/gen/<id>/`: the writer writes here, so a script another
+    /// write lands in scripts/ meanwhile is never taken for this one.
+    pub dir: PathBuf,
     pub slot: Slot,
     pub info: KindInfo,
     pub started: Instant,
@@ -177,7 +184,7 @@ pub enum Action {
     },
     /// A jingle being written for a place: forget it (its row goes).
     DropPending {
-        i: usize,
+        id: u64,
     },
     Write {
         kind: String,
@@ -557,6 +564,8 @@ pub struct Studio {
     pub kind_filter: usize,
     /// Jingles being written for a place in the timeline.
     pub pending: Vec<Pending>,
+    /// The last pending write's id.
+    pending_seq: u64,
     /// Script ids whose last job failed, and why.
     pub failed: HashMap<String, String>,
     /// An aired row picked in the timeline: its header and transcript.
@@ -597,6 +606,7 @@ impl Studio {
             hide_aired: false,
             kind_filter: 0,
             pending: vec![],
+            pending_seq: 0,
             failed: HashMap::new(),
             aired_view: None,
             timeline_follow: false,
@@ -715,6 +725,7 @@ impl Studio {
         self.pending
             .iter()
             .map(|p| PendingRow {
+                id: p.id,
                 when: p.slot.when.clone(),
                 info: p.info.clone(),
                 state: match &p.failed {
@@ -891,30 +902,46 @@ impl Studio {
                 station.say(text);
             }
             kind => {
+                // Only one job of a kind runs at a time: this write is the
+                // one waiting for it.
                 let Some(i) = self
                     .pending
                     .iter()
                     .position(|p| &p.job == kind && p.failed.is_none())
                 else {
+                    // A dropped write: what it wrote is never scheduled.
+                    self.forget_dropped_writes();
                     return;
                 };
-                let first = d.new_scripts.first().cloned();
-                let Some(path) = first.filter(|_| d.ok) else {
-                    self.pending[i].failed = Some(if d.ok {
-                        "the writer wrote nothing".into()
-                    } else {
-                        d.message.clone()
-                    });
-                    return;
+                // The job wrote into this write's own dir: what is there is
+                // its script, never another write's.
+                let dir = self.pending[i].dir.clone();
+                let landed = if d.ok {
+                    move_new_script(&dir, &self.dirs.scripts)
+                } else {
+                    Err(d.message.clone())
                 };
-                let p = self.pending.remove(i);
-                let id = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or_default()
-                    .trim_end_matches(jingles::SCRIPT_SUFFIX)
-                    .to_string();
-                self.land(&id, &p.slot, station, logs);
+                let _ = std::fs::remove_dir_all(&dir);
+                match landed {
+                    Err(why) => self.pending[i].failed = Some(why),
+                    Ok(id) => {
+                        let p = self.pending.remove(i);
+                        self.land(&id, &p.slot, station, logs);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Removes `state/gen/<id>/` dirs no pending write owns (a dropped
+    /// write's job wrote there after its row went).
+    fn forget_dropped_writes(&self) {
+        let Ok(dirs) = std::fs::read_dir(self.dirs.state.join("gen")) else {
+            return;
+        };
+        for d in dirs.filter_map(|e| e.ok()).map(|e| e.path()) {
+            if !self.pending.iter().any(|p| p.dir == d) {
+                let _ = std::fs::remove_dir_all(&d);
             }
         }
     }
@@ -966,7 +993,19 @@ impl Studio {
     /// Starts the writer for `gen`; with a slot, a placeholder row waits
     /// in the timeline until it is written.
     fn generate(&mut self, what: &Gen, slot: &Option<Slot>) -> (bool, String) {
-        let out = self.dirs.scripts.clone();
+        // With a slot the writer writes into the write's own dir (moved to
+        // scripts/ when it ends); without one, straight into scripts/.
+        let id = self.pending_seq + 1;
+        let gen_dir = self.dirs.state.join("gen").join(id.to_string());
+        let out = if slot.is_some() {
+            let _ = std::fs::remove_dir_all(&gen_dir);
+            if let Err(e) = std::fs::create_dir_all(&gen_dir) {
+                return (false, format!("cannot make {}: {e}", gen_dir.display()));
+            }
+            gen_dir.clone()
+        } else {
+            self.dirs.scripts.clone()
+        };
         let args = match what {
             Gen::News => match &self.repo {
                 None => {
@@ -986,7 +1025,10 @@ impl Studio {
             Ok(()) => {
                 let place = match slot {
                     Some(slot) => {
+                        self.pending_seq = id;
                         self.pending.push(Pending {
+                            id,
+                            dir: gen_dir,
                             job: job.clone(),
                             slot: slot.clone(),
                             info: what.info(),
@@ -999,7 +1041,12 @@ impl Studio {
                 };
                 (true, format!("{}: writing{place}…", job.name()))
             }
-            Err(e) => (false, e),
+            Err(e) => {
+                if slot.is_some() {
+                    let _ = std::fs::remove_dir_all(&gen_dir);
+                }
+                (false, e)
+            }
         }
     }
 
@@ -1098,15 +1145,19 @@ impl Studio {
                     None => (false, "not in the schedule".to_string()),
                 }
             }
-            Action::DropPending { i } => {
-                if *i < self.pending.len() {
-                    let p = self.pending.remove(*i);
-                    (
-                        true,
-                        format!("{} for {}: removed", p.job.name(), p.slot.said),
-                    )
-                } else {
-                    (false, "nothing there".to_string())
+            Action::DropPending { id } => {
+                match self.pending.iter().position(|p| p.id == *id) {
+                    Some(i) => {
+                        let p = self.pending.remove(i);
+                        // A job still running writes into a dir that is
+                        // gone: its script is never scheduled.
+                        let _ = std::fs::remove_dir_all(&p.dir);
+                        (
+                            true,
+                            format!("{} for {}: removed", p.job.name(), p.slot.said),
+                        )
+                    }
+                    None => (false, "that write is gone".to_string()),
                 }
             }
             Action::Write { kind, text, slot } => {
@@ -1437,6 +1488,23 @@ impl Studio {
         }
     }
 
+    /// x on a write's row: the first press asks, the second (within
+    /// [`CONFIRM_FOR`]) drops this write (by its id, whatever finished
+    /// meanwhile).
+    pub fn drop_pending_key(&mut self, id: u64) -> Option<Action> {
+        let Some(p) = self.pending.iter().find(|p| p.id == id) else {
+            self.flash_reason("that write is gone".into());
+            return None;
+        };
+        let what = format!("{} for {}", p.job.name(), p.slot.said);
+        if self.confirmed('x', &format!("pending:{id}")) {
+            Some(Action::DropPending { id })
+        } else {
+            self.flash_reason(format!("press x again to drop {what}"));
+            None
+        }
+    }
+
     /// True when `key` was pressed on this jingle a moment ago (the second
     /// press of a destructive key); else this press is the first.
     fn confirmed(&mut self, key: char, jingle: &str) -> bool {
@@ -1649,6 +1717,28 @@ pub fn suggest(j: &Jingle, now: DateTime<Local>) -> (usize, u32, String) {
 }
 
 /// `p` shortened under the home folder (for messages).
+/// Moves the script a write left in its own `dir` into `scripts` (one
+/// rename, so readers never see half a file). Returns its id.
+fn move_new_script(dir: &Path, scripts: &Path) -> Result<String, String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .map(|it| {
+            it.filter_map(|e| e.ok())
+                .filter_map(|e| e.file_name().into_string().ok())
+                .filter(|n| n.ends_with(jingles::SCRIPT_SUFFIX))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    let Some(name) = names.first() else {
+        return Err("the writer wrote nothing".into());
+    };
+    std::fs::create_dir_all(scripts).map_err(|e| format!("scripts/: {e}"))?;
+    let to = scripts.join(name);
+    std::fs::rename(dir.join(name), &to)
+        .map_err(|e| format!("cannot move {name} to scripts/: {e}"))?;
+    Ok(name.trim_end_matches(jingles::SCRIPT_SUFFIX).to_string())
+}
+
 fn short_path(p: &Path) -> String {
     let s = p.display().to_string();
     match s.find("/state/") {
@@ -1670,7 +1760,7 @@ fn action_json(a: &Action) -> serde_json::Value {
         Action::Move { n, when } => {
             json!({"do": "move", "entry": n, "to": Slot::of(when.clone()).said})
         }
-        Action::DropPending { i } => json!({"do": "drop_pending", "index": i}),
+        Action::DropPending { id } => json!({"do": "drop_pending", "id": id}),
         Action::Write { kind, text, slot } => {
             json!({"do": "write", "kind": kind, "text": text, "at": slot_json(slot)})
         }

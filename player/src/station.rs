@@ -488,6 +488,7 @@ impl Station {
         let before = self.before();
         // The finished episode's length (apply moves on to the next one).
         let before_duration = self.app.duration;
+        let finished_url = self.app.episode().url.clone();
         let was_loaded = self.app.loaded();
         let command = self.app.apply(event);
         if matches!(event, Event::Playing) && !was_loaded && self.music_since.is_none() {
@@ -507,6 +508,9 @@ impl Station {
                     started,
                 });
             }
+            // Jingles placed before the episode that starts now air here.
+            let starting = self.app.episode().url.clone();
+            self.schedule.reach_boundary(&finished_url, &starting);
             if !self.schedule.after_track().is_empty() {
                 // The next episode waits for the jingles.
                 self.held_music = out.iter().find_map(|o| match o {
@@ -1903,6 +1907,40 @@ mod tests {
             s.history.first(),
             Some(Past::Music { number: 3, .. })
         ));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_jingle_before_a_later_episode_waits_for_that_boundary() {
+        let Rig { mut s, t0, dir } = manual_rig("before-episode");
+        let now = at(NOW);
+        let len = s.app.episodes.len();
+        let next = crate::playlist::next_index(s.app.current, len);
+        let later = crate::playlist::next_index(next, len);
+        let when = crate::schedule::before_episode(&s.app.episodes[later]);
+        s.schedule
+            .add(library(), "station id", "station_id", when, "before", now);
+        // This track ends: the next one starts at once (not its boundary).
+        s.music_event(&Event::Duration(3847.));
+        s.music_event(&Event::Position(3600.));
+        let out = s.music_event(&Event::Ended(End::Finished));
+        assert!(out.iter().any(|o| matches!(o, Out::Music(_))), "{out:?}");
+        assert!(!s.between_tracks());
+        assert_eq!(s.schedule.after_track().len(), 0);
+        let _ = s.music_event(&Event::Playing);
+        // A long pause and a seek back change nothing: it waits for the end
+        // of this track.
+        let _ = s.tick(ms(t0, 15_000), now + chrono::TimeDelta::seconds(15));
+        s.music_event(&Event::Duration(3000.));
+        s.music_event(&Event::Position(10.));
+        assert!(s.schedule.due(now + chrono::TimeDelta::hours(5)).is_none());
+        let out = s.music_event(&Event::Ended(End::Finished));
+        assert!(
+            !out.iter().any(|o| matches!(o, Out::Music(_))),
+            "the episode it was placed before waits for it"
+        );
+        assert_eq!(logs(&out), ["between_tracks"]);
+        assert_eq!(s.schedule.after_track().len(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

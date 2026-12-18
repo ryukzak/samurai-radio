@@ -155,6 +155,7 @@ pub fn next_text(station: &Station) -> Option<String> {
     };
     Some(match e.when {
         When::AfterTrack => format!("next: {} after this track", e.title),
+        When::BeforeEpisode { ref label, .. } => format!("next: {} before {label}", e.title),
         When::At { at } => format!(
             "next: {} at {}",
             e.title,
@@ -1048,6 +1049,7 @@ pub fn draw_studio(
         // "in 5 min").
         let when = match e.when {
             When::AfterTrack => "after this track".to_string(),
+            When::BeforeEpisode { ref label, .. } => format!("before {label}"),
             When::At { at } => {
                 let at = at.with_timezone(&Local);
                 format!(

@@ -14,8 +14,18 @@ use serde::{Deserialize, Serialize};
 pub enum When {
     /// Between this episode and the next.
     AfterTrack,
-    /// At this moment, over the music (ducked).
+    /// At this moment, over the music (ducked). Only "in N min" and
+    /// "at 14:30" (and rows inside a track) store a clock time.
     At { at: DateTime<Utc> },
+    /// Between tracks, just before this episode starts (a slot at a track
+    /// boundary further ahead). Tied to the episode, not to an estimated
+    /// time, so a pause or a seek never moves it into another track.
+    BeforeEpisode {
+        /// The episode's mp3 (its identity in the feed).
+        url: String,
+        /// "#78 Artist 78", for the user.
+        label: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -152,7 +162,7 @@ impl Schedule {
     pub fn due(&self, now: DateTime<Utc>) -> Option<&Entry> {
         self.timed().into_iter().find(|e| match e.when {
             When::At { at } => at <= now,
-            When::AfterTrack => false,
+            _ => false,
         })
     }
 
@@ -165,7 +175,7 @@ impl Schedule {
             .collect();
         v.sort_by_key(|e| match e.when {
             When::At { at } => (at, e.n),
-            When::AfterTrack => (DateTime::<Utc>::MAX_UTC, e.n),
+            _ => (DateTime::<Utc>::MAX_UTC, e.n),
         });
         v
     }
@@ -178,12 +188,46 @@ impl Schedule {
             .collect()
     }
 
+    /// A track ends and `starting` is next (`finished` just ended): the
+    /// jingles placed before `starting` air now, between the tracks, as
+    /// "after this track" entries do. One placed before `finished` (the
+    /// listener skipped past its boundary) airs at this boundary too.
+    /// Returns how many moved.
+    pub fn reach_boundary(&mut self, finished: &str, starting: &str) -> usize {
+        let mut moved = 0;
+        for e in &mut self.entries {
+            if let When::BeforeEpisode { url, .. } = &e.when
+                && (url == starting || url == finished)
+            {
+                e.when = When::AfterTrack;
+                moved += 1;
+            }
+        }
+        if moved > 0 {
+            self.save();
+        }
+        moved
+    }
+
     /// What airs next: the first after-track entry, or the soonest timed one.
     pub fn next_up(&self) -> Option<&Entry> {
         self.after_track()
             .into_iter()
             .next()
             .or_else(|| self.timed().into_iter().next())
+    }
+}
+
+/// "before #78 Artist 78": a slot at the start of this episode.
+pub fn before_episode(e: &crate::feed::Episode) -> When {
+    let label = if e.number > 0 {
+        format!("#{} {}", e.number, e.title)
+    } else {
+        e.title.clone()
+    };
+    When::BeforeEpisode {
+        url: e.url.clone(),
+        label,
     }
 }
 
@@ -271,6 +315,42 @@ mod tests {
         std::fs::write(&path, "{nope").unwrap();
         let broken = Schedule::load(&path);
         assert!(broken.entries.is_empty() && broken.error.is_some());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn old_files_load_and_a_boundary_slot_waits_for_its_track() {
+        let dir = temp_dir("schedule-v1");
+        let path = dir.join("state/player-schedule.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // A file from before BeforeEpisode existed.
+        std::fs::write(
+            &path,
+            r#"{"v":1,"entries":[
+              {"n":1,"jingle":"lib:a","title":"a","kind":"news","when":{"type":"after_track"},"said":"after this track","added_at":"2026-12-18T12:00:00Z"},
+              {"n":2,"jingle":"lib:b","title":"b","kind":"news","when":{"type":"at","at":"2026-12-18T13:00:00Z"},"said":"at 13:00","added_at":"2026-12-18T12:00:00Z"}]}"#,
+        )
+        .unwrap();
+        let mut s = Schedule::load(&path);
+        assert!(s.error.is_none(), "{:?}", s.error);
+        assert_eq!(s.entries.len(), 2);
+        let before78 = When::BeforeEpisode {
+            url: "u78".into(),
+            label: "#78 Artist 78".into(),
+        };
+        let now = at("2026-12-18T12:00:00Z");
+        s.add("lib:c", "c", "news", before78.clone(), "before #78", now);
+        assert_eq!(Schedule::load(&path).entries[2].when, before78, "saved");
+        // Not timed, not between tracks yet, never due.
+        assert_eq!(s.timed().len(), 1);
+        assert_eq!(s.after_track().len(), 1);
+        assert!(s.due(now + TimeDelta::days(9)).map(|e| e.n) == Some(2));
+        // #76 ends, #77 starts: still waiting.
+        assert_eq!(s.reach_boundary("u76", "u77"), 0);
+        // #77 ends, #78 starts: it airs between them.
+        assert_eq!(s.reach_boundary("u77", "u78"), 1);
+        let titles: Vec<&str> = s.after_track().iter().map(|e| e.title.as_str()).collect();
+        assert_eq!(titles, ["a", "c"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
