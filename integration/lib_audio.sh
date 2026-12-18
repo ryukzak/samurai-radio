@@ -1,7 +1,11 @@
 # shellcheck shell=sh
 # Shared by jingle.sh and demo_news.sh: station voice + original stings + 1930s AM radio sound.
 ROOT=${ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
-WT=${RADIO_WT:-$(dirname "$ROOT")/samurai-radio-wt}
+# Worktrees live in samurai-radio-wt/ next to the main checkout; from inside one, that is the parent.
+case $(basename "$(dirname "$ROOT")") in
+  samurai-radio-wt) WT=${RADIO_WT:-$(dirname "$ROOT")} ;;
+  *) WT=${RADIO_WT:-$(dirname "$ROOT")/samurai-radio-wt} ;;
+esac
 pick() { for p in "$@"; do [ -x "$p" ] && { echo "$p"; return; }; done; echo "missing binary: $1 (build it: make -C voice build)" >&2; exit 1; }
 VOICE_BIN=$(pick "$ROOT/voice/target/release/radio-voice" "$WT/voice/voice/target/release/radio-voice")
 # Models and the blind takes live in the voice spike folder (gitignored): master's voice/ or the worktree.
