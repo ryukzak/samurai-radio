@@ -1,4 +1,188 @@
-# Player: checkpoint PFX, "Radio break-in" (music -> jingle -> music)
+# Player: checkpoint P3d, "Timeline manages jingles" (kinds, played history, one config.toml)
+
+Branch `track/player` (worktree `samurai-radio-wt/player`), crate `player/`. Master `b4025f3` (PFX break-in, V2e,
+T3b) is merged in; P3d is 14 small commits around it. Only `player/` changed.
+
+## Try it
+
+```
+cd player
+make demo-p3d             # the station TUI in a throwaway RADIO_HOME (AO=null is silent)
+make demo-p3d-headless    # silent, offline: the P3d tests with their transcript, then the validated studio flow
+make test                 # everything (165 tests), silent and offline
+```
+`make demo-p3d` builds a fresh home with `demo/p3d-home.sh`. Its `config.toml` is the contract fixture, and `aired/`
+holds two past jingles, one of them skipped. The demo uses the real `radio-writer` / `radio-voice` when they are built,
+and the stand-ins in `demo/fake-bin/` when they are not. Your own `~/.samurai-radio/config.toml` is never read or
+written by the demo or by the tests: they use a temporary `RADIO_HOME` only. Open a 170 x 60 window and try:
+- **Timeline = the jingle manager.** Pick a planned jingle row (with keys or a click) and use:
+  - `[` / `]` to move it ±1 min, and `{` / `}` for ±5 min. You can also drag the row onto another row. The plan
+    redraws at once with the new clock time.
+  - `t` for "after this track", "in N min" or "at HH:MM". Double-click (or `▶ air now`) airs it now.
+  - `R` writes the text again: same kind, routine and sources. The old files go to `state/replaced/`, and the jingle
+    is back to text only.
+  - `v` voices it again, `e` edits the text, `o` previews it (heard through the radio sound, not aired, no `aired/`
+    record), and `x` removes it.
+  - The right-click menu has all of these.
+- **New jingle at a place:** select a row, then press `a` or click its `[+]`. Pick a kind: news, a routine (intro /
+  closing / station id / time check / weather), retro (today / this week), or write your own. A placeholder row
+  shows `writing… N s`, then `voicing…`, then `ready`. The jingle is scheduled exactly there (after this track, or
+  at the row's time). A failure shows `failed: …` on the row (`x` removes it) and goes to LOG. Nothing blocks the UI.
+- **Kinds:** badges appear everywhere: `ROUTINE·intro`, `NEWS`, `BREAKING`, `RETRO·today`, `REMINDER 11:30`, and
+  `OTHER·…` for a kind this player does not know yet. In the studio, `g` is news, `i` the routine menu and `r` retro.
+  An older writer that lacks the command shows "writer: command not available".
+- **Played history:** every airing in `aired/` (this run and earlier runs) is a dimmed past row in the timeline,
+  showing how it aired (air now / scheduled / after track / skipped at 0:06). Pick one to read its full text. The
+  studio marks aired jingles (`✓ aired 14:05 ×2`). `h` hides aired jingles, and `f` cycles the kind filter.
+- **When a jingle was written (your request):** each jingle that has not aired shows `✎ 12 min ago` in the studio
+  list, and `· written 12 min ago` above its text. Timeline jingle rows end with `· ✎ 12 min ago`. The time is
+  relative under 4 hours (`just now`, `12 min ago`, `2 h 05 min ago`). After that it is the clock time (`09:12`), with
+  the date if it was another day (`Dec 17 09:12`). It is computed live and never stored.
+- **One progress bar:** only the full-width header bar is left. The NOW panel shows what comes next instead (next
+  jingle in N min · kind, next episode). While a jingle airs, the bar is the jingle's (`JINGLE · kind · 0:07 / 0:18`).
+  `←`/`→` seek ±5 s inside the jingle, a click or drag on the bar seeks too, and `k` skips the rest (fade out, music
+  back up, `aired/` records `completed: false` at mm:ss).
+- **Clock times only:** timeline rows show their clock time, with no stored "in 5 min". A live relative hint appears
+  only on the NOW "next jingle" line and in the schedule list.
+- **config.toml (CFG):** the Settings tabs write `[player]`, `[writer]` and `[voice]` in place. Comments, order and
+  other tables are kept, and the write goes through tmp + rename. The file is checked every second. An outside edit
+  applies live (LOG: `config.toml: reloaded, player settings applied`). An unknown key gets one warning. Bad TOML is
+  reported in one line (`not valid TOML: … at line 3, column 8`) and the last good values stay. The Settings footer
+  shows `config.toml: reloaded 15:47:13` or the error. On first run the old `config/<track>.toml` and `writer.toml`
+  are migrated (race-safe), and every key is documented with a comment.
+- **Writer tab, repos list:** this edits `[[writer.repos]]`, the `github = "owner/name"` entries and their local
+  `paths` (`~` and globs work). `enter` edits, `x` removes, and `[+]` adds. Each entry checks its paths:
+  `12 git clones ✓` or `✗ not a git repo: ~/src/x`. The save message says the same.
+
+## Test output (real, `make demo-p3d-headless` and the CFG tests)
+
+```
+=== kinds, badges, timeline (aired rows, slots, clock-only times)
+  fx-001-breaking.script.json        breaking  BREAKING           aired kind breaking
+  fx-002-roundup.script.json         news      NEWS               aired kind roundup
+  fx-003-station-id.script.json      routine   ROUTINE·station id aired kind station_id
+  fx-004-expired.script.json         news      NEWS               aired kind aside
+  fx-005-git-merge.script.json       breaking  BREAKING           aired kind breaking
+  fx-006-routine-intro.script.json   routine   ROUTINE·intro      aired kind station_id
+  fx-007-news.script.json            news      NEWS               aired kind roundup
+  fx-008-retro-day.script.json       retro     RETRO·today        aired kind roundup
+  fx-009-reminder.script.json        routine   REMINDER 11:30     aired kind station_id
+  fx-010-redeploy-news.script.json   news      NEWS               aired kind roundup
+....jingle written (now 15:00):
+     -20 s before: just now
+      40 s before: just now
+     750 s before: 12 min ago
+    3900 s before: 1 h 05 min ago
+   14340 s before: 3 h 59 min ago
+   14400 s before: 11:00
+   57600 s before: Dec 17 23:00
+.
+=== jingle seek (±5 s) and skip (fade, aired as skipped)
+seek inside a jingle, then skip it:
+  on air: BREAKING at 2 of 10.7 s (the header bar is the jingle's)
+  → : [SegmentSeek(7.0), Log(Object {"event": String("jingle_seek"), "length": Number(10.7), "to": Number(7.0)})]
+  bar click at 80 %: seek to Some(8.56)
+  skip: ["aired", "unduck"]
+  aired/fx-001-breaking.aired.json: {   "aired_at": "2026-12-18T12:00:00.000Z",   "completed": false,   "id": "fx-001-breaking",   "kind": "breaking",   "played_seconds": 6.5,   "script_id": "fx-001-breaking",   "transcript": "Stop the presses, Samurai listeners! ... Fresh off the wire: Aidbox just shipped a brand new release! The changelog is longer than my mustache, and twice as handsome. ... Back to the music!",   "v": 1 } 
+.
+=== the timeline manages jingles (regenerate, move, add at a slot, drag, older writer, marks, filter, suggestions, when written)
+ ▸  NEWS                written by hand         ✎ just now        text only - press v
+  NEWS  written by hand · hand-20261218-144236 · written just now
+.jingle written (now 15:00):
+     -20 s before: just now
+      40 s before: just now
+     750 s before: 12 min ago
+    3900 s before: 1 h 05 min ago
+   14340 s before: 3 h 59 min ago
+   14400 s before: 11:00
+   57600 s before: Dec 17 23:00
+.generate at a place in the timeline:
+  placeholder: ROUTINE·time check writing… 0 s
+  landed: ROUTINE·time check intro · ready 0:02 · ✎ just now
+  retro at 15:54:46: RETRO·this week day summary · ready 0:02 · ✎ just now
+  write my own: NEWS written by hand · ready 0:02 · ✎ just now
+.  failed placeholder: ROUTINE·closing failed: writer: command not available (routine closing) · x removes
+.mouse: drag a planned jingle, [+]:
+  press   (  9,14) on Some(TimelineRow { index: 1, entry: Some(2), jingle: Some("script:hand-20261218-144240") })
+  release (  9,19) on Some(TimelineRow { index: 4, entry: None, jingle: None })
+  -> moved to after this track
+  click   ( 78,13) on AddAt(0)
+  click   ( 79,13) on Some(AddAt(0))
+..move ±1 / ±5 min and after this track:
+  ]: 15:55 NEWS written by hand · text only - press v · ✎ just now
+  }: 16:00 NEWS written by hand · text only - press v · ✎ just now
+  [: 15:59 NEWS written by hand · text only - press v · ✎ just now
+  {: 15:54 NEWS written by hand · text only - press v · ✎ just now
+  ] on the after-track jingle: at 16:24
+  t + after this track: back after the track
+.regenerate (fake writer and voice):
+  R on the timeline row: ROUTINE·intro intro · writing… · ✎ 11:00
+  new text: (intro, 15:42:40) Good morning, ladies and gentlemen! Доброе утро, друзья! ¡Buenos días, amigos! This is Samurai Radio, warming up the tubes for another day at Health Samurai. Stay tuned!
+  state/replaced/: ["intro-1.m4a", "intro-1.script.json", "intro-1-seg.segment.json"]
+  v: ROUTINE·intro intro · ready 0:02 · ✎ just now
+  hand-written and library: refused with a reason
+..aired marks, ×N, h and f:
+  ✓ aired 15:37 ×2; timeline rows for both airings
+  h hides aired; f: routine → news → breaking → retro → all
+  after a restart: ["ROUTINE·station id “You're listening to Samurai…” · aired", "ROUTINE·station id “You're listening to Samurai…” · skipped at 0:01"]
+.
+=== config.toml
+  in-place write seen after 11.167µs
+  rename-over seen after 6.25µs
+.repos: is each path a git repo?
+  ["<tmp>/sansara"] -> Ok("git repo ✓")
+  ["<tmp>/sansara", "<tmp>/sansara-*"] -> Ok("3 git clones ✓")
+  ["<tmp>/sansara-?"] -> Ok("2 git clones ✓")
+  ["<tmp>/notes"] -> Err("not a git repo: <tmp>/notes")
+  ["<tmp>/gone-*"] -> Err("nothing at <tmp>/gone-*")
+  [] -> Ok("")
+.config.toml edited outside (as the 1 s watch sees it):
+  LOG: ["ready", "config.toml: unknown key [player] volume_knob (ignored)", "config.toml: reloaded, player settings applied"]
+  settings: ┃                      ║  s/esc back  space play/pause  +/- volume  q quit   config.toml: not valid TOML: TOML parse error at line 3, column 8 (  ║                      │
+  settings: ┃                      ║  s/esc back  space play/pause  +/- volume  q quit   saved to config.toml at once · config.toml: reloaded 15:47:13        ║                      │
+.writer tab: repos list ([[writer.repos]]):
+  |┃16:28   ♪  ROUTINE·sta║  Repos  github = GitHub news, paths = local clones (globs ok); enter edit, x remove                                      ║                      │
+  |┃         “You're liste║    HealthSamurai/sansara      ~/src/sansara, ~/src/sansara-*  12 git clones ✓                                            ║                      │
+  |┃17:29   #76 Artist 76 ║    ryukzak/samurai-radio      ~/src/samurai-radio, ~/src/samurai-radio-wt/*  10 git clones ✓                             ║                      │
+  |┃18:30   #75 Artist 75 ║    [+] add a repo (owner/name: ~/src/clone, …)                                                                           ║                      │
+  click   ( 28,21) on Some(SettingRow(4))
+  -> added healthsamurai/aidbox: ~/src/aidbox
+  click   ( 28,19) on Some(SettingRow(2))
+  click   ( 28,20) on Some(SettingRow(3))
+  -> ["HealthSamurai/sansara: ~/src/sansara, ~/src/sansara-*", "atomic-ehr/codegen: ~/src/codegen", "healthsamurai/aidbox: ~/src/aidbox"]
+  click   ( 28,21) on Some(SettingRow(4))
+  -> "not-a-repo" refused: not owner/name
+.
+=== the studio flow, validated
+--- python3 contracts/validate.py scripts/ segments/ aired/
+9 files checked, 0 errors
+studio test exit 0, validate exit 0
+```
+
+## Merge with master (PFX)
+
+- Kept both sides in `station.rs` and `deck.rs`: P3d's `SegmentSeek`/`SegmentStop` and PFX's `Static*` outs.
+- Master's voice-queue labels: P3d's `timeline::Progress` gained `auto_voice`. With `radio-voice watch` running, a
+  text-only jingle shows `in voice queue` (timeline, studio, headless snapshot), and a new script logs `wrote …: in the
+  voice queue`. Failed and writing states still take precedence.
+- `kind.rs` test: master added fixture fx-010 (news), so the fixture count is now 10.
+
+## Known limitations
+
+- Drag-to-move drops the jingle at the target row's slot (its time, or "after this track"). There is no
+  minute-precise drag; use `[ ] { }` for that.
+- A segment (`seg:`) has no `created_at` in the contract, so its "written" time is the segment file's mtime. Library
+  jingles show none.
+- The git check is a filesystem test (`<path>/.git` exists) and does not run `git`. Globs work only in the last path
+  part (`~/src/sansara-*`).
+
+## Decisions needed
+
+- Contract (proposal): an optional `created_at` on segment v1. Today the player falls back to the file mtime.
+- Is "written" wanted on aired jingles in the studio list too? Today that column shows the `✓ aired` mark once a
+  jingle has aired, and the written time stays above its text.
+
+# Previous milestone: PFX, "Radio break-in" (music -> jingle -> music)
 
 Branch `track/player-fx` (its own worktree), crate `player/`, 4 small commits on top of master `e8b3474`. Only
 `player/` changed. The audio path is in `station.rs`, `deck.rs`, `mpv.rs` and `player_settings.rs`, plus the new
