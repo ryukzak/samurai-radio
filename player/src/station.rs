@@ -470,9 +470,28 @@ impl Station {
         if key == Key::PlayPause && !finished {
             return self.play_pause(now);
         }
-        let mut out = vec![];
         let before = self.before();
-        match self.app.key(key, time_pos, page) {
+        let command = self.app.key(key, time_pos, page);
+        self.command_out(command, before, time_pos, now)
+    }
+
+    /// A seek to `target` seconds (a click or drag on the progress bar).
+    pub fn seek_to(&mut self, target: f64, time_pos: Option<f64>, now: Instant) -> Vec<Out> {
+        let before = self.before();
+        let command = self.app.seek_abs(target);
+        self.command_out(command, before, time_pos, now)
+    }
+
+    /// The outs for the app's answer to a key or a seek.
+    fn command_out(
+        &mut self,
+        command: Option<Command>,
+        before: (u32, String, f64),
+        time_pos: Option<f64>,
+        now: Instant,
+    ) -> Vec<Out> {
+        let mut out = vec![];
+        match command {
             Some(Command::SetVolume(v)) => {
                 self.volume_out(now, true, &mut out);
                 out.push(Out::SegmentVolume(f64::from(v)));
@@ -817,8 +836,10 @@ impl Station {
         let policy = Policy {
             min_gap_minutes: self.settings.min_gap_minutes,
             max_per_hour: self.settings.max_per_hour,
+            breaking_skips_gap: self.settings.breaking_skips_gap,
         };
-        match policy.check(&log, utc) {
+        let breaking = best.segment.kind == "breaking";
+        match policy.check(&log, utc, breaking) {
             Err(Hold::Gap(free)) => {
                 let local = free.with_timezone(&chrono::Local).format("%H:%M:%S");
                 self.hold = Some(format!("next jingle at {local} (min gap)"));
@@ -1231,6 +1252,36 @@ mod tests {
             ["duck"]
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn breaking_news_skips_the_min_gap_when_the_setting_says_so() {
+        for skips in [true, false] {
+            let Rig { mut s, t0, dir } =
+                rig(&format!("breaking-gap-{skips}"), &["fx-001-breaking"]);
+            s.settings.min_gap_minutes = 5.;
+            s.settings.breaking_skips_gap = skips;
+            std::fs::create_dir_all(dir.join("aired")).unwrap();
+            std::fs::copy(
+                fixtures().join("../aired/fx-003-station-id.aired.json"),
+                dir.join("aired/fx-003-station-id.aired.json"),
+            )
+            .unwrap();
+            // Aired 10:05:00 for 3.1 s: the gap runs to 10:10:03.1.
+            let out = s.tick(t0, at("2026-12-18T10:06:00Z"));
+            if skips {
+                assert_eq!(logs(&out), ["duck"], "breaking airs inside the gap");
+                assert_eq!(s.on_air().unwrap().id, "fx-001-breaking");
+            } else {
+                assert!(logs(&out).is_empty());
+                assert!(
+                    s.hold.as_deref().unwrap().contains("min gap"),
+                    "{:?}",
+                    s.hold
+                );
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]

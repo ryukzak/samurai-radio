@@ -425,6 +425,20 @@ impl App {
         Some(Command::SeekTo(target))
     }
 
+    /// A seek to `target` seconds (clamped like the arrow seeks): a click
+    /// or a drag on the progress bar.
+    pub fn seek_abs(&mut self, target: f64) -> Option<Command> {
+        if !self.loaded {
+            self.note("not playing yet");
+            return None;
+        }
+        let target = playlist::seek_target(0., target.max(0.), self.duration);
+        self.note(format!("seek {}", crate::tui::clock(target)));
+        self.pending_seek = Some((target, Instant::now()));
+        self.position = target;
+        Some(Command::SeekTo(target))
+    }
+
     fn pending_seek(&self) -> Option<f64> {
         self.pending_seek
             .filter(|(_, sent)| sent.elapsed() < SEEK_PATIENCE)
@@ -631,6 +645,20 @@ pub(crate) mod tests {
             a.flash(Instant::now() + FLASH_FOR).is_none(),
             "the note fades"
         );
+    }
+
+    #[test]
+    fn an_absolute_seek_clamps_to_the_end_margin() {
+        let mut a = App::new(episodes(3), 0, String::new(), 100);
+        a.start(0.);
+        assert_eq!(a.seek_abs(100.), None, "not loaded yet");
+        playing(&mut a);
+        a.apply(&Event::Duration(600.));
+        assert_eq!(a.seek_abs(300.), Some(Command::SeekTo(300.)));
+        assert_eq!(a.flash(Instant::now()), Some("seek 5:00"));
+        assert_eq!(a.position, 300.);
+        assert_eq!(a.seek_abs(9999.), Some(Command::SeekTo(597.)));
+        assert_eq!(a.seek_abs(-5.), Some(Command::SeekTo(0.)));
     }
 
     #[test]

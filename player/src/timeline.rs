@@ -37,6 +37,10 @@ pub struct Row {
     pub text: String,
     /// A second line (a jingle's first line of text).
     pub detail: Option<String>,
+    /// The schedule entry this row plans, if any.
+    pub entry: Option<u64>,
+    /// The jingle (its key) this row airs or aired, if known.
+    pub jingle: Option<String>,
 }
 
 impl Row {
@@ -46,6 +50,8 @@ impl Row {
             tone,
             text: text.into(),
             detail: None,
+            entry: None,
+            jingle: None,
         }
     }
 }
@@ -122,6 +128,8 @@ fn jingle_row(at: DateTime<Local>, e: &Entry, input: &Input) -> Row {
     row.detail = j
         .map(|j| j.first_line().to_string())
         .filter(|l| !l.is_empty());
+    row.entry = Some(e.n);
+    row.jingle = Some(e.jingle.clone());
     row
 }
 
@@ -152,20 +160,28 @@ pub fn plan(input: &Input) -> Plan {
             }
             Past::Jingle {
                 at,
+                id,
                 kind,
                 title,
                 seconds,
                 completed,
-                ..
-            } => Row::new(
-                Some(*at),
-                Tone::Past,
-                format!(
-                    "♪ aired {kind} · {title} · {}{}",
-                    clock(*seconds),
-                    if *completed { "" } else { " (cut short)" }
-                ),
-            ),
+            } => {
+                let mut r = Row::new(
+                    Some(*at),
+                    Tone::Past,
+                    format!(
+                        "♪ aired {kind} · {title} · {}{}",
+                        clock(*seconds),
+                        if *completed { "" } else { " (cut short)" }
+                    ),
+                );
+                r.jingle = input
+                    .jingles
+                    .iter()
+                    .find(|j| j.id == *id)
+                    .map(|j| j.key.clone());
+                r
+            }
             Past::Pause { at, seconds } => Row::new(
                 Some(*at),
                 Tone::Past,
@@ -214,6 +230,13 @@ pub fn plan(input: &Input) -> Plan {
             text.push_str(&format!("  ON AIR ♪ {} · {}", item.kind, item.title));
         }
         rows.push(Row::new(Some(now), Tone::Now, text));
+    }
+    if let (Some(item), Some(row)) = (input.on_air, rows.last_mut()) {
+        row.jingle = input
+            .jingles
+            .iter()
+            .find(|j| j.id == item.id)
+            .map(|j| j.key.clone());
     }
 
     // The plan.

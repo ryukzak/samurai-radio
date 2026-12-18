@@ -188,12 +188,75 @@ pub enum Dialog {
     Settings,
     /// The studio over the compact screen.
     Overlay,
+    /// A right-click menu.
+    Menu(Menu),
+}
+
+/// What a menu item does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuDo {
+    /// Airs this jingle now.
+    AirNow(String),
+    /// Presses a studio key on the selection.
+    Key(KeyCode),
+    /// Opens the schedule dialog; the new time replaces entry `n`.
+    Reschedule(u64),
+}
+
+/// A small menu at a place on the screen (a right-click).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Menu {
+    pub x: u16,
+    pub y: u16,
+    pub title: String,
+    pub items: Vec<(String, MenuDo)>,
+    pub choice: usize,
+}
+
+impl Menu {
+    /// The menu for a jingle (and its schedule entry, if any).
+    pub fn for_jingle(x: u16, y: u16, title: &str, key: &str, entry: Option<u64>) -> Self {
+        let mut items = vec![
+            ("▶ play now".to_string(), MenuDo::AirNow(key.to_string())),
+            ("v voice".to_string(), MenuDo::Key(KeyCode::Char('v'))),
+            ("e edit".to_string(), MenuDo::Key(KeyCode::Char('e'))),
+        ];
+        match entry {
+            Some(n) => {
+                items.push(("t reschedule".to_string(), MenuDo::Reschedule(n)));
+                items.push((
+                    "x remove from the schedule".to_string(),
+                    MenuDo::Key(KeyCode::Char('x')),
+                ));
+            }
+            None => {
+                items.push(("t schedule".to_string(), MenuDo::Key(KeyCode::Char('t'))));
+                items.push(("x delete".to_string(), MenuDo::Key(KeyCode::Char('x'))));
+            }
+        }
+        Self {
+            x,
+            y,
+            title: title.to_string(),
+            items,
+            choice: 0,
+        }
+    }
+}
+
+/// The timeline row picked by a click: its place in the plan, and the
+/// schedule entry it plans (which keeps it picked as the plan moves).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pick {
+    pub index: usize,
+    pub entry: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Focus {
     Timeline,
     Studio,
+    Log,
 }
 
 pub struct Studio {
@@ -205,6 +268,10 @@ pub struct Studio {
     pub focus: Focus,
     /// The timeline's scroll (rows above the default view).
     pub timeline_scroll: i32,
+    /// The timeline row picked with the mouse.
+    pub timeline_pick: Option<Pick>,
+    /// The log's scroll (lines back from the newest).
+    pub log_scroll: usize,
     /// The repo `g` reads (None: no git top level and no setting).
     pub repo: Option<PathBuf>,
     next_refresh: Instant,
@@ -231,6 +298,8 @@ impl Studio {
             dialog: None,
             focus: Focus::Timeline,
             timeline_scroll: 0,
+            timeline_pick: None,
+            log_scroll: 0,
             repo,
             next_refresh: Instant::now(),
             confirm_delete: None,
@@ -291,7 +360,8 @@ impl Studio {
         self.selected = Some(sel);
     }
 
-    fn step(&mut self, station: &Station, by: i32) {
+    /// Moves the selection `by` rows (the wheel, ↑/↓).
+    pub fn step(&mut self, station: &Station, by: i32) {
         let rows = self.rows(station);
         if rows.is_empty() {
             return;
@@ -471,9 +541,11 @@ impl Studio {
             .and_then(|i| self.rows(station).get(i).cloned());
         match code {
             KeyCode::Tab | KeyCode::BackTab if wide => {
-                self.focus = match self.focus {
-                    Focus::Timeline => Focus::Studio,
-                    Focus::Studio => Focus::Timeline,
+                let forward = code == KeyCode::Tab;
+                self.focus = match (self.focus, forward) {
+                    (Focus::Timeline, true) | (Focus::Log, false) => Focus::Studio,
+                    (Focus::Studio, true) | (Focus::Timeline, false) => Focus::Log,
+                    (Focus::Log, true) | (Focus::Studio, false) => Focus::Timeline,
                 };
                 Handled::Yes
             }
@@ -489,8 +561,20 @@ impl Studio {
                 self.dialog = None;
                 Handled::Yes
             }
-            KeyCode::Esc if focus_studio => {
+            KeyCode::Esc if focus_studio || (wide && self.focus == Focus::Log) => {
                 self.focus = Focus::Timeline;
+                Handled::Yes
+            }
+            KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown
+                if wide && self.focus == Focus::Log =>
+            {
+                let by = match code {
+                    KeyCode::Up => 1,
+                    KeyCode::Down => -1,
+                    KeyCode::PageUp => 5,
+                    _ => -5,
+                };
+                self.scroll_log(by);
                 Handled::Yes
             }
             KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown if focus_studio => {
@@ -592,6 +676,33 @@ impl Studio {
             }
             _ => Handled::No,
         }
+    }
+
+    /// Scrolls the log `by` lines back (negative: toward the newest).
+    pub fn scroll_log(&mut self, by: i32) {
+        self.log_scroll = (self.log_scroll as i64 + i64::from(by)).clamp(0, 500) as usize;
+    }
+
+    /// A key while a right-click menu is up: ↑/↓ choose, enter runs the
+    /// item (returned), esc closes.
+    pub fn menu_key(&mut self, code: KeyCode) -> Option<MenuDo> {
+        let Some(Dialog::Menu(m)) = &mut self.dialog else {
+            return None;
+        };
+        match code {
+            KeyCode::Up => m.choice = m.choice.saturating_sub(1),
+            KeyCode::Down | KeyCode::Tab => {
+                m.choice = (m.choice + 1).min(m.items.len().saturating_sub(1))
+            }
+            KeyCode::Enter => {
+                let item = m.items.get(m.choice).map(|(_, d)| d.clone());
+                self.dialog = None;
+                return item;
+            }
+            KeyCode::Esc => self.dialog = None,
+            _ => {}
+        }
+        None
     }
 
     /// A message waiting to be said (the TUI passes it to the station).

@@ -13,7 +13,8 @@ use std::time::Instant;
 
 use chrono::{DateTime, Local, Utc};
 use ratatui::Frame;
-use ratatui::layout::{Alignment, Constraint, Layout, Rect};
+use ratatui::crossterm::event::KeyCode;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Gauge, Paragraph, Wrap};
@@ -22,9 +23,10 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::app::State;
 use crate::form::Form;
 use crate::jingles::{Jingle, Origin};
+use crate::mouse::{self, Pane, Target, hot_line, key_parts};
 use crate::schedule::When;
 use crate::station::Station;
-use crate::studio::{Dialog, Field, Focus, Sel, Studio};
+use crate::studio::{Dialog, Field, Focus, Menu, Sel, Studio};
 use crate::timeline::{self, Plan, Tone};
 use crate::tui::clock;
 
@@ -169,12 +171,15 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
         Constraint::Length(1),
     ])
     .areas(frame.area());
+    mouse::add(header, Target::Pane(Pane::Header));
     draw_header(frame, station, view, header);
     let [left, right] =
         Layout::horizontal([Constraint::Length(LEFT_COLUMNS), Constraint::Min(0)]).areas(body);
     let [now_area, timeline_area] =
         Layout::vertical([Constraint::Length(8), Constraint::Min(0)]).areas(left);
     let plan = plan_of(station, studio, view);
+    mouse::add(now_area, Target::Pane(Pane::Now));
+    mouse::add(timeline_area, Target::Pane(Pane::Timeline));
     draw_now(frame, station, &plan, view, now_area);
     draw_timeline(frame, &plan, studio, timeline_area);
     let [studio_area, station_area, log_area] = Layout::vertical([
@@ -183,6 +188,9 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
         Constraint::Length(10),
     ])
     .areas(right);
+    mouse::add(studio_area, Target::Pane(Pane::Studio));
+    mouse::add(station_area, Target::Pane(Pane::Station));
+    mouse::add(log_area, Target::Pane(Pane::Log));
     draw_studio(
         frame,
         station,
@@ -192,7 +200,7 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
         studio.focus == Focus::Studio,
     );
     draw_station(frame, station, studio, view, station_area);
-    draw_log(frame, station, log_area);
+    draw_log(frame, station, studio, log_area);
     draw_keys(frame, keys);
     draw_dialogs(frame, station, studio, view)
 }
@@ -205,13 +213,19 @@ pub fn draw_dialogs(
     view: &View,
 ) -> usize {
     let area = frame.area();
+    if studio.dialog.is_some() {
+        // Outside the dialog: a click closes it.
+        mouse::add(area, Target::Cancel);
+    }
     match &studio.dialog {
         Some(Dialog::Settings) => {
             let r = centered(area, 124, 44);
+            mouse::add(r, Target::Pane(Pane::Settings));
             crate::settings_view::draw_in(frame, r, view.form, station, view.now);
         }
         Some(Dialog::Playlist) => {
             let r = centered(area, 110, 40);
+            mouse::add(r, Target::Pane(Pane::Playlist));
             frame.render_widget(Clear, r);
             let block = panel(
                 "PLAYLIST · ↑/↓ choose · enter play · c current · esc close",
@@ -223,6 +237,7 @@ pub fn draw_dialogs(
         }
         Some(Dialog::Write(ed)) => {
             let r = centered(area, 96, 22);
+            mouse::add(r, Target::Pane(Pane::Dialog));
             frame.render_widget(Clear, r);
             let block = panel(&ed.title, true);
             let inner = block.inner(r);
@@ -239,8 +254,9 @@ pub fn draw_dialogs(
                 Line::from(vec![Span::styled("kind: ", dim()), Span::raw(ed.kind())])
             } else {
                 // Every kind, the chosen one marked; reversed while the
-                // kind field has focus.
-                let mut v = vec![Span::styled("kind: ", dim())];
+                // kind field has focus. Each one is clickable.
+                let mut v: Vec<(Span<'static>, Option<Target>)> =
+                    vec![(Span::styled("kind: ", dim()), None)];
                 for (i, k) in crate::jingles::KINDS.iter().enumerate() {
                     let on = i == ed.kind % crate::jingles::KINDS.len();
                     let style = match (on, ed.field == Field::Kind) {
@@ -248,25 +264,31 @@ pub fn draw_dialogs(
                         (true, false) => Style::default().add_modifier(BOLD | Modifier::UNDERLINED),
                         _ => dim(),
                     };
-                    v.push(Span::styled(
-                        if on {
-                            format!("‹ {k} ›")
-                        } else {
-                            format!("  {k}  ")
-                        },
-                        style,
+                    v.push((
+                        Span::styled(
+                            if on {
+                                format!("‹ {k} ›")
+                            } else {
+                                format!("  {k}  ")
+                            },
+                            style,
+                        ),
+                        Some(Target::WriteKind(i)),
                     ));
-                    v.push(Span::raw(" "));
+                    v.push((Span::raw(" "), None));
                 }
-                v.push(Span::styled(
-                    if ed.field == Field::Kind {
-                        "  ←/→ or first letter"
-                    } else {
-                        "  tab to change"
-                    },
-                    dim(),
+                v.push((
+                    Span::styled(
+                        if ed.field == Field::Kind {
+                            "  ←/→, first letter or click"
+                        } else {
+                            "  tab or click to change"
+                        },
+                        dim(),
+                    ),
+                    None,
                 ));
-                Line::from(v)
+                hot_line(kind, v)
             };
             frame.render_widget(Paragraph::new(kind_line), kind);
             // The text with the cursor drawn at its place.
@@ -286,6 +308,7 @@ pub fn draw_dialogs(
             let w = text.width.saturating_sub(1).max(1) as usize;
             let upto = wrapped_height(&ed.text[..at], w);
             let scroll = upto.saturating_sub(text.height as usize) as u16;
+            mouse::add(text, Target::WriteText);
             frame.render_widget(
                 Paragraph::new(body)
                     .wrap(Wrap { trim: false })
@@ -302,19 +325,33 @@ pub fn draw_dialogs(
                 }
                 Field::Kind => "←/→ kind · enter save · tab back to the text · esc cancel",
             };
-            frame.render_widget(
-                Paragraph::new(vec![
-                    Line::from(Span::styled(
-                        format!("{} characters · the script is written to scripts/ (text only until voiced)", ed.text.chars().count()),
-                        dim(),
-                    )),
-                    Line::from(Span::styled(hint, Style::default().add_modifier(BOLD))),
-                ]),
-                help,
+            let [count_row, hint_row] =
+                Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(help);
+            let buttons = hot_line(
+                hint_row,
+                vec![
+                    (button("Save"), Some(Target::Ctrl('s'))),
+                    (Span::raw(" "), None),
+                    (button("Cancel"), Some(Target::Key(KeyCode::Esc))),
+                    (Span::raw("  "), None),
+                    (
+                        Span::styled(hint, Style::default().add_modifier(BOLD)),
+                        None,
+                    ),
+                ],
             );
+            frame.render_widget(
+                Paragraph::new(Line::from(Span::styled(
+                    format!("{} characters · the script is written to scripts/ (text only until voiced)", ed.text.chars().count()),
+                    dim(),
+                ))),
+                count_row,
+            );
+            frame.render_widget(Paragraph::new(buttons), hint_row);
         }
         Some(Dialog::Schedule(p)) => {
             let r = centered(area, 64, 11);
+            mouse::add(r, Target::Pane(Pane::Dialog));
             frame.render_widget(Clear, r);
             let block = panel(&format!("SCHEDULE {}", p.title), true);
             let inner = block.inner(r);
@@ -345,8 +382,53 @@ pub fn draw_dialogs(
                     ),
                     style(2),
                 )),
-                Line::from(""),
             ];
+            let body = inner.inner(ratatui::layout::Margin::new(1, 0));
+            for i in 0..3u16 {
+                if i < body.height {
+                    mouse::add(
+                        Rect {
+                            y: body.y + i,
+                            height: 1,
+                            ..body
+                        },
+                        Target::PickerChoice(i as usize),
+                    );
+                }
+            }
+            if body.height > 1 {
+                // ‹ and › around the minutes.
+                let before = format!("{}in ", mark(1)).width() as u16;
+                let less = Rect {
+                    x: body.x + before,
+                    y: body.y + 1,
+                    width: 1,
+                    height: 1,
+                };
+                let more_at = format!("{}in ‹ {} ", mark(1), p.minutes).width() as u16;
+                let more = Rect {
+                    x: body.x + more_at,
+                    ..less
+                };
+                mouse::add(less, Target::PickerMinutes(false));
+                mouse::add(more, Target::PickerMinutes(true));
+            }
+            if body.height > 3 {
+                lines.push(hot_line(
+                    Rect {
+                        y: body.y + 3,
+                        height: 1,
+                        ..body
+                    },
+                    vec![
+                        (button("Schedule"), Some(Target::Key(KeyCode::Enter))),
+                        (Span::raw(" "), None),
+                        (button("Cancel"), Some(Target::Key(KeyCode::Esc))),
+                    ],
+                ));
+            } else {
+                lines.push(Line::from(""));
+            }
             if let Some(e) = &p.error {
                 lines.push(Line::from(Span::styled(e.clone(), red())));
             } else {
@@ -356,19 +438,76 @@ pub fn draw_dialogs(
                 "↑/↓ choose · ←/→ or digits minutes · type HH:MM · enter schedule · esc cancel",
                 dim(),
             )));
-            frame.render_widget(
-                Paragraph::new(lines).wrap(Wrap { trim: false }),
-                inner.inner(ratatui::layout::Margin::new(1, 0)),
-            );
+            frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
         }
+        Some(Dialog::Menu(m)) => draw_menu(frame, m, area),
         Some(Dialog::Overlay) => {
             let r = area.inner(ratatui::layout::Margin::new(1, 1));
+            mouse::add(r, Target::Pane(Pane::Studio));
             frame.render_widget(Clear, r);
             draw_studio(frame, station, studio, view.now, r, true);
         }
         None => {}
     }
     0
+}
+
+/// "[Save]": a clickable button's look.
+fn button(label: &str) -> Span<'static> {
+    Span::styled(
+        format!("[{label}]"),
+        Style::default().fg(Color::Black).bg(Color::Gray),
+    )
+}
+
+/// A right-click menu at its place, kept on the screen.
+fn draw_menu(frame: &mut Frame, m: &Menu, area: Rect) {
+    let w = m
+        .items
+        .iter()
+        .map(|(l, _)| l.width())
+        .chain([m.title.width()])
+        .max()
+        .unwrap_or(10) as u16
+        + 6;
+    let h = m.items.len() as u16 + 2;
+    let w = w.min(area.width);
+    let h = h.min(area.height);
+    let r = Rect {
+        x: m.x.min(area.x + area.width - w),
+        y: m.y.min(area.y + area.height - h),
+        width: w,
+        height: h,
+    };
+    mouse::add(r, Target::Pane(Pane::Dialog));
+    frame.render_widget(Clear, r);
+    let block = panel(&m.title, true);
+    let inner = block.inner(r);
+    frame.render_widget(block, r);
+    let mut lines = vec![];
+    for (i, (label, _)) in m.items.iter().enumerate() {
+        let on = i == m.choice;
+        let style = if on {
+            Style::default().add_modifier(Modifier::REVERSED | BOLD)
+        } else {
+            Style::default()
+        };
+        lines.push(Line::from(Span::styled(
+            fit(&format!(" {label}"), inner.width as usize),
+            style,
+        )));
+        if (i as u16) < inner.height {
+            mouse::add(
+                Rect {
+                    y: inner.y + i as u16,
+                    height: 1,
+                    ..inner
+                },
+                Target::MenuItem(i),
+            );
+        }
+    }
+    frame.render_widget(Paragraph::new(lines), inner);
 }
 
 /// How many rows `text` takes wrapped at `width` (roughly, by words).
@@ -402,34 +541,72 @@ fn draw_header(frame: &mut Frame, station: &Station, view: &View, area: Rect) {
     };
     let mode = station.settings.air_mode.label();
     let clock_text = view.local.format("%H:%M:%S").to_string();
+    // ▶ while playing, ⏸ while paused: a click toggles (with the fade).
+    let play = if app.paused { "⏸ " } else { "▶ " };
     let mut left = vec![
-        Span::styled("SAMURAI RADIO", red().add_modifier(BOLD)),
-        Span::raw("   "),
-        Span::styled("▶ ", red().add_modifier(BOLD)),
-        Span::styled(app.now_playing(), Style::default().add_modifier(BOLD)),
-        Span::raw("   "),
-        lamp,
-        Span::raw("   "),
-        Span::styled(
-            mode,
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
-                .add_modifier(BOLD),
+        (
+            Span::styled("SAMURAI RADIO", red().add_modifier(BOLD)),
+            None,
+        ),
+        (Span::raw("   "), None),
+        (
+            Span::styled(play, red().add_modifier(BOLD)),
+            Some(Target::PlayPause),
+        ),
+        (
+            Span::styled(app.now_playing(), Style::default().add_modifier(BOLD)),
+            None,
+        ),
+        (Span::raw("   "), None),
+        (lamp, None),
+        (Span::raw("   "), None),
+        (
+            Span::styled(
+                mode,
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Cyan)
+                    .add_modifier(BOLD),
+            ),
+            None,
         ),
     ];
     if let Some(next) = next_text(station) {
-        left.push(Span::raw("   "));
-        left.push(Span::styled(next, Style::default().fg(Color::Yellow)));
+        left.push((Span::raw("   "), None));
+        left.push((Span::styled(next, Style::default().fg(Color::Yellow)), None));
     }
-    frame.render_widget(Paragraph::new(Line::from(left)), top);
-    frame.render_widget(
-        Paragraph::new(Span::styled(
-            clock_text,
-            Style::default().add_modifier(BOLD),
-        ))
-        .alignment(Alignment::Right),
-        top,
+    // The volume and the clock on the right.
+    let volume = format!("vol {}", app.volume);
+    let right_w = (volume.width() + 3 + clock_text.width()) as u16;
+    let room = top.width.saturating_sub(right_w + 1);
+    let left_area = Rect { width: room, ..top };
+    frame.render_widget(Paragraph::new(hot_line(left_area, left)), left_area);
+    let right_area = Rect {
+        x: top.x + top.width.saturating_sub(right_w),
+        width: right_w.min(top.width),
+        ..top
+    };
+    let right = hot_line(
+        right_area,
+        vec![
+            (
+                Span::styled(volume, Style::default().fg(Color::Cyan)),
+                Some(Target::Volume),
+            ),
+            (Span::raw("   "), None),
+            (
+                Span::styled(clock_text, Style::default().add_modifier(BOLD)),
+                None,
+            ),
+        ],
+    );
+    frame.render_widget(Paragraph::new(right), right_area);
+    mouse::add(
+        bar,
+        Target::Progress {
+            x: bar.x,
+            width: bar.width,
+        },
     );
     let total = app.duration.map(clock).unwrap_or_else(|| "--:--".into());
     frame.render_widget(
@@ -468,23 +645,43 @@ fn draw_now(frame: &mut Frame, station: &Station, plan: &Plan, view: &View, area
         _ => Color::Yellow,
     };
     let mut spans = vec![
-        Span::styled(label, Style::default().fg(color).add_modifier(BOLD)),
-        Span::raw(format!("   vol {}", app.volume)),
+        (
+            Span::styled(label, Style::default().fg(color).add_modifier(BOLD)),
+            Some(Target::PlayPause),
+        ),
+        (Span::raw("   "), None),
+        (
+            Span::raw(format!("vol {}", app.volume)),
+            Some(Target::Volume),
+        ),
     ];
     if !app.single_url {
-        spans.push(Span::styled(format!("   {}", app.place_text()), dim()));
-    }
-    if let Some(note) = app.flash(view.now) {
-        spans.push(Span::raw("   "));
-        spans.push(Span::styled(
-            note.to_string(),
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Yellow)
-                .add_modifier(BOLD),
+        spans.push((
+            Span::styled(format!("   {}", app.place_text()), dim()),
+            None,
         ));
     }
-    frame.render_widget(Paragraph::new(Line::from(spans)), state);
+    if let Some(note) = app.flash(view.now) {
+        spans.push((Span::raw("   "), None));
+        spans.push((
+            Span::styled(
+                note.to_string(),
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Yellow)
+                    .add_modifier(BOLD),
+            ),
+            None,
+        ));
+    }
+    frame.render_widget(Paragraph::new(hot_line(state, spans)), state);
+    mouse::add(
+        bar,
+        Target::Progress {
+            x: bar.x,
+            width: bar.width,
+        },
+    );
     frame.render_widget(
         Paragraph::new(Span::styled(
             app.now_playing(),
@@ -528,11 +725,20 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let mut lines: Vec<Line> = vec![];
+    // The plan row each line shows.
+    let mut line_rows: Vec<usize> = vec![];
     let mut current_line = 0;
     for (i, row) in plan.rows.iter().enumerate() {
         if i == plan.current {
             current_line = lines.len();
         }
+        let picked = studio
+            .timeline_pick
+            .as_ref()
+            .is_some_and(|p| match p.entry {
+                Some(n) => row.entry == Some(n),
+                None => p.index == i,
+            });
         let time = row
             .time
             .map(|t| t.format("%H:%M").to_string())
@@ -555,15 +761,22 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
         } else {
             Style::default().fg(Color::Cyan)
         };
+        let (style, mark) = if picked {
+            (style.add_modifier(Modifier::REVERSED), "▸ ")
+        } else {
+            (style, mark)
+        };
         lines.push(Line::from(vec![
             Span::styled(format!("{time} "), time_style),
             Span::styled(format!("{mark}{}", row.text), style),
         ]));
+        line_rows.push(i);
         if let Some(d) = &row.detail {
             lines.push(Line::from(Span::styled(
                 format!("         “{d}”"),
                 dim().add_modifier(Modifier::ITALIC),
             )));
+            line_rows.push(i);
         }
     }
     let height = inner.height as usize;
@@ -571,6 +784,21 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
     let default_top = current_line.saturating_sub(past_room) as i64;
     let max_top = lines.len().saturating_sub(1) as i64;
     let top = (default_top - i64::from(studio.timeline_scroll)).clamp(0, max_top.max(0)) as u16;
+    for (y, &i) in line_rows.iter().skip(top as usize).take(height).enumerate() {
+        let row = &plan.rows[i];
+        mouse::add(
+            Rect {
+                y: inner.y + y as u16,
+                height: 1,
+                ..inner
+            },
+            Target::TimelineRow {
+                index: i,
+                entry: row.entry,
+                jingle: row.jingle.clone(),
+            },
+        );
+    }
     frame.render_widget(Paragraph::new(lines).scroll((top, 0)), inner);
 }
 
@@ -649,7 +877,18 @@ pub fn draw_studio(
             dim(),
         )));
     }
-    for e in entries {
+    for (k, e) in entries.iter().enumerate() {
+        let y = 1 + k as u16;
+        if y < sched.height {
+            mouse::add(
+                Rect {
+                    y: sched.y + y,
+                    height: 1,
+                    ..sched
+                },
+                Target::StudioRow(Sel::Entry(e.n)),
+            );
+        }
         let on = selected == Some(Sel::Entry(e.n));
         let when = match e.when {
             When::AfterTrack => "after this track".to_string(),
@@ -708,6 +947,14 @@ pub fn draw_studio(
         )));
     }
     for (i, j) in studio.list.iter().enumerate().skip(top).take(visible) {
+        mouse::add(
+            Rect {
+                y: list_rows.y + (i - top) as u16,
+                height: 1,
+                ..list_rows
+            },
+            Target::StudioRow(Sel::Jingle(j.key.clone())),
+        );
         let on = sel_jingle == Some(i);
         let (state, state_style) = state_of(j, studio, now);
         let mut title = j.title.clone();
@@ -772,34 +1019,41 @@ pub fn draw_studio(
         ))
     };
     frame.render_widget(Paragraph::new(jobs_line).wrap(Wrap { trim: true }), jobs);
+    // The key hints are buttons.
+    let [buttons_row, keys_row] =
+        Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(hints);
+    let mut buttons = vec![];
+    for (label, code) in [
+        ("g news", KeyCode::Char('g')),
+        ("i intro", KeyCode::Char('i')),
+        ("w write", KeyCode::Char('w')),
+        ("e edit", KeyCode::Char('e')),
+        ("v voice", KeyCode::Char('v')),
+        ("▶ play", KeyCode::Enter),
+        ("t schedule", KeyCode::Char('t')),
+        ("x delete", KeyCode::Char('x')),
+    ] {
+        buttons.push((button(label), Some(Target::StudioKey(code))));
+        buttons.push((Span::raw(" "), None));
+    }
     let key = |k: &'static str| Span::styled(k, Style::default().add_modifier(BOLD));
+    let keys = hot_line(
+        keys_row,
+        vec![
+            (key("enter"), Some(Target::StudioKey(KeyCode::Enter))),
+            (Span::raw(" air now  "), None),
+            (key("↑"), Some(Target::StudioKey(KeyCode::Up))),
+            (key("/"), None),
+            (key("↓"), Some(Target::StudioKey(KeyCode::Down))),
+            (Span::raw(" choose  "), None),
+            (key("x"), Some(Target::StudioKey(KeyCode::Char('x')))),
+            (Span::raw(" on a schedule row unschedules  "), None),
+            (key("esc"), Some(Target::Key(KeyCode::Esc))),
+            (Span::raw(" back"), None),
+        ],
+    );
     frame.render_widget(
-        Paragraph::new(vec![
-            Line::from(vec![
-                key("enter"),
-                Span::raw(" air now  "),
-                key("t"),
-                Span::raw(" schedule  "),
-                key("v"),
-                Span::raw(" voice  "),
-                key("e"),
-                Span::raw(" edit  "),
-                key("x"),
-                Span::raw(" delete/unschedule"),
-            ]),
-            Line::from(vec![
-                key("g"),
-                Span::raw(" git news  "),
-                key("i"),
-                Span::raw(" intro  "),
-                key("w"),
-                Span::raw(" write  "),
-                key("↑/↓"),
-                Span::raw(" choose  "),
-                key("esc"),
-                Span::raw(" back"),
-            ]),
-        ]),
+        Paragraph::new(vec![hot_line(buttons_row, buttons), keys]),
         hints,
     );
 }
@@ -889,8 +1143,16 @@ fn draw_station(frame: &mut Frame, station: &Station, studio: &Studio, view: &Vi
 /// How long the studio shows the latest result line.
 const RESULT_FOR_SECS: i64 = 20;
 
-fn draw_log(frame: &mut Frame, station: &Station, area: Rect) {
-    let block = panel("LOG", false);
+fn draw_log(frame: &mut Frame, station: &Station, studio: &Studio, area: Rect) {
+    let back = studio
+        .log_scroll
+        .min(station.log_lines.len().saturating_sub(1));
+    let title = if back > 0 {
+        format!("LOG · {back} newer below")
+    } else {
+        "LOG".to_string()
+    };
+    let block = panel(&title, studio.focus == Focus::Log);
     let inner = block.inner(area).inner(ratatui::layout::Margin::new(1, 0));
     frame.render_widget(block, area);
     let n = inner.height as usize;
@@ -898,7 +1160,7 @@ fn draw_log(frame: &mut Frame, station: &Station, area: Rect) {
     // Newest last; long lines wrap, so take as many as fit wrapped.
     let mut used = 0;
     let mut lines: Vec<Line> = vec![];
-    for (at, text) in station.log_lines.iter().rev() {
+    for (at, text) in station.log_lines.iter().rev().skip(back) {
         let line = format!("{} {text}", at.format("%H:%M:%S"));
         let h = wrapped_height(&line, width);
         if used + h > n && !lines.is_empty() {
@@ -915,7 +1177,7 @@ fn draw_log(frame: &mut Frame, station: &Station, area: Rect) {
 }
 
 fn draw_keys(frame: &mut Frame, area: Rect) {
-    let key = |k: &'static str| Span::styled(k, Style::default().fg(Color::Black).bg(Color::Gray));
+    let style = Style::default().fg(Color::Black).bg(Color::Gray);
     let mut spans = vec![];
     for (k, what) in [
         ("space", "play/pause"),
@@ -929,14 +1191,14 @@ fn draw_keys(frame: &mut Frame, area: Rect) {
         ("s", "settings"),
         ("q", "quit"),
     ] {
-        spans.push(key(k));
-        spans.push(Span::raw(format!(" {what}  ")));
+        spans.extend(key_parts(k, style, mouse::code_of));
+        spans.push((Span::raw(format!(" {what}  ")), None));
     }
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    frame.render_widget(Paragraph::new(hot_line(area, spans)), area);
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::jingles::tests::{seed, voice};
     use crate::jobs::Jobs;
