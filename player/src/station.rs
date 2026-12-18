@@ -216,6 +216,9 @@ pub struct Station {
     start_paused: bool,
 }
 
+/// A played stretch shorter than this, closed by a seek, is not kept.
+pub const MIN_STRETCH_SECONDS: f64 = 3.0;
+
 /// How many timeline items are kept (across runs).
 pub const HISTORY_KEEP: usize = 300;
 
@@ -696,13 +699,17 @@ impl Station {
             && let Some((started, from)) = self.music_since.take()
         {
             let at = time_pos.unwrap_or(before.2);
-            self.remember(Past::Music {
-                number: before.0,
-                label: before.1.clone(),
-                from,
-                to: at,
-                started,
-            });
+            // A stretch of a moment (a held arrow key) is not kept: it
+            // would push aired jingles out of the capped history (AIR-8).
+            if (at - from).abs() >= MIN_STRETCH_SECONDS {
+                self.remember(Past::Music {
+                    number: before.0,
+                    label: before.1.clone(),
+                    from,
+                    to: at,
+                    started,
+                });
+            }
             self.music_since = Some((Local::now(), to));
         }
         self.track_music(before, &out);
