@@ -308,6 +308,7 @@ impl WordsFlags {
                 .clamp(0.0, 1.0),
             breaking_score: s.breaking_score,
             relative_hours: s.relative_hours,
+            people: radio_writer::people::Namer::new(s.people.clone(), !offline),
             ..Default::default()
         };
         (g, s)

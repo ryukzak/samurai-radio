@@ -30,6 +30,7 @@ pub mod lang;
 pub mod llm;
 pub mod merges;
 pub mod news;
+pub mod people;
 pub mod paths;
 pub mod polish;
 pub mod preview;

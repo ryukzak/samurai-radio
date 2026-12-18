@@ -99,6 +99,9 @@ pub struct Gen {
     /// W1: why the words are templates before any call ("offline" for --offline, "disabled" for
     /// `use_claude = false`); `None` = ask claude.
     pub offline_reason: Option<String>,
+    /// T3d: who did it, as speakable names (`[writer.people]` applied; `gh` for PR authors only
+    /// when online).
+    pub people: crate::people::Namer,
 }
 
 impl Default for Gen {
@@ -114,6 +117,7 @@ impl Default for Gen {
             relative_hours: when::DEFAULT_RELATIVE_HOURS,
             fallback: Default::default(),
             offline_reason: None,
+            people: Default::default(),
         }
     }
 }
@@ -515,9 +519,15 @@ pub fn event_facts(e: &GitEvent) -> String {
     }
 }
 
-/// The prompt for one event's bulletin.
-pub fn news_prompt(e: &GitEvent, target: f64, clock: &Clock, breaking: bool) -> String {
-    let facts = event_facts(e);
+/// The prompt for one event's bulletin; `who`: the people's spoken names (T3d).
+pub fn news_prompt(
+    e: &GitEvent,
+    target: f64,
+    clock: &Clock,
+    breaking: bool,
+    who: &[String],
+) -> String {
+    let facts = with_people(&event_facts(e), who);
     format!(
         "Write a {kind} radio news bulletin of at most {words} words ({target} seconds read aloud) \
          about this event in the Samurai workshop's code repository (the workshop is where Samurai \
@@ -537,6 +547,16 @@ pub fn news_prompt(e: &GitEvent, target: f64, clock: &Clock, breaking: bool) -> 
         line = clock.line(e.ts),
         rule = clock.rule(),
     )
+}
+
+/// The facts plus the people rule (T3d), when anyone is known.
+pub fn with_people(facts: &str, who: &[String]) -> String {
+    let rule = crate::people::prompt_rule(who);
+    if rule.is_empty() {
+        facts.to_string()
+    } else {
+        format!("{facts}\n{rule}")
+    }
 }
 
 /// `breaking` when the event scores at least `breaking_score`, else `news`.
@@ -563,10 +583,11 @@ pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Origin) {
         .target_seconds
         .unwrap_or(if breaking { 18.0 } else { 20.0 });
     let clock = g.clock(now);
+    let who = g.people.names(e);
     let (text, origin) = g.text(
-        &news_prompt(e, target, &clock, breaking),
+        &news_prompt(e, target, &clock, breaking, &who),
         target,
-        speak::template_news(e, &clock.say(e.ts)),
+        speak::template_news(e, &clock.say(e.ts), &who),
         g.phrase_for(&e.id),
         &[],
     );
@@ -642,11 +663,14 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Ori
         .map(|b| format!("{b:02x}"))
         .collect();
     let clock = g.clock(now);
-    let facts = speak::roundup_facts(events, &clock);
+    let facts = speak::roundup_facts(events, &clock, &g.people);
+    let crew = g.people.crew(events);
+    let crew_rule = crate::people::crew_rule(&crew);
     let prompt = format!(
         "Write a short radio news roundup of at most {words} words ({target} seconds read aloud) \
          covering these smaller happenings in the Samurai workshop's code repository (the workshop \
          is where Samurai Radio itself is being built by its player, voice and writer tracks):{facts}\n\
+         {crew_rule}\n\
          {rule}\n\
          Open like a 1930s newsreader doing the roundup, give each line one brisk sentence in plain \
          words a listener understands, and close by handing back to the music.",
@@ -657,7 +681,7 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Ori
     let (text, origin) = g.text(
         &prompt,
         target,
-        speak::template_roundup(events, &clock),
+        speak::template_roundup(events, &clock, &crew),
         g.phrase_for(&id),
         &[],
     );

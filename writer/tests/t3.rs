@@ -370,7 +370,8 @@ fn retro_day_and_week_on_a_fixed_repo() {
         "{t}"
     );
     assert!(t.contains("version 0 point 2 point 0 was released"), "{t}");
-    assert!(t.contains("Carol Cruz and Alice Anders"), "{t}");
+    // T3d: first names, most commits first.
+    assert!(t.contains("Carol and Alice"), "{t}");
     for bad in ["Dave", "late night", "dependabot", "Bob", "player"] {
         assert!(!t.contains(bad), "{bad:?} in {t:?}");
     }
@@ -403,7 +404,7 @@ fn retro_day_and_week_on_a_fixed_repo() {
         "{t}"
     );
     assert!(t.contains("A fine week's work!"), "{t}");
-    for who in ["Alice Anders", "Bob Brown", "Carol Cruz"] {
+    for who in ["Alice", "Bob", "Carol"] {
         assert!(t.contains(who), "{who} in {t}");
     }
     assert!(!t.contains("Dave"), "{t}");
