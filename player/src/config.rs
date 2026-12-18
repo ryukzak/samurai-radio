@@ -698,6 +698,13 @@ pub fn problems(d: &Descriptor, table: &toml::Table) -> (Vec<String>, Vec<String
     let mut unknown = vec![];
     let mut bad = vec![];
     for (k, v) in table {
+        // Tables the writer reads itself (`[[writer.repos]]`,
+        // `[writer.sources.*]`, ...): not settings, never "unknown".
+        if OWNED_TABLES.contains(&k.as_str())
+            && matches!(v, toml::Value::Table(_) | toml::Value::Array(_))
+        {
+            continue;
+        }
         match v {
             toml::Value::Table(t)
                 if d.settings
@@ -728,6 +735,11 @@ pub fn problems(d: &Descriptor, table: &toml::Table) -> (Vec<String>, Vec<String
     }
     (unknown, bad)
 }
+
+/// Tables and arrays of tables inside a track's section that its own
+/// program reads (the writer's repos list, sources, calendar, desk,
+/// people), not described as settings.
+pub const OWNED_TABLES: &[&str] = &["repos", "sources", "calendar", "desk", "people"];
 
 /// Why a value does not fit its setting, if it does not.
 pub fn misfit(s: &Setting, v: &toml::Value) -> Option<String> {
@@ -1066,6 +1078,28 @@ mod tests {
         // It reads back as the values it was made from.
         assert_eq!(track_table(&text, "player").unwrap().len(), 1);
         assert!(track_table(&text, "voice").unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_writers_own_tables_are_not_unknown_keys() {
+        let fixture = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../contracts/fixtures/config/config.toml"),
+        )
+        .unwrap();
+        let mut writer = track_table(&fixture, "writer").unwrap();
+        for t in ["calendar", "desk", "people"] {
+            writer.insert(t.into(), toml::Value::Table(toml::Table::new()));
+        }
+        writer.insert("tyop".into(), toml::Value::Integer(1));
+        let d = Descriptor::parse(
+            r#"{"v":1,"track":"writer","title":"Writer","settings":[
+                {"key":"languages","label":"Team languages","type":"text","default":"ru,es","help":"h"}]}"#,
+        )
+        .unwrap();
+        let (unknown, bad) = problems(&d, &writer);
+        println!("writer table keys {:?} -> unknown {unknown:?}", writer.keys().collect::<Vec<_>>());
+        assert_eq!(unknown, vec!["tyop".to_string()]);
+        assert!(bad.is_empty(), "{bad:?}");
     }
 
     #[test]
