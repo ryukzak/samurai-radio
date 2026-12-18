@@ -59,3 +59,42 @@ fn renders_station_id_fixture_with_the_real_model() {
     }
     std::fs::remove_dir_all(&home).unwrap();
 }
+
+/// A three-language line through `preview`: one render, each sentence in its own language,
+/// the am_1930s chain always baked in.
+#[test]
+#[cfg_attr(models_absent, ignore = "Qwen3-TTS 0.6B Base not in voice/models (make models-base)")]
+fn renders_a_three_language_line_with_the_real_model() {
+    let home = std::env::temp_dir().join(format!("rv-it3-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(home.join("config")).unwrap();
+    // bake_effect = false in the settings: the preview bakes the chain anyway.
+    std::fs::write(home.join("config/voice.toml"), "bake_effect = false\n").unwrap();
+    let line = "Good evening, ladies and gentlemen! Добрый вечер, друзья! ¡Buenas noches, amigos! This is Samurai Radio.";
+    let r = Command::new(env!("CARGO_BIN_EXE_radio-voice"))
+        .args(["preview", "--text", line])
+        .env("RADIO_HOME", &home)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert!(r.status.success(), "preview failed:\n{stderr}");
+    let langs: Vec<&str> = stderr
+        .lines()
+        .filter_map(|l| l.trim_start().strip_prefix('[')?.split_once("] [")?.1.get(..2))
+        .collect();
+    assert_eq!(langs, ["en", "ru", "es", "en"], "{stderr}");
+    assert!(!stderr.contains("hit frame cap"), "{stderr}");
+    let dir = home.join("cache/voice/preview");
+    let wav = dir.join("preview.wav");
+    assert_eq!(String::from_utf8_lossy(&r.stdout).trim(), wav.display().to_string());
+    let seg: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("preview.segment.json")).unwrap()).unwrap();
+    assert!(seg.get("effect").is_none(), "preview must be baked: {seg}");
+    assert_eq!(seg["transcript"], line);
+    let dur = seg["duration_seconds"].as_f64().unwrap();
+    // intro 0.4 + chime 1.74 + gap 0.35 + ~6-10 s of speech + outro 0.6
+    assert!((6.0..20.0).contains(&dur), "duration {dur}");
+    let lufs = seg["loudness_lufs"].as_f64().unwrap();
+    assert!((lufs + 16.0).abs() < 1.5, "loudness {lufs}");
+    std::fs::remove_dir_all(&home).unwrap();
+}
