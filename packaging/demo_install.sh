@@ -2,14 +2,13 @@
 # make demo-install: install into a temp prefix, then run the installed `samurai-radio` from a
 # folder outside the repo: --version, doctor, jingle (list), and one silent rendered jingle when
 # the voice model is found. Removes the temp prefix at the end; leaves ~/.samurai-radio alone.
-#   Env: RADIO_VOICE_MODELS (default: voice/models, the voice worktree's, else ~/.samurai-radio/models)
+#   Env: RADIO_VOICE_MODELS (default: voice/models in this checkout, else ~/.samurai-radio/models)
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/samurai-radio-demo.XXXXXX")
 trap 'rm -rf "$T"' EXIT
-if [ -z "${RADIO_VOICE_MODELS:-}" ]; then # master checkout, a worktree, or the user's install
-  for m in "$ROOT/voice/models" "$(dirname "$ROOT")/samurai-radio-wt/voice/voice/models" \
-           "$(dirname "$ROOT")/voice/voice/models" "$HOME/.samurai-radio/models"; do
+if [ -z "${RADIO_VOICE_MODELS:-}" ]; then # this checkout, else the user's install
+  for m in "$ROOT/voice/models" "$HOME/.samurai-radio/models"; do
     [ -s "$m/0.6b-base/model.safetensors" ] && { RADIO_VOICE_MODELS=$m; break; }
   done
 fi
