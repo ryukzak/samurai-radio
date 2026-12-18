@@ -1,4 +1,11 @@
-# Samurai Radio
+# Samurai Radio Station
+
+> Great tunes, fresh news, a little office gossip, and unexpected surprises.
+> The soundtrack to life at Health Samurai.
+> Turn it up. Stay tuned.
+
+Built in one day at the [Health Samurai Hackathon 2026](https://www.health-samurai.io/hackathon) by one
+developer directing a team of Claude Code agents. The story is in [docs/HISTORY.md](docs/HISTORY.md).
 
 A local radio station for your Mac. Music plays most of the time; between tracks, short news
 jingles are read by an original 1930s mid-Atlantic AM-radio announcer, with an old-time radio sound.
@@ -8,7 +15,22 @@ Candle/Metal, in Rust), and the writer uses the Claude Code CLI you are already 
 No paid APIs.
 
 The announcer voice is original: it was designed from a text description, not cloned from a real
-person or a character.
+person or a character. It greets the team in English, Russian and Spanish.
+
+## The station
+
+`make radio` opens one terminal UI, laid out for a 170 × 60 terminal (narrower terminals get a compact
+layout):
+
+- **Left: the timeline.** What played, what is playing (or paused), and what comes next: each jingle
+  at its time with its text and voice state, then the music resuming, then the next episodes.
+- **Right: the jingle studio.** Write a jingle from git news (`g`), an intro (`i`) or your own words
+  (`w`), edit it, voice it (`v`), play it now or put it on the timeline (`t`).
+- **Settings (`s`).** Tune the announcer (voice, speed, pauses, stings) and the radio sound (hiss,
+  crackle, hum, band, saturation, echo, wow) by ear; the radio sound changes live, even mid-jingle.
+
+The station is manual first: nothing airs unless you play or schedule it. The automatic station,
+where news airs by itself, comes once the manual flow sounds right. See [docs/ABOUT.md](docs/ABOUT.md).
 
 ## How it fits together
 
