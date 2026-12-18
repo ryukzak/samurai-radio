@@ -92,6 +92,12 @@ pub fn clone_prompt(model: &Qwen3TTS, ref_wav: &Path, ref_text: Option<&str>) ->
     model.create_voice_clone_prompt(&ref_audio, ref_text)
 }
 
+/// Speaker embedding (ECAPA-TDNN, Base models only) of a WAV, as a plain vector.
+pub fn speaker_embedding(model: &Qwen3TTS, wav: &Path) -> Result<Vec<f32>> {
+    let p = clone_prompt(model, wav, None)?;
+    Ok(p.speaker_embedding.flatten_all()?.to_dtype(candle_core::DType::F32)?.to_vec1::<f32>()?)
+}
+
 /// Render every chunk, trim each one, join with pauses. Returns (samples, sample_rate).
 pub fn render(
     model: &Qwen3TTS,

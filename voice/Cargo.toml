@@ -14,6 +14,8 @@ metal = ["qwen3-tts/metal"]
 [dependencies]
 # TrevorS/qwen3-tts-rs (MIT per its Cargo.toml), pinned to the audited commit.
 qwen3-tts = { git = "https://github.com/TrevorS/qwen3-tts-rs", rev = "711ceee07cad92673f86de8997bdf54c30caa49f", default-features = false }
+# Same candle the runtime uses (only for reading tensors back).
+candle-core = "0.9"
 anyhow = "1"
 clap = { version = "4.5", features = ["derive"] }
 hound = "3.5"

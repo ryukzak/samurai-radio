@@ -49,6 +49,17 @@ enum Cmd {
         #[arg(long)]
         tempo: Option<f64>,
     },
+    /// Speaker similarity (cosine of Base-model speaker embeddings) of each WAV to a reference.
+    /// A quick objective check that a clone stays in the reference voice.
+    Similarity {
+        #[arg(long = "ref")]
+        ref_wav: PathBuf,
+        wavs: Vec<PathBuf>,
+        #[arg(long)]
+        model_dir: Option<PathBuf>,
+        #[arg(long, default_value = "auto")]
+        device: String,
+    },
     /// Print how a text would be cut into render chunks (no model needed).
     Split {
         #[command(flatten)]
@@ -131,6 +142,16 @@ fn main() -> Result<()> {
             synth_and_save(&model, &voice, &common, &mut stats)
         }
         Cmd::Radio { input, output, tempo } => radio::apply(&input, &output, tempo),
+        Cmd::Similarity { ref_wav, wavs, model_dir, device } => {
+            let dir = model_dir.unwrap_or_else(|| tts::default_models_dir().join(tts::CLONE_MODEL));
+            let model = tts::load_model(&dir, &device)?;
+            let r = tts::speaker_embedding(&model, &ref_wav)?;
+            for w in wavs {
+                let e = tts::speaker_embedding(&model, &w)?;
+                println!("{:.3}  {}", audio::cosine(&r, &e), w.display());
+            }
+            Ok(())
+        }
         Cmd::Split { text, split } => {
             for c in text::chunks(&text.get()?, split) {
                 println!("{:>4}ms | {}", c.pause_ms, c.text);

@@ -1537,6 +1537,7 @@ name = "radio-voice"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "candle-core",
  "clap",
  "hound",
  "qwen3-tts",

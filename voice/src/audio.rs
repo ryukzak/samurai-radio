@@ -63,6 +63,17 @@ pub fn normalize_peak(samples: &mut [f32], peak: f32) {
     }
 }
 
+/// Cosine similarity of two vectors (0 if either is all zeros or lengths differ).
+pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
+    if a.len() != b.len() {
+        return 0.0;
+    }
+    let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+    let na = a.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let nb = b.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if na == 0.0 || nb == 0.0 { 0.0 } else { dot / (na * nb) }
+}
+
 /// Write mono 16-bit PCM WAV via `<path>.tmp` + rename.
 pub fn write_wav(path: &Path, samples: &[f32], rate: u32) -> Result<()> {
     let tmp = tmp_path(path);
@@ -135,6 +146,15 @@ mod tests {
         let mut z = vec![0.0; 4];
         normalize_peak(&mut z, 0.9);
         assert_eq!(z, vec![0.0; 4]);
+    }
+
+    #[test]
+    fn cosine_basics() {
+        assert!((cosine(&[1.0, 0.0], &[2.0, 0.0]) - 1.0).abs() < 1e-6);
+        assert!(cosine(&[1.0, 0.0], &[0.0, 3.0]).abs() < 1e-6);
+        assert!((cosine(&[1.0, 1.0], &[-1.0, -1.0]) + 1.0).abs() < 1e-6);
+        assert_eq!(cosine(&[0.0, 0.0], &[1.0, 1.0]), 0.0);
+        assert_eq!(cosine(&[1.0], &[1.0, 1.0]), 0.0);
     }
 
     #[test]
