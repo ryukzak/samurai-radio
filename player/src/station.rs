@@ -51,6 +51,8 @@ pub enum Out {
     SegmentGraph(String),
     SegmentPause(bool),
     SegmentVolume(f64),
+    /// Seek the segment mpv to this many seconds.
+    SegmentSeek(f64),
     /// Start the radio-static bed on the noise mpv, silent.
     StaticStart,
     /// The static's mpv volume (0–100).
@@ -81,6 +83,56 @@ pub struct OnAir {
     pub entry: Option<u64>,
     /// Between two episodes (the music is stopped, not ducked).
     pub between: bool,
+}
+
+/// The jingle on air, as the NOW line shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct JingleNow {
+    /// "news", "breaking", "station_id".
+    pub kind: String,
+    /// The rolling line: the segment's title, else the jingle's title,
+    /// else the first words of its text.
+    pub headline: String,
+    pub position: f64,
+    /// Its length (at least `position`; 0 while unknown).
+    pub duration: f64,
+    /// When it went on air.
+    pub started: Instant,
+}
+
+/// The headline of a jingle on air: the segment's `title`, else the
+/// jingle's own title (not a bare id), else the first words of its text.
+pub fn headline(item: &OnAir) -> String {
+    let segment_title = item.ready.as_ref().and_then(|r| r.segment.title.as_deref());
+    let own = Some(item.title.as_str()).filter(|t| *t != item.id);
+    for t in [segment_title, own].into_iter().flatten() {
+        let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !t.is_empty() {
+            return t;
+        }
+    }
+    first_words(&item.transcript, 60)
+}
+
+/// The first whole words of `text` that fit in `max` characters ("…"
+/// when cut).
+pub fn first_words(text: &str, max: usize) -> String {
+    let mut out = String::new();
+    for word in text.split_whitespace() {
+        let len = out.chars().count() + usize::from(!out.is_empty()) + word.chars().count();
+        if len > max {
+            if out.is_empty() {
+                out = word.chars().take(max).collect();
+            }
+            out.push('…');
+            return out;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
 }
 
 /// Something that happened, for the timeline. Kept across runs in
@@ -125,6 +177,12 @@ pub enum Air {
         aired_at: DateTime<Utc>,
         /// The furthest position the segment mpv reported.
         played: f64,
+        /// The segment's position now (moves back on a seek).
+        position: f64,
+        /// The length mpv reported, if it did.
+        length: Option<f64>,
+        /// When it went on air (the headline scrolls from here).
+        started: Instant,
         /// The effect's values on the segment mpv now.
         sound: Option<RadioSound>,
     },
@@ -470,6 +528,49 @@ impl Station {
         }
     }
 
+    /// The jingle on air now, for the NOW line (None while music plays or
+    /// the music is still ducking).
+    pub fn jingle_now(&self) -> Option<JingleNow> {
+        let Air::Airing {
+            item,
+            position,
+            length,
+            started,
+            ..
+        } = &self.air
+        else {
+            return None;
+        };
+        let duration = item
+            .ready
+            .as_ref()
+            .map(|r| r.segment.duration_seconds)
+            .filter(|d| *d > 0.)
+            .or(*length)
+            .unwrap_or(0.)
+            .max(*position);
+        Some(JingleNow {
+            kind: item.kind.clone(),
+            headline: headline(item),
+            position: *position,
+            duration,
+            started: *started,
+        })
+    }
+
+    /// A seek inside the jingle on air (a click or drag on its bar); to
+    /// its end skips the rest.
+    pub fn segment_seek(&mut self, target: f64) -> Vec<Out> {
+        let Some(j) = self.jingle_now() else {
+            return vec![];
+        };
+        let target = target.clamp(0., j.duration.max(0.));
+        if let Air::Airing { position, .. } = &mut self.air {
+            *position = target;
+        }
+        vec![Out::SegmentSeek(target)]
+    }
+
     /// The station's latest note, while it is fresh.
     pub fn note(&self, now: Instant) -> Option<&str> {
         self.note
@@ -777,6 +878,9 @@ impl Station {
                     item,
                     aired_at: utc,
                     played: 0.,
+                    position: 0.,
+                    length: None,
+                    started: now,
                     sound,
                 };
                 self.log(&mut out, text, value);
@@ -1140,8 +1244,17 @@ impl Station {
         let mut out = vec![];
         match event {
             Event::Position(p) => {
-                if let Air::Airing { played, .. } = &mut self.air {
+                if let Air::Airing {
+                    played, position, ..
+                } = &mut self.air
+                {
                     *played = played.max(*p);
+                    *position = *p;
+                }
+            }
+            Event::Duration(d) => {
+                if let Air::Airing { length, .. } = &mut self.air {
+                    *length = Some(*d);
                 }
             }
             Event::Ended(End::Finished) => self.finish(true, None, now, &mut out),
@@ -1944,6 +2057,57 @@ mod tests {
         assert_eq!(s.music_volume(ms(t0, 5000)), 80., "not stuck ducked");
         assert_eq!(s.static_volume(ms(t0, 5000)), 0.);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_jingle_on_air_has_a_headline_a_position_and_seeks() {
+        let Rig { mut s, t0, dir } = rig_with("jingle-now", &[]);
+        assert_eq!(s.jingle_now(), None);
+        assert_eq!(s.segment_seek(3.), vec![], "nothing on air");
+        s.preview("voice", fixtures().join("fx-003-station-id.m4a"), true, t0);
+        run(&mut s, t0, 30, 2600);
+        let j = s.jingle_now().expect("on air");
+        // A preview has no segment: its own title is the headline.
+        assert_eq!(j.headline, "voice preview");
+        s.segment_event(&Event::Duration(9.5), ms(t0, 2700));
+        s.segment_event(&Event::Position(4.), ms(t0, 2800));
+        let j = s.jingle_now().unwrap();
+        assert_eq!((j.position, j.duration), (4., 9.5));
+        // A seek back moves the position, not the furthest point played.
+        assert_eq!(s.segment_seek(1.), vec![Out::SegmentSeek(1.)]);
+        assert_eq!(s.jingle_now().unwrap().position, 1.);
+        // Past the end: to the end (mpv ends it: a skip).
+        assert_eq!(s.segment_seek(99.), vec![Out::SegmentSeek(9.5)]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn headlines_fall_back_from_the_segment_title_to_the_first_words() {
+        let item = |title: &str, id: &str, text: &str| OnAir {
+            id: id.into(),
+            kind: "news".into(),
+            transcript: text.into(),
+            audio: "x.wav".into(),
+            effect: true,
+            ready: None,
+            title: title.into(),
+            entry: None,
+            between: false,
+        };
+        assert_eq!(
+            headline(&item("  Weather   now ", "id", "t")),
+            "Weather now"
+        );
+        // A bare id is no headline: the first words of the text.
+        let long =
+            "Good evening, ladies and gentlemen, this is Samurai Radio with the news of the hour";
+        let h = headline(&item("id-1", "id-1", long));
+        assert_eq!(
+            h,
+            "Good evening, ladies and gentlemen, this is Samurai Radio…"
+        );
+        assert_eq!(first_words("Добрый вечер", 60), "Добрый вечер");
+        assert_eq!(first_words("Supercalifragilistic", 5), "Super…");
     }
 
     #[test]
