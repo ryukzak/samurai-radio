@@ -151,3 +151,47 @@ fn check_script_v1(v: &serde_json::Value) {
         assert!(["git", "github", "blog", "discord", "calendar", "station"].contains(&s["type"].as_str().unwrap()));
     }
 }
+
+#[test]
+fn intro_greets_the_configured_languages_and_news_carries_the_seeded_phrase() {
+    use radio_writer::lang::{self, DayPart, Lang};
+    let now = Utc::now();
+    // Spanish only, morning: English, the Spanish greeting, English again; no Cyrillic.
+    let g = Gen { offline: true, languages: vec![Lang::Es], ..Default::default() };
+    let (s, _) = news::intro_at(&g, now, DayPart::Morning);
+    assert!(s.text.starts_with("Good morning, ladies and gentlemen! ¡Buenos días, amigos! This is Samurai Radio"), "{}", s.text);
+    assert!(!s.text.chars().any(|c| ('а'..='я').contains(&c.to_lowercase().next().unwrap())));
+    // Both, afternoon, in the configured order.
+    let g = Gen { offline: true, languages: vec![Lang::Ru, Lang::Es], ..Default::default() };
+    let (s, _) = news::intro_at(&g, now, DayPart::Afternoon);
+    assert!(s.text.contains("Добрый день, друзья! ¡Buenas tardes, amigos!"), "{}", s.text);
+
+    // News: the phrase decision follows the script id; offline it is a vetted phrase on its own paragraph.
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = workshop(tmp.path());
+    let events = Repo::open(&repo).unwrap().events(now - Duration::days(7), now).unwrap();
+    let g = Gen { offline: true, languages: vec![Lang::Ru, Lang::Es], phrase_chance: 0.5, ..Default::default() };
+    let mut with = 0;
+    for e in &events {
+        let (s, _) = news::news(&g, e, now);
+        let (s2, _) = news::news(&g, e, now);
+        assert_eq!(s.text, s2.text, "deterministic");
+        match lang::pick(&e.id, &g.languages, 0.5) {
+            Some(p) => {
+                with += 1;
+                assert!(s.text.ends_with(&format!("\n\n{}", p.phrase)), "{}", s.text);
+                assert!(p.lang.phrases().contains(&p.phrase));
+            }
+            None => assert!(!s.text.contains("\n\n"), "{}", s.text),
+        }
+    }
+    eprintln!("{with} of {} offline news scripts carry a phrase at chance 0.5", events.len());
+    // Chance 0: never; chance 1: always.
+    let never = Gen { phrase_chance: 0.0, ..Gen { offline: true, languages: vec![Lang::Ru], ..Default::default() } };
+    let always = Gen { phrase_chance: 1.0, ..Gen { offline: true, languages: vec![Lang::Ru], ..Default::default() } };
+    for e in &events {
+        assert!(!news::news(&never, e, now).0.text.contains("\n\n"));
+        let t = news::news(&always, e, now).0.text;
+        assert!(Lang::Ru.phrases().iter().any(|p| t.ends_with(p)), "{t}");
+    }
+}

@@ -26,13 +26,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Write the opening station ident ("Good evening, ladies and gentlemen ...").
+    /// Write the opening station ident ("Good evening, ladies and gentlemen! Добрый вечер, друзья! ...").
     Intro {
         #[arg(long)]
         out_dir: PathBuf,
         /// Use the built-in template instead of the Claude CLI.
         #[arg(long)]
         offline: bool,
+        #[command(flatten)]
+        words: WordsFlags,
     },
     /// Read a local git repo's history and write radio news scripts for the top stories.
     GitNews {
@@ -49,6 +51,8 @@ enum Cmd {
         /// Use the built-in templates instead of the Claude CLI.
         #[arg(long)]
         offline: bool,
+        #[command(flatten)]
+        words: WordsFlags,
     },
     /// Long-running git news worker: scans the repos every interval and writes scripts for new
     /// events to $RADIO_HOME/scripts (settings: $RADIO_HOME/config/writer.toml, reloaded on change).
@@ -122,6 +126,35 @@ enum Cmd {
     },
 }
 
+/// Team languages for the one-shot commands (default: the `languages` and `phrase_chance`
+/// settings in $RADIO_HOME/config/writer.toml, else ru,es and 0.25).
+#[derive(Args)]
+struct WordsFlags {
+    /// Comma separated language codes (ru, es); "" = English only.
+    #[arg(long)]
+    languages: Option<String>,
+    /// Chance (0-1) that a news script ends with a phrase in a team language.
+    #[arg(long)]
+    phrase_chance: Option<f64>,
+}
+
+impl WordsFlags {
+    fn words_gen(&self, home: &std::path::Path, offline: bool) -> news::Gen {
+        let s = radio_writer::settings::load(home);
+        let languages = match &self.languages {
+            Some(l) => {
+                let (v, unknown) = radio_writer::lang::parse_languages(l);
+                if !unknown.is_empty() {
+                    eprintln!("ignored unknown language code(s): {}", unknown.join(", "));
+                }
+                v
+            }
+            None => s.languages,
+        };
+        news::Gen { offline, languages, phrase_chance: self.phrase_chance.unwrap_or(s.phrase_chance).clamp(0.0, 1.0), ..Default::default() }
+    }
+}
+
 #[derive(Args)]
 struct SetupFlags {
     /// Org to follow (repeatable or comma-separated).
@@ -179,16 +212,16 @@ fn run() -> Result<()> {
     let cli = Cli::parse();
     let home = cli.home.clone().unwrap_or_else(paths::default_radio_home);
     match cli.cmd {
-        Cmd::Intro { out_dir, offline } => {
-            let (s, origin) = news::intro(&news::Gen { offline, ..Default::default() }, Utc::now());
+        Cmd::Intro { out_dir, offline, words } => {
+            let (s, origin) = news::intro(&words.words_gen(&home, offline), Utc::now());
             let p = news::write_script(&out_dir, &s)?;
             eprintln!("intro written ({})", origin_str(origin));
             println!("{}", p.display());
         }
-        Cmd::GitNews { repo, since, max, out_dir, offline } => {
+        Cmd::GitNews { repo, since, max, out_dir, offline, words } => {
             let now = Utc::now();
             let since_ts = gitlog::parse_since(&since, now)?;
-            let g = news::Gen { offline, ..Default::default() };
+            let g = words.words_gen(&home, offline);
             let (events, written) = news::git_news(&g, &repo, since_ts, max, &out_dir, now)?;
             eprintln!("git news from {} since {since} ({} events):", repo.display(), events.len());
             for (i, e) in events.iter().enumerate() {
@@ -199,7 +232,12 @@ fn run() -> Result<()> {
                 eprintln!("  nothing happened in this window: no script written (try --since 30d)");
             }
             for (p, origin) in &written {
-                eprintln!("written ({}): {}", origin_str(*origin), p.display());
+                let id = p.file_name().and_then(|f| f.to_str()).unwrap_or("").trim_end_matches(".script.json");
+                let phrase = match g.phrase_for(id) {
+                    Some(pk) => format!(", {} phrase", pk.lang.code()),
+                    None => ", no phrase".into(),
+                };
+                eprintln!("written ({}{phrase}): {}", origin_str(*origin), p.display());
                 println!("{}", p.display());
             }
         }
