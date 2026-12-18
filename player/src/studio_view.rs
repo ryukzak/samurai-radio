@@ -199,6 +199,7 @@ pub fn plan_at(
         progress: &progress,
         pending: &pending,
         episodes_ahead: ahead,
+        age_hours: station.settings.jingle_age_relative_hours,
     });
     timeline::add_placeholders(&mut plan, &station.asap.placeholders);
     plan
@@ -909,6 +910,32 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
 
 /// "ready 0:11", "⠋ voicing 4 s", "⠋ writing 3 s", "failed (see LOG)",
 /// "text only - press v".
+/// The text pane's "written 14:05 (25 min ago) · voiced 14:06 (just
+/// now)": clock times, with the age while it is under `hours`; "~" marks
+/// a time taken from the file. Empty when neither is known.
+fn times_of(j: &Jingle, now: DateTime<Local>, hours: f64) -> String {
+    let one = |what: &str, at: Option<DateTime<Utc>>, guessed: bool| {
+        at.map(|t| {
+            let clock = timeline::clock_time(t, now);
+            let age = timeline::written(t, now, hours);
+            let mark = timeline::guess_mark(guessed);
+            if age == clock {
+                format!("{what} {mark}{clock}")
+            } else {
+                format!("{what} {mark}{clock} ({age})")
+            }
+        })
+    };
+    [
+        one("written", j.created, j.created_guessed),
+        one("voiced", j.voiced_at, j.voiced_guessed),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
 fn state_of(j: &Jingle, studio: &Studio, now: Instant) -> (String, Style) {
     if let Some(since) = studio.jobs.regenerating().get(&j.id) {
         return (
@@ -1018,6 +1045,7 @@ pub fn draw_studio(
         )));
     }
     let local_now = Local::now();
+    let hours = station.settings.jingle_age_relative_hours;
     for (k, e) in entries.iter().enumerate() {
         let y = 1 + k as u16;
         if y < sched.height {
@@ -1155,13 +1183,18 @@ pub fn draw_studio(
             Span::raw(" "),
             Span::styled(fit(&title, title_w), sel_style(on)),
             Span::raw(" "),
-            // Aired: when (✓). Not yet: when it was written (✎, relative
-            // while under 4 hours).
-            match (studio.aired_mark(j), j.created) {
-                (m, Some(c)) if m.is_empty() => Span::styled(
-                    fit(&format!("✎ {}", timeline::written(c, local_now)), mark_w),
-                    dim(),
-                ),
+            // Aired: when (✓). Not yet: when it was voiced (♪), else
+            // written (✎), relative under the jingle_age_relative_hours
+            // setting; "~" marks a time taken from the file.
+            match (
+                studio.aired_mark(j),
+                timeline::voiced_label(j, local_now, hours)
+                    .map(|v| format!("♪ {v}"))
+                    .or_else(|| {
+                        timeline::written_label(j, local_now, hours).map(|w| format!("✎ {w}"))
+                    }),
+            ) {
+                (m, Some(age)) if m.is_empty() => Span::styled(fit(&age, mark_w), dim()),
                 (m, _) => Span::styled(fit(&m, mark_w), Style::default().fg(Color::Green)),
             },
             Span::raw(" "),
@@ -1190,14 +1223,12 @@ pub fn draw_studio(
                     Style::default().add_modifier(BOLD),
                 ),
                 Span::styled(format!("· {} ", j.id), dim()),
-                Span::styled(
-                    j.created
-                        .map(|c| format!("· written {} ", timeline::written(c, local_now)))
-                        .unwrap_or_default(),
-                    dim(),
-                ),
                 Span::styled(studio.aired_mark(j), Style::default().fg(Color::Green)),
             ])];
+            let times = times_of(j, local_now, hours);
+            if !times.is_empty() {
+                v.push(Line::from(Span::styled(times, dim())));
+            }
             if let Some(ev) = &j.info.event {
                 v.push(Line::from(Span::styled(
                     format!(
@@ -1633,7 +1664,7 @@ pub(crate) mod tests {
             "station-id (library)",
             // When a not-yet-aired jingle was written (relative under 4 h).
             "✎ just now",
-            "· written just now",
+            "(just now)",
             "text only - press v",
             "Добрый вечер, дамы и господа.",
             "STATION",
@@ -1686,6 +1717,8 @@ pub(crate) mod tests {
             routine: None,
             covers: None,
             event: None,
+            created_at: None,
+            voiced_at: None,
         };
         station.air = Air::Airing {
             item: OnAir {
@@ -1802,6 +1835,66 @@ pub(crate) mod tests {
             );
             std::fs::remove_dir_all(home).unwrap();
         }
+    }
+
+    #[test]
+    fn jingle_ages_at_170_by_60() {
+        let (home, mut station, mut studio) = rig("ages");
+        let dirs = station.dirs.clone();
+        // Written 25 min ago, voiced by an older voice (no voiced_at: the
+        // file's mtime, "~"); and one written 5 h ago, text only.
+        let now = Utc::now();
+        let (id, _) = crate::jingles::write_script(
+            &dirs,
+            "aside",
+            "Twenty-five minutes old.",
+            now - chrono::TimeDelta::minutes(25),
+        )
+        .unwrap();
+        voice(&dirs, &id);
+        let (old, _) = crate::jingles::write_script(
+            &dirs,
+            "aside",
+            "Five hours old.",
+            now - chrono::TimeDelta::hours(5),
+        )
+        .unwrap();
+        station.schedule.add(
+            &format!("script:{old}"),
+            "five hours old",
+            "aside",
+            in_minutes(30, now),
+            "in 30 min",
+            now,
+        );
+        studio.refresh();
+        studio.focus = Focus::Studio;
+        let five_h = timeline::clock_time(now - chrono::TimeDelta::hours(5), Local::now());
+        let s = render(&mut station, &studio, &home, 170, 60);
+        for part in [
+            // The studio list: voiced, else written.
+            "♪ ~just now",
+            "✎ just now",
+            &format!("✎ {five_h}"),
+            // The timeline: when it was written.
+            &format!("five hours old · text only - press v · ✎ {five_h}"),
+        ] {
+            assert!(s.contains(part), "missing {part:?} in\n{s}");
+        }
+        for l in s.lines().filter(|l| l.contains('✎') || l.contains("♪ ~")) {
+            println!("{}", l.split('┃').nth(1).unwrap_or(l).trim_end());
+        }
+        // The text pane of the voiced one: clock times and ages.
+        studio.select(crate::studio::Sel::Jingle(format!("script:{id}")));
+        let s = render(&mut station, &studio, &home, 170, 60);
+        let head = s
+            .lines()
+            .find(|l| l.contains("written ") && l.contains(" · voiced "))
+            .unwrap_or_else(|| panic!("no text-pane header in\n{s}"));
+        println!("{}", head.trim_end());
+        assert!(head.contains("(25 min ago) · voiced ~"), "{head}");
+        assert!(head.contains("(just now)"), "{head}");
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

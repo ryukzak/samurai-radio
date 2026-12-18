@@ -87,7 +87,14 @@ pub struct Jingle {
     pub sources: Vec<Value>,
     pub title: String,
     pub text: String,
+    /// When it was written: the script's `created_at`, else the
+    /// segment's, else its file's mtime (a guess, `created_guessed`).
     pub created: Option<DateTime<Utc>>,
+    pub created_guessed: bool,
+    /// When it was voiced: the segment's `voiced_at`, else its file's
+    /// mtime (a guess, `voiced_guessed`). None until voiced.
+    pub voiced_at: Option<DateTime<Utc>>,
+    pub voiced_guessed: bool,
     pub script: Option<PathBuf>,
     pub segment_json: Option<PathBuf>,
     /// Ready to air (its audio is there).
@@ -155,6 +162,24 @@ fn files(dir: &Path, suffix: &str) -> Vec<PathBuf> {
     paths
 }
 
+/// A file's modification time.
+fn file_time(path: &Path) -> Option<DateTime<Utc>> {
+    let t = std::fs::metadata(path).ok()?.modified().ok()?;
+    Some(DateTime::<Utc>::from(t))
+}
+
+/// When a ready segment was voiced, and whether that is a guess: its
+/// `voiced_at`, else the mtime of its JSON file.
+fn voiced_time(json: Option<&Path>, ready: Option<&Ready>) -> (Option<DateTime<Utc>>, bool) {
+    let Some(ready) = ready else {
+        return (None, false);
+    };
+    match parse_time(ready.segment.voiced_at.as_deref()) {
+        Some(t) => (Some(t), false),
+        None => (json.and_then(file_time), true),
+    }
+}
+
 fn parse_time(s: Option<&str>) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(s?)
         .ok()
@@ -217,6 +242,7 @@ pub fn list(dirs: &Dirs) -> Vec<Jingle> {
             Some((p, r)) => (Some(p.clone()), r.clone()),
             None => (None, None),
         };
+        let (voiced_at, voiced_guessed) = voiced_time(segment_json.as_deref(), ready.as_ref());
         out.push(Jingle {
             key: format!("script:{}", s.id),
             origin: Origin::Script,
@@ -228,6 +254,9 @@ pub fn list(dirs: &Dirs) -> Vec<Jingle> {
             id: s.id,
             text: s.text,
             created: parse_time(s.created_at.as_deref()),
+            created_guessed: false,
+            voiced_at,
+            voiced_guessed,
             script: Some(path),
             segment_json,
             ready,
@@ -240,6 +269,10 @@ pub fn list(dirs: &Dirs) -> Vec<Jingle> {
             continue;
         }
         let id = v["id"].as_str().unwrap_or_default().to_string();
+        let ready = segments::read_segment(&path).ok().flatten();
+        let (voiced_at, voiced_guessed) = voiced_time(Some(&path), ready.as_ref());
+        // Its created_at, else (older segments) when its file was written.
+        let created = parse_time(v["created_at"].as_str());
         out.push(Jingle {
             key: format!("seg:{id}"),
             origin: Origin::Segment,
@@ -249,13 +282,12 @@ pub fn list(dirs: &Dirs) -> Vec<Jingle> {
             hand: false,
             sources: vec![],
             text: v["transcript"].as_str().unwrap_or_default().to_string(),
-            // Segments carry no created_at: when their file was written.
-            created: std::fs::metadata(&path)
-                .and_then(|m| m.modified())
-                .ok()
-                .map(DateTime::<Utc>::from),
+            created_guessed: created.is_none(),
+            created: created.or_else(|| file_time(&path)),
+            voiced_at,
+            voiced_guessed,
             script: None,
-            ready: segments::read_segment(&path).ok().flatten(),
+            ready,
             segment_json: Some(path),
             id,
         });
@@ -275,6 +307,9 @@ pub fn list(dirs: &Dirs) -> Vec<Jingle> {
             sources: vec![],
             text: ready.segment.transcript.clone(),
             created: None,
+            created_guessed: false,
+            voiced_at: None,
+            voiced_guessed: false,
             script: None,
             segment_json: Some(path),
             ready: Some(ready),
@@ -525,6 +560,59 @@ pub(crate) mod tests {
         )
         .unwrap();
         (home, dirs)
+    }
+
+    #[test]
+    fn written_and_voiced_times_with_the_mtime_fallback() {
+        let (home, dirs) = seed("times");
+        let now = Utc::now();
+        // A script: its created_at (exact); text only, so not voiced.
+        let (id, _) =
+            write_script(&dirs, "aside", "Hello there.", now - TimeDelta::minutes(25)).unwrap();
+        let j = find(&dirs, &format!("script:{id}")).unwrap();
+        let created = j.created.unwrap();
+        assert!(!j.created_guessed);
+        assert!((now - created - TimeDelta::minutes(25)).num_seconds().abs() <= 1);
+        assert_eq!((j.voiced_at, j.voiced_guessed), (None, false));
+        // Voiced by an older voice (no voiced_at): the segment file's
+        // mtime, a guess.
+        voice(&dirs, &id);
+        let j = find(&dirs, &format!("script:{id}")).unwrap();
+        assert!(j.voiced_guessed);
+        assert!((Utc::now() - j.voiced_at.unwrap()).num_seconds() < 60);
+        // A segment with no script and no created_at: its mtime, a guess.
+        std::fs::copy(
+            fixtures().join("fx-002-roundup.segment.json"),
+            dirs.segments.join("fx-002-roundup.segment.json"),
+        )
+        .unwrap();
+        std::fs::copy(
+            fixtures().join("fx-002-roundup.m4a"),
+            dirs.segments.join("fx-002-roundup.m4a"),
+        )
+        .unwrap();
+        let j = find(&dirs, "seg:fx-002-roundup").unwrap();
+        assert!(j.created_guessed && j.created.is_some());
+        assert!(j.voiced_guessed && j.voiced_at.is_some());
+        // The desk fixture: both fields, exact.
+        let pending = fixtures().join("../pending/segments");
+        for f in ["fx-011-desk-v2.segment.json", "fx-011-desk-v2.m4a"] {
+            std::fs::copy(pending.join(f), dirs.segments.join(f)).unwrap();
+        }
+        let j = find(&dirs, "seg:fx-011-desk-v2").unwrap();
+        let at = |s: &str| parse_time(Some(s));
+        assert_eq!(
+            (j.created, j.created_guessed),
+            (at("2026-12-18T14:41:30Z"), false)
+        );
+        assert_eq!(
+            (j.voiced_at, j.voiced_guessed),
+            (at("2026-12-18T14:42:05Z"), false)
+        );
+        // The library has no times.
+        let lib = find(&dirs, "lib:lib-station-id-B").unwrap();
+        assert_eq!((lib.created, lib.voiced_at), (None, None));
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     pub(crate) fn voice(dirs: &Dirs, script_id: &str) {

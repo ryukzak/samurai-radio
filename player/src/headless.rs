@@ -687,6 +687,9 @@ impl StudioTest {
         carrier: &Carrier<'_>,
     ) -> Result<()> {
         let progress = studio.progress(Instant::now());
+        let local = chrono::Local::now();
+        let hours = station.settings.jingle_age_relative_hours;
+        let stamp = |t: Option<chrono::DateTime<chrono::Utc>>| t.map(crate::segments::timestamp);
         let list: Vec<Value> = studio
             .list
             .iter()
@@ -695,6 +698,14 @@ impl StudioTest {
                     "key": j.key,
                     "state": crate::timeline::voice_state(Some(j), &progress),
                     "deletable": j.deletable(),
+                    // When it was written / voiced ("~" in an age: the
+                    // file's mtime, not a stored field).
+                    "created_at": stamp(j.created),
+                    "created_guessed": j.created_guessed,
+                    "written_age": crate::timeline::written_label(j, local, hours),
+                    "voiced_at": stamp(j.voiced_at),
+                    "voiced_guessed": j.voiced_guessed,
+                    "voiced_age": crate::timeline::voiced_label(j, local, hours),
                 })
             })
             .collect();

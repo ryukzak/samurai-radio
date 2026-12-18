@@ -1,5 +1,105 @@
+# Player: merge of P3d + PT onto master (ROLL, HOTFIX, E2E/asap, PFX)
+
+- P3d (track/player) and PT (track/player-time) merged onto master; every master behaviour kept:
+  no header progress bar, the one position line + rolling headline in NOW (nowline.rs), mouse seek
+  on it, music hotfix, asap/restart, left-column layout, STATION update line, voice-queue labels
+  ("in voice queue" / "voicing N s"), asap_delay_seconds 5, jingle_gain_db.
+- P3d's header jingle gauge was dropped; its hint ("←/→ ±5 s · k skip") is now in the NOW jingle
+  label. NOW grows one row: state, position, headline, next jingle, next episode, air.
+- Air::Airing carries both: position/length/started (ROLL) and skip (P3d).
+- Makefile: all targets kept (demo-roll, demo-hotfix, demo-pfx*, demo-p3d*, demo-pt).
+- The sections below are the earlier checkpoints, kept as they were.
+
 # Player: checkpoint ROLL, "the one position line, and the jingle's rolling headline"
 # Player HOTFIX: a jingle still being voiced never stops the music
+# Player: checkpoint PT, "Jingle ages" (on top of P3d)
+
+Branch `track/player-time`, rebased onto `track/player` at `a527c5a`. P3d's report follows below, unchanged.
+PT now **extends P3d's `✎` / `timeline::written()`** and does not add a second helper. The first PT
+(`src/when.rs`, a separate `Jingle.written` field) is kept only as the local branch `track/player-time-v1`
+(`e69cb43`) and is not meant to be merged. Only `player/` changed.
+
+What PT adds to P3d's "when written":
+- **One helper** in `timeline.rs`. `written(at, now, relative_hours)` gives a relative age under the setting
+  ("just now", "5 min ago", "1 h 20 min ago"; a future time is "just now"). From then on it gives
+  `clock_time()`: "14:05", "yesterday 18:30", "Tue 09:10", and "Dec 8 09:10" for older dates (P3d showed
+  "Dec 17 …" for every other day). `guess_mark` adds "~" to a time taken from a file's mtime.
+- **Voiced time.** `Jingle.voiced_at` comes from the segment's `voiced_at`, or from the segment file's mtime
+  marked "~". `Jingle.created_guessed` is set for a segment that has no `created_at`: P3d already fell back
+  to the mtime there, and PT now marks it. `Segment` also reads `created_at` / `voiced_at`.
+- **Studio list.** The mark column shows `♪ 3 min ago` once a jingle is voiced, and P3d's `✎ 25 min ago`
+  while it is text only. The column stays 17 wide: the word "voiced" did not fit without cutting titles at
+  170 columns.
+- **Text pane.** The times are on their own line under the title:
+  `written 15:56 (25 min ago) · voiced ~16:21 (just now)`. Without a stored field, the line shows the guessed
+  mtime marked "~".
+- **Timeline.** This is P3d's `· ✎ …`, now with the setting and the "~".
+- **Setting** `jingle_age_relative_hours`: Settings > Player > Studio, default 4, range 0–48, where 0 means
+  always the clock time. It lives in `[player]` of config.toml like the other settings.
+- **Headless JSON.** Each `jingles` event entry has `created_at`, `created_guessed`, `written_age`,
+  `voiced_at`, `voiced_guessed` and `voiced_age`.
+- Labels are computed at draw time, so they stay live.
+
+## Try it
+```
+cd player
+make demo-pt     # silent: helper + 170x60 render tests, then the studio flow's headless ages
+make radio       # or make demo-p3d: look at the JINGLES list and the text pane under it
+```
+
+## Real output (`make demo-pt`)
+```
+. ▸  NEWS                written by hand         ✎ just now        text only - press v
+    NEWS                written by hand         ♪ ~just now       ready 0:02
+    NEWS                written by hand         ✎ 11:21           text only - press v
+    ROUTINE·station id  station-id (library)                      ready 0:02
+┃ written 15:56 (25 min ago) · voiced ~16:21 (just now)                                ┃
+..jingle written (now Fri 15:00):
+      -20 s before: just now
+  -172800 s before: just now
+        0 s before: just now
+       59 s before: just now
+      300 s before: 5 min ago
+     4800 s before: 1 h 20 min ago
+    14340 s before: 3 h 59 min ago
+    14400 s before: 11:00
+    57600 s before: yesterday 23:00
+    73800 s before: yesterday 18:30
+   280200 s before: Tue 09:10
+   864000 s before: Dec 8 15:00
+test result: ok. 4 passed; 0 failed
+script:git-news-162204-40436  written "just now" ("2026-12-18T15:22:04.000Z")  voiced "~just now" ("2026-12-18T15:22:05.090Z")
+seg:fx-002-roundup  written "~just now" ("2026-12-18T15:22:03.948Z")  voiced "~just now" ("2026-12-18T15:22:03.948Z")
+lib:lib-news-flash-F  written null (null)  voiced null (null)
+studio test exit 0
+```
+(The fake voice writes no `voiced_at`, so its time is the mtime, marked "~". fx-002 has neither field.)
+`make test`: every suite passes (144 lib tests). `cargo fmt --check` and `cargo clippy --all-targets -D warnings`
+are clean.
+
+Tests:
+- `timeline::written_is_relative_under_four_hours`: 0 s, 59 s, 5 min, 3h59, 4h00, yesterday, weekday, last
+  week, the future, and the setting at 6 h and at 0.
+- `a_guessed_time_is_marked`.
+- `jingles::written_and_voiced_times_with_the_mtime_fallback`: script `created_at`; voiced with no `voiced_at`
+  (mtime); a segment with neither field (mtime); fx-011 with both fields (exact); the library (none).
+- `studio_view::jingle_ages_at_170_by_60`: the studio list, the timeline row and the text-pane line.
+- The settings default and read test.
+
+## Merge
+PT sits directly on `track/player` `a527c5a`. If P3d has moved on since, the only shared lines are these:
+- the studio list's mark `match` and the text-pane header in `studio_view.rs`;
+- `timeline::Input` (`age_hours`) and `item_row`'s `✎` line;
+- the test `Jingle` literal in `timeline.rs` (3 new fields);
+- `written()`, which takes a third argument now.
+
+## Decisions
+- `♪ 3 min ago` instead of the spec's "voiced 3 min ago" in the list, to keep the title column at 170 wide.
+  The words appear in the text pane.
+- Timeline rows show the written age (P3d's `✎`), not the voiced age.
+
+---
+
 # Player: checkpoint P3d, "Timeline manages jingles" (kinds, played history, one config.toml)
 
 Branch `track/player` (worktree `samurai-radio-wt/player`), crate `player/`. Master `d74dd3e` (PFX break-in, V2e,

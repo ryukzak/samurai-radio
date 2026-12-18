@@ -43,6 +43,12 @@ pub struct Segment {
     /// For routine=reminder: the calendar event.
     #[serde(default)]
     pub event: Option<serde_json::Value>,
+    /// When the writer wrote its script (optional, RFC 3339).
+    #[serde(default)]
+    pub created_at: Option<String>,
+    /// When the voice rendered it (optional, RFC 3339).
+    #[serde(default)]
+    pub voiced_at: Option<String>,
 }
 
 impl Segment {
