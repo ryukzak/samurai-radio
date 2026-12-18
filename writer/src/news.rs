@@ -202,25 +202,19 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Ori
         return news(g, &events[0], now);
     }
     let base = g.target_seconds.unwrap_or(18.0);
-    let target = (base + 5.0 * (events.len() as f64 - 1.0)).min(45.0);
+    let subjects = speak::by_subject(events).len();
+    let target = (base + 5.0 * (subjects as f64 - 1.0)).min(45.0);
     let mut ids: Vec<&str> = events.iter().map(|e| e.id.as_str()).collect();
     ids.sort();
     let mut h = Sha256::new();
     h.update(ids.join("\0").as_bytes());
     let hex: String = h.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect();
-    let mut facts = String::new();
-    for e in events {
-        facts.push_str(&format!("\n- {}", speak::headline(e)));
-        let hl = speak::highlights(e, 2);
-        if !hl.is_empty() {
-            facts.push_str(&format!(" (changes: {})", hl.join("; ")));
-        }
-    }
+    let facts = speak::roundup_facts(events);
     let prompt = format!(
         "Write a short radio news roundup of at most {words} words ({target} seconds read aloud) \
          covering these smaller happenings in the Samurai workshop's code repository (the workshop \
          is where Samurai Radio itself is being built by its player, voice and writer tracks):{facts}\n\
-         Open like a 1930s newsreader doing the roundup, give each item one brisk sentence in plain \
+         Open like a 1930s newsreader doing the roundup, give each line one brisk sentence in plain \
          words a listener understands, and close by handing back to the music.",
         words = words_for(target),
     );

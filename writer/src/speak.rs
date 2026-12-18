@@ -81,6 +81,7 @@ pub fn join_and(items: &[String]) -> String {
     match items.len() {
         0 => String::new(),
         1 => items[0].clone(),
+        2 => format!("{} and {}", items[0], items[1]),
         n => format!("{}, and {}", items[..n - 1].join(", "), items[n - 1]),
     }
 }
@@ -161,28 +162,67 @@ pub fn headline(e: &GitEvent) -> String {
     }
 }
 
-/// Deterministic roundup of several small events (the offline / fallback path).
-pub fn template_roundup(events: &[GitEvent]) -> String {
-    let mut parts = Vec::new();
+/// Events grouped by what they are about (branch or tag), in first-seen order: a roundup says
+/// one thing per branch, not "work began on the writer track" and "five commits on the writer track".
+pub fn by_subject(events: &[GitEvent]) -> Vec<Vec<&GitEvent>> {
+    let mut groups: Vec<Vec<&GitEvent>> = Vec::new();
     for e in events {
-        let who = speak_subject(e);
+        match groups.iter_mut().find(|g| g[0].subject == e.subject) {
+            Some(g) => g.push(e),
+            None => groups.push(vec![e]),
+        }
+    }
+    groups
+}
+
+/// What happened to one subject, as short clauses: "work has begun", "five new commits landed, among them x".
+fn group_clauses(g: &[&GitEvent]) -> Vec<String> {
+    let mut v = Vec::new();
+    for e in g {
         let hl = highlights(e, 1);
-        let p = match e.kind {
-            GitKind::NewBranch => format!("work has begun on {who}"),
-            GitKind::Worktree => format!("a fresh workbench has been set up for {who}"),
-            GitKind::Commits => {
-                match (e.count, hl.first()) {
-                    (1, Some(h)) => format!("one new commit on {who}: {h}"),
-                    (1, None) => format!("one new commit on {who}"),
-                    (n, Some(h)) => format!("{} new commits on {who}, among them {h}", number(n)),
-                    (n, None) => format!("{} new commits on {who}", number(n)),
+        v.push(match e.kind {
+            GitKind::NewBranch => "work has begun".to_string(),
+            GitKind::Worktree => "a fresh workbench has been set up".to_string(),
+            GitKind::Commits => match (e.count, hl.first()) {
+                (1, Some(h)) => format!("one new commit landed: {h}"),
+                (1, None) => "one new commit landed".to_string(),
+                (n, Some(h)) => format!("{} new commits landed, among them {h}", number(n)),
+                (n, None) => format!("{} new commits landed", number(n)),
+            },
+            GitKind::Merge => "it was merged into the main line".to_string(),
+            GitKind::Tag => "a new milestone was marked".to_string(),
+        });
+    }
+    v
+}
+
+/// Prompt facts for a roundup: one line per subject.
+pub fn roundup_facts(events: &[GitEvent]) -> String {
+    let mut facts = String::new();
+    for g in by_subject(events) {
+        let mut hl: Vec<String> = Vec::new();
+        for e in &g {
+            for h in highlights(e, 3) {
+                if !hl.contains(&h) && hl.len() < 3 {
+                    hl.push(h);
                 }
             }
-            GitKind::Merge => format!("{who} was merged into the main line"),
-            GitKind::Tag => format!("a new milestone was marked, {who}"),
-        };
-        parts.push(p);
+        }
+        let what: Vec<String> = g.iter().map(|e| headline(e)).collect();
+        facts.push_str(&format!("\n- {}: {}", speak_subject(g[0]), what.join("; ")));
+        if !hl.is_empty() {
+            facts.push_str(&format!(" (changes: {})", hl.join("; ")));
+        }
     }
+    facts
+}
+
+/// Deterministic roundup of several small events (the offline / fallback path), one sentence per subject.
+pub fn template_roundup(events: &[GitEvent]) -> String {
+    let parts: Vec<String> = by_subject(events)
+        .iter()
+        .map(|g| format!("on {}, {}", speak_subject(g[0]), join_and(&group_clauses(g))))
+        .collect();
     format!(
         "And now, the workshop roundup ... {}. ... That is the roundup. Now, back to the music!",
         capital(&parts.join(" ... "))

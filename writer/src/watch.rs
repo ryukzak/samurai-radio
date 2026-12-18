@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub const ROUNDUP_MIN_ITEMS: usize = 3;
 /// ... or once the oldest has waited this long (or on the first scan after start).
 pub const ROUNDUP_WAIT_MINUTES: i64 = 10;
-/// Most items read in one roundup; the rest wait for the next one.
+/// Most subjects (branches) in one roundup; the rest wait for the next one.
 pub const ROUNDUP_MAX_ITEMS: usize = 6;
 /// Lately aired transcripts shown to claude.
 pub const RECENT_AIRED: usize = 3;
@@ -176,9 +176,18 @@ pub fn plan(fresh: Vec<GitEvent>, min_score: u32, budget: usize, flush_small: bo
         }
     }
     if !small.is_empty() && budget > 0 && (flush_small || small.len() >= ROUNDUP_MIN_ITEMS) {
-        let rest = small.split_off(small.len().min(ROUNDUP_MAX_ITEMS));
-        p.roundup = small;
-        p.held.extend(rest);
+        // At most ROUNDUP_MAX_ITEMS subjects (branches) per roundup; all of a subject's events go together.
+        let mut subjects: Vec<String> = Vec::new();
+        for e in small {
+            if subjects.contains(&e.subject) || subjects.len() < ROUNDUP_MAX_ITEMS {
+                if !subjects.contains(&e.subject) {
+                    subjects.push(e.subject.clone());
+                }
+                p.roundup.push(e);
+            } else {
+                p.held.push(e);
+            }
+        }
     } else {
         p.held.extend(small);
     }
@@ -516,7 +525,12 @@ impl Worker {
             self.save();
         }
         if !p.roundup.is_empty() && !self.stop.load(Ordering::SeqCst) {
-            let what = if p.roundup.len() == 1 { speak::headline(&p.roundup[0]) } else { format!("roundup of {} items", p.roundup.len()) };
+            let n = speak::by_subject(&p.roundup).len();
+            let what = match (p.roundup.len(), n) {
+                (1, _) => speak::headline(&p.roundup[0]),
+                (_, 1) => format!("roundup on {}", speak::speak_subject(&p.roundup[0])),
+                (_, n) => format!("roundup of {n} branches"),
+            };
             self.set(State::Working, format!("writing: {what}"), None);
             let (s, origin) = news::roundup(&self.words_gen(), &p.roundup, Utc::now());
             self.current = Some(s.id.clone());
@@ -590,6 +604,25 @@ mod tests {
         assert_eq!(p.held.len(), 2);
         let p = plan(vec![ev("m1", GitKind::Merge, 90)], 0, 0, true);
         assert!(p.singles.is_empty() && p.held.len() == 1);
+    }
+
+    #[test]
+    fn a_roundup_covers_at_most_six_branches_and_keeps_each_branch_whole() {
+        let mut v = Vec::new();
+        for i in 0..8 {
+            let mut b = ev(&format!("b{i}"), GitKind::NewBranch, 50 - i);
+            b.subject = format!("track/t{i}");
+            let mut c = ev(&format!("c{i}"), GitKind::Commits, 21);
+            c.subject = b.subject.clone();
+            v.push(b);
+            v.push(c);
+        }
+        let p = plan(v, 0, 5, true);
+        assert_eq!(p.roundup.len(), 12);
+        assert_eq!(p.held.len(), 4);
+        let text = speak::template_roundup(&p.roundup);
+        assert_eq!(text.matches("On the t").count() + text.matches("on the t").count(), 6, "{text}");
+        assert!(text.contains("work has begun and one new commit landed"), "{text}");
     }
 
     #[test]
