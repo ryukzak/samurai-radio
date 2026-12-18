@@ -12,6 +12,8 @@ set -eu
 HERE=$(cd "$(dirname "$0")" && pwd); REPO=$(dirname "$(dirname "$HERE")")
 MAIN=$(dirname "$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir)")
 ST=$REPO/integration/station.sh
+# shellcheck source=integration/lib_env.sh
+. "$REPO/integration/lib_env.sh"
 FIX=$REPO/contracts/fixtures
 T=$(mktemp -d "${TMPDIR:-/tmp}/e2etag.XXXXXX"); TAG=$(basename "$T")
 H=$T/home; R=$T/root; OUT=$T/station.out; CALLS=$T/calls.log; STEPS=$T/steps.log
@@ -56,8 +58,8 @@ echo "# E2E merge news (temp $T, voice: $([ "$REAL" = 1 ] && echo 'radio-voice w
 
 # --- the binaries -------------------------------------------------------------------------------------------
 (cd "$REPO/player" && cargo build --release -q) || fail "player build"
-PLAYER=$REPO/player/target/release/radio-player
-WRITER=${E2E_WRITER:-$MAIN/writer/target/release/radio-writer}
+PLAYER=$(release_dir "$REPO" player)/radio-player
+WRITER=${E2E_WRITER:-$(release_dir "$MAIN" writer)/radio-writer}
 if [ ! -x "$WRITER" ]; then (cd "$MAIN/writer" && cargo build --release -q) || fail "writer build"; fi
 "$WRITER" git-news --help | grep -q -- --since-commit || fail "$WRITER has no git-news --since-commit"
 step "binaries" "player $(git -C "$REPO" rev-parse --short HEAD) (this checkout), writer from $MAIN"
@@ -112,7 +114,7 @@ ffmpeg -loglevel error -f lavfi -i "sine=frequency=220:sample_rate=8000:duration
   || fail "ffmpeg"
 
 # --- 1. the station on air -------------------------------------------------------------------------------------
-env PATH="$T/bin:$PATH" STATION_ROOT="$R" RADIO_HOME="$H" STATION_POLL=1 RESTART_WAIT=10 NO_RENDER=1 \
+env -u CARGO_TARGET_DIR PATH="$T/bin:$PATH" STATION_ROOT="$R" RADIO_HOME="$H" STATION_POLL=1 RESTART_WAIT=10 NO_RENDER=1 \
   OFFLINE=1 "$ST" --headless --seconds 900 --url "$T/music.wav" --ao null </dev/null >"$OUT" 2>&1 &
 SPID=$!
 wait_for 20 "player started" has_event started

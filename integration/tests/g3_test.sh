@@ -77,7 +77,7 @@ chmod +x "$T/bin/cargo"
 g add -A; g commit -q -m "initial"; C1=$(g rev-parse HEAD)
 
 start_station() {
-  env PATH="$T/bin:$PATH" STATION_ROOT="$R" RADIO_HOME="$H" STATION_POLL=1 RESTART_WAIT=2 NO_RENDER=1 \
+  env -u CARGO_TARGET_DIR PATH="$T/bin:$PATH" STATION_ROOT="$R" RADIO_HOME="$H" STATION_POLL=1 RESTART_WAIT=2 NO_RENDER=1 \
     OFFLINE=0 "$@" "$ST" --headless-g3-test </dev/null >>"$T/station.out" 2>&1 &
   SPID=$!
 }
@@ -176,7 +176,7 @@ ok "startup build failed: on air with the previous build, status error"
 
 # 8. ST-1: a second station on the same RADIO_HOME is refused; the first keeps its status and its player.
 code=0
-env PATH="$T/bin:$PATH" STATION_ROOT="$R" RADIO_HOME="$H" NO_RENDER=1 NO_BUILD=1 "$ST" </dev/null \
+env -u CARGO_TARGET_DIR PATH="$T/bin:$PATH" STATION_ROOT="$R" RADIO_HOME="$H" NO_RENDER=1 NO_BUILD=1 "$ST" </dev/null \
   >"$T/second.out" 2>&1 || code=$?
 [ "$code" = 1 ] || fail "second station: exit $code"
 has "another station is already on air" "$T/second.out" || fail "second station: no message"
