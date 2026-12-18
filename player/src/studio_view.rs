@@ -970,11 +970,17 @@ pub fn draw_studio(
         let on = selected == Some(Sel::Entry(e.n));
         let when = match e.when {
             When::AfterTrack => "after this track".to_string(),
-            When::At { at } => format!(
-                "at {} ({})",
-                at.with_timezone(&Local).format("%H:%M:%S"),
-                e.said
-            ),
+            When::At { at } => {
+                // Another day says so (tui-8): "at 16:00 ... tomorrow".
+                let local = at.with_timezone(&Local);
+                let today = Local::now().date_naive();
+                let day = match (local.date_naive() - today).num_days() {
+                    0 => String::new(),
+                    1 => " tomorrow".into(),
+                    _ => format!(" {}", local.format("%b %-d")),
+                };
+                format!("at {}{day} ({})", local.format("%H:%M:%S"), e.said)
+            }
         };
         let j = studio.find(&e.jingle);
         let (state, _) = j
