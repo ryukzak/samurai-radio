@@ -19,7 +19,14 @@ pub struct GhCli;
 impl GhApi for GhCli {
     fn get(&self, path: &str) -> Result<Value> {
         let out = Command::new("gh")
-            .args(["api", "-H", "Accept: application/vnd.github+json", "--method", "GET", path])
+            .args([
+                "api",
+                "-H",
+                "Accept: application/vnd.github+json",
+                "--method",
+                "GET",
+                path,
+            ])
             .output()
             .context("run `gh` (is the GitHub CLI installed?)")?;
         if !out.status.success() {
@@ -37,7 +44,11 @@ pub fn auth_status() -> Result<String> {
         .args(["auth", "status", "--hostname", "github.com"])
         .output()
         .context("run `gh` (is the GitHub CLI installed? https://cli.github.com)")?;
-    let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     if !out.status.success() {
         bail!("gh is not logged in to github.com; run `gh auth login` and retry");
     }
@@ -51,7 +62,9 @@ pub fn auth_status() -> Result<String> {
 
 fn token_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,})").unwrap())
+    RE.get_or_init(|| {
+        Regex::new(r"(gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,})").unwrap()
+    })
 }
 
 fn email_re() -> &'static Regex {
@@ -66,11 +79,31 @@ pub fn redact(s: &str) -> String {
 
 /// Keys dropped from fixture dumps: noise, emails, nested repo copies, commit authors.
 const DROP_KEYS: &[&str] = &[
-    "node_id", "avatar_url", "gravatar_id", "email", "_links", "reactions", "permissions",
-    "license", "performed_via_github_app", "requested_reviewers", "requested_teams",
-    "assignees", "assignee", "auto_merge", "head_commit", "repository", "head_repository",
-    "pull_requests", "assets", "commits", "author_email", "committer", "referenced_workflows",
-    "security_and_analysis", "custom_properties",
+    "node_id",
+    "avatar_url",
+    "gravatar_id",
+    "email",
+    "_links",
+    "reactions",
+    "permissions",
+    "license",
+    "performed_via_github_app",
+    "requested_reviewers",
+    "requested_teams",
+    "assignees",
+    "assignee",
+    "auto_merge",
+    "head_commit",
+    "repository",
+    "head_repository",
+    "pull_requests",
+    "assets",
+    "commits",
+    "author_email",
+    "committer",
+    "referenced_workflows",
+    "security_and_analysis",
+    "custom_properties",
 ];
 /// Dropped only when the value is an object (PR `head`/`base` objects; PushEvent `head` is a sha).
 const DROP_OBJECT_KEYS: &[&str] = &["head", "base", "milestone", "owner", "organization"];
@@ -99,7 +132,11 @@ pub fn sanitize(v: &Value) -> Value {
                 if k.ends_with("_url") && k != "html_url" {
                     continue;
                 }
-                if k == "url" && val.as_str().is_some_and(|s| s.starts_with("https://api.github.com")) {
+                if k == "url"
+                    && val
+                        .as_str()
+                        .is_some_and(|s| s.starts_with("https://api.github.com"))
+                {
                     continue;
                 }
                 let val = match (k.as_str(), val) {
@@ -131,7 +168,10 @@ pub struct Recorder<'a> {
 
 impl<'a> Recorder<'a> {
     pub fn new(inner: &'a dyn GhApi) -> Self {
-        Recorder { inner, log: Mutex::new(BTreeMap::new()) }
+        Recorder {
+            inner,
+            log: Mutex::new(BTreeMap::new()),
+        }
     }
 }
 
@@ -150,6 +190,9 @@ pub struct Replay {
 
 impl GhApi for Replay {
     fn get(&self, path: &str) -> Result<Value> {
-        self.responses.get(path).cloned().ok_or_else(|| anyhow!("fixture has no response for {path}"))
+        self.responses
+            .get(path)
+            .cloned()
+            .ok_or_else(|| anyhow!("fixture has no response for {path}"))
     }
 }

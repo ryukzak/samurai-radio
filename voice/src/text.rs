@@ -173,12 +173,18 @@ pub fn chunks(text: &str, split: Split) -> Vec<Chunk> {
         Split::None => {
             let joined = paras.join(" ");
             if !joined.is_empty() {
-                out.push(Chunk { text: joined, pause_ms: 0 });
+                out.push(Chunk {
+                    text: joined,
+                    pause_ms: 0,
+                });
             }
         }
         Split::Paragraph => {
             for p in paras {
-                out.push(Chunk { text: p, pause_ms: PARAGRAPH_PAUSE_MS });
+                out.push(Chunk {
+                    text: p,
+                    pause_ms: PARAGRAPH_PAUSE_MS,
+                });
             }
         }
         Split::Sentence => {
@@ -186,8 +192,15 @@ pub fn chunks(text: &str, split: Split) -> Vec<Chunk> {
                 let sents = merge_short(sentences(&p));
                 let n = sents.len();
                 for (i, s) in sents.into_iter().enumerate() {
-                    let pause = if i + 1 == n { PARAGRAPH_PAUSE_MS } else { pause_after(&s) };
-                    out.push(Chunk { text: s, pause_ms: pause });
+                    let pause = if i + 1 == n {
+                        PARAGRAPH_PAUSE_MS
+                    } else {
+                        pause_after(&s)
+                    };
+                    out.push(Chunk {
+                        text: s,
+                        pause_ms: pause,
+                    });
                 }
             }
         }
@@ -219,7 +232,10 @@ mod tests {
         assert_eq!(scale_pause(ELLIPSIS_PAUSE_MS, 300), 530);
         assert_eq!(scale_pause(PARAGRAPH_PAUSE_MS, 0), 480);
         assert_eq!(scale_pause(0, 300), 0);
-        assert_eq!(scale_pause(SENTENCE_PAUSE_MS, SENTENCE_PAUSE_MS), SENTENCE_PAUSE_MS);
+        assert_eq!(
+            scale_pause(SENTENCE_PAUSE_MS, SENTENCE_PAUSE_MS),
+            SENTENCE_PAUSE_MS
+        );
     }
 
     const S1: &str = "Good evening, ladies and gentlemen, and welcome \u{2014} welcome! \u{2014} to Samurai Radio, broadcasting live from the engine room of your very own code. Stay tuned, folks!";
@@ -228,7 +244,13 @@ mod tests {
     fn spanish_openers_and_cyrillic_start_sentences() {
         assert_eq!(
             sentences("Good evening! Добрый вечер, друзья! ¡Buenas noches! ¿Qué tal? Bye."),
-            ["Good evening!", "Добрый вечер, друзья!", "¡Buenas noches!", "¿Qué tal?", "Bye."]
+            [
+                "Good evening!",
+                "Добрый вечер, друзья!",
+                "¡Buenas noches!",
+                "¿Qué tal?",
+                "Bye."
+            ]
         );
     }
 
@@ -240,17 +262,28 @@ mod tests {
 
     #[test]
     fn ellipsis_followed_by_lowercase_does_not_split() {
-        let s = sentences("Three cheers for the crew... and do keep those tests green, won't you? Ha-HA!");
+        let s = sentences(
+            "Three cheers for the crew... and do keep those tests green, won't you? Ha-HA!",
+        );
         assert_eq!(
             s,
-            vec!["Three cheers for the crew... and do keep those tests green, won't you?", "Ha-HA!"]
+            vec![
+                "Three cheers for the crew... and do keep those tests green, won't you?",
+                "Ha-HA!"
+            ]
         );
     }
 
     #[test]
     fn version_numbers_and_abbreviations_do_not_split() {
         let s = sentences("Version 2.14.1 shipped today. Mr. Tanaka approved it, e.g. Twice.");
-        assert_eq!(s, vec!["Version 2.14.1 shipped today.", "Mr. Tanaka approved it, e.g. Twice."]);
+        assert_eq!(
+            s,
+            vec![
+                "Version 2.14.1 shipped today.",
+                "Mr. Tanaka approved it, e.g. Twice."
+            ]
+        );
     }
 
     #[test]
@@ -270,12 +303,27 @@ mod tests {
 
     #[test]
     fn short_sentences_merge_forward_and_last_merges_back() {
-        let c = chunks("Oh dear. The nightly build has fallen over. Calm down.", Split::Sentence);
+        let c = chunks(
+            "Oh dear. The nightly build has fallen over. Calm down.",
+            Split::Sentence,
+        );
         let texts: Vec<_> = c.iter().map(|c| c.text.as_str()).collect();
-        assert_eq!(texts, vec!["Oh dear. The nightly build has fallen over. Calm down."]);
-        let c = chunks("Extra! A pull request has been merged into main. Three cheers for the crew!", Split::Sentence);
+        assert_eq!(
+            texts,
+            vec!["Oh dear. The nightly build has fallen over. Calm down."]
+        );
+        let c = chunks(
+            "Extra! A pull request has been merged into main. Three cheers for the crew!",
+            Split::Sentence,
+        );
         let texts: Vec<_> = c.iter().map(|c| c.text.as_str()).collect();
-        assert_eq!(texts, vec!["Extra! A pull request has been merged into main.", "Three cheers for the crew!"]);
+        assert_eq!(
+            texts,
+            vec![
+                "Extra! A pull request has been merged into main.",
+                "Three cheers for the crew!"
+            ]
+        );
     }
 
     #[test]
@@ -304,7 +352,10 @@ mod tests {
 
     #[test]
     fn normalize_typography() {
-        assert_eq!(normalize("It\u{2019}s  \u{201C}fine\u{201D}\u{2026}"), "It's \"fine\"...");
+        assert_eq!(
+            normalize("It\u{2019}s  \u{201C}fine\u{201D}\u{2026}"),
+            "It's \"fine\"..."
+        );
         assert_eq!(paragraphs("a\nb\n\n\n c "), vec!["a b", "c"]);
     }
 

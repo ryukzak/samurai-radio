@@ -110,14 +110,27 @@ fn num(t: &toml::Table, key: &str) -> Option<f64> {
 /// Settings from the TOML text: missing or ill-typed keys take `base`'s value; unknown keys are ignored.
 /// Values are clamped to workable ranges.
 pub fn parse(text: &str, base: &WatchSettings) -> Result<WatchSettings, String> {
-    let t: toml::Table = text.parse().map_err(|e: toml::de::Error| e.message().to_string())?;
+    let t: toml::Table = text
+        .parse()
+        .map_err(|e: toml::de::Error| e.message().to_string())?;
     let mut s = base.clone();
     match t.get("repos") {
         Some(toml::Value::String(v)) => {
-            s.repos = v.split(',').map(str::trim).filter(|x| !x.is_empty()).map(expand_home).collect();
+            s.repos = v
+                .split(',')
+                .map(str::trim)
+                .filter(|x| !x.is_empty())
+                .map(expand_home)
+                .collect();
         }
         Some(toml::Value::Array(a)) => {
-            s.repos = a.iter().filter_map(|x| x.as_str()).map(str::trim).filter(|x| !x.is_empty()).map(expand_home).collect();
+            s.repos = a
+                .iter()
+                .filter_map(|x| x.as_str())
+                .map(str::trim)
+                .filter(|x| !x.is_empty())
+                .map(expand_home)
+                .collect();
         }
         _ => {}
     }
@@ -195,23 +208,39 @@ pub struct ConfigWatch {
 impl ConfigWatch {
     /// `base` holds the defaults (with any CLI flags applied); the file overrides them.
     pub fn new(path: PathBuf, base: WatchSettings) -> Self {
-        ConfigWatch { path, base, seen: None, first: true }
+        ConfigWatch {
+            path,
+            base,
+            seen: None,
+            first: true,
+        }
     }
 
     /// `Some(settings, note)` on the first call and whenever the file changed (or vanished).
     pub fn poll(&mut self) -> Option<(WatchSettings, String)> {
-        let m = std::fs::metadata(&self.path).and_then(|m| m.modified()).ok();
+        let m = std::fs::metadata(&self.path)
+            .and_then(|m| m.modified())
+            .ok();
         if !self.first && m == self.seen {
             return None;
         }
         self.first = false;
         self.seen = m;
         if m.is_none() {
-            return Some((self.base.clone(), format!("no {}: defaults", self.path.display())));
+            return Some((
+                self.base.clone(),
+                format!("no {}: defaults", self.path.display()),
+            ));
         }
-        match std::fs::read_to_string(&self.path).map_err(|e| e.to_string()).and_then(|t| parse(&t, &self.base)) {
+        match std::fs::read_to_string(&self.path)
+            .map_err(|e| e.to_string())
+            .and_then(|t| parse(&t, &self.base))
+        {
             Ok(s) => Some((s, format!("settings loaded from {}", self.path.display()))),
-            Err(e) => Some((self.base.clone(), format!("bad {} ({e}): defaults", self.path.display()))),
+            Err(e) => Some((
+                self.base.clone(),
+                format!("bad {} ({e}): defaults", self.path.display()),
+            )),
         }
     }
 }
@@ -223,11 +252,19 @@ mod tests {
     #[test]
     fn missing_and_unknown_keys() {
         let d = WatchSettings::default();
-        let s = parse("interval_seconds = 5\nwhatever = \"x\"\nuse_claude = \"yes\"\n", &d).unwrap();
+        let s = parse(
+            "interval_seconds = 5\nwhatever = \"x\"\nuse_claude = \"yes\"\n",
+            &d,
+        )
+        .unwrap();
         assert_eq!(s.interval_seconds, 5);
         assert!(s.use_claude, "ill-typed value keeps the default");
         assert_eq!(s.max_per_hour, d.max_per_hour);
-        let s = parse("repos = \"/a, ~/b ,\"\ntarget_seconds = 12\nmin_score = 40.0", &d).unwrap();
+        let s = parse(
+            "repos = \"/a, ~/b ,\"\ntarget_seconds = 12\nmin_score = 40.0",
+            &d,
+        )
+        .unwrap();
         assert_eq!(s.repos.len(), 2);
         assert!(s.repos[1].ends_with("b") && s.repos[1].is_absolute());
         assert_eq!(s.target_seconds, 12.0);
@@ -240,7 +277,14 @@ mod tests {
         let d = WatchSettings::default();
         assert_eq!(d.languages, [Lang::Ru, Lang::Es]);
         assert_eq!((d.phrase_chance, d.quiet_start), (0.25, true));
-        assert_eq!((d.roundup_min_events, d.roundup_max_wait_minutes, d.roundup_max_branches), (3, 10, 6));
+        assert_eq!(
+            (
+                d.roundup_min_events,
+                d.roundup_max_wait_minutes,
+                d.roundup_max_branches
+            ),
+            (3, 10, 6)
+        );
         let s = parse(
             "languages = \"es\"\nphrase_chance = 3\nquiet_start = false\nroundup_min_events = 2\nroundup_max_wait_minutes = 0\nroundup_max_branches = 2\n",
             &d,
@@ -249,14 +293,26 @@ mod tests {
         assert_eq!(s.languages, [Lang::Es]);
         assert_eq!(s.phrase_chance, 1.0, "clamped");
         assert!(!s.quiet_start);
-        assert_eq!((s.roundup_min_events, s.roundup_max_wait_minutes, s.roundup_max_branches), (2, 0, 2));
+        assert_eq!(
+            (
+                s.roundup_min_events,
+                s.roundup_max_wait_minutes,
+                s.roundup_max_branches
+            ),
+            (2, 0, 2)
+        );
         assert!(parse("languages = \"\"", &d).unwrap().languages.is_empty());
     }
 
     #[test]
     fn descriptor_keys_match_the_parser() {
         let d = descriptor();
-        let keys: Vec<&str> = d["settings"].as_array().unwrap().iter().map(|s| s["key"].as_str().unwrap()).collect();
+        let keys: Vec<&str> = d["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["key"].as_str().unwrap())
+            .collect();
         for k in [
             "repos",
             "interval_seconds",

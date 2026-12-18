@@ -35,7 +35,13 @@ pub fn status_path(home: &Path) -> PathBuf {
     home.join("status").join("writer.status.json")
 }
 
-pub fn write(home: &Path, state: State, message: &str, counters: &BTreeMap<String, f64>, current: Option<&str>) -> Result<()> {
+pub fn write(
+    home: &Path,
+    state: State,
+    message: &str,
+    counters: &BTreeMap<String, f64>,
+    current: Option<&str>,
+) -> Result<()> {
     let d = Doc {
         v: 1,
         track: "writer",

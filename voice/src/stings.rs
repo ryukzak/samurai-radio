@@ -22,7 +22,11 @@ pub const TARGET_UNDER_VOICE_DB: f64 = 4.0;
 
 /// Gain for the stings, in dB: the lift in dry mode, 0 when the chain is baked.
 pub fn sting_gain_db(bake_effect: bool) -> f64 {
-    if bake_effect { 0.0 } else { DRY_UNDER_VOICE_DB - TARGET_UNDER_VOICE_DB }
+    if bake_effect {
+        0.0
+    } else {
+        DRY_UNDER_VOICE_DB - TARGET_UNDER_VOICE_DB
+    }
 }
 
 pub fn db_to_gain(db: f64) -> f64 {
@@ -84,7 +88,11 @@ pub fn flash(rate: u32) -> Vec<f32> {
         .map(|i| {
             let t = i as f64 / rate as f64;
             let on = (t < 0.6 && t % 0.2 < 0.08) || (t > 0.8 && (t - 0.8) % 0.2 < 0.08);
-            if on { (0.35 * SINE_AMP * (TAU * 1000.0 * t).sin()) as f32 } else { 0.0 }
+            if on {
+                (0.35 * SINE_AMP * (TAU * 1000.0 * t).sin()) as f32
+            } else {
+                0.0
+            }
         })
         .collect()
 }
@@ -134,7 +142,10 @@ mod tests {
 
     #[test]
     fn sting_selection_by_kind() {
-        assert_eq!(for_kind(Kind::Breaking, true), (Some(Sting::Flash), Some(Sting::Chime)));
+        assert_eq!(
+            for_kind(Kind::Breaking, true),
+            (Some(Sting::Flash), Some(Sting::Chime))
+        );
         assert_eq!(for_kind(Kind::StationId, true), (Some(Sting::Chime), None));
         assert_eq!(for_kind(Kind::Roundup, true), (Some(Sting::Chime), None));
         assert_eq!(for_kind(Kind::Aside, true), (None, None));
@@ -151,7 +162,9 @@ mod tests {
         let peak = c.iter().fold(0.0f32, |m, x| m.max(x.abs()));
         assert!(peak > 0.03 && peak < 0.125, "{peak}");
         // decays: the last 100 ms are far quieter than the first note
-        let tail = c[c.len() - 2400..].iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        let tail = c[c.len() - 2400..]
+            .iter()
+            .fold(0.0f32, |m, x| m.max(x.abs()));
         assert!(tail < 0.005, "{tail}");
     }
 
@@ -179,11 +192,22 @@ mod tests {
     /// its chime about 0.3 dB louder in RMS than this smooth decay; 0.5 dB tolerance.
     #[test]
     fn levels_match_the_ffmpeg_originals() {
-        for (s, peak_db, rms_db) in [(chime(44_100), -18.36, -31.24), (flash(44_100), -27.18, -34.77)] {
+        for (s, peak_db, rms_db) in [
+            (chime(44_100), -18.36, -31.24),
+            (flash(44_100), -27.18, -34.77),
+        ] {
             let peak = s.iter().fold(0.0f64, |m, x| m.max(x.abs() as f64));
             let rms = (s.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / s.len() as f64).sqrt();
-            assert!((db(peak) - peak_db).abs() < 0.5, "peak {} vs {peak_db}", db(peak));
-            assert!((db(rms) - rms_db).abs() < 0.5, "rms {} vs {rms_db}", db(rms));
+            assert!(
+                (db(peak) - peak_db).abs() < 0.5,
+                "peak {} vs {peak_db}",
+                db(peak)
+            );
+            assert!(
+                (db(rms) - rms_db).abs() < 0.5,
+                "rms {} vs {rms_db}",
+                db(rms)
+            );
         }
     }
 
@@ -195,9 +219,15 @@ mod tests {
         let a = assemble(&v, r, Kind::Breaking, true, 0.0, 0.4, 0.6);
         assert_eq!(a.len(), 400 + 1600 + gap + 3000 + gap + 1740 + 600);
         assert_eq!(a[400 + 1600 + gap], 0.5);
-        assert_eq!(assemble(&v, r, Kind::StationId, true, 0.0, 0.0, 0.0).len(), 1740 + gap + 3000);
+        assert_eq!(
+            assemble(&v, r, Kind::StationId, true, 0.0, 0.0, 0.0).len(),
+            1740 + gap + 3000
+        );
         assert_eq!(assemble(&v, r, Kind::Aside, true, 8.0, 0.0, 0.0), v);
-        assert_eq!(assemble(&v, r, Kind::Breaking, false, 8.0, 0.1, 0.2).len(), 100 + 3000 + 200);
+        assert_eq!(
+            assemble(&v, r, Kind::Breaking, false, 8.0, 0.1, 0.2).len(),
+            100 + 3000 + 200
+        );
     }
 
     fn rms(x: &[f32]) -> f64 {
@@ -222,7 +252,10 @@ mod tests {
             assert!(peak < 0.45, "{peak}");
         }
         // Where the stings sit relative to the voice: 14 dB under before, 4 dB under after.
-        assert_eq!(DRY_UNDER_VOICE_DB - sting_gain_db(false), TARGET_UNDER_VOICE_DB);
+        assert_eq!(
+            DRY_UNDER_VOICE_DB - sting_gain_db(false),
+            TARGET_UNDER_VOICE_DB
+        );
         // In the layout, the sting samples (and only they) are lifted.
         let v = vec![0.5f32; 1000];
         let a = assemble(&v, r, Kind::StationId, true, 10.0, 0.0, 0.0);

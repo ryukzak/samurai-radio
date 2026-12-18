@@ -9,7 +9,10 @@ fn repo() -> PathBuf {
 }
 
 #[test]
-#[cfg_attr(models_absent, ignore = "Qwen3-TTS 0.6B Base not in voice/models (make models-base)")]
+#[cfg_attr(
+    models_absent,
+    ignore = "Qwen3-TTS 0.6B Base not in voice/models (make models-base)"
+)]
 fn renders_station_id_fixture_with_the_real_model() {
     let home = std::env::temp_dir().join(format!("rv-it-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
@@ -17,23 +20,35 @@ fn renders_station_id_fixture_with_the_real_model() {
     std::fs::create_dir_all(&out).unwrap();
     let script = repo().join("contracts/fixtures/scripts/fx-003-station-id.script.json");
     let r = Command::new(env!("CARGO_BIN_EXE_radio-voice"))
-        .args(["render", script.to_str().unwrap(), "--out-dir", out.to_str().unwrap()])
+        .args([
+            "render",
+            script.to_str().unwrap(),
+            "--out-dir",
+            out.to_str().unwrap(),
+        ])
         .env("RADIO_HOME", &home) // no config/voice.toml -> defaults
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&r.stderr);
     assert!(r.status.success(), "render failed:\n{stderr}");
     let seg_path = out.join("fx-003-station-id.segment.json");
-    assert_eq!(String::from_utf8_lossy(&r.stdout).trim(), seg_path.display().to_string());
+    assert_eq!(
+        String::from_utf8_lossy(&r.stdout).trim(),
+        seg_path.display().to_string()
+    );
 
-    let seg: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&seg_path).unwrap()).unwrap();
+    let seg: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&seg_path).unwrap()).unwrap();
     assert_eq!(seg["v"], 1);
     assert_eq!(seg["id"], "fx-003-station-id");
     assert_eq!(seg["script_id"], "fx-003-station-id");
     assert_eq!(seg["kind"], "station_id");
     assert_eq!(seg["priority"], 10);
     assert_eq!(seg["effect"], "am_1930s");
-    assert_eq!(seg["transcript"], "You're listening to Samurai Radio! ... Stay tuned!");
+    assert_eq!(
+        seg["transcript"],
+        "You're listening to Samurai Radio! ... Stay tuned!"
+    );
     let dur = seg["duration_seconds"].as_f64().unwrap();
     // intro 0.4 + chime 1.74 + gap 0.35 + ~2-4 s of speech + outro 0.6
     assert!((4.0..12.0).contains(&dur), "duration {dur}");
@@ -49,11 +64,19 @@ fn renders_station_id_fixture_with_the_real_model() {
     assert!(leftovers.is_empty(), "{leftovers:?}");
 
     // The contract validator (a dev tool), when python3 + jsonschema are available.
-    match Command::new("python3").arg(repo().join("contracts/validate.py")).arg(&out).output() {
+    match Command::new("python3")
+        .arg(repo().join("contracts/validate.py"))
+        .arg(&out)
+        .output()
+    {
         Ok(v) => {
             let text = String::from_utf8_lossy(&v.stdout);
             eprintln!("validate.py: {}", text.trim());
-            assert!(v.status.success(), "validate.py failed:\n{text}{}", String::from_utf8_lossy(&v.stderr));
+            assert!(
+                v.status.success(),
+                "validate.py failed:\n{text}{}",
+                String::from_utf8_lossy(&v.stderr)
+            );
         }
         Err(e) => eprintln!("validate.py not run: {e}"),
     }
@@ -63,7 +86,10 @@ fn renders_station_id_fixture_with_the_real_model() {
 /// A three-language line through `preview`: one render, each sentence in its own language,
 /// the am_1930s chain always baked in.
 #[test]
-#[cfg_attr(models_absent, ignore = "Qwen3-TTS 0.6B Base not in voice/models (make models-base)")]
+#[cfg_attr(
+    models_absent,
+    ignore = "Qwen3-TTS 0.6B Base not in voice/models (make models-base)"
+)]
 fn renders_a_three_language_line_with_the_real_model() {
     let home = std::env::temp_dir().join(format!("rv-it3-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
@@ -80,15 +106,25 @@ fn renders_a_three_language_line_with_the_real_model() {
     assert!(r.status.success(), "preview failed:\n{stderr}");
     let langs: Vec<&str> = stderr
         .lines()
-        .filter_map(|l| l.trim_start().strip_prefix('[')?.split_once("] [")?.1.get(..2))
+        .filter_map(|l| {
+            l.trim_start()
+                .strip_prefix('[')?
+                .split_once("] [")?
+                .1
+                .get(..2)
+        })
         .collect();
     assert_eq!(langs, ["en", "ru", "es", "en"], "{stderr}");
     assert!(!stderr.contains("hit frame cap"), "{stderr}");
     let dir = home.join("cache/voice/preview");
     let wav = dir.join("preview.wav");
-    assert_eq!(String::from_utf8_lossy(&r.stdout).trim(), wav.display().to_string());
+    assert_eq!(
+        String::from_utf8_lossy(&r.stdout).trim(),
+        wav.display().to_string()
+    );
     let seg: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.join("preview.segment.json")).unwrap()).unwrap();
+        serde_json::from_str(&std::fs::read_to_string(dir.join("preview.segment.json")).unwrap())
+            .unwrap();
     assert!(seg.get("effect").is_none(), "preview must be baked: {seg}");
     assert_eq!(seg["transcript"], line);
     let dur = seg["duration_seconds"].as_f64().unwrap();

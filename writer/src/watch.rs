@@ -32,7 +32,10 @@ pub const RECENT_AIRED: usize = 3;
 pub const STATUS_EVERY_SECS: i64 = 10;
 
 fn status_every() -> std::time::Duration {
-    let s = std::env::var("RADIO_WRITER_STATUS_EVERY").ok().and_then(|v| v.parse::<u64>().ok()).filter(|s| (1..=30).contains(s));
+    let s = std::env::var("RADIO_WRITER_STATUS_EVERY")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|s| (1..=30).contains(s));
     std::time::Duration::from_secs(s.unwrap_or(STATUS_EVERY_SECS as u64))
 }
 /// Seen ids and commits are forgotten after this long (far beyond any `since_days`).
@@ -80,7 +83,10 @@ impl Seen {
         let p = state_dir(home).join("seen.json");
         match std::fs::read_to_string(&p) {
             Ok(t) => serde_json::from_str(&t).with_context(|| format!("parse {}", p.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Seen { v: 1, ..Default::default() }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Seen {
+                v: 1,
+                ..Default::default()
+            }),
             Err(e) => Err(e).with_context(|| format!("read {}", p.display())),
         }
     }
@@ -98,7 +104,10 @@ impl Seen {
     }
 
     pub fn written_last_hour(&self, now: DateTime<Utc>) -> usize {
-        self.written.iter().filter(|w| now - w.at < Duration::hours(1)).count()
+        self.written
+            .iter()
+            .filter(|w| now - w.at < Duration::hours(1))
+            .count()
     }
 
     /// Remember the event (and a batch's commits) as handled.
@@ -129,8 +138,15 @@ fn is_big(e: &GitEvent) -> bool {
 pub fn fresh(events: Vec<GitEvent>, seen: &Seen, now: DateTime<Utc>) -> Vec<GitEvent> {
     let mut out = Vec::new();
     for e in events {
-        let e = if e.kind == GitKind::Commits && e.commits.iter().any(|(s, _)| seen.commits.contains_key(s)) {
-            let keep: Vec<_> = e.commits.iter().filter(|(s, _)| !seen.commits.contains_key(s)).cloned().collect();
+        let e = if e.kind == GitKind::Commits
+            && e.commits.iter().any(|(s, _)| seen.commits.contains_key(s))
+        {
+            let keep: Vec<_> = e
+                .commits
+                .iter()
+                .filter(|(s, _)| !seen.commits.contains_key(s))
+                .cloned()
+                .collect();
             match gitlog::batch_of(&e, keep, now) {
                 Some(b) => b,
                 None => continue,
@@ -170,12 +186,23 @@ pub struct Pacing {
 
 impl Pacing {
     pub fn of(s: &WatchSettings) -> Pacing {
-        Pacing { min_events: s.roundup_min_events.max(1), max_wait_minutes: s.roundup_max_wait_minutes, max_branches: s.roundup_max_branches.max(1) }
+        Pacing {
+            min_events: s.roundup_min_events.max(1),
+            max_wait_minutes: s.roundup_max_wait_minutes,
+            max_branches: s.roundup_max_branches.max(1),
+        }
     }
 
     /// Small events go out regardless of their number: first scan, or the oldest waited long enough.
-    pub fn flush(&self, first_scan: bool, oldest_pending: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
-        first_scan || oldest_pending.is_some_and(|t| now - t >= Duration::minutes(self.max_wait_minutes as i64))
+    pub fn flush(
+        &self,
+        first_scan: bool,
+        oldest_pending: Option<DateTime<Utc>>,
+        now: DateTime<Utc>,
+    ) -> bool {
+        first_scan
+            || oldest_pending
+                .is_some_and(|t| now - t >= Duration::minutes(self.max_wait_minutes as i64))
     }
 }
 
@@ -187,7 +214,13 @@ impl Default for Pacing {
 
 /// Decide what to write now. `budget` = scripts still allowed this hour; `flush_small` = send
 /// small events now even if fewer than `pacing.min_events` are pending.
-pub fn plan(fresh: Vec<GitEvent>, min_score: u32, budget: usize, flush_small: bool, pacing: Pacing) -> Plan {
+pub fn plan(
+    fresh: Vec<GitEvent>,
+    min_score: u32,
+    budget: usize,
+    flush_small: bool,
+    pacing: Pacing,
+) -> Plan {
     let mut p = Plan::default();
     let (mut big, mut small): (Vec<_>, Vec<_>) = (Vec::new(), Vec::new());
     for e in fresh {
@@ -200,8 +233,19 @@ pub fn plan(fresh: Vec<GitEvent>, min_score: u32, budget: usize, flush_small: bo
         }
     }
     // Merges into master first, then tags; best and then newest first within a kind.
-    big.sort_by(|a, b| a.kind.cmp(&b.kind).then(b.score.cmp(&a.score)).then(b.ts.cmp(&a.ts)).then(a.id.cmp(&b.id)));
-    small.sort_by(|a, b| b.score.cmp(&a.score).then(b.ts.cmp(&a.ts)).then(a.id.cmp(&b.id)));
+    big.sort_by(|a, b| {
+        a.kind
+            .cmp(&b.kind)
+            .then(b.score.cmp(&a.score))
+            .then(b.ts.cmp(&a.ts))
+            .then(a.id.cmp(&b.id))
+    });
+    small.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then(b.ts.cmp(&a.ts))
+            .then(a.id.cmp(&b.id))
+    });
     let mut budget = budget;
     for e in big {
         if budget > 0 {
@@ -235,13 +279,18 @@ pub fn plan(fresh: Vec<GitEvent>, min_score: u32, budget: usize, flush_small: bo
 /// Last `n` aired transcripts, newest first (unreadable files are skipped).
 pub fn recent_aired(home: &Path, n: usize) -> Vec<String> {
     let mut v: Vec<(String, String)> = Vec::new();
-    let Ok(rd) = std::fs::read_dir(home.join("aired")) else { return vec![] };
+    let Ok(rd) = std::fs::read_dir(home.join("aired")) else {
+        return vec![];
+    };
     for f in rd.flatten() {
         let p = f.path();
         if !p.to_string_lossy().ends_with(".aired.json") {
             continue;
         }
-        let Ok(j) = std::fs::read_to_string(&p).map_err(|_| ()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).map_err(|_| ())) else {
+        let Ok(j) = std::fs::read_to_string(&p)
+            .map_err(|_| ())
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).map_err(|_| ()))
+        else {
             continue;
         };
         if let (Some(at), Some(t)) = (j["aired_at"].as_str(), j["transcript"].as_str())
@@ -251,16 +300,32 @@ pub fn recent_aired(home: &Path, n: usize) -> Vec<String> {
         }
     }
     // RFC 3339 in one zone sorts as text; normalise via chrono to be safe.
-    v.sort_by_key(|(at, _)| std::cmp::Reverse(DateTime::parse_from_rfc3339(at).map(|d| d.timestamp()).unwrap_or(0)));
+    v.sort_by_key(|(at, _)| {
+        std::cmp::Reverse(
+            DateTime::parse_from_rfc3339(at)
+                .map(|d| d.timestamp())
+                .unwrap_or(0),
+        )
+    });
     v.into_iter().take(n).map(|(_, t)| t).collect()
 }
 
 /// The intro is already queued, rendered or aired.
 pub fn intro_present(home: &Path) -> bool {
-    if home.join("scripts").join("station-intro.script.json").exists() || home.join("segments").join("station-intro.segment.json").exists() {
+    if home
+        .join("scripts")
+        .join("station-intro.script.json")
+        .exists()
+        || home
+            .join("segments")
+            .join("station-intro.segment.json")
+            .exists()
+    {
         return true;
     }
-    let Ok(rd) = std::fs::read_dir(home.join("aired")) else { return false };
+    let Ok(rd) = std::fs::read_dir(home.join("aired")) else {
+        return false;
+    };
     rd.flatten().any(|f| {
         f.path().to_string_lossy().ends_with(".aired.json")
             && std::fs::read_to_string(f.path())
@@ -344,14 +409,27 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
         last_status: Utc::now(),
         last_held: 0,
     };
-    w.set(State::Starting, format!("starting, {}", w.repo_phrase()), None);
-    log(&format!("watching {} every {} s (words: {})", w.repo_list(), w.cfg.interval_seconds, w.words()));
+    w.set(
+        State::Starting,
+        format!("starting, {}", w.repo_phrase()),
+        None,
+    );
+    log(&format!(
+        "watching {} every {} s (words: {})",
+        w.repo_list(),
+        w.cfg.interval_seconds,
+        w.words()
+    ));
 
     if w.cfg.intro_on_start && !stop.load(Ordering::SeqCst) {
         if intro_present(&w.home) {
             log("station intro already queued or aired: not rewritten");
         } else {
-            w.set(State::Working, "writing: station intro".into(), Some("station-intro".into()));
+            w.set(
+                State::Working,
+                "writing: station intro".into(),
+                Some("station-intro".into()),
+            );
             let g = w.words_gen();
             let (s, origin) = w.with_heartbeat(|| news::intro(&g, Utc::now()));
             if !stop.load(Ordering::SeqCst) {
@@ -366,7 +444,8 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
             log(&note);
             if cfg.interval_seconds != w.cfg.interval_seconds {
                 log(&format!("interval now {} s", cfg.interval_seconds));
-                next_scan = w.last_scan.unwrap_or_else(Utc::now) + Duration::seconds(cfg.interval_seconds as i64);
+                next_scan = w.last_scan.unwrap_or_else(Utc::now)
+                    + Duration::seconds(cfg.interval_seconds as i64);
             }
             w.cfg = cfg;
             w.refresh_idle();
@@ -381,14 +460,25 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
     w.seen.save(&w.home, Utc::now())?;
-    w.set(State::Stopped, format!("stopped after {} scans, {} scripts written", w.scans, w.scripts_written), None);
+    w.set(
+        State::Stopped,
+        format!(
+            "stopped after {} scans, {} scripts written",
+            w.scans, w.scripts_written
+        ),
+        None,
+    );
     log("stopped");
     Ok(())
 }
 
 impl Worker {
     fn repos(&self) -> Vec<PathBuf> {
-        if self.cfg.repos.is_empty() { self.start_repo.clone().into_iter().collect() } else { self.cfg.repos.clone() }
+        if self.cfg.repos.is_empty() {
+            self.start_repo.clone().into_iter().collect()
+        } else {
+            self.cfg.repos.clone()
+        }
     }
 
     fn repo_phrase(&self) -> String {
@@ -399,12 +489,24 @@ impl Worker {
     }
 
     fn repo_list(&self) -> String {
-        let r: Vec<String> = self.repos().iter().map(|p| p.display().to_string()).collect();
-        if r.is_empty() { "no repo".into() } else { r.join(", ") }
+        let r: Vec<String> = self
+            .repos()
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect();
+        if r.is_empty() {
+            "no repo".into()
+        } else {
+            r.join(", ")
+        }
     }
 
     fn words(&self) -> &'static str {
-        if self.offline || !self.cfg.use_claude { "templates" } else { "claude" }
+        if self.offline || !self.cfg.use_claude {
+            "templates"
+        } else {
+            "claude"
+        }
     }
 
     fn words_gen(&self) -> Gen {
@@ -435,24 +537,38 @@ impl Worker {
         c.insert("scans".into(), self.scans as f64);
         c.insert("events_today".into(), self.events_today as f64);
         c.insert("scripts_written".into(), self.scripts_written as f64);
-        c.insert("scripts_last_hour".into(), self.seen.written_last_hour(now) as f64);
+        c.insert(
+            "scripts_last_hour".into(),
+            self.seen.written_last_hour(now) as f64,
+        );
         c.insert("max_per_hour".into(), self.cfg.max_per_hour as f64);
         c.insert("pending".into(), self.seen.pending.len() as f64);
         c.insert("interval_seconds".into(), self.cfg.interval_seconds as f64);
         c.insert("claude_fallbacks".into(), self.claude_fallbacks as f64);
         if let Some(t) = self.last_scan {
-            c.insert("last_scan_age_seconds".into(), (now - t).num_seconds().max(0) as f64);
+            c.insert(
+                "last_scan_age_seconds".into(),
+                (now - t).num_seconds().max(0) as f64,
+            );
         }
         c
     }
 
     fn set(&mut self, state: State, message: String, current: Option<String>) {
         // Log state changes, not the ticking "last scan N s ago" of an idle worker.
-        let changed = state != self.state || current != self.current || (state != State::Idle && message != self.message);
+        let changed = state != self.state
+            || current != self.current
+            || (state != State::Idle && message != self.message);
         self.state = state;
         self.message = message;
         self.current = current;
-        if let Err(e) = status::write(&self.home, state, &self.message, &self.counters(), self.current.as_deref()) {
+        if let Err(e) = status::write(
+            &self.home,
+            state,
+            &self.message,
+            &self.counters(),
+            self.current.as_deref(),
+        ) {
             log(&format!("status write failed: {e:#}"));
         }
         self.last_status = Utc::now();
@@ -474,7 +590,13 @@ impl Worker {
                     std::thread::sleep(std::time::Duration::from_millis(50));
                     if last.elapsed() >= every && !done.load(Ordering::SeqCst) {
                         let msg = format!("{} ({} s)", self.message, start.elapsed().as_secs());
-                        if let Err(e) = status::write(&self.home, self.state, &msg, &self.counters(), self.current.as_deref()) {
+                        if let Err(e) = status::write(
+                            &self.home,
+                            self.state,
+                            &msg,
+                            &self.counters(),
+                            self.current.as_deref(),
+                        ) {
                             log(&format!("status write failed: {e:#}"));
                         }
                         last = std::time::Instant::now();
@@ -496,13 +618,22 @@ impl Worker {
         }
         let mut m = format!("{}, {} events today", self.repo_phrase(), self.events_today);
         let hour = self.seen.written_last_hour(Utc::now());
-        m.push_str(&format!(", {hour}/{} scripts this hour", self.cfg.max_per_hour));
+        m.push_str(&format!(
+            ", {hour}/{} scripts this hour",
+            self.cfg.max_per_hour
+        ));
         if !self.seen.pending.is_empty() {
             m.push_str(&format!(", {} waiting", self.seen.pending.len()));
         }
         match self.last_scan {
-            Some(t) => m.push_str(&format!(", last scan {} s ago", (Utc::now() - t).num_seconds().max(0))),
-            None => m.push_str(&format!(", started {} s ago", (Utc::now() - self.started).num_seconds())),
+            Some(t) => m.push_str(&format!(
+                ", last scan {} s ago",
+                (Utc::now() - t).num_seconds().max(0)
+            )),
+            None => m.push_str(&format!(
+                ", started {} s ago",
+                (Utc::now() - self.started).num_seconds()
+            )),
         }
         self.set(State::Idle, m, None);
     }
@@ -513,11 +644,19 @@ impl Worker {
         if origin == Origin::Template && !self.offline && self.cfg.use_claude {
             self.claude_fallbacks += 1;
         }
-        let words = if origin == Origin::Claude { "words by claude" } else { "template words" };
+        let words = if origin == Origin::Claude {
+            "words by claude"
+        } else {
+            "template words"
+        };
         log(&format!("wrote {} ({}, {words})", s.id, s.kind));
         println!("{}", p.display());
         if s.id != "station-intro" {
-            self.seen.written.push(Written { id: s.id.clone(), at: Utc::now(), text: s.text.clone() });
+            self.seen.written.push(Written {
+                id: s.id.clone(),
+                at: Utc::now(),
+                text: s.text.clone(),
+            });
             self.scripts_written += 1;
         }
         Ok(p)
@@ -542,10 +681,17 @@ impl Worker {
         let mut ids = BTreeSet::new();
         all.retain(|e| ids.insert(e.id.clone()));
         let today = Local::now().date_naive();
-        self.events_today = all.iter().filter(|e| e.ts.with_timezone(&Local).date_naive() == today).count();
+        self.events_today = all
+            .iter()
+            .filter(|e| e.ts.with_timezone(&Local).date_naive() == today)
+            .count();
         self.scans += 1;
         self.last_scan = Some(now);
-        self.last_error = if errors.len() == repos.len().max(1) { errors.first().cloned() } else { None };
+        self.last_error = if errors.len() == repos.len().max(1) {
+            errors.first().cloned()
+        } else {
+            None
+        };
         for e in &errors {
             log(&format!("scan error: {e}"));
         }
@@ -559,14 +705,21 @@ impl Worker {
                     self.seen.mark(e, now);
                 }
                 self.seen.pending.clear();
-                log(&format!("quiet start: {} existing event(s) marked as seen; announcing only what happens from now on", fresh.len()));
+                log(&format!(
+                    "quiet start: {} existing event(s) marked as seen; announcing only what happens from now on",
+                    fresh.len()
+                ));
                 self.save();
                 self.refresh_idle();
                 return;
             }
         }
         // Pending timers: start for new small events, forget ones that vanished.
-        let keys: BTreeSet<String> = fresh.iter().filter(|e| !is_big(e) && e.score >= self.cfg.min_score).map(pending_key).collect();
+        let keys: BTreeSet<String> = fresh
+            .iter()
+            .filter(|e| !is_big(e) && e.score >= self.cfg.min_score)
+            .map(pending_key)
+            .collect();
         self.seen.pending.retain(|k, _| keys.contains(k));
         for k in &keys {
             self.seen.pending.entry(k.clone()).or_insert(now);
@@ -574,7 +727,8 @@ impl Worker {
         let oldest = self.seen.pending.values().min().copied();
         let pacing = Pacing::of(&self.cfg);
         let flush = pacing.flush(self.scans == 1, oldest, now);
-        let budget = (self.cfg.max_per_hour as usize).saturating_sub(self.seen.written_last_hour(now));
+        let budget =
+            (self.cfg.max_per_hour as usize).saturating_sub(self.seen.written_last_hour(now));
         let n_fresh = fresh.len();
         let p = plan(fresh, self.cfg.min_score, budget, flush, pacing);
         let acting = p.singles.len() + p.roundup.len() + p.dropped.len();
@@ -597,7 +751,11 @@ impl Worker {
             if self.stop.load(Ordering::SeqCst) {
                 break;
             }
-            self.set(State::Working, format!("writing: {}", speak::headline(e)), Some(e.id.clone()));
+            self.set(
+                State::Working,
+                format!("writing: {}", speak::headline(e)),
+                Some(e.id.clone()),
+            );
             let g = self.words_gen();
             let (s, origin) = self.with_heartbeat(|| news::news(&g, e, Utc::now()));
             if self.stop.load(Ordering::SeqCst) {
@@ -676,20 +834,42 @@ mod tests {
             false,
             Pacing::default(),
         );
-        assert_eq!(p.singles.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["m", "t"]);
-        assert_eq!(p.roundup.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["b", "w", "c"]);
+        assert_eq!(
+            p.singles.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+            ["m", "t"]
+        );
+        assert_eq!(
+            p.roundup.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+            ["b", "w", "c"]
+        );
         assert_eq!(p.dropped.len(), 1);
         assert!(p.held.is_empty());
     }
 
     #[test]
     fn rate_limit_holds_the_rest() {
-        let p = plan(vec![ev("m1", GitKind::Merge, 90), ev("m2", GitKind::Merge, 91), ev("b", GitKind::NewBranch, 50)], 0, 1, true, Pacing::default());
+        let p = plan(
+            vec![
+                ev("m1", GitKind::Merge, 90),
+                ev("m2", GitKind::Merge, 91),
+                ev("b", GitKind::NewBranch, 50),
+            ],
+            0,
+            1,
+            true,
+            Pacing::default(),
+        );
         assert_eq!(p.singles.len(), 1);
         assert_eq!(p.singles[0].id, "m2");
         assert!(p.roundup.is_empty());
         assert_eq!(p.held.len(), 2);
-        let p = plan(vec![ev("m1", GitKind::Merge, 90)], 0, 0, true, Pacing::default());
+        let p = plan(
+            vec![ev("m1", GitKind::Merge, 90)],
+            0,
+            0,
+            true,
+            Pacing::default(),
+        );
         assert!(p.singles.is_empty() && p.held.len() == 1);
     }
 
@@ -708,8 +888,15 @@ mod tests {
         assert_eq!(p.roundup.len(), 12);
         assert_eq!(p.held.len(), 4);
         let text = speak::template_roundup(&p.roundup);
-        assert_eq!(text.matches("On the t").count() + text.matches("on the t").count(), 6, "{text}");
-        assert!(text.contains("work has begun and one new commit landed"), "{text}");
+        assert_eq!(
+            text.matches("On the t").count() + text.matches("on the t").count(),
+            6,
+            "{text}"
+        );
+        assert!(
+            text.contains("work has begun and one new commit landed"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -721,30 +908,59 @@ mod tests {
         };
         let two = vec![small("a", "track/a"), small("b", "track/b")];
         // Default: 3 needed, two wait.
-        assert!(plan(two.clone(), 0, 5, false, Pacing::default()).roundup.is_empty());
+        assert!(
+            plan(two.clone(), 0, 5, false, Pacing::default())
+                .roundup
+                .is_empty()
+        );
         // roundup_min_events = 2: they go out.
-        let p2 = Pacing { min_events: 2, ..Pacing::default() };
+        let p2 = Pacing {
+            min_events: 2,
+            ..Pacing::default()
+        };
         assert_eq!(plan(two.clone(), 0, 5, false, p2).roundup.len(), 2);
         // roundup_max_branches = 1: one branch now, the other waits.
-        let p1 = Pacing { min_events: 2, max_branches: 1, ..Pacing::default() };
+        let p1 = Pacing {
+            min_events: 2,
+            max_branches: 1,
+            ..Pacing::default()
+        };
         let p = plan(two, 0, 5, false, p1);
         assert_eq!((p.roundup.len(), p.held.len()), (1, 1));
         // roundup_max_wait_minutes: flush once the oldest waited that long.
         let now = Utc::now();
-        let w = Pacing { max_wait_minutes: 30, ..Pacing::default() };
+        let w = Pacing {
+            max_wait_minutes: 30,
+            ..Pacing::default()
+        };
         assert!(!w.flush(false, Some(now - Duration::minutes(29)), now));
         assert!(w.flush(false, Some(now - Duration::minutes(30)), now));
         assert!(!w.flush(false, None, now));
         assert!(w.flush(true, None, now));
-        let zero = Pacing { max_wait_minutes: 0, ..Pacing::default() };
+        let zero = Pacing {
+            max_wait_minutes: 0,
+            ..Pacing::default()
+        };
         assert!(zero.flush(false, Some(now), now));
     }
 
     #[test]
     fn a_lone_small_event_waits_unless_flushed() {
-        let p = plan(vec![ev("b", GitKind::NewBranch, 50)], 0, 5, false, Pacing::default());
+        let p = plan(
+            vec![ev("b", GitKind::NewBranch, 50)],
+            0,
+            5,
+            false,
+            Pacing::default(),
+        );
         assert!(p.roundup.is_empty() && p.held.len() == 1);
-        let p = plan(vec![ev("b", GitKind::NewBranch, 50)], 0, 5, true, Pacing::default());
+        let p = plan(
+            vec![ev("b", GitKind::NewBranch, 50)],
+            0,
+            5,
+            true,
+            Pacing::default(),
+        );
         assert_eq!(p.roundup.len(), 1);
     }
 
@@ -752,7 +968,10 @@ mod tests {
     fn announced_commits_are_not_repeated() {
         let now = Utc::now();
         let mut e = ev("c1", GitKind::Commits, 21);
-        e.commits = vec![("new".into(), "player: add volume".into()), ("old".into(), "player: seek".into())];
+        e.commits = vec![
+            ("new".into(), "player: add volume".into()),
+            ("old".into(), "player: seek".into()),
+        ];
         e.count = 2;
         let mut seen = Seen::default();
         seen.commits.insert("old".into(), now);

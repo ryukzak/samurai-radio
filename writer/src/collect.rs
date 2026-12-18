@@ -57,21 +57,36 @@ pub fn evaluate(events: Vec<Event>, cfg: &Config, now: DateTime<Utc>) -> Result<
             Some(reason) => dropped.push((ev, reason)),
             None => {
                 let (s, reason) = score(&ev, now);
-                kept.push(Scored { event: ev, score: s, reason });
+                kept.push(Scored {
+                    event: ev,
+                    score: s,
+                    reason,
+                });
             }
         }
     }
-    Ok(Evaluated { kept: rank(kept), dropped })
+    Ok(Evaluated {
+        kept: rank(kept),
+        dropped,
+    })
 }
 
 /// Store everything (kept and dropped) with dedupe by id.
 pub fn store_all(store: &Store, ev: &Evaluated, now: DateTime<Utc>) -> Result<InsertStats> {
     let mut st = InsertStats::default();
     for k in &ev.kept {
-        if store.insert(&k.event, now, None, Some((k.score, &k.reason)))? { st.new += 1 } else { st.duplicate += 1 }
+        if store.insert(&k.event, now, None, Some((k.score, &k.reason)))? {
+            st.new += 1
+        } else {
+            st.duplicate += 1
+        }
     }
     for (e, why) in &ev.dropped {
-        if store.insert(e, now, Some(why), None)? { st.new += 1 } else { st.duplicate += 1 }
+        if store.insert(e, now, Some(why), None)? {
+            st.new += 1
+        } else {
+            st.duplicate += 1
+        }
     }
     Ok(st)
 }

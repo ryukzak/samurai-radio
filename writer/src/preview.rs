@@ -15,7 +15,11 @@ pub fn render(ev: &Evaluated, now: DateTime<Utc>, show_dropped: bool) -> String 
     for s in &ev.kept {
         let e = &s.event;
         let whereabouts = e.repo.clone().unwrap_or_else(|| "blog".into());
-        let by = e.actor.as_deref().map(|a| format!(" by {a}")).unwrap_or_default();
+        let by = e
+            .actor
+            .as_deref()
+            .map(|a| format!(" by {a}"))
+            .unwrap_or_default();
         let _ = writeln!(
             o,
             "  {:.2}  {:<18} {:<34} {}{}",
@@ -25,7 +29,13 @@ pub fn render(ev: &Evaluated, now: DateTime<Utc>, show_dropped: bool) -> String 
             truncate(&e.title, 80),
             by
         );
-        let _ = writeln!(o, "        why: {}  |  {}  |  {}", s.reason, ago(e.ts, now), e.url);
+        let _ = writeln!(
+            o,
+            "        why: {}  |  {}  |  {}",
+            s.reason,
+            ago(e.ts, now),
+            e.url
+        );
     }
     let mut by_rule: BTreeMap<String, usize> = BTreeMap::new();
     for (_, why) in &ev.dropped {
@@ -42,7 +52,14 @@ pub fn render(ev: &Evaluated, now: DateTime<Utc>, show_dropped: bool) -> String 
     if show_dropped {
         for (e, why) in &ev.dropped {
             let whereabouts = e.repo.clone().unwrap_or_else(|| "blog".into());
-            let _ = writeln!(o, "  -  {:<18} {:<34} {}  <- {}", e.kind.as_str(), truncate(&whereabouts, 34), truncate(&e.title, 70), why);
+            let _ = writeln!(
+                o,
+                "  -  {:<18} {:<34} {}  <- {}",
+                e.kind.as_str(),
+                truncate(&whereabouts, 34),
+                truncate(&e.title, 70),
+                why
+            );
         }
     } else if !ev.dropped.is_empty() {
         let _ = writeln!(o, "  (add --show-dropped to list them)");
@@ -52,21 +69,43 @@ pub fn render(ev: &Evaluated, now: DateTime<Utc>, show_dropped: bool) -> String 
 
 /// Fetch the last `days` live (GitHub via gh, blog via HTTP), filter, score, render.
 /// Nothing is stored. Returns the evaluation too, for `--json`.
-pub fn live(cfg: &crate::config::Config, days: u32, now: DateTime<Utc>) -> anyhow::Result<(Evaluated, Vec<String>)> {
+pub fn live(
+    cfg: &crate::config::Config,
+    days: u32,
+    now: DateTime<Utc>,
+) -> anyhow::Result<(Evaluated, Vec<String>)> {
     let since = now - chrono::Duration::days(days as i64);
-    let got = crate::collect::collect_all(&crate::gh::GhCli, &crate::collect::http_feed, cfg, since, since);
+    let got = crate::collect::collect_all(
+        &crate::gh::GhCli,
+        &crate::collect::http_feed,
+        cfg,
+        since,
+        since,
+    );
     let ev = crate::collect::evaluate(got.events, cfg, now)?;
     Ok((ev, got.warnings))
 }
 
 pub fn header(cfg: &crate::config::Config, days: u32, now: DateTime<Utc>) -> String {
     let since = now - chrono::Duration::days(days as i64);
-    let blog = if cfg.blog.enabled && !cfg.blog.feed_url.is_empty() { cfg.blog.feed_url.as_str() } else { "off" };
+    let blog = if cfg.blog.enabled && !cfg.blog.feed_url.is_empty() {
+        cfg.blog.feed_url.as_str()
+    } else {
+        "off"
+    };
     format!(
         "Preview: last {days} days ({} .. {} UTC)\n  repos: {}\n  orgs (new repos): {}\n  blog: {blog}\n",
         since.format("%Y-%m-%d %H:%M"),
         now.format("%Y-%m-%d %H:%M"),
-        if cfg.github.repos.is_empty() { "(none)".to_string() } else { cfg.github.repos.join(", ") },
-        if cfg.github.orgs.is_empty() { "(none)".to_string() } else { cfg.github.orgs.join(", ") },
+        if cfg.github.repos.is_empty() {
+            "(none)".to_string()
+        } else {
+            cfg.github.repos.join(", ")
+        },
+        if cfg.github.orgs.is_empty() {
+            "(none)".to_string()
+        } else {
+            cfg.github.orgs.join(", ")
+        },
     )
 }

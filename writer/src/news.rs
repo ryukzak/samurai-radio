@@ -58,7 +58,14 @@ impl Gen {
     /// Claude text, or the template when offline / on any failure (reason goes to stderr).
     /// With a `phrase` pick the text ends with that language's phrase (claude's own when it is
     /// usable, else the vetted one). Claude's text must contain every `required` string verbatim.
-    pub(crate) fn text(&self, prompt: &str, target_seconds: f64, fallback: String, phrase: Option<Pick>, required: &[&str]) -> (String, Origin) {
+    pub(crate) fn text(
+        &self,
+        prompt: &str,
+        target_seconds: f64,
+        fallback: String,
+        phrase: Option<Pick>,
+        required: &[&str],
+    ) -> (String, Origin) {
         let vetted = |t: String| match phrase {
             Some(p) => lang::with_phrase(&t, p.phrase),
             None => t,
@@ -76,13 +83,19 @@ impl Gen {
                 let (body, said) = lang::split_phrase(&raw);
                 match speak::sanitize(&body, target_seconds) {
                     Some(t) if required.iter().all(|r| t.contains(r)) => match phrase {
-                        Some(p) => match said.as_deref().and_then(|x| lang::clean_phrase(p.lang, x)) {
-                            Some(own) => (lang::with_phrase(&t, &own), Origin::Claude),
-                            None => {
-                                eprintln!("  claude's {} phrase unusable ({:?}), using a vetted one", p.lang.code(), said.unwrap_or_default());
-                                (lang::with_phrase(&t, p.phrase), Origin::Claude)
+                        Some(p) => {
+                            match said.as_deref().and_then(|x| lang::clean_phrase(p.lang, x)) {
+                                Some(own) => (lang::with_phrase(&t, &own), Origin::Claude),
+                                None => {
+                                    eprintln!(
+                                        "  claude's {} phrase unusable ({:?}), using a vetted one",
+                                        p.lang.code(),
+                                        said.unwrap_or_default()
+                                    );
+                                    (lang::with_phrase(&t, p.phrase), Origin::Claude)
+                                }
                             }
-                        },
+                        }
                         None => (t, Origin::Claude),
                     },
                     Some(_) => {
@@ -90,7 +103,9 @@ impl Gen {
                         (vetted(fallback), Origin::Template)
                     }
                     None => {
-                        eprintln!("  claude reply unusable (empty or too long), using the template");
+                        eprintln!(
+                            "  claude reply unusable (empty or too long), using the template"
+                        );
                         (vetted(fallback), Origin::Template)
                     }
                 }
@@ -118,7 +133,10 @@ fn with_recent(prompt: &str, recent: &[String]) -> String {
          turns of phrase (vary the greeting, the hook and the hand-back to the music):"
     );
     for r in recent {
-        p.push_str(&format!("\n- \"{}\"", crate::util::truncate(&crate::util::one_line(r), 400)));
+        p.push_str(&format!(
+            "\n- \"{}\"",
+            crate::util::truncate(&crate::util::one_line(r), 400)
+        ));
     }
     p
 }
@@ -169,10 +187,20 @@ pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Origin) 
             target,
             part.english(),
             speak::join_and(&names.iter().map(|s| s.to_string()).collect::<Vec<_>>()),
-            greetings.iter().map(|g| format!("\"{g}\"")).collect::<Vec<_>>().join(" "),
+            greetings
+                .iter()
+                .map(|g| format!("\"{g}\""))
+                .collect::<Vec<_>>()
+                .join(" "),
         )
     };
-    let (text, origin) = g.text(&prompt, target, lang::intro_template(&g.languages, part), None, &greetings);
+    let (text, origin) = g.text(
+        &prompt,
+        target,
+        lang::intro_template(&g.languages, part),
+        None,
+        &greetings,
+    );
     let s = Script {
         v: 1,
         id: "station-intro".into(),
@@ -183,7 +211,10 @@ pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Origin) 
         expires_at: ts(now + Duration::days(365)),
         target_seconds: target,
         text,
-        sources: vec![Source { kind: "station".into(), title: "Station ident".into() }],
+        sources: vec![Source {
+            kind: "station".into(),
+            title: "Station ident".into(),
+        }],
     };
     (s, origin)
 }
@@ -191,16 +222,37 @@ pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Origin) 
 /// The prompt facts for one event: speakable names and cleaned subjects only (no SHAs, no paths).
 pub fn news_prompt(e: &GitEvent, target: f64, now: DateTime<Utc>) -> String {
     let what = match e.kind {
-        GitKind::Merge => format!("{} was merged into the main line ({} commits).", speak::speak_subject(e), e.count),
+        GitKind::Merge => format!(
+            "{} was merged into the main line ({} commits).",
+            speak::speak_subject(e),
+            e.count
+        ),
         GitKind::Tag => format!("A new release tag was made: {}.", speak::speak_subject(e)),
         GitKind::NewBranch => format!("Work began on a new branch: {}.", speak::speak_subject(e)),
-        GitKind::Worktree => format!("A new worktree (a separate workbench) was set up for {}.", speak::speak_subject(e)),
-        GitKind::Commits => format!("{} new commits landed on {}.", e.count, speak::speak_subject(e)),
+        GitKind::Worktree => format!(
+            "A new worktree (a separate workbench) was set up for {}.",
+            speak::speak_subject(e)
+        ),
+        GitKind::Commits => format!(
+            "{} new commits landed on {}.",
+            e.count,
+            speak::speak_subject(e)
+        ),
     };
     let hl = speak::highlights(e, 5);
-    let changes = if hl.is_empty() { String::new() } else { format!("\nWhat changed (commit subjects):\n- {}", hl.join("\n- ")) };
+    let changes = if hl.is_empty() {
+        String::new()
+    } else {
+        format!("\nWhat changed (commit subjects):\n- {}", hl.join("\n- "))
+    };
     let hours = (now - e.ts).num_hours();
-    let when = if hours < 1 { "within the last hour".to_string() } else if hours < 48 { format!("about {hours} hours ago") } else { format!("{} days ago", hours / 24) };
+    let when = if hours < 1 {
+        "within the last hour".to_string()
+    } else if hours < 48 {
+        format!("about {hours} hours ago")
+    } else {
+        format!("{} days ago", hours / 24)
+    };
     format!(
         "Write a {kind} radio news bulletin of at most {words} words ({target} seconds read aloud) \
          about this event in the Samurai workshop's code repository (the workshop is where Samurai \
@@ -209,7 +261,11 @@ pub fn news_prompt(e: &GitEvent, target: f64, now: DateTime<Utc>) -> String {
          Open like a 1930s newsreader (\"Flash!\", \"This just in from the Samurai workshop\"), \
          turn one or two of the changes into plain words a listener understands, and close by \
          handing back to the music.",
-        kind = if kind_for(e) == "breaking" { "breaking" } else { "short roundup" },
+        kind = if kind_for(e) == "breaking" {
+            "breaking"
+        } else {
+            "short roundup"
+        },
         words = words_for(target),
     )
 }
@@ -223,8 +279,16 @@ pub(crate) fn kind_for(e: &GitEvent) -> &'static str {
 
 pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Origin) {
     let breaking = kind_for(e) == "breaking";
-    let target = g.target_seconds.unwrap_or(if breaking { 18.0 } else { 20.0 });
-    let (text, origin) = g.text(&news_prompt(e, target, now), target, speak::template_news(e), g.phrase_for(&e.id), &[]);
+    let target = g
+        .target_seconds
+        .unwrap_or(if breaking { 18.0 } else { 20.0 });
+    let (text, origin) = g.text(
+        &news_prompt(e, target, now),
+        target,
+        speak::template_news(e),
+        g.phrase_for(&e.id),
+        &[],
+    );
     let s = Script {
         v: 1,
         id: e.id.clone(),
@@ -234,7 +298,10 @@ pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Origin) {
         expires_at: ts(now + Duration::days(3)),
         target_seconds: target,
         text,
-        sources: vec![Source { kind: "git".into(), title: e.title.clone() }],
+        sources: vec![Source {
+            kind: "git".into(),
+            title: e.title.clone(),
+        }],
     };
     (s, origin)
 }
@@ -243,7 +310,14 @@ pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Origin) {
 pub type Written = (PathBuf, Origin);
 
 /// Read the repo, write up to `max` news scripts. Returns (all events, written paths).
-pub fn git_news(g: &Gen, repo: &Path, since: DateTime<Utc>, max: usize, out_dir: &Path, now: DateTime<Utc>) -> Result<(Vec<GitEvent>, Vec<Written>)> {
+pub fn git_news(
+    g: &Gen,
+    repo: &Path,
+    since: DateTime<Utc>,
+    max: usize,
+    out_dir: &Path,
+    now: DateTime<Utc>,
+) -> Result<(Vec<GitEvent>, Vec<Written>)> {
     let r = Repo::open(repo)?;
     let events = r.events(since, now)?;
     let mut written = Vec::new();
@@ -268,7 +342,12 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Ori
     ids.sort();
     let mut h = Sha256::new();
     h.update(ids.join("\0").as_bytes());
-    let hex: String = h.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let hex: String = h
+        .finalize()
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect();
     let facts = speak::roundup_facts(events);
     let prompt = format!(
         "Write a short radio news roundup of at most {words} words ({target} seconds read aloud) \
@@ -279,7 +358,13 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Ori
         words = words_for(target),
     );
     let id = format!("git-roundup-{hex}");
-    let (text, origin) = g.text(&prompt, target, speak::template_roundup(events), g.phrase_for(&id), &[]);
+    let (text, origin) = g.text(
+        &prompt,
+        target,
+        speak::template_roundup(events),
+        g.phrase_for(&id),
+        &[],
+    );
     let s = Script {
         v: 1,
         id,
@@ -289,7 +374,13 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Ori
         expires_at: ts(now + Duration::days(3)),
         target_seconds: target,
         text,
-        sources: events.iter().map(|e| Source { kind: "git".into(), title: e.title.clone() }).collect(),
+        sources: events
+            .iter()
+            .map(|e| Source {
+                kind: "git".into(),
+                title: e.title.clone(),
+            })
+            .collect(),
     };
     (s, origin)
 }

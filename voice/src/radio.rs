@@ -106,7 +106,10 @@ pub fn apply(input: &Path, output: &Path, tempo: Option<f64>) -> Result<()> {
     let sig = SIGNAL.load(Ordering::SeqCst);
     if sig != 0 {
         let _ = std::fs::remove_file(&tmp);
-        eprintln!("radio: interrupted by signal {sig}; {} not written", output.display());
+        eprintln!(
+            "radio: interrupted by signal {sig}; {} not written",
+            output.display()
+        );
         std::process::exit(128 + sig);
     }
     if !status.success() {
@@ -133,7 +136,12 @@ mod tests {
     #[test]
     fn loudness_target_replaces_only_the_loudnorm_level() {
         let g = filter_graph_lufs(Some(1.05), -18.0).unwrap();
-        assert_eq!(g, RESEARCH_GRAPH.replace("[0:a]", "[0:a]atempo=1.05,").replace("loudnorm=I=-16:", "loudnorm=I=-18:"));
+        assert_eq!(
+            g,
+            RESEARCH_GRAPH
+                .replace("[0:a]", "[0:a]atempo=1.05,")
+                .replace("loudnorm=I=-16:", "loudnorm=I=-18:")
+        );
         assert_eq!(filter_graph_lufs(None, -16.0).unwrap(), RESEARCH_GRAPH);
     }
 
@@ -147,9 +155,19 @@ mod tests {
 
     #[test]
     fn args_have_inputs_in_order_and_wav_output() {
-        let a = ffmpeg_args(&PathBuf::from("in put.wav"), &PathBuf::from("out.wav.tmp"), None).unwrap();
+        let a = ffmpeg_args(
+            &PathBuf::from("in put.wav"),
+            &PathBuf::from("out.wav.tmp"),
+            None,
+        )
+        .unwrap();
         // Paths are separate argv entries, so spaces need no quoting.
-        let i_positions: Vec<_> = a.iter().enumerate().filter(|(_, s)| *s == "-i").map(|(i, _)| i).collect();
+        let i_positions: Vec<_> = a
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| *s == "-i")
+            .map(|(i, _)| i)
+            .collect();
         assert_eq!(i_positions.len(), 4);
         assert_eq!(a[i_positions[0] + 1], "in put.wav");
         assert_eq!(a[i_positions[1] + 1], HISS_SRC);
@@ -162,7 +180,10 @@ mod tests {
         assert!(a.contains(&"-y".to_string()));
         assert!(a.contains(&"-nostdin".to_string()));
         let n = a.len();
-        assert_eq!(a[n - 5..],["-c:a", "pcm_s16le", "-f", "wav", "out.wav.tmp"].map(String::from)[..]);
+        assert_eq!(
+            a[n - 5..],
+            ["-c:a", "pcm_s16le", "-f", "wav", "out.wav.tmp"].map(String::from)[..]
+        );
         let fc = a.iter().position(|s| s == "-filter_complex").unwrap();
         assert_eq!(a[fc + 1], RESEARCH_GRAPH);
     }

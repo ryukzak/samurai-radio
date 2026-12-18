@@ -100,7 +100,10 @@ impl Store {
     }
 
     pub fn count(&self) -> Result<usize> {
-        Ok(self.conn.query_row("SELECT COUNT(*) FROM events", [], |r| r.get::<_, i64>(0))? as usize)
+        Ok(self
+            .conn
+            .query_row("SELECT COUNT(*) FROM events", [], |r| r.get::<_, i64>(0))?
+            as usize)
     }
 
     /// Events with `ts >= since`, newest first.
@@ -129,7 +132,22 @@ impl Store {
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (id, source, kind, repo, actor, title, url, ts, labels, summary, seen_at, drop_reason, score, score_reason) = row?;
+            let (
+                id,
+                source,
+                kind,
+                repo,
+                actor,
+                title,
+                url,
+                ts,
+                labels,
+                summary,
+                seen_at,
+                drop_reason,
+                score,
+                score_reason,
+            ) = row?;
             let parse = |s: &str| DateTime::parse_from_rfc3339(s).map(|d| d.with_timezone(&Utc));
             out.push(Row {
                 event: Event {
@@ -154,7 +172,10 @@ impl Store {
     }
 
     pub fn get_meta(&self, key: &str) -> Result<Option<String>> {
-        Ok(self.conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).optional()?)
+        Ok(self
+            .conn
+            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+            .optional()?)
     }
 
     pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {

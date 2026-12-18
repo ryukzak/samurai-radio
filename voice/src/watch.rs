@@ -32,7 +32,9 @@ fn mtime(p: &Path) -> Option<SystemTime> {
 /// Segments written today (local time), so the counter survives a restart.
 fn segments_today(dir: &Path) -> u32 {
     let today = Local::now().date_naive();
-    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return 0;
+    };
     rd.filter_map(|e| e.ok())
         .filter(|e| e.file_name().to_string_lossy().ends_with(".segment.json"))
         .filter_map(|e| mtime(&e.path()))
@@ -46,7 +48,11 @@ pub fn run(home: &Path, opts: Opts) -> Result<()> {
     std::fs::create_dir_all(home.join("scripts"))?;
     let status = Shared::new(home, segments_today(&segments));
     status.write();
-    crate::log(&format!("voice worker pid {} watching {}", std::process::id(), home.join("scripts").display()));
+    crate::log(&format!(
+        "voice worker pid {} watching {}",
+        std::process::id(),
+        home.join("scripts").display()
+    ));
 
     let beat = status.clone();
     let stop = status.clone();
@@ -55,7 +61,12 @@ pub fn run(home: &Path, opts: Opts) -> Result<()> {
         HEARTBEAT,
         move || beat.update(|_| {}),
         move |sig| {
-            let cur = stop.inner.lock().unwrap_or_else(|e| e.into_inner()).current.clone();
+            let cur = stop
+                .inner
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .current
+                .clone();
             if let Some((id, _)) = &cur {
                 render::remove_tmp(&seg_dir, id);
             }
@@ -64,7 +75,11 @@ pub fn run(home: &Path, opts: Opts) -> Result<()> {
                 s.current = None;
                 s.note = format!("stopped by signal {sig}");
             });
-            crate::log(&format!("signal {sig}: stopped{}", cur.map(|(id, _)| format!(" (abandoned {id})")).unwrap_or_default()));
+            crate::log(&format!(
+                "signal {sig}: stopped{}",
+                cur.map(|(id, _)| format!(" (abandoned {id})"))
+                    .unwrap_or_default()
+            ));
         },
         |_| 0,
     );
@@ -101,10 +116,7 @@ pub fn run(home: &Path, opts: Opts) -> Result<()> {
         let queue: Vec<(PathBuf, script::Script)> = plan
             .queue
             .into_iter()
-            .filter(|(p, s)| match failed.get(&s.id) {
-                Some(t) if *t == mtime(p) => false,
-                _ => true,
-            })
+            .filter(|(p, s)| !matches!(failed.get(&s.id), Some(t) if *t == mtime(p)))
             .collect();
         let Some((path, next)) = queue.first().cloned() else {
             if opts.exit_when_idle {
@@ -126,7 +138,11 @@ pub fn run(home: &Path, opts: Opts) -> Result<()> {
         let c = cfg.config.clone();
         crate::log(&format!(
             "render {} (kind {}, priority {}, voice {}, {} queued after it)",
-            next.id, next.kind.as_str(), next.priority, c.voice, waiting
+            next.id,
+            next.kind.as_str(),
+            next.priority,
+            c.voice,
+            waiting
         ));
         let t = Instant::now();
         let result = render::render_script(&mut engine, &next, &c, &segments);
@@ -149,7 +165,10 @@ pub fn run(home: &Path, opts: Opts) -> Result<()> {
                 });
             }
             Err(e) => {
-                crate::log(&format!("FAILED {}: {e:#} (skipped until the script changes)", next.id));
+                crate::log(&format!(
+                    "FAILED {}: {e:#} (skipped until the script changes)",
+                    next.id
+                ));
                 render::remove_tmp(&segments, &next.id);
                 failed.insert(next.id.clone(), mtime(&path));
                 status.update(|s| {

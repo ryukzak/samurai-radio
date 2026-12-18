@@ -20,7 +20,10 @@ pub fn trim_silence(samples: &[f32], rate: u32, threshold: f32, keep_ms: u32) ->
     let Some(first) = samples.iter().position(|x| x.abs() >= threshold) else {
         return Vec::new();
     };
-    let last = samples.iter().rposition(|x| x.abs() >= threshold).unwrap_or(first);
+    let last = samples
+        .iter()
+        .rposition(|x| x.abs() >= threshold)
+        .unwrap_or(first);
     let keep = ms_to_samples(keep_ms, rate);
     let start = first.saturating_sub(keep);
     let end = (last + 1 + keep).min(samples.len());
@@ -43,7 +46,10 @@ pub fn fade_edges(samples: &mut [f32], rate: u32, ms: u32) {
 
 /// Concatenate rendered chunks, each followed by its pause in milliseconds.
 pub fn join(parts: &[(Vec<f32>, u32)], rate: u32) -> Vec<f32> {
-    let total: usize = parts.iter().map(|(s, p)| s.len() + ms_to_samples(*p, rate)).sum();
+    let total: usize = parts
+        .iter()
+        .map(|(s, p)| s.len() + ms_to_samples(*p, rate))
+        .sum();
     let mut out = Vec::with_capacity(total);
     for (s, pause) in parts {
         out.extend_from_slice(s);
@@ -71,7 +77,11 @@ pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
     let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
     let na = a.iter().map(|x| x * x).sum::<f32>().sqrt();
     let nb = b.iter().map(|x| x * x).sum::<f32>().sqrt();
-    if na == 0.0 || nb == 0.0 { 0.0 } else { dot / (na * nb) }
+    if na == 0.0 || nb == 0.0 {
+        0.0
+    } else {
+        dot / (na * nb)
+    }
 }
 
 /// Write mono 16-bit PCM WAV via `<path>.tmp` + rename.
@@ -113,7 +123,10 @@ mod tests {
 
     #[test]
     fn tmp_path_appends_suffix() {
-        assert_eq!(tmp_path(Path::new("/a/b/out.wav")), PathBuf::from("/a/b/out.wav.tmp"));
+        assert_eq!(
+            tmp_path(Path::new("/a/b/out.wav")),
+            PathBuf::from("/a/b/out.wav.tmp")
+        );
     }
 
     #[test]

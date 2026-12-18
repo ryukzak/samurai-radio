@@ -19,7 +19,11 @@ fn git(dir: &Path, args: &[&str]) {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .unwrap();
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 fn commit(dir: &Path, file: &str, msg: &str) {
@@ -42,13 +46,30 @@ fn workshop(root: &Path) -> std::path::PathBuf {
     commit(&repo, "playlist.rs", "player: playlist panel with resume");
     commit(&repo, "CHECKPOINT", "player: P2 checkpoint report");
     git(&repo, &["checkout", "-q", "master"]);
-    git(&repo, &["merge", "-q", "--no-ff", "-m", "Merge track/player: seek, playlist, resume (approved)", "track/player"]);
+    git(
+        &repo,
+        &[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "Merge track/player: seek, playlist, resume (approved)",
+            "track/player",
+        ],
+    );
     commit(&repo, "contracts", "contracts: add git source type");
     git(&repo, &["tag", "-a", "v0.1.0", "-m", "First on-air build"]);
     git(&repo, &["branch", "track/voice"]);
     let wt = root.join("wt-voice");
-    git(&repo, &["worktree", "add", "-q", wt.to_str().unwrap(), "track/voice"]);
-    commit(&wt, "voice.rs", "voice: announcer voice deadbeefcafe1234 on Metal");
+    git(
+        &repo,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), "track/voice"],
+    );
+    commit(
+        &wt,
+        "voice.rs",
+        "voice: announcer voice deadbeefcafe1234 on Metal",
+    );
     // Uncommitted work must never reach the news.
     std::fs::write(wt.join("secret.txt"), "TOP SECRET draft").unwrap();
     repo
@@ -59,9 +80,18 @@ fn finds_every_kind_of_event_and_ranks_the_merge_first() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = workshop(tmp.path());
     let now = Utc::now() + Duration::minutes(1);
-    let ev = Repo::open(&repo).unwrap().events(now - Duration::days(7), now).unwrap();
+    let ev = Repo::open(&repo)
+        .unwrap()
+        .events(now - Duration::days(7), now)
+        .unwrap();
     let kinds: Vec<GitKind> = ev.iter().map(|e| e.kind).collect();
-    for k in [GitKind::Merge, GitKind::Tag, GitKind::NewBranch, GitKind::Worktree, GitKind::Commits] {
+    for k in [
+        GitKind::Merge,
+        GitKind::Tag,
+        GitKind::NewBranch,
+        GitKind::Worktree,
+        GitKind::Commits,
+    ] {
         assert!(kinds.contains(&k), "missing {k:?} in {kinds:?}");
     }
     assert_eq!(ev[0].kind, GitKind::Merge);
@@ -70,10 +100,24 @@ fn finds_every_kind_of_event_and_ranks_the_merge_first() {
     assert_eq!(ev[1].kind, GitKind::Tag);
     let voice: Vec<_> = ev.iter().filter(|e| e.subject == "track/voice").collect();
     assert!(voice.iter().any(|e| e.kind == GitKind::Worktree));
-    assert!(voice.iter().any(|e| e.kind == GitKind::Commits && e.count == 1));
-    assert!(ev.iter().all(|e| e.details.iter().all(|d| !d.contains("SECRET"))));
+    assert!(
+        voice
+            .iter()
+            .any(|e| e.kind == GitKind::Commits && e.count == 1)
+    );
+    assert!(
+        ev.iter()
+            .all(|e| e.details.iter().all(|d| !d.contains("SECRET")))
+    );
     // Nothing in a window that ends before the repo existed.
-    assert!(Repo::open(&repo).unwrap().events(now - Duration::days(30), now).unwrap().len() == ev.len());
+    assert!(
+        Repo::open(&repo)
+            .unwrap()
+            .events(now - Duration::days(30), now)
+            .unwrap()
+            .len()
+            == ev.len()
+    );
     let ids: std::collections::HashSet<_> = ev.iter().map(|e| e.id.clone()).collect();
     assert_eq!(ids.len(), ev.len(), "ids are unique");
 }
@@ -84,8 +128,18 @@ fn ids_are_stable_across_runs() {
     let repo = workshop(tmp.path());
     let now = Utc::now() + Duration::minutes(1);
     let r = Repo::open(&repo).unwrap();
-    let a: Vec<String> = r.events(now - Duration::days(7), now).unwrap().into_iter().map(|e| e.id).collect();
-    let b: Vec<String> = r.events(now - Duration::days(7), now).unwrap().into_iter().map(|e| e.id).collect();
+    let a: Vec<String> = r
+        .events(now - Duration::days(7), now)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.id)
+        .collect();
+    let b: Vec<String> = r
+        .events(now - Duration::days(7), now)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.id)
+        .collect();
     assert_eq!(a, b);
 }
 
@@ -94,7 +148,10 @@ fn offline_scripts_are_speakable_and_valid() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = workshop(tmp.path());
     let out = tmp.path().join("scripts");
-    let g = Gen { offline: true, ..Default::default() };
+    let g = Gen {
+        offline: true,
+        ..Default::default()
+    };
     let now = Utc::now() + Duration::minutes(1);
 
     let (intro, o) = news::intro(&g, now);
@@ -109,14 +166,16 @@ fn offline_scripts_are_speakable_and_valid() {
     for p in &all {
         let name = p.file_name().unwrap().to_str().unwrap();
         assert!(name.ends_with(".script.json"));
-        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
         check_script_v1(&v);
         let text = v["text"].as_str().unwrap();
         for bad in ["track/", "deadbeef", "#", "*", "`", "SECRET"] {
             assert!(!text.contains(bad), "{bad:?} in {text:?}");
         }
     }
-    let merge: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&all[1]).unwrap()).unwrap();
+    let merge: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&all[1]).unwrap()).unwrap();
     assert_eq!(merge["kind"], "breaking");
     assert_eq!(merge["sources"][0]["type"], "git");
     let t = merge["text"].as_str().unwrap();
@@ -125,18 +184,43 @@ fn offline_scripts_are_speakable_and_valid() {
     assert!(t.contains("three commits"), "{t}");
     assert!(!t.contains("approved"), "{t}");
     // No temp files left behind.
-    assert!(std::fs::read_dir(&out).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".tmp")));
+    assert!(
+        std::fs::read_dir(&out).unwrap().all(|e| !e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".tmp"))
+    );
 }
 
 /// The parts of contracts/script.v1.schema.json a Rust test can check without Python
 /// (the Makefile also runs contracts/validate.py over real output).
 fn check_script_v1(v: &serde_json::Value) {
     let o = v.as_object().unwrap();
-    let allowed = ["v", "id", "kind", "priority", "created_at", "expires_at", "target_seconds", "text", "sources"];
-    assert!(o.keys().all(|k| allowed.contains(&k.as_str())), "extra keys: {o:?}");
+    let allowed = [
+        "v",
+        "id",
+        "kind",
+        "priority",
+        "created_at",
+        "expires_at",
+        "target_seconds",
+        "text",
+        "sources",
+    ];
+    assert!(
+        o.keys().all(|k| allowed.contains(&k.as_str())),
+        "extra keys: {o:?}"
+    );
     assert_eq!(v["v"], 1);
     let id = v["id"].as_str().unwrap();
-    assert!(id.len() <= 120 && id.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)), "{id}");
+    assert!(
+        id.len() <= 120
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)),
+        "{id}"
+    );
     assert!(["breaking", "roundup", "aside", "station_id"].contains(&v["kind"].as_str().unwrap()));
     let pr = v["priority"].as_u64().unwrap();
     assert!(pr <= 100);
@@ -148,7 +232,10 @@ fn check_script_v1(v: &serde_json::Value) {
     let text = v["text"].as_str().unwrap();
     assert!(!text.is_empty() && text.chars().count() <= 4000);
     for s in v["sources"].as_array().unwrap() {
-        assert!(["git", "github", "blog", "discord", "calendar", "station"].contains(&s["type"].as_str().unwrap()));
+        assert!(
+            ["git", "github", "blog", "discord", "calendar", "station"]
+                .contains(&s["type"].as_str().unwrap())
+        );
     }
 }
 
@@ -157,20 +244,51 @@ fn intro_greets_the_configured_languages_and_news_carries_the_seeded_phrase() {
     use radio_writer::lang::{self, DayPart, Lang};
     let now = Utc::now();
     // Spanish only, morning: English, the Spanish greeting, English again; no Cyrillic.
-    let g = Gen { offline: true, languages: vec![Lang::Es], ..Default::default() };
+    let g = Gen {
+        offline: true,
+        languages: vec![Lang::Es],
+        ..Default::default()
+    };
     let (s, _) = news::intro_at(&g, now, DayPart::Morning);
-    assert!(s.text.starts_with("Good morning, ladies and gentlemen! ¡Buenos días, amigos! This is Samurai Radio"), "{}", s.text);
-    assert!(!s.text.chars().any(|c| ('а'..='я').contains(&c.to_lowercase().next().unwrap())));
+    assert!(
+        s.text.starts_with(
+            "Good morning, ladies and gentlemen! ¡Buenos días, amigos! This is Samurai Radio"
+        ),
+        "{}",
+        s.text
+    );
+    assert!(
+        !s.text
+            .chars()
+            .any(|c| ('а'..='я').contains(&c.to_lowercase().next().unwrap()))
+    );
     // Both, afternoon, in the configured order.
-    let g = Gen { offline: true, languages: vec![Lang::Ru, Lang::Es], ..Default::default() };
+    let g = Gen {
+        offline: true,
+        languages: vec![Lang::Ru, Lang::Es],
+        ..Default::default()
+    };
     let (s, _) = news::intro_at(&g, now, DayPart::Afternoon);
-    assert!(s.text.contains("Добрый день, друзья! ¡Buenas tardes, amigos!"), "{}", s.text);
+    assert!(
+        s.text
+            .contains("Добрый день, друзья! ¡Buenas tardes, amigos!"),
+        "{}",
+        s.text
+    );
 
     // News: the phrase decision follows the script id; offline it is a vetted phrase on its own paragraph.
     let tmp = tempfile::tempdir().unwrap();
     let repo = workshop(tmp.path());
-    let events = Repo::open(&repo).unwrap().events(now - Duration::days(7), now).unwrap();
-    let g = Gen { offline: true, languages: vec![Lang::Ru, Lang::Es], phrase_chance: 0.5, ..Default::default() };
+    let events = Repo::open(&repo)
+        .unwrap()
+        .events(now - Duration::days(7), now)
+        .unwrap();
+    let g = Gen {
+        offline: true,
+        languages: vec![Lang::Ru, Lang::Es],
+        phrase_chance: 0.5,
+        ..Default::default()
+    };
     let mut with = 0;
     for e in &events {
         let (s, _) = news::news(&g, e, now);
@@ -185,10 +303,27 @@ fn intro_greets_the_configured_languages_and_news_carries_the_seeded_phrase() {
             None => assert!(!s.text.contains("\n\n"), "{}", s.text),
         }
     }
-    eprintln!("{with} of {} offline news scripts carry a phrase at chance 0.5", events.len());
+    eprintln!(
+        "{with} of {} offline news scripts carry a phrase at chance 0.5",
+        events.len()
+    );
     // Chance 0: never; chance 1: always.
-    let never = Gen { phrase_chance: 0.0, ..Gen { offline: true, languages: vec![Lang::Ru], ..Default::default() } };
-    let always = Gen { phrase_chance: 1.0, ..Gen { offline: true, languages: vec![Lang::Ru], ..Default::default() } };
+    let never = Gen {
+        phrase_chance: 0.0,
+        ..Gen {
+            offline: true,
+            languages: vec![Lang::Ru],
+            ..Default::default()
+        }
+    };
+    let always = Gen {
+        phrase_chance: 1.0,
+        ..Gen {
+            offline: true,
+            languages: vec![Lang::Ru],
+            ..Default::default()
+        }
+    };
     for e in &events {
         assert!(!news::news(&never, e, now).0.text.contains("\n\n"));
         let t = news::news(&always, e, now).0.text;

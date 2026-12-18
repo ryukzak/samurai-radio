@@ -84,7 +84,11 @@ impl Lang {
 pub fn parse_languages(s: &str) -> (Vec<Lang>, Vec<String>) {
     let mut out = Vec::new();
     let mut unknown = Vec::new();
-    for c in s.split([',', ' ', ';']).map(str::trim).filter(|c| !c.is_empty()) {
+    for c in s
+        .split([',', ' ', ';'])
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+    {
         match Lang::from_code(c) {
             Some(l) if !out.contains(&l) => out.push(l),
             Some(_) => {}
@@ -131,7 +135,9 @@ pub fn intro_template(langs: &[Lang], part: DayPart) -> String {
         s.push(' ');
         s.push_str(l.greeting(part));
     }
-    s.push_str(" This is Samurai Radio, bringing you the latest from the workshop. ... Stay tuned!");
+    s.push_str(
+        " This is Samurai Radio, bringing you the latest from the workshop. ... Stay tuned!",
+    );
     s
 }
 
@@ -168,13 +174,21 @@ pub fn pick(id: &str, langs: &[Lang], chance: f64) -> Option<Pick> {
 
 /// Claude's phrase, if it is short, in the right alphabet and properly punctuated.
 pub fn clean_phrase(lang: Lang, raw: &str) -> Option<String> {
-    let t = raw.trim().trim_matches(|c: char| c == '"' || c == '\'' || c == '\u{201c}' || c == '\u{201d}' || c == '«' || c == '»').trim();
+    let t = raw
+        .trim()
+        .trim_matches(|c: char| {
+            c == '"' || c == '\'' || c == '\u{201c}' || c == '\u{201d}' || c == '«' || c == '»'
+        })
+        .trim();
     let t: String = t.split_whitespace().collect::<Vec<_>>().join(" ");
     let words = t.split_whitespace().count();
     if words == 0 || words > 5 || t.chars().count() > 60 {
         return None;
     }
-    if !t.chars().all(|c| lang.letter_ok(c) || c == ' ' || ",.!?¡¿-".contains(c)) {
+    if !t
+        .chars()
+        .all(|c| lang.letter_ok(c) || c == ' ' || ",.!?¡¿-".contains(c))
+    {
         return None;
     }
     if !t.chars().any(|c| lang.letter_ok(c)) || !t.ends_with(['!', '.']) {
@@ -207,8 +221,16 @@ pub fn split_phrase(raw: &str) -> (String, Option<String>) {
     let mut phrase = None;
     for line in raw.lines() {
         let l = line.trim().trim_start_matches(['*', '_', '-', ' ']);
-        if l.get(..7).is_some_and(|h| h.eq_ignore_ascii_case("phrase:")) {
-            phrase = Some(l[7..].trim().trim_end_matches(['*', '_']).trim().to_string());
+        if l.get(..7)
+            .is_some_and(|h| h.eq_ignore_ascii_case("phrase:"))
+        {
+            phrase = Some(
+                l[7..]
+                    .trim()
+                    .trim_end_matches(['*', '_'])
+                    .trim()
+                    .to_string(),
+            );
         } else {
             body.push(line);
         }
@@ -250,9 +272,15 @@ mod tests {
     fn bad_phrases_are_refused() {
         assert!(clean_phrase(Lang::Ru, "Good luck, team!").is_none());
         assert!(clean_phrase(Lang::Ru, "Сегодня ветка плеера слита в мастер ветку!").is_none());
-        assert!(clean_phrase(Lang::Es, "Ánimo, equipo!").is_none(), "missing ¡");
+        assert!(
+            clean_phrase(Lang::Es, "Ánimo, equipo!").is_none(),
+            "missing ¡"
+        );
         assert!(clean_phrase(Lang::Es, "Удачи!").is_none());
-        assert_eq!(clean_phrase(Lang::Es, "\"¡Ánimo, equipo!\"").as_deref(), Some("¡Ánimo, equipo!"));
+        assert_eq!(
+            clean_phrase(Lang::Es, "\"¡Ánimo, equipo!\"").as_deref(),
+            Some("¡Ánimo, equipo!")
+        );
     }
 
     #[test]
@@ -276,16 +304,22 @@ mod tests {
     #[test]
     fn phrase_choice_is_deterministic_and_near_the_chance() {
         let langs = [Lang::Ru, Lang::Es];
-        assert_eq!(pick("git-merge-abc", &langs, 0.25), pick("git-merge-abc", &langs, 0.25));
+        assert_eq!(
+            pick("git-merge-abc", &langs, 0.25),
+            pick("git-merge-abc", &langs, 0.25)
+        );
         assert_eq!(pick("x", &langs, 0.0), None);
         assert_eq!(pick("x", &[], 1.0), None);
         assert!(pick("x", &langs, 1.0).is_some());
         for chance in [0.1, 0.25, 0.5] {
             let n = 4000;
-            let picks: Vec<_> = (0..n).filter_map(|i| pick(&format!("git-merge-{i:016x}"), &langs, chance)).collect();
+            let picks: Vec<_> = (0..n)
+                .filter_map(|i| pick(&format!("git-merge-{i:016x}"), &langs, chance))
+                .collect();
             let rate = picks.len() as f64 / n as f64;
             assert!((rate - chance).abs() < 0.03, "chance {chance}: rate {rate}");
-            let ru = picks.iter().filter(|p| p.lang == Lang::Ru).count() as f64 / picks.len() as f64;
+            let ru =
+                picks.iter().filter(|p| p.lang == Lang::Ru).count() as f64 / picks.len() as f64;
             assert!((ru - 0.5).abs() < 0.08, "ru share {ru}");
         }
     }

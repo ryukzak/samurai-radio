@@ -130,7 +130,9 @@ impl TextArg {
     fn get(&self) -> Result<String> {
         match (&self.text, &self.text_file) {
             (Some(t), _) => Ok(t.clone()),
-            (None, Some(p)) => std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display())),
+            (None, Some(p)) => {
+                std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))
+            }
             (None, None) => unreachable!("clap enforces one of --text/--text-file"),
         }
     }
@@ -172,31 +174,65 @@ fn main() -> Result<()> {
     match cli.cmd {
         Cmd::Design { desc, common } => {
             let text = checked_text(&common)?;
-            let dir = common.model_dir.clone().unwrap_or_else(|| tts::default_models_dir().join(tts::DESIGN_MODEL));
+            let dir = common
+                .model_dir
+                .clone()
+                .unwrap_or_else(|| tts::default_models_dir().join(tts::DESIGN_MODEL));
             let t = Instant::now();
             let model = tts::load_model(&dir, &common.device)?;
-            let mut stats = tts::Stats { model: dir_name(&dir), mode: "design", load_s: secs(t), ..Default::default() };
+            let mut stats = tts::Stats {
+                model: dir_name(&dir),
+                mode: "design",
+                load_s: secs(t),
+                ..Default::default()
+            };
             let voice = tts::Voice::Design { description: &desc };
             synth_and_save(&model, &voice, &text, &common, &mut stats)
         }
-        Cmd::Clone { ref_wav, ref_text, common } => {
+        Cmd::Clone {
+            ref_wav,
+            ref_text,
+            common,
+        } => {
             let text = checked_text(&common)?;
             if !ref_wav.exists() {
                 bail!("reference not found: {}", ref_wav.display());
             }
-            let dir = common.model_dir.clone().unwrap_or_else(|| tts::default_models_dir().join(tts::CLONE_MODEL));
+            let dir = common
+                .model_dir
+                .clone()
+                .unwrap_or_else(|| tts::default_models_dir().join(tts::CLONE_MODEL));
             let t = Instant::now();
             let model = tts::load_model(&dir, &common.device)?;
             let load_s = secs(t);
             let t = Instant::now();
             let prompt = tts::clone_prompt(&model, &ref_wav, ref_text.as_deref())?;
-            let mode = if ref_text.is_some() { "clone-icl" } else { "clone-xvec" };
-            let mut stats = tts::Stats { model: dir_name(&dir), mode, load_s, prompt_s: secs(t), ..Default::default() };
+            let mode = if ref_text.is_some() {
+                "clone-icl"
+            } else {
+                "clone-xvec"
+            };
+            let mut stats = tts::Stats {
+                model: dir_name(&dir),
+                mode,
+                load_s,
+                prompt_s: secs(t),
+                ..Default::default()
+            };
             let voice = tts::Voice::Clone { prompt: &prompt };
             synth_and_save(&model, &voice, &text, &common, &mut stats)
         }
-        Cmd::Radio { input, output, tempo } => radio::apply(&input, &output, tempo),
-        Cmd::Similarity { ref_wav, wavs, model_dir, device } => {
+        Cmd::Radio {
+            input,
+            output,
+            tempo,
+        } => radio::apply(&input, &output, tempo),
+        Cmd::Similarity {
+            ref_wav,
+            wavs,
+            model_dir,
+            device,
+        } => {
             let dir = model_dir.unwrap_or_else(|| tts::default_models_dir().join(tts::CLONE_MODEL));
             let model = tts::load_model(&dir, &device)?;
             let r = tts::speaker_embedding(&model, &ref_wav)?;
@@ -206,14 +242,29 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Render { script, out_dir, device } => cmd_render(&script, &out_dir, &device),
-        Cmd::Watch { exit_when_idle, poll_ms, device } => watch::run(
+        Cmd::Render {
+            script,
+            out_dir,
+            device,
+        } => cmd_render(&script, &out_dir, &device),
+        Cmd::Watch {
+            exit_when_idle,
+            poll_ms,
+            device,
+        } => watch::run(
             &config::radio_home(),
-            watch::Opts { exit_when_idle, poll: std::time::Duration::from_millis(poll_ms), device },
+            watch::Opts {
+                exit_when_idle,
+                poll: std::time::Duration::from_millis(poll_ms),
+                device,
+            },
         ),
         Cmd::Settings { schema } => {
             if schema {
-                println!("{}", serde_json::to_string_pretty(&config::Config::descriptor())?);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&config::Config::descriptor())?
+                );
             } else {
                 let path = config::config_path(&config::radio_home());
                 let w = config::Watched::new(path.clone());
@@ -222,7 +273,11 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Preview { text, device } => cmd_preview(&text, &device),
-        Cmd::Split { text, split, language } => {
+        Cmd::Split {
+            text,
+            split,
+            language,
+        } => {
             for (c, l) in lang::chunks(&text.get()?, split, language) {
                 println!("{:>4}ms | {} | {}", c.pause_ms, l.code(), c.text);
             }
@@ -232,8 +287,7 @@ fn main() -> Result<()> {
 }
 
 /// English, Russian and Spanish, so the preview covers every language the announcer speaks.
-const PREVIEW_LINE: &str =
-    "This is Samurai Radio, testing the wire. Добрый вечер, друзья! ¡Buenas noches, amigos! Stay tuned, folks!";
+const PREVIEW_LINE: &str = "This is Samurai Radio, testing the wire. Добрый вечер, друзья! ¡Buenas noches, amigos! Stay tuned, folks!";
 
 fn parse_language(s: &str) -> std::result::Result<lang::Mode, String> {
     lang::Mode::parse(s).ok_or_else(|| format!("expected one of {:?}", lang::CHOICES))
@@ -252,7 +306,9 @@ fn guard_one_shot(out_dir: &Path, id: &str) {
         || {},
         move |sig| {
             render::remove_tmp(&dir, &id);
-            log(&format!("interrupted by signal {sig}; nothing written for {id}"));
+            log(&format!(
+                "interrupted by signal {sig}; nothing written for {id}"
+            ));
         },
         |sig| 128 + sig,
     );
@@ -261,7 +317,10 @@ fn guard_one_shot(out_dir: &Path, id: &str) {
 fn cmd_render(path: &Path, out_dir: &Path, device: &str) -> Result<()> {
     let s = script::Script::load(path)?;
     if s.is_expired(chrono::Utc::now()) {
-        log(&format!("skip {}: expired at {}, not rendered", s.id, s.expires_at));
+        log(&format!(
+            "skip {}: expired at {}, not rendered",
+            s.id, s.expires_at
+        ));
         return Ok(());
     }
     let cfg = config::Watched::new(config::config_path(&config::radio_home())).config;
@@ -269,7 +328,13 @@ fn cmd_render(path: &Path, out_dir: &Path, device: &str) -> Result<()> {
     let mut engine = render::Engine::load(device)?;
     let t = Instant::now();
     let seg = render::render_script(&mut engine, &s, &cfg, out_dir)?;
-    log(&format!("rendered {} in {:.1} s: {:.2} s audio, {} LUFS", s.id, secs(t), seg.duration_seconds, seg.loudness_lufs));
+    log(&format!(
+        "rendered {} in {:.1} s: {:.2} s audio, {} LUFS",
+        s.id,
+        secs(t),
+        seg.duration_seconds,
+        seg.loudness_lufs
+    ));
     println!("{}", script::segment_path(out_dir, &s.id).display());
     Ok(())
 }
@@ -300,7 +365,10 @@ fn cmd_preview(text: &str, device: &str) -> Result<()> {
 }
 
 fn preview_config(cfg: config::Config) -> config::Config {
-    config::Config { bake_effect: true, ..cfg }
+    config::Config {
+        bake_effect: true,
+        ..cfg
+    }
 }
 
 /// Read the text and reject an empty one before the (slow) model load and Metal init.
@@ -319,8 +387,13 @@ fn synth_and_save(
     c: &Common,
     stats: &mut tts::Stats,
 ) -> Result<()> {
-    let knobs = tts::Knobs { seed: c.seed, temperature: c.temperature, top_p: c.top_p };
-    let (samples, rate) = tts::render(model, voice, text, c.split, c.language, &knobs, None, stats)?;
+    let knobs = tts::Knobs {
+        seed: c.seed,
+        temperature: c.temperature,
+        top_p: c.top_p,
+    };
+    let (samples, rate) =
+        tts::render(model, voice, text, c.split, c.language, &knobs, None, stats)?;
     audio::write_wav(&c.out, &samples, rate)?;
     let json = stats.to_json();
     eprintln!("wrote {} | {json}", c.out.display());
@@ -335,7 +408,9 @@ fn secs(t: Instant) -> f64 {
 }
 
 fn dir_name(p: &Path) -> String {
-    p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+    p.file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -348,9 +423,25 @@ mod tests {
         assert!(!dry.bake_effect);
         let p = preview_config(dry.clone());
         assert!(p.bake_effect);
-        assert_eq!(config::Config { bake_effect: false, ..p }, dry);
-        let langs: Vec<lang::Lang> =
-            lang::chunks(PREVIEW_LINE, Split::Sentence, lang::Mode::Auto).into_iter().map(|(_, l)| l).collect();
-        assert_eq!(langs, [lang::Lang::En, lang::Lang::Ru, lang::Lang::Es, lang::Lang::En]);
+        assert_eq!(
+            config::Config {
+                bake_effect: false,
+                ..p
+            },
+            dry
+        );
+        let langs: Vec<lang::Lang> = lang::chunks(PREVIEW_LINE, Split::Sentence, lang::Mode::Auto)
+            .into_iter()
+            .map(|(_, l)| l)
+            .collect();
+        assert_eq!(
+            langs,
+            [
+                lang::Lang::En,
+                lang::Lang::Ru,
+                lang::Lang::Es,
+                lang::Lang::En
+            ]
+        );
     }
 }

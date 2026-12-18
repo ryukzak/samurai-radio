@@ -7,8 +7,13 @@ fn main() {
     println!("cargo::rerun-if-env-changed=RADIO_VOICE_MODELS");
     let models = std::env::var_os("RADIO_VOICE_MODELS")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("models"));
-    let needed = [models.join("0.6b-base/model.safetensors"), models.join("speech_tokenizer/model.safetensors")];
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("models")
+        });
+    let needed = [
+        models.join("0.6b-base/model.safetensors"),
+        models.join("speech_tokenizer/model.safetensors"),
+    ];
     for p in &needed {
         println!("cargo::rerun-if-changed={}", p.display());
     }

@@ -38,10 +38,19 @@ impl Fixture {
     pub fn load(dir: &Path) -> Result<Self> {
         let cfg = Config::load(&dir.join(CONFIG_FILE))?;
         let gh: GithubDump = serde_json::from_str(
-            &std::fs::read_to_string(dir.join(GITHUB_FILE)).with_context(|| format!("read {}/{GITHUB_FILE}", dir.display()))?,
+            &std::fs::read_to_string(dir.join(GITHUB_FILE))
+                .with_context(|| format!("read {}/{GITHUB_FILE}", dir.display()))?,
         )?;
         let blog_xml = std::fs::read_to_string(dir.join(BLOG_FILE)).ok();
-        Ok(Fixture { cfg, recorded_at: gh.recorded_at, days: gh.days, replay: Replay { responses: gh.responses }, blog_xml })
+        Ok(Fixture {
+            cfg,
+            recorded_at: gh.recorded_at,
+            days: gh.days,
+            replay: Replay {
+                responses: gh.responses,
+            },
+            blog_xml,
+        })
     }
 
     pub fn since(&self) -> DateTime<Utc> {

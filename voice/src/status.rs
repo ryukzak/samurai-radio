@@ -69,7 +69,11 @@ impl Status {
     pub fn message(&self) -> String {
         match self.state {
             State::Working => match &self.current {
-                Some((id, t)) => format!("rendering {id} ({} s), {} queued", t.elapsed().as_secs(), self.queue),
+                Some((id, t)) => format!(
+                    "rendering {id} ({} s), {} queued",
+                    t.elapsed().as_secs(),
+                    self.queue
+                ),
                 None => "working".into(),
             },
             State::Idle => format!("watching scripts/, {} rendered today", self.rendered_today),

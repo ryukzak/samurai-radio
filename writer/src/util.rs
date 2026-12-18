@@ -33,7 +33,9 @@ pub fn one_line(s: &str) -> String {
 
 pub fn parse_ts(v: Option<&serde_json::Value>) -> Option<DateTime<Utc>> {
     let s = v?.as_str()?;
-    DateTime::parse_from_rfc3339(s).ok().map(|d| d.with_timezone(&Utc))
+    DateTime::parse_from_rfc3339(s)
+        .ok()
+        .map(|d| d.with_timezone(&Utc))
 }
 
 /// "3h ago", "2d ago".

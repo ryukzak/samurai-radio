@@ -53,16 +53,56 @@ struct NumSpec {
 }
 
 const NUMBERS: &[NumSpec] = &[
-    NumSpec { key: "speed", label: "Talking speed", group: "Delivery", min: 0.8, max: 1.3, step: 0.01, unit: "x",
-        help: "Tempo change with pitch kept, applied to the whole jingle." },
-    NumSpec { key: "intro_silence", label: "Silence before intro", group: "Timing", min: 0.0, max: 3.0, step: 0.1, unit: "s",
-        help: "Gap after the music ducks, before the sting." },
-    NumSpec { key: "outro_silence", label: "Silence after outro", group: "Timing", min: 0.0, max: 3.0, step: 0.1, unit: "s",
-        help: "Gap before the music comes back." },
-    NumSpec { key: "sentence_pause", label: "Pause between sentences", group: "Timing", min: 0.0, max: 1.5, step: 0.02, unit: "s",
-        help: "Silence between rendered sentences. After '...' it is 0.23 s longer, at a blank line 0.48 s longer." },
-    NumSpec { key: "loudness_lufs", label: "Loudness", group: "Sound", min: -30.0, max: -10.0, step: 1.0, unit: "LUFS",
-        help: "Integrated loudness every jingle is normalised to." },
+    NumSpec {
+        key: "speed",
+        label: "Talking speed",
+        group: "Delivery",
+        min: 0.8,
+        max: 1.3,
+        step: 0.01,
+        unit: "x",
+        help: "Tempo change with pitch kept, applied to the whole jingle.",
+    },
+    NumSpec {
+        key: "intro_silence",
+        label: "Silence before intro",
+        group: "Timing",
+        min: 0.0,
+        max: 3.0,
+        step: 0.1,
+        unit: "s",
+        help: "Gap after the music ducks, before the sting.",
+    },
+    NumSpec {
+        key: "outro_silence",
+        label: "Silence after outro",
+        group: "Timing",
+        min: 0.0,
+        max: 3.0,
+        step: 0.1,
+        unit: "s",
+        help: "Gap before the music comes back.",
+    },
+    NumSpec {
+        key: "sentence_pause",
+        label: "Pause between sentences",
+        group: "Timing",
+        min: 0.0,
+        max: 1.5,
+        step: 0.02,
+        unit: "s",
+        help: "Silence between rendered sentences. After '...' it is 0.23 s longer, at a blank line 0.48 s longer.",
+    },
+    NumSpec {
+        key: "loudness_lufs",
+        label: "Loudness",
+        group: "Sound",
+        min: -30.0,
+        max: -10.0,
+        step: 1.0,
+        unit: "LUFS",
+        help: "Integrated loudness every jingle is normalised to.",
+    },
 ];
 
 impl Config {
@@ -99,20 +139,30 @@ impl Config {
         let table: toml::Table = match toml::from_str(text) {
             Ok(t) => t,
             Err(e) => {
-                warn.push(format!("voice.toml is not valid TOML, using defaults: {}", e.message()));
+                warn.push(format!(
+                    "voice.toml is not valid TOML, using defaults: {}",
+                    e.message()
+                ));
                 return (c, warn);
             }
         };
         if let Some(v) = table.get("voice") {
             match v.as_str() {
                 Some(s) if VOICES.contains(&s) => c.voice = s.to_string(),
-                _ => warn.push(format!("voice = {v} is not one of {VOICES:?}; using {}", c.voice)),
+                _ => warn.push(format!(
+                    "voice = {v} is not one of {VOICES:?}; using {}",
+                    c.voice
+                )),
             }
         }
         if let Some(v) = table.get("language") {
             match v.as_str().filter(|s| crate::lang::Mode::parse(s).is_some()) {
                 Some(s) => c.language = s.trim().to_lowercase(),
-                None => warn.push(format!("language = {v} is not one of {:?}; using {}", crate::lang::CHOICES, c.language)),
+                None => warn.push(format!(
+                    "language = {v} is not one of {:?}; using {}",
+                    crate::lang::CHOICES,
+                    c.language
+                )),
             }
         }
         for n in NUMBERS {
@@ -126,14 +176,24 @@ impl Config {
                 Some(x) if x.is_finite() => {
                     let clamped = x.clamp(n.min, n.max);
                     if clamped != x {
-                        warn.push(format!("{} = {x} out of range {}..{}; using {clamped}", n.key, n.min, n.max));
+                        warn.push(format!(
+                            "{} = {x} out of range {}..{}; using {clamped}",
+                            n.key, n.min, n.max
+                        ));
                     }
                     *c.number_mut(n.key) = clamped;
                 }
-                _ => warn.push(format!("{} = {v} is not a number; using {}", n.key, c.number(n.key))),
+                _ => warn.push(format!(
+                    "{} = {v} is not a number; using {}",
+                    n.key,
+                    c.number(n.key)
+                )),
             }
         }
-        for (key, slot) in [("stings", &mut c.stings), ("bake_effect", &mut c.bake_effect)] {
+        for (key, slot) in [
+            ("stings", &mut c.stings),
+            ("bake_effect", &mut c.bake_effect),
+        ] {
             if let Some(v) = table.get(key) {
                 match v.as_bool() {
                     Some(b) => *slot = b,
@@ -187,7 +247,9 @@ pub fn radio_home() -> PathBuf {
     if let Some(h) = std::env::var_os("RADIO_HOME").filter(|h| !h.is_empty()) {
         return PathBuf::from(h);
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
     home.join(".samurai-radio")
 }
 
@@ -209,7 +271,11 @@ fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
 
 impl Watched {
     pub fn new(path: PathBuf) -> Watched {
-        let mut w = Watched { path, stamp: None, config: Config::default() };
+        let mut w = Watched {
+            path,
+            stamp: None,
+            config: Config::default(),
+        };
         w.load();
         w
     }
@@ -236,7 +302,11 @@ impl Watched {
         let old = self.config.clone();
         self.load();
         if self.config != old {
-            crate::log(&format!("config reloaded from {}: {:?}", self.path.display(), self.config));
+            crate::log(&format!(
+                "config reloaded from {}: {:?}",
+                self.path.display(),
+                self.config
+            ));
         }
         true
     }
@@ -275,7 +345,10 @@ mod tests {
         let (c, w) = Config::parse("language = \"ru\"");
         assert_eq!((c.language_mode(), w.len()), (Mode::Force(Lang::Ru), 0));
         let (c, w) = Config::parse("language = \"ES\"");
-        assert_eq!((c.language.as_str(), c.language_mode()), ("es", Mode::Force(Lang::Es)));
+        assert_eq!(
+            (c.language.as_str(), c.language_mode()),
+            ("es", Mode::Force(Lang::Es))
+        );
         assert!(w.is_empty());
         let (c, w) = Config::parse("language = \"fr\"");
         assert_eq!((c.language_mode(), w.len()), (Mode::Auto, 1));
@@ -299,19 +372,41 @@ mod tests {
         assert_eq!(d["v"], 1);
         assert_eq!(d["track"], "voice");
         assert_eq!(d["preview"], json!(["radio-voice", "preview"]));
-        let keys: Vec<&str> = d["settings"].as_array().unwrap().iter().map(|s| s["key"].as_str().unwrap()).collect();
+        let keys: Vec<&str> = d["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["key"].as_str().unwrap())
+            .collect();
         assert_eq!(
             keys,
-            ["voice", "language", "speed", "intro_silence", "outro_silence", "sentence_pause", "loudness_lufs", "stings", "bake_effect"]
+            [
+                "voice",
+                "language",
+                "speed",
+                "intro_silence",
+                "outro_silence",
+                "sentence_pause",
+                "loudness_lufs",
+                "stings",
+                "bake_effect"
+            ]
         );
         for s in d["settings"].as_array().unwrap() {
             assert_eq!(s["live"], false);
             // A file with only the defaults parses back to the default config.
             let toml_line = format!("{} = {}", s["key"].as_str().unwrap(), s["default"]);
-            assert_eq!(Config::parse(&toml_line).0, Config::default(), "{toml_line}");
+            assert_eq!(
+                Config::parse(&toml_line).0,
+                Config::default(),
+                "{toml_line}"
+            );
         }
         assert_eq!(d["settings"][0]["choices"], json!(["B", "D"]));
-        assert_eq!(d["settings"][1]["choices"], json!(["auto", "en", "ru", "es"]));
+        assert_eq!(
+            d["settings"][1]["choices"],
+            json!(["auto", "en", "ru", "es"])
+        );
     }
 
     #[test]

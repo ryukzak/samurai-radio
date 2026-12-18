@@ -42,13 +42,16 @@ pub struct Script {
 /// (and not be `.`/`..`).
 pub fn valid_id(id: &str) -> bool {
     (1..=120).contains(&id.len())
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
         && id != "."
         && id != ".."
 }
 
 fn parse_time(s: &str, field: &str) -> Result<DateTime<FixedOffset>> {
-    DateTime::parse_from_rfc3339(s).with_context(|| format!("{field} is not an RFC 3339 date-time: {s:?}"))
+    DateTime::parse_from_rfc3339(s)
+        .with_context(|| format!("{field} is not an RFC 3339 date-time: {s:?}"))
 }
 
 impl Script {
@@ -72,16 +75,21 @@ impl Script {
     }
 
     pub fn load(path: &Path) -> Result<Script> {
-        let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         Script::parse(&text).with_context(|| format!("{}", path.display()))
     }
 
     pub fn expires(&self) -> DateTime<Utc> {
-        parse_time(&self.expires_at, "expires_at").expect("checked in parse").with_timezone(&Utc)
+        parse_time(&self.expires_at, "expires_at")
+            .expect("checked in parse")
+            .with_timezone(&Utc)
     }
 
     pub fn created(&self) -> DateTime<Utc> {
-        parse_time(&self.created_at, "created_at").expect("checked in parse").with_timezone(&Utc)
+        parse_time(&self.created_at, "created_at")
+            .expect("checked in parse")
+            .with_timezone(&Utc)
     }
 
     pub fn is_expired(&self, now: DateTime<Utc>) -> bool {
@@ -139,19 +147,28 @@ pub struct Plan {
 /// Render order: priority (highest first), then the oldest script, then id.
 pub fn sort_queue(q: &mut [(PathBuf, Script)]) {
     q.sort_by(|(_, a), (_, b)| {
-        b.priority.cmp(&a.priority).then(a.created().cmp(&b.created())).then(a.id.cmp(&b.id))
+        b.priority
+            .cmp(&a.priority)
+            .then(a.created().cmp(&b.created()))
+            .then(a.id.cmp(&b.id))
     });
 }
 
 /// Scan `home/scripts/*.script.json` and decide what to render.
 pub fn plan(home: &Path, now: DateTime<Utc>) -> Plan {
     let mut p = Plan::default();
-    let Ok(rd) = std::fs::read_dir(home.join("scripts")) else { return p };
+    let Ok(rd) = std::fs::read_dir(home.join("scripts")) else {
+        return p;
+    };
     let segments = home.join("segments");
     let aired = home.join("aired");
     let mut paths: Vec<PathBuf> = rd
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".script.json")))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(".script.json"))
+        })
         .collect();
     paths.sort();
     for path in paths {
@@ -162,7 +179,9 @@ pub fn plan(home: &Path, now: DateTime<Utc>) -> Plan {
                 continue;
             }
         };
-        if segment_path(&segments, &s.id).exists() || aired.join(format!("{}.aired.json", s.id)).exists() {
+        if segment_path(&segments, &s.id).exists()
+            || aired.join(format!("{}.aired.json", s.id)).exists()
+        {
             p.done.push(s.id);
         } else if s.is_expired(now) {
             p.expired.push(s.id);
@@ -183,7 +202,9 @@ mod tests {
     }
 
     fn now() -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339("2026-12-18T13:00:00Z").unwrap().with_timezone(&Utc)
+        DateTime::parse_from_rfc3339("2026-12-18T13:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc)
     }
 
     fn temp_home(name: &str) -> PathBuf {
@@ -194,7 +215,11 @@ mod tests {
     }
 
     fn copy_script(home: &Path, name: &str) {
-        std::fs::copy(fixtures().join("scripts").join(name), home.join("scripts").join(name)).unwrap();
+        std::fs::copy(
+            fixtures().join("scripts").join(name),
+            home.join("scripts").join(name),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -207,13 +232,17 @@ mod tests {
 
     #[test]
     fn rejects_bad_ids_and_empty_text() {
-        let ok = std::fs::read_to_string(fixtures().join("scripts/fx-003-station-id.script.json")).unwrap();
+        let ok = std::fs::read_to_string(fixtures().join("scripts/fx-003-station-id.script.json"))
+            .unwrap();
         assert!(Script::parse(&ok).is_ok());
         for bad_id in ["../etc", "a/b", "", "..", "sp ace"] {
             let j = ok.replace("\"fx-003-station-id\"", &format!("{bad_id:?}"));
             assert!(Script::parse(&j).is_err(), "{bad_id}");
         }
-        assert!(Script::parse(&ok.replace("You're listening to Samurai Radio! ... Stay tuned!", "  ")).is_err());
+        assert!(
+            Script::parse(&ok.replace("You're listening to Samurai Radio! ... Stay tuned!", "  "))
+                .is_err()
+        );
         assert!(Script::parse(&ok.replace("\"v\": 1", "\"v\": 2")).is_err());
         assert!(Script::parse(&ok.replace("2030-01-01T00:00:00Z", "tomorrow")).is_err());
         assert!(Script::parse("{}").is_err());
@@ -226,7 +255,9 @@ mod tests {
         assert!(fx4.is_expired(now()));
         assert!(!fx3.is_expired(now()));
         // exactly at expires_at counts as expired
-        let at = DateTime::parse_from_rfc3339("2030-01-01T00:00:00+00:00").unwrap().with_timezone(&Utc);
+        let at = DateTime::parse_from_rfc3339("2030-01-01T00:00:00+00:00")
+            .unwrap()
+            .with_timezone(&Utc);
         assert!(fx3.is_expired(at));
     }
 
@@ -246,7 +277,15 @@ mod tests {
         std::fs::write(h.join("scripts/ignored.txt"), "x").unwrap();
         let p = plan(&h, now());
         let ids: Vec<&str> = p.queue.iter().map(|(_, s)| s.id.as_str()).collect();
-        assert_eq!(ids, ["fx-001-breaking", "fx-005-git-merge", "fx-002-roundup", "fx-003-station-id"]);
+        assert_eq!(
+            ids,
+            [
+                "fx-001-breaking",
+                "fx-005-git-merge",
+                "fx-002-roundup",
+                "fx-003-station-id"
+            ]
+        );
         assert_eq!(p.expired, ["fx-004-expired"]);
         assert_eq!(p.invalid.len(), 1);
         assert!(p.done.is_empty());
@@ -255,8 +294,11 @@ mod tests {
         std::fs::create_dir_all(h.join("segments")).unwrap();
         std::fs::create_dir_all(h.join("aired")).unwrap();
         std::fs::write(segment_path(&h.join("segments"), "fx-001-breaking"), "{}").unwrap();
-        std::fs::copy(fixtures().join("aired/fx-003-station-id.aired.json"), h.join("aired/fx-003-station-id.aired.json"))
-            .unwrap();
+        std::fs::copy(
+            fixtures().join("aired/fx-003-station-id.aired.json"),
+            h.join("aired/fx-003-station-id.aired.json"),
+        )
+        .unwrap();
         let p = plan(&h, now());
         let ids: Vec<&str> = p.queue.iter().map(|(_, s)| s.id.as_str()).collect();
         assert_eq!(ids, ["fx-005-git-merge", "fx-002-roundup"]);
@@ -268,12 +310,20 @@ mod tests {
 
     #[test]
     fn ties_break_by_age_then_id() {
-        let base = std::fs::read_to_string(fixtures().join("scripts/fx-003-station-id.script.json")).unwrap();
+        let base =
+            std::fs::read_to_string(fixtures().join("scripts/fx-003-station-id.script.json"))
+                .unwrap();
         let mk = |id: &str, created: &str| {
-            let j = base.replace("fx-003-station-id", id).replace("2026-12-18T10:00:00Z", created);
+            let j = base
+                .replace("fx-003-station-id", id)
+                .replace("2026-12-18T10:00:00Z", created);
             (PathBuf::from(id), Script::parse(&j).unwrap())
         };
-        let mut q = vec![mk("b", "2026-12-18T10:00:00Z"), mk("c", "2026-12-18T09:00:00Z"), mk("a", "2026-12-18T10:00:00Z")];
+        let mut q = vec![
+            mk("b", "2026-12-18T10:00:00Z"),
+            mk("c", "2026-12-18T09:00:00Z"),
+            mk("a", "2026-12-18T10:00:00Z"),
+        ];
         sort_queue(&mut q);
         let ids: Vec<&str> = q.iter().map(|(_, s)| s.id.as_str()).collect();
         assert_eq!(ids, ["c", "a", "b"]);
