@@ -1,4 +1,94 @@
-# Writer track: checkpoint T2c "languages + pacing"
+# Writer track: checkpoint T1b "readable preview"
+
+Branch `track/writer`. The user said `make demo-t1-offline` was hard to read. The preview now shows a short summary, then the news grouped by kind, then one line about what was dropped. Nothing else changed: the scores, the filters and the `--json` output are the same as before.
+
+## Try it
+
+```
+cd writer && make demo-t1-offline        # default view: summary, top 5 per kind, dropped as one paragraph
+cd writer && make demo-t1-offline-all    # everything: --all --show-dropped --verbose (scores, reasons, links)
+```
+
+## What was built (`src/preview.rs`, rewritten)
+
+- **Summary on top:** the period, the sources (repo count, which orgs are watched for new repos, the blog host) and the counts, e.g. "85 would be announced, 6 dropped: 3 blog posts · 7 new repos · 1 first contribution · 28 releases · 46 merged PRs".
+- **Groups with plain headings,** in this order: Blog posts, New repos, First contributions, Releases, Closed milestones, Merged pull requests (then pushes, comments and CI runs if those are turned on). The best items come first in each group. Each item is one wrapped entry: a strength marker (`***` for score 0.6 and up, `**` for 0.45 and up, `*` below that), the age, and the short repo name. The `HealthSamurai/` prefix is dropped when the org is configured. Then the title, then `— person`, which is left out for bots and for the org itself. The "New repo X:" and "First contribution from @x:" prefixes are removed because the heading already says that.
+- **Wrapping** goes by display width (`unicode-width`, which was already in Cargo.lock through `inquire`), so Cyrillic, accented letters and emoji line up. A word is never split; the only exception is a single word wider than the whole line. Width comes from `COLUMNS`, then the terminal size, then 100.
+- **Limit:** each group shows its top 5, then "… and N more (use --all)". `--all` shows every item.
+- **Dropped:** by default one paragraph, e.g. "Dropped 6: 5 by bots (github-actions, dependabot), 1 routine title." `--show-dropped` lists every dropped item by reason, with the bot's name or the readable filter rule.
+- **New flags:** `--links` adds URLs. `--verbose` / `-v` adds the exact score and reason, the URLs and the full repo list.
+- **Colour:** bold headings and a green marker, only when stdout is a terminal and `NO_COLOR` is unset. Piped output is plain.
+- **One renderer** (`preview::report`) serves every route: `preview` from live sources, `--from-db` and `--fixtures` (so demo-t1, demo-t1-auto, demo-t1-collect and demo-t1-offline), and step 6 of `setup`.
+- Small collector change (`src/github.rs`): new-repo descriptions were cut at 120 characters, which ended them mid-word with "…". The limit is now 350, which is GitHub's own cap.
+
+## How it was tested (real output)
+
+`make test`: everything passes, including 9 new tests in `tests/preview.rs`:
+- a snapshot of the default output on tests/data, at the fixture's recorded "now" (`tests/snapshots/preview_default.txt`; to regenerate it run `UPDATE_SNAPSHOTS=1 cargo test --test preview`)
+- the default view: top 5 per group, no raw kinds, no org prefix, no URLs or scores, and the dropped paragraph
+- `--all` shows every item; `--show-dropped`; `--links` and `--verbose`
+- at widths 80 and 160, every line fits and every title word appears whole
+- Cyrillic, accents and emoji wrap by display width
+- the binary's piped output contains no ANSI codes
+
+`cargo fmt` and `cargo clippy --all-targets -D warnings` are clean. With a terminal (checked with `script`), there is colour; with `NO_COLOR=1` there are 0 escape codes.
+
+`make demo-t1-offline`, the first 40 lines of the real output (51 lines in total; before this change it was 186):
+
+```
+cargo build --release --quiet
+target/release/radio-writer preview --fixtures tests/data --days 30
+Samurai Radio news preview: last 30 days (Nov 18 10:44 .. Dec 18 10:44 UTC)
+Sources: 7 repos · new repos in HealthSamurai · blog www.health-samurai.io
+News:    85 would be announced, 6 dropped: 3 blog posts · 7 new repos · 1 first contribution ·
+         28 releases · 46 merged PRs
+Key:     *** strong, ** fair, * weak; then how long ago it happened.
+
+Blog posts (3)
+  ***  1d  Health Samurai Now Available in the Microsoft Marketplace
+  ***  2d  Aidbox, Formbox, MDMbox, Payerbox & Interbox 2611: Clinical Quality Measures, Patient
+           Matching, and Payer-to-Payer — Valeria Fursa
+  **   6d  Self-compaction: the agent decides what to forget — Nikolai Ryzhikov
+
+New repos (7)
+  *** 15h  hyper-specgraph: Version-aware, chapter-based Knowledge Graph plugin for Hyper (FHIR
+           R4/R5/R6, FHIRPath, SMART, IGs; extensible via realm)
+  *** 21h  hyper-ehds: Hyper plugin: EHDS implementation guides and Xt-EHR models for agents —
+           obligations, elements, model-to-FHIR mapping with citations
+  *   10d  hyper-fhir: Hyper plugin: Mirror public FHIR community sources into Postgres —
+           chat.fhir.org (Zulip) and HL7 FHIR JIRA issues with comments — with search, hot
+           discussions, issue-to-chat links and News digests.
+  *   10d  hyper-fhirchat: Hyper plugin: search, read and query a read-only mirror of the public
+           FHIR community chat (chat.fhir.org), with its service
+  *   14d  fhirtone: Conformance testing toolkit for FHIR specs and IGs: suites × servers → matrix
+           … and 2 more (use --all)
+
+First contributions (1)
+  ***  2d  fhir-server-performance-benchmark: Run the export test on WSO2 — sameeragunarathne
+
+Releases (28)
+  **   2d  formbox-renderer: @formbox/renderer@0.4.4
+  **   2d  formbox-renderer: @formbox/theme@0.4.4
+  **   2d  formbox-renderer: @formbox/hs-theme@0.5.3
+  **   2d  formbox-renderer: @formbox/mantine-theme@0.4.4
+  **   2d  formbox-renderer: @formbox/nshuk-theme@0.4.4
+           … and 23 more (use --all)
+
+Merged pull requests (46)
+  *    2h  hyper-fhir-studio: Examples, FCM package functions, additional bindings in the drawer
+           — niquola
+  *   18h  aidbox-docs: Highly available Aidbox: TCP keepalive for database connections — Aitem
+```
+
+## Decisions needed
+
+1. **Strength thresholds:** `***` is 0.6 and up, `**` is 0.45 and up. Merged PRs start at a score of 0.40, so most of them show `*`. Is that the right signal, or should each marker be relative to its group?
+2. **Release bursts:** formbox-renderer publishes about 8 packages at once, so they fill the Releases group. Should the preview (and later the writer) fold releases from the same repo on the same day into one line, like "8 formbox packages 0.4.4"? That would be a scoring/grouping change, so it is left for you to decide.
+3. `demo-t1-auto` still passes `--show-dropped`, so its dropped list is long. Should it drop the flag to match `demo-t1-offline`?
+
+---
+
+# Previous checkpoint: T2c "languages + pacing"
 
 Branch `track/writer`. Everything from T2a/T2b still works. This milestone adds greetings and short phrases for the team's Russian and Spanish speakers, a quiet first start, roundup pacing as settings, and the two verifier fixes (status heartbeat during a claude call, process-group kill).
 
