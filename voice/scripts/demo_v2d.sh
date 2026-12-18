@@ -25,7 +25,16 @@ for s in json.load(sys.stdin)["settings"]:
         print("   %s = %s" % (s["key"], json.dumps(s["default"])))'
 echo
 echo "== radio-voice watch --exit-when-idle"
-$BIN watch --exit-when-idle 2>&1 | grep -v '^\s*\[' | tee "$RADIO_HOME/watch.log"
+echo "   (about 30-60 s per jingle; progress every 10 s)"
+$BIN watch --exit-when-idle >"$RADIO_HOME/watch.log" 2>&1 &
+WATCH=$!
+last=""
+while kill -0 "$WATCH" 2>/dev/null; do
+  sleep 10
+  now=$(python3 -c 'import json,sys; v=json.load(open(sys.argv[1])); print("%d voiced, %s" % (v["counters"].get("rendered_today",0), v["message"]))' "$RADIO_HOME/status/voice.status.json" 2>/dev/null || true)
+  [ -n "$now" ] && [ "$now" != "$last" ] && echo "   $now" && last=$now
+done
+wait "$WATCH" || { echo "voice worker failed:"; tail -20 "$RADIO_HOME/watch.log"; exit 1; }
 echo
 echo "== segments (id: kind routine covers, seconds):"
 for f in "$RADIO_HOME"/segments/*.segment.json; do
