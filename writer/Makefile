@@ -6,12 +6,11 @@ RW  := $(BIN) --home "$(RADIO_HOME)"
 # time + two repos that carry real bot/chore PRs for the filter tests).
 FIXTURE_REPOS := HealthSamurai/hyper-fhir-studio,HealthSamurai/aidbox-docs,HealthSamurai/hyper-fhirchat,HealthSamurai/hyper-specgraph,HealthSamurai/fhirtone,HealthSamurai/fhir-server-performance-benchmark,HealthSamurai/formbox-renderer
 
-# T2a: local git history -> radio news. Repo to report on, and where the scripts go.
-# Default: the main checkout of this repo (works from a worktree too).
+# The repo the news demos report on. Default: the main checkout of this repo (works from a
+# worktree too).
 NEWS_REPO ?= $(abspath $(shell git rev-parse --path-format=absolute --git-common-dir)/..)
-NEWS_OUT  ?= target/demo-news-text
 
-.PHONY: build test demo-t3e demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline demo-t1-offline-all fixtures clean demo-cal demo-w3
+.PHONY: build test demo-t3e demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b fixtures clean demo-cal demo-w3
 build:
 	cargo build --release --quiet
 	@# CAL: bind the embedded Info.plist (calendar usage text) to an ad-hoc signature (macOS).
@@ -118,39 +117,6 @@ demo-t2c: build
 DEMO_SECONDS ?= 120
 demo-t2b: build
 	./demo_t2b.sh $(abspath $(BIN)) $(NEWS_REPO) $(DEMO_SECONDS)
-
-# T2a: intro jingle + the top news story from the main repo's last 7 days, words by the
-# signed-in Claude CLI (falls back to templates if claude fails). Prints both scripts' text.
-demo-news-text: build
-	rm -rf $(NEWS_OUT) && mkdir -p $(NEWS_OUT)
-	$(BIN) intro --out-dir $(NEWS_OUT) > $(NEWS_OUT)/files.txt
-	$(BIN) git-news --repo $(NEWS_REPO) --since 7d --max 1 --out-dir $(NEWS_OUT) >> $(NEWS_OUT)/files.txt
-	@python3 ../contracts/validate.py $(NEWS_OUT)
-	@echo; $(BIN) show $$(cat $(NEWS_OUT)/files.txt)
-
-# Interactive wizard (6 steps), then what would be announced from the last 7 days.
-demo-t1: build
-	$(RW) setup --no-preview
-	$(RW) preview --days 7
-
-# Non-interactive: org HealthSamurai, 5 most recently pushed public repos, then preview.
-demo-t1-auto: build
-	$(RW) setup --org HealthSamurai --top-repos 5 --yes --no-preview
-	$(RW) preview --days 7 --show-dropped
-
-# Store into $(RADIO_HOME)/writer.db twice: the second pass shows dedupe.
-demo-t1-collect: build
-	$(RW) collect --once --days 7
-	$(RW) collect --once --days 7
-	$(RW) preview --days 7 --from-db
-
-# Same preview, fully offline, from the committed real sample: summary, top 5 per kind.
-demo-t1-offline: build
-	$(BIN) preview --fixtures tests/data --days 30
-
-# Everything: every item, every dropped item with its rule, scores and links.
-demo-t1-offline-all: build
-	$(BIN) preview --fixtures tests/data --days 30 --all --show-dropped --verbose
 
 # Re-record the sanitized real sample (public repos only; needs `gh auth login`).
 fixtures: build

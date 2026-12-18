@@ -1,7 +1,7 @@
 # Samurai Radio, track 1: the player.
 CARGO ?= cargo
 
-.PHONY: build test demo-roll demo-pfx demo-pfx-headless demo-p1 demo-p1-headless demo-p2 demo-p2-headless demo-p3 demo-p3-headless demo-p3b demo-p3b-headless demo-p3c demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
+.PHONY: build test demo-roll demo-pfx demo-pfx-headless demo-p2-headless demo-p3-headless demo-p3b-headless demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
 
 build:
 	$(CARGO) build --release
@@ -20,40 +20,10 @@ test:
 demo-hotfix:
 	$(CARGO) test --lib hotfix -- --nocapture --test-threads=1
 
-# The TUI: plays the newest music-for-programming episode out loud.
-# space = play/pause, q = quit.
-demo-p1:
-	$(CARGO) run --release --quiet -- --fresh
-
-# 10 s silent stream check against the newest real MFP episode: JSON lines,
-# exit 0 only if the position advanced.
-demo-p1-headless:
-	$(CARGO) run --release --quiet -- --headless --seconds 10 --ao null
-
-# The TUI, out loud, resuming where you left off (state/player.json).
-# ←/→ -30s/+30s, n/p next/previous episode, +/- volume, l or tab list,
-# ↑/↓ enter pick an episode, space play/pause, q quit (saves the spot).
-demo-p2:
-	$(CARGO) run --release --quiet --
-
 # Silent seek check on the newest real episode (streamed): starts at 60 s,
 # seeks +30 s then -30 s, exit 0 only if both land within 2 s.
 demo-p2-headless:
 	$(CARGO) run --release --quiet -- --headless --seek-test --start-at 60 --ao null
-
-# The TUI out loud in a throwaway RADIO_HOME (demo/p3-home.sh): the fixture
-# segments air over the music one minute apart (fx-001 and fx-002 through
-# the live 1930s radio effect, fx-004 is expired and never airs).
-# s = settings: ↑/↓ choose, ←/→ change (heard at once on a jingle),
-# v on Player replays a jingle through the radio sound, tab = Writer (not
-# installed) / Voice (a demo stand-in binary), s or esc back. space fades
-# out and pauses / resumes and fades in. q quits; the home is kept.
-demo-p3:
-	@$(CARGO) build --release --quiet
-	@H=$$(sh demo/p3-home.sh 1); \
-	RADIO_HOME=$$H RADIO_VOICE_BIN=$$H/bin/radio-voice ./target/release/radio-player; \
-	echo "RADIO_HOME was $$H"; echo "aired/:"; ls $$H/aired 2>/dev/null; \
-	echo "config/:"; cat $$H/config/*.toml 2>/dev/null; echo "(rm -rf $$H when done)"
 
 # Silent, no network: --air-test on a generated tone in a throwaway
 # RADIO_HOME. The test switches Air mode to auto first (manual is the
@@ -74,30 +44,6 @@ demo-p3-headless:
 	echo "--- python3 contracts/validate.py aired/ descriptor/"; \
 	python3 ../contracts/validate.py $$H/aired $$H/descriptor; vrc=$$?; \
 	rm -rf $$H; echo "air test exit $$rc, validate exit $$vrc"; [ $$rc -eq 0 ] && [ $$vrc -eq 0 ]
-
-# The station TUI out loud, manual first, in a throwaway RADIO_HOME
-# (demo/p3b-home.sh): the jingle library from the contract fixtures and
-# fx-002 waiting in segments/ (listed, never aired on its own). Best in a
-# 170 x 60 terminal (below 120 columns: compact, j opens the studio).
-# j studio · ↑/↓ choose · enter air now · t schedule (after this track |
-# in N min | at HH:MM) · g git news (this repo) · i intro · w write your
-# own (tab kind, ctrl+s save) · e edit · v voice · x delete · p playlist ·
-# s settings · tab focus · q quit. Real radio-writer / radio-voice are
-# used when built (PATH or <repo>/<track>/target/release); otherwise the
-# stand-ins in demo/fake-bin (fixture text, fixture audio).
-# make demo-p3b AO=null runs it silently.
-demo-p3b:
-	@$(CARGO) build --release --quiet
-	@H=$$(sh demo/p3b-home.sh); top=$$(git rev-parse --show-toplevel); \
-	for t in writer voice; do \
-	  T=$$(echo $$t | tr a-z A-Z); \
-	  if [ -n "$$(eval echo \$${RADIO_$${T}_BIN:-})" ] || command -v radio-$$t >/dev/null || [ -x "$$top/$$t/target/release/radio-$$t" ]; then \
-	    echo "$$t: the real radio-$$t"; \
-	  else export RADIO_$${T}_BIN=$$PWD/demo/fake-bin/radio-$$t; echo "$$t: not built, using the stand-in demo/fake-bin/radio-$$t"; fi; \
-	done; sleep 1; \
-	RADIO_HOME=$$H ./target/release/radio-player $(if $(AO),--ao $(AO)); \
-	echo "RADIO_HOME was $$H"; for d in scripts segments aired state logs; do echo "$$d/:"; ls $$H/$$d 2>/dev/null; done; \
-	echo "(rm -rf $$H when done)"
 
 # Silent, offline: --studio-test on a generated tone in a throwaway
 # RADIO_HOME with the fake writer and voice. JSON lines (positions and
@@ -121,19 +67,7 @@ demo-p3b-headless:
 	python3 ../contracts/validate.py $$H/scripts $$H/segments $$H/aired; vrc=$$?; \
 	rm -rf $$H; echo "studio test exit $$rc, validate exit $$vrc"; [ $$rc -eq 0 ] && [ $$vrc -eq 0 ]
 
-# P3c "Mouse": the station TUI (as demo-p3b) with mouse capture. Use a
-# 170 x 60 terminal (iTerm2 or Terminal.app) and click around: a pane
-# focuses it; a timeline row picks it (the studio shows its text), a
-# double-click on a jingle airs it, a right-click opens the menu (play now,
-# voice, edit, reschedule, remove); the studio buttons [g news] .. [x delete];
-# the header bar seeks (drag scrubs), ▶/⏸ toggles, the wheel on "vol"
-# changes the volume; the wheel scrolls the timeline, studio, playlist,
-# log and settings; settings tabs, sliders (click or drag), toggles,
-# [Preview]; dialogs: fields, options, [Save]/[Schedule]/[Cancel], a click
-# outside cancels; every key in the bottom bar is clickable.
-# Settings > Screen > Mouse turns it off. make demo-p3c AO=null is silent.
-demo-p3c: demo-p3b
-
+# P3c "Mouse" (try it live in make demo-p3d; Settings > Screen > Mouse turns it off).
 # Silent and offline: the mouse tests with their transcript. Hit-testing
 # from the drawn layout, event injection (click, double-click, right-click,
 # drag, wheel) on a 170 x 60 test buffer, and the real binary in a 170 x 60
@@ -145,8 +79,9 @@ demo-p3c-headless:
 	@echo "--- quieter noise (hiss, crackle 0.35) and Breaking news skips the minimum gap:"
 	@$(CARGO) test --lib -- breaking defaults_and_file_values the_player_tab 2>&1 | grep '^test \|test result'
 
-# P3d "Timeline manages jingles" + one config.toml. The station TUI (as
-# demo-p3b) in a throwaway RADIO_HOME made by demo/p3d-home.sh: config.toml
+# P3d "Timeline manages jingles" + one config.toml. The station TUI (the
+# real radio-writer / radio-voice when built, else the stand-ins in
+# demo/fake-bin) in a throwaway RADIO_HOME made by demo/p3d-home.sh: config.toml
 # is the contract fixture (hiss 0.55, repos list), aired/ has two past
 # jingles (one skipped). Try: the timeline shows past jingles dimmed (↑ to
 # them: the studio shows their text); kind badges everywhere; g news,
@@ -212,7 +147,7 @@ demo-pt:
 #                             episode starts after the static tail
 # prints each phase (times, levels, loudness), then plays out/pfx-demo.wav
 # out loud. make demo-pfx AO=null renders and checks without sound.
-# Live: make demo-p3b, pick a jingle, enter (Settings > Player >
+# Live: make demo-p3d, pick a jingle, enter (Settings > Player >
 # Transition has the timings; "Radio break-in" off is the old duck).
 demo-pfx:
 	@$(CARGO) build --release --quiet
@@ -245,7 +180,7 @@ demo-roll:
 	RADIO_HOME=$$H RADIO_VOICE_BIN=$$H/bin/radio-voice ./target/release/radio-player $${SILENT:+--ao null}; \
 	echo "RADIO_HOME was $$H"; echo "aired/:"; ls $$H/aired 2>/dev/null; echo "(rm -rf $$H when done)"
 
-# SMALL fixes: the station TUI (as demo-p3b, mouse on) with three text-only
+# SMALL fixes: the station TUI (as demo-p3d, mouse on) with three text-only
 # scripts and the stand-in voice worker (demo/fake-bin/radio-voice watch,
 # FAKE_VOICE_SECONDS=12 a script). Watch the header badge "🎙 voicing 1 ·
 # 2 waiting", the studio and timeline labels (queued #n, ⠋ voicing 4 s
