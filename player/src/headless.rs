@@ -476,7 +476,9 @@ pub fn run(options: &Options, app: App, plan: &Plan, out: &mut impl Write) -> Re
                 Event::Ended(End::Stopped) => {}
                 // An episode that finished or failed moves on (the app
                 // says so); a single URL, or the last failure, ends the run.
-                Event::Ended(_) if advanced_to.is_some() || plan.studio_test => {}
+                // ("after this track" jingles air after a single URL too.)
+                Event::Ended(_)
+                    if advanced_to.is_some() || plan.studio_test || station.between_tracks() => {}
                 Event::Ended(_) => {
                     stop_reason = "ended";
                     break 'run;

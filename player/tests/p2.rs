@@ -227,25 +227,30 @@ fn resumes_the_saved_episode_a_little_early_and_saves_on_exit() {
     );
     assert_eq!(started["volume"], 40);
     let first = run.positions()[0];
-    assert!((first - 6.).abs() <= 1., "began at {first}");
+    assert!((5.5..=7.5).contains(&first), "began at {first}");
 
-    // The run saved where it stopped: ~6 s + ~2.5 s of play.
+    // The run saved where it stopped: at or a little after the last
+    // position it printed (mpv's exact position is read on the way out,
+    // which under load can be a second or two later), and never before it.
     let saved = read_state(&home);
     assert_eq!(saved["episode"], 2, "{saved}");
     assert_eq!(saved["volume"], 40);
     assert_eq!(saved["title"], "Fixture 2");
     let last = run.positions().last().copied().unwrap();
+    let saved_at = saved["position_seconds"].as_f64().unwrap();
     assert!(
-        near(&saved["position_seconds"], last, 1.2),
-        "{saved} vs {last}"
+        saved_at >= last - 0.6 && saved_at <= last + 3.,
+        "{saved} vs last printed {last}"
     );
+    assert!(saved_at > 6., "it played on from 6 s: {saved}");
     assert!(!home.join("state/player.json.tmp").exists());
 
-    // And the next start picks that up.
+    // And the next start picks exactly that up, 3 s early (no timing in
+    // this check: it compares the file with the start it caused).
     let again = headless(&home, &["--resume", "--seconds", "2"]);
-    let start = last - 3.;
+    let start = saved_at - 3.;
     assert!(
-        near(&again.first("started")["start_at"], start, 1.2),
+        near(&again.first("started")["start_at"], start, 0.01),
         "{}",
         again.dump()
     );

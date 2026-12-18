@@ -1,15 +1,17 @@
 # Samurai Radio, track 1: the player.
 CARGO ?= cargo
 
-.PHONY: build test demo-p1 demo-p1-headless demo-p2 demo-p2-headless demo-p3 demo-p3-headless
+.PHONY: build test demo-p1 demo-p1-headless demo-p2 demo-p2-headless demo-p3 demo-p3-headless demo-p3b demo-p3b-headless
 
 build:
 	$(CARGO) build --release
 
 # Unit tests (RSS fixture, decoder, list/seek/volume rules, state file, TUI
-# screens, settings form, segment spool, station, radio effect graph) +
-# silent mpv integration tests (seeks, resume, auto-advance, airing with
-# the live effect, fades, failure skips). All silent (--ao null).
+# screens at 80 and 170 columns, settings form, segment spool, station,
+# radio effect graph, jingles, schedule, timeline) + silent mpv
+# integration tests (seeks, resume, auto-advance, airing with the live
+# effect, fades, failure skips, the jingle studio with fake writer/voice).
+# All silent (--ao null) and offline.
 test:
 	$(CARGO) test
 
@@ -49,7 +51,8 @@ demo-p3:
 	echo "config/:"; cat $$H/config/*.toml 2>/dev/null; echo "(rm -rf $$H when done)"
 
 # Silent, no network: --air-test on a generated tone in a throwaway
-# RADIO_HOME. JSON lines (positions left out) show the settings file being
+# RADIO_HOME. The test switches Air mode to auto first (manual is the
+# default since P3b). JSON lines (positions left out) show the settings file being
 # written through the form, the am_1930s graph set and moved live (mpv's
 # verdict on each change), fx-001 then fx-003 aired with aired/ files, the
 # expired fx-004 skipped, and the duck, pause and resume ramps. Then
@@ -66,3 +69,49 @@ demo-p3-headless:
 	echo "--- python3 contracts/validate.py aired/ descriptor/"; \
 	python3 ../contracts/validate.py $$H/aired $$H/descriptor; vrc=$$?; \
 	rm -rf $$H; echo "air test exit $$rc, validate exit $$vrc"; [ $$rc -eq 0 ] && [ $$vrc -eq 0 ]
+
+# The station TUI out loud, manual first, in a throwaway RADIO_HOME
+# (demo/p3b-home.sh): the jingle library from the contract fixtures and
+# fx-002 waiting in segments/ (listed, never aired on its own). Best in a
+# 170 x 60 terminal (below 120 columns: compact, j opens the studio).
+# j studio · ↑/↓ choose · enter air now · t schedule (after this track |
+# in N min | at HH:MM) · g git news (this repo) · i intro · w write your
+# own (tab kind, ctrl+s save) · e edit · v voice · x delete · p playlist ·
+# s settings · tab focus · q quit. Real radio-writer / radio-voice are
+# used when built (PATH or <repo>/<track>/target/release); otherwise the
+# stand-ins in demo/fake-bin (fixture text, fixture audio).
+# make demo-p3b AO=null runs it silently.
+demo-p3b:
+	@$(CARGO) build --release --quiet
+	@H=$$(sh demo/p3b-home.sh); top=$$(git rev-parse --show-toplevel); \
+	for t in writer voice; do \
+	  T=$$(echo $$t | tr a-z A-Z); \
+	  if [ -n "$$(eval echo \$${RADIO_$${T}_BIN:-})" ] || command -v radio-$$t >/dev/null || [ -x "$$top/$$t/target/release/radio-$$t" ]; then \
+	    echo "$$t: the real radio-$$t"; \
+	  else export RADIO_$${T}_BIN=$$PWD/demo/fake-bin/radio-$$t; echo "$$t: not built, using the stand-in demo/fake-bin/radio-$$t"; fi; \
+	done; sleep 1; \
+	RADIO_HOME=$$H ./target/release/radio-player $(if $(AO),--ao $(AO)); \
+	echo "RADIO_HOME was $$H"; for d in scripts segments aired state logs; do echo "$$d/:"; ls $$H/$$d 2>/dev/null; done; \
+	echo "(rm -rf $$H when done)"
+
+# Silent, offline: --studio-test on a generated tone in a throwaway
+# RADIO_HOME with the fake writer and voice. JSON lines (positions and
+# volume steps left out) prove the flow: manual mode lists fx-002 and never
+# airs it; g writes a script (text only); v voices it; w writes one by hand
+# (Spanish + Russian), e edits it, v voices it, e again makes it text only;
+# enter airs a library jingle; t schedules the news in 1 s (airs over the
+# ducked music, aired/ written) and the library item after this track
+# (airs between tracks after a seek to the end); x deletes; the library
+# refuses. Then contracts/validate.py checks scripts/, segments/, aired/.
+demo-p3b-headless:
+	@$(CARGO) build --release --quiet
+	@H=$$(sh demo/p3b-home.sh --no-feed); \
+	RADIO_HOME=$$H RADIO_WRITER_BIN=$$PWD/demo/fake-bin/radio-writer RADIO_VOICE_BIN=$$PWD/demo/fake-bin/radio-voice \
+	  ./target/release/radio-player --headless --studio-test --ao null > $$H/events.jsonl; rc=$$?; \
+	grep -v '"event":"position"\|"event":"volume"' $$H/events.jsonl; \
+	for d in scripts segments segments/library aired state; do echo "--- $$d/"; ls $$H/$$d; done; \
+	echo "--- state/player-schedule.json"; cat $$H/state/player-schedule.json; echo; \
+	echo "--- logs/writer.log"; cat $$H/logs/writer.log; echo "--- logs/voice.log"; cat $$H/logs/voice.log; \
+	echo "--- python3 contracts/validate.py scripts/ segments/ aired/"; \
+	python3 ../contracts/validate.py $$H/scripts $$H/segments $$H/aired; vrc=$$?; \
+	rm -rf $$H; echo "studio test exit $$rc, validate exit $$vrc"; [ $$rc -eq 0 ] && [ $$vrc -eq 0 ]
