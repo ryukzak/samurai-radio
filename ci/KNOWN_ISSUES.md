@@ -19,7 +19,7 @@ Each entry has the RUSTSEC id and a reason in `deny.toml`. Re-check them wheneve
 
 | RUSTSEC id | Crate | Where | Why ignored | Drop when |
 |---|---|---|---|---|
-| RUSTSEC-2026-0543 | chrono 0.4.46 | direct dep of player, writer, voice (and feed-rs in writer) | "unmaintained" notice, not a vulnerability; "no safe upgrade". Tracked for replacement (e.g. `jiff` or `time`): product code, so the tracks' decision. | chrono is replaced in all three crates, or the notice is withdrawn |
+| RUSTSEC-2026-0543 | chrono 0.4.46 | direct dep of player, writer, voice (and feed-rs in writer) | "unmaintained" notice, not a vulnerability; "no safe upgrade". Ignored by decision (user, 2026-12-18: "ok for now, just ignore"); no replacement planned. | the notice turns into a real vulnerability, or the user asks to replace chrono |
 | RUSTSEC-2026-0367, -0368, -0369, -0429, -0545, -0546, -0547, -0548 | zip 7.4.0 | voice only, via candle-core 0.9.2 (`zip = "^7.2.0"`; 7.4.0 is already the newest compatible, `cargo update -p zip` changes nothing) | All are in zip extraction/decoding of archives. candle uses zip only to read `.npz`/`.pth` (pickle) files; voice/ and qwen3-tts-rs load safetensors only (grep: no npz/pickle/pth use) and never open or unzip untrusted archives. | candle-core requires a fixed zip (candle 0.11.x exists; moving voice to it is a voice-track change) |
 
 cargo-deny prints `advisory-not-detected` warnings for player and writer: the config is shared and
