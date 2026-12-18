@@ -178,21 +178,22 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
     draw_header(frame, station, view, header);
     let [left, right] =
         Layout::horizontal([Constraint::Length(LEFT_COLUMNS), Constraint::Min(0)]).areas(body);
-    let [now_area, timeline_area] =
-        Layout::vertical([Constraint::Length(8), Constraint::Min(0)]).areas(left);
-    let plan = plan_of(station, studio, view);
-    mouse::add(now_area, Target::Pane(Pane::Now));
-    mouse::add(timeline_area, Target::Pane(Pane::Timeline));
-    draw_now(frame, station, &plan, view, now_area);
-    draw_timeline(frame, &plan, studio, timeline_area);
-    let [studio_area, station_area, log_area] = Layout::vertical([
-        Constraint::Min(12),
+    // Left: NOW, TIMELINE, then STATION and LOG; right: the JINGLE STUDIO.
+    let [now_area, timeline_area, station_area, log_area] = Layout::vertical([
+        Constraint::Length(8),
+        Constraint::Min(10),
         Constraint::Length(
             5 + u16::from(update_line(view.home, view.local.with_timezone(&Utc)).is_some()),
         ),
         Constraint::Length(10),
     ])
-    .areas(right);
+    .areas(left);
+    let studio_area = right;
+    let plan = plan_of(station, studio, view);
+    mouse::add(now_area, Target::Pane(Pane::Now));
+    mouse::add(timeline_area, Target::Pane(Pane::Timeline));
+    draw_now(frame, station, &plan, view, now_area);
+    draw_timeline(frame, &plan, studio, timeline_area);
     mouse::add(studio_area, Target::Pane(Pane::Studio));
     mouse::add(station_area, Target::Pane(Pane::Station));
     mouse::add(log_area, Target::Pane(Pane::Log));
