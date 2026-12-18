@@ -31,6 +31,9 @@ fn the_voice_tab_comes_from_its_binary_and_the_writer_is_not_installed() {
         std::env::set_var("PATH", "/usr/bin:/bin");
         std::env::remove_var("RADIO_WRITER_BIN");
     }
+    // Start outside any git repo: otherwise the `<git top>/writer/target/release`
+    // fallback finds a writer that happens to be built in this checkout.
+    std::env::set_current_dir(&dir).unwrap();
     let mut form = Form::discover();
     let tracks: Vec<&str> = form.tabs.iter().map(|t| t.track.as_str()).collect();
     assert_eq!(tracks, ["player", "writer", "voice"]);
