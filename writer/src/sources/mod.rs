@@ -77,7 +77,7 @@ pub struct Item {
     pub author: Option<String>,
     pub at: DateTime<Utc>,
     pub score: i64,
-    /// base, size (kept from the fetch), fresh, age, used (recomputed at every read).
+    /// base, size, bot (kept from the fetch), fresh, age, used (recomputed at every read).
     #[serde(default)]
     pub score_parts: BTreeMap<String, i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -182,7 +182,7 @@ pub fn rescore(it: &mut Item, now: DateTime<Utc>) {
 
 /// "score 80 = base 60 + fresh 20": the breakdown in words, for the human listing.
 pub fn why(it: &Item) -> String {
-    let parts: Vec<String> = ["base", "size", "fresh", "age", "used"]
+    let parts: Vec<String> = ["base", "size", "bot", "fresh", "age", "used"]
         .iter()
         .filter_map(|k| it.score_parts.get(*k).filter(|v| **v != 0).map(|v| (k, v)))
         .map(|(k, v)| {

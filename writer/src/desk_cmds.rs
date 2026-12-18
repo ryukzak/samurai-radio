@@ -327,7 +327,9 @@ pub fn regenerate(home: &Path, f: RegenFlags) -> Result<()> {
         title: f.title,
         note: f.note,
     };
-    let (v, origin) = compose::regenerate(&g, &old, &items, &ask, now)?;
+    let (mut v, origin) = compose::regenerate(&g, &old, &items, &ask, now)?;
+    let old_id = old["id"].as_str().unwrap_or("script");
+    v["id"] = serde_json::json!(compose::free_version_id(old_id, &out_dir, home));
     let m = compose::write(&out_dir, home, v, origin, g.take_fallback())?;
     eprintln!(
         "regenerated {} -> {} (replaces {}; the old file is kept)",

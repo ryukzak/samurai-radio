@@ -428,6 +428,19 @@ pub fn next_version_id(id: &str) -> String {
     }
 }
 
+/// The first free `<base>-v<N>` from [`next_version_id`] upward (a script, segment or aired
+/// record with that id makes it taken), so regenerating v1 twice gives v2 and v3.
+pub fn free_version_id(id: &str, out_dir: &Path, home: &Path) -> String {
+    let mut next = next_version_id(id);
+    for _ in 0..1000 {
+        if !news::id_taken(&next, out_dir, home) {
+            return next;
+        }
+        next = next_version_id(&next);
+    }
+    next
+}
+
 /// Where a script id lives: `<out_dir>/<id>.script.json`.
 pub fn script_path(out_dir: &Path, id: &str) -> PathBuf {
     let id = id.trim_end_matches(".script.json");

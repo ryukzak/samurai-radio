@@ -65,6 +65,16 @@ pub fn pr_item(repo: &str, p: &Value) -> Option<Item> {
         facts.push(format!("merge commit {}", short(sha)));
     }
     let body = p["body"].as_str().unwrap_or("").trim();
+    let author = person(&p["author"]);
+    let mut parts: std::collections::BTreeMap<String, i64> = [
+        ("base".to_string(), base::PR),
+        ("size".to_string(), ((add + del) / 100).min(8)),
+    ]
+    .into();
+    if author.is_none() && p["author"]["login"].as_str().is_some() {
+        // A bot's pull request (dependency bumps and the like).
+        parts.insert("bot".into(), -25);
+    }
     Some(Item {
         id: format!("gh:{repo}:pr:{n}"),
         source: "github".into(),
@@ -74,13 +84,9 @@ pub fn pr_item(repo: &str, p: &Value) -> Option<Item> {
         facts,
         body: (!body.is_empty()).then(|| crate::util::truncate(body, 3000)),
         url: p["url"].as_str().map(String::from),
-        author: person(&p["author"]),
+        author,
         at,
-        score_parts: [
-            ("base".to_string(), base::PR),
-            ("size".to_string(), ((add + del) / 100).min(8)),
-        ]
-        .into(),
+        score_parts: parts,
         kind_hint: Some("news".into()),
         seconds_hint: Some(20),
         dedupe_key: (!sha.is_empty()).then(|| format!("sha:{}", short(sha))),

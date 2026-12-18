@@ -146,9 +146,10 @@ fn merge_item(label: &str, github: Option<&str>, m: &Merge) -> Item {
     let branch =
         crate::gitlog::merged_branch_name(&m.subject).unwrap_or_else(|| "a side branch".into());
     let summary = m.subject.split_once(": ").map(|(_, s)| s.to_string());
-    let title = match &summary {
-        Some(s) => format!("merge {branch}: {s}"),
-        None => format!("merge {branch}"),
+    let title = match (&summary, crate::gitlog::pr_number(&m.subject)) {
+        (Some(s), _) => format!("merge {branch}: {s}"),
+        (None, Some(n)) => format!("merge {branch} (PR #{n})"),
+        (None, None) => format!("merge {branch}"),
     };
     let mut facts = vec![format!(
         "{} commit(s), merge commit {}",
