@@ -396,12 +396,12 @@ fn audio_of(segment_json: &Path) -> Option<PathBuf> {
         .then(|| segment_json.parent().unwrap_or(Path::new(".")).join(audio))
 }
 
-/// A fresh `state/replaced/<stamp>/`.
+/// A fresh `state/replaced/<stamp>/`, stamped in local time like the LOG.
 fn replaced_dir(dirs: &Dirs) -> Result<PathBuf> {
     let to = dirs
         .state
         .join("replaced")
-        .join(Utc::now().format("%Y%m%d-%H%M%S%.3f").to_string());
+        .join(chrono::Local::now().format("%Y%m%d-%H%M%S%.3f").to_string());
     std::fs::create_dir_all(&to)?;
     Ok(to)
 }
