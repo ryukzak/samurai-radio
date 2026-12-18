@@ -633,30 +633,20 @@ impl StudioTest {
         out: &mut dyn Write,
         carrier: &Carrier<'_>,
     ) -> Result<()> {
-        let voicing = studio.voicing(Instant::now());
+        let progress = studio.progress(Instant::now());
         let list: Vec<Value> = studio
             .list
             .iter()
             .map(|j| {
                 json!({
                     "key": j.key,
-                    "state": crate::timeline::voice_state(Some(j), &voicing),
+                    "state": crate::timeline::voice_state(Some(j), &progress),
                     "deletable": j.deletable(),
                 })
             })
             .collect();
         (carrier.line)(out, json!({"event": "jingles", "list": list}))?;
-        let plan = crate::timeline::plan(&crate::timeline::Input {
-            now: chrono::Local::now(),
-            history: &station.history,
-            app: &station.app,
-            on_air: station.on_air(),
-            between: station.between_tracks(),
-            schedule: &station.schedule,
-            jingles: &studio.list,
-            voicing: &voicing,
-            episodes_ahead: 2,
-        });
+        let plan = crate::studio_view::plan_at(station, studio, Instant::now(), chrono::Local::now(), 2);
         let rows: Vec<String> = plan
             .rows
             .iter()
@@ -666,7 +656,7 @@ impl StudioTest {
                     r.time
                         .map(|t| t.format("%H:%M:%S").to_string())
                         .unwrap_or_default(),
-                    r.text,
+                    r.plain(),
                     r.detail
                         .as_ref()
                         .map(|d| format!(" “{d}”"))
@@ -757,6 +747,7 @@ impl StudioTest {
                         find(studio, &self.news).is_some_and(|j| !j.voiced()),
                     );
                     let write = Action::Write {
+                        slot: None,
                         kind: "aside".into(),
                         text: HAND_TEXT.into(),
                     };
@@ -776,6 +767,7 @@ impl StudioTest {
                     find(studio, &self.news).is_some_and(|j| j.voiced()),
                 );
                 let write = Action::Write {
+                    slot: None,
                     kind: "aside".into(),
                     text: HAND_TEXT.into(),
                 };

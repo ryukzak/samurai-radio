@@ -18,8 +18,10 @@ use crate::mouse::{self, Hits, Pane, Target, Wheel, fraction};
 use crate::player_settings::{self, PlayerSettings};
 use crate::settings_view;
 use crate::station::{Out, Station};
-use crate::studio::{Action, Dialog, Focus, Handled, Menu, MenuDo, Pick, Sel, Studio};
-use crate::studio_view::{View as WideView, WIDE_FROM, draw_dialogs, draw_wide};
+use crate::schedule::When;
+use crate::studio::{Action, Dialog, Editor, Focus, Handled, Menu, MenuDo, Pick, Sel, Slot, Studio};
+use crate::studio_view::{View as WideView, WIDE_FROM, draw_dialogs, draw_wide, plan_at};
+use crate::timeline::Plan;
 use crate::tui::{draw, form_key_of, key_of, news_repo};
 
 /// Two clicks on the same thing within this long are a double-click.
@@ -30,6 +32,9 @@ pub const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 enum Drag {
     Progress { x: u16, width: u16 },
     Slider { x: u16, width: u16 },
+    /// A planned jingle (schedule entry `n`, timeline row `index`) being
+    /// dragged to another row.
+    Row { n: u64, index: usize },
 }
 
 pub struct Ui {
@@ -154,6 +159,152 @@ impl Ui {
         }
     }
 
+    /// The timeline as planned now.
+    pub fn plan(&self) -> Plan {
+        plan_at(
+            &self.station,
+            &self.studio,
+            Instant::now(),
+            chrono::Local::now(),
+            3,
+        )
+    }
+
+    /// The timeline row picked now (by key or click), in `plan`.
+    fn picked_index(&self, plan: &Plan) -> Option<usize> {
+        let p = self.studio.timeline_pick.as_ref()?;
+        match p.entry {
+            Some(n) => plan.rows.iter().position(|r| r.entry == Some(n)),
+            None => (p.index < plan.rows.len()).then_some(p.index),
+        }
+    }
+
+    /// Picks timeline row `i`: the studio shows its jingle (or, for an
+    /// aired row, the text that aired).
+    pub fn pick_row(&mut self, plan: &Plan, i: usize) {
+        let Some(row) = plan.rows.get(i) else { return };
+        self.studio.timeline_pick = Some(Pick {
+            index: i,
+            entry: row.entry,
+        });
+        match (row.entry, &row.jingle) {
+            (Some(n), _) => self.studio.select(Sel::Entry(n)),
+            (None, Some(k)) => self.studio.select(Sel::Jingle(k.clone())),
+            _ => {}
+        }
+        if row.entry.is_none() {
+            self.studio.aired_view = row.aired.clone();
+        }
+    }
+
+    /// Opens "add a jingle here" for the picked row's place (else after
+    /// this track).
+    fn add_here(&mut self, index: Option<usize>) {
+        let plan = self.plan();
+        let slot = index
+            .or_else(|| self.picked_index(&plan))
+            .and_then(|i| plan.rows.get(i))
+            .and_then(|r| r.slot.clone());
+        match slot {
+            Some(when) => {
+                self.studio.dialog = Some(Dialog::Menu(Menu::add_at(Slot::of(when))));
+            }
+            None if index.is_some() || self.studio.timeline_pick.is_some() => {
+                self.station
+                    .say("that row is in the past: pick a planned row, a track boundary or now");
+            }
+            None => {
+                self.studio.dialog =
+                    Some(Dialog::Menu(Menu::add_at(Slot::of(When::AfterTrack))));
+            }
+        }
+    }
+
+    /// Moves the selected schedule entry `minutes` earlier (negative) or
+    /// later; an "after this track" entry becomes timed at its planned
+    /// time ± the minutes. Never into the past.
+    fn move_selected(&mut self, minutes: i64) -> Vec<Out> {
+        let Some(Sel::Entry(n)) = self.studio.selected.clone() else {
+            self.station
+                .say("[ ] { } move a scheduled jingle: pick one in the timeline first");
+            return vec![];
+        };
+        let Some(e) = self.station.schedule.entries.iter().find(|e| e.n == n).cloned() else {
+            return vec![];
+        };
+        let plan = self.plan();
+        let planned = plan
+            .rows
+            .iter()
+            .find(|r| r.entry == Some(n))
+            .and_then(|r| r.time)
+            .map(|t| t.with_timezone(&Utc));
+        let base = match e.when {
+            When::At { at } => planned.unwrap_or(at).max(at),
+            When::AfterTrack => planned.unwrap_or_else(Utc::now),
+        };
+        let at = (base + chrono::TimeDelta::minutes(minutes))
+            .max(Utc::now() + chrono::TimeDelta::seconds(5));
+        self.act(Action::Move {
+            n,
+            when: When::At { at },
+        })
+    }
+
+    /// Moves entry `n` to timeline row `to`'s place (a drag).
+    fn move_to_row(&mut self, n: u64, to: usize) -> Vec<Out> {
+        let plan = self.plan();
+        match plan.rows.get(to).and_then(|r| r.slot.clone()) {
+            Some(when) => {
+                let outs = self.act(Action::Move { n, when });
+                self.studio.timeline_pick = Some(Pick {
+                    index: to,
+                    entry: Some(n),
+                });
+                outs
+            }
+            None => {
+                self.station.say("cannot move a jingle into the past");
+                vec![]
+            }
+        }
+    }
+
+    /// A key for the timeline (focused, wide screen), if it is one.
+    fn timeline_key(&mut self, code: KeyCode) -> Option<Vec<Out>> {
+        let plan = self.plan();
+        match code {
+            KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown => {
+                let at = self.picked_index(&plan).unwrap_or(plan.current) as i64;
+                let by = match code {
+                    KeyCode::Up => -1,
+                    KeyCode::Down => 1,
+                    KeyCode::PageUp => -10,
+                    _ => 10,
+                };
+                let to = (at + by).clamp(0, plan.rows.len() as i64 - 1) as usize;
+                self.pick_row(&plan, to);
+                self.studio.timeline_follow = true;
+                self.studio.timeline_scroll = 0;
+                Some(vec![])
+            }
+            KeyCode::Enter => {
+                let key = self
+                    .picked_index(&plan)
+                    .and_then(|i| plan.rows[i].jingle.clone());
+                Some(match key {
+                    Some(key) => self.act(Action::AirNow { key }),
+                    None => vec![],
+                })
+            }
+            KeyCode::Char('x') => {
+                let pending = self.picked_index(&plan).and_then(|i| plan.rows[i].pending);
+                pending.map(|i| self.act(Action::DropPending { i }))
+            }
+            _ => None,
+        }
+    }
+
     /// Carries out a studio action (a reschedule also drops the old entry).
     fn act(&mut self, a: Action) -> Vec<Out> {
         let replaces = match &a {
@@ -249,8 +400,43 @@ impl Ui {
                     self.studio.dialog = Some(Dialog::Settings);
                     return vec![];
                 }
+                match code {
+                    KeyCode::Char('k') => return self.station.skip_jingle(Instant::now()),
+                    KeyCode::Char('[') => return self.move_selected(-1),
+                    KeyCode::Char(']') => return self.move_selected(1),
+                    KeyCode::Char('{') => return self.move_selected(-5),
+                    KeyCode::Char('}') => return self.move_selected(5),
+                    KeyCode::Char('a') => {
+                        let timeline = wide && self.studio.focus == Focus::Timeline;
+                        if !timeline {
+                            self.studio.timeline_pick = None;
+                        }
+                        self.add_here(None);
+                        return vec![];
+                    }
+                    _ => {}
+                }
+                if wide
+                    && self.studio.focus == Focus::Timeline
+                    && self.studio.dialog.is_none()
+                    && let Some(outs) = self.timeline_key(code)
+                {
+                    return outs;
+                }
+                let entry = match &self.studio.selected {
+                    Some(Sel::Entry(n)) => Some(*n),
+                    _ => None,
+                };
                 match self.studio.key(code, &self.station, wide) {
-                    Handled::Yes => return vec![],
+                    Handled::Yes => {
+                        // t on a scheduled row: the new time replaces it.
+                        if code == KeyCode::Char('t')
+                            && matches!(self.studio.dialog, Some(Dialog::Schedule(_)))
+                        {
+                            self.reschedule = entry;
+                        }
+                        return vec![];
+                    }
                     Handled::Act(a) => action = Some(a),
                     Handled::No => {}
                 }
@@ -307,11 +493,28 @@ impl Ui {
             MenuDo::AirNow(key) => self.act(Action::AirNow { key }),
             MenuDo::Key(code) => self.key(code, KeyModifiers::NONE, time_pos),
             MenuDo::Reschedule(n) => {
+                self.studio.select(Sel::Entry(n));
                 let outs = self.key(KeyCode::Char('t'), KeyModifiers::NONE, time_pos);
                 if matches!(self.studio.dialog, Some(Dialog::Schedule(_))) {
                     self.reschedule = Some(n);
                 }
                 outs
+            }
+            MenuDo::Act(a) => self.act(a),
+            MenuDo::WriteAt(slot) => {
+                let mut ed = Editor::new(
+                    None,
+                    format!("WRITE A JINGLE {}", slot.said.to_uppercase()),
+                    0,
+                    String::new(),
+                );
+                ed.slot = Some(slot);
+                self.studio.dialog = Some(Dialog::Write(ed));
+                vec![]
+            }
+            MenuDo::Note(text) => {
+                self.station.say(text);
+                vec![]
             }
         }
     }
@@ -341,6 +544,9 @@ impl Ui {
             }
             // A drag seeks once per column it moves (not per motion report).
             MouseEventKind::Drag(MouseButton::Left) if self.drag_column == Some(x) => vec![],
+            MouseEventKind::Drag(MouseButton::Left) if matches!(self.drag, Some(Drag::Row { .. })) => {
+                vec![]
+            }
             MouseEventKind::Drag(MouseButton::Left) => match self.drag {
                 Some(Drag::Progress { x: x0, width }) => {
                     self.drag_column = Some(x);
@@ -351,11 +557,17 @@ impl Ui {
                     let out = self.form.set_fraction(fraction(x, x0, width));
                     self.form_out(out)
                 }
-                None => vec![],
+                _ => vec![],
             },
             MouseEventKind::Up(_) => {
-                self.drag = None;
+                let drag = self.drag.take();
                 self.drag_column = None;
+                if let Some(Drag::Row { n, index }) = drag
+                    && let Some(Target::TimelineRow { index: to, .. }) = self.hits.at(x, y).cloned()
+                    && to != index
+                {
+                    return self.move_to_row(n, to);
+                }
                 vec![]
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
@@ -367,6 +579,10 @@ impl Ui {
     }
 
     fn seek_at(&mut self, column: u16, x: u16, width: u16, time_pos: Option<f64>) -> Vec<Out> {
+        // While a jingle airs, the bar is the jingle's.
+        if let Some((_, length, _)) = self.station.jingle_progress() {
+            return self.station.seek_jingle_to(fraction(column, x, width) * length);
+        }
         let Some(d) = self.station.app.duration.filter(|d| *d > 0.) else {
             return vec![];
         };
@@ -410,14 +626,25 @@ impl Ui {
                 jingle,
             } => {
                 self.focus(Focus::Timeline);
-                self.studio.timeline_pick = Some(Pick { index, entry });
+                self.studio.timeline_follow = false;
                 // The studio shows the picked jingle's text.
-                match (entry, &jingle) {
-                    (Some(n), _) => self.studio.select(Sel::Entry(n)),
-                    (None, Some(k)) => self.studio.select(Sel::Jingle(k.clone())),
-                    _ => {}
+                let plan = self.plan();
+                if plan.rows.get(index).is_some_and(|r| r.entry == entry) {
+                    self.pick_row(&plan, index);
+                } else {
+                    self.studio.timeline_pick = Some(Pick { index, entry });
+                    match (entry, &jingle) {
+                        (Some(n), _) => self.studio.select(Sel::Entry(n)),
+                        (None, Some(k)) => self.studio.select(Sel::Jingle(k.clone())),
+                        _ => {}
+                    }
+                }
+                // A held button on a planned jingle may drag it.
+                if let Some(n) = entry {
+                    self.drag = Some(Drag::Row { n, index });
                 }
                 if double && let Some(key) = jingle {
+                    self.drag = None;
                     return self.act(Action::AirNow { key });
                 }
             }
@@ -499,6 +726,10 @@ impl Ui {
                 let code = if more { KeyCode::Right } else { KeyCode::Left };
                 return self.key(code, none, time_pos);
             }
+            Target::AddAt(index) => {
+                self.focus(Focus::Timeline);
+                self.add_here(Some(index));
+            }
             Target::MenuItem(i) => {
                 let item = match &self.studio.dialog {
                     Some(Dialog::Menu(m)) => m.items.get(i).map(|(_, d)| d.clone()),
@@ -557,7 +788,10 @@ impl Ui {
                 let key = if up { Key::VolumeUp } else { Key::VolumeDown };
                 return self.station.key(key, time_pos, self.page, Instant::now());
             }
-            Some(Wheel::Pane(Pane::Timeline)) => self.studio.timeline_scroll += 2 * by,
+            Some(Wheel::Pane(Pane::Timeline)) => {
+                self.studio.timeline_follow = false;
+                self.studio.timeline_scroll += 2 * by
+            }
             Some(Wheel::Pane(Pane::Studio)) => self.studio.step(&self.station, -by),
             Some(Wheel::Pane(Pane::Log)) => self.studio.scroll_log(2 * by),
             Some(Wheel::Pane(Pane::Playlist)) => {
@@ -721,7 +955,7 @@ mod tests {
             ("SAMURAI RADIO", Target::Pane(Pane::Header)),
             ("vol 70   ", Target::Volume),
             (
-                "written by hand · in 12 min",
+                "written by hand · text only",
                 Target::TimelineRow {
                     index: 0,
                     entry: None,
@@ -729,7 +963,9 @@ mod tests {
                 },
             ),
             ("[g news]", Target::StudioKey(KeyCode::Char('g'))),
-            ("[▶ play]", Target::StudioKey(KeyCode::Enter)),
+            ("[▶ air]", Target::StudioKey(KeyCode::Enter)),
+            ("[R regen]", Target::StudioKey(KeyCode::Char('R'))),
+            ("[r retro]", Target::StudioKey(KeyCode::Char('r'))),
             ("[x delete]", Target::StudioKey(KeyCode::Char('x'))),
             (
                 "station-id (library)",
@@ -779,17 +1015,17 @@ mod tests {
             Some(Sel::Jingle("lib:lib-station-id-B".into()))
         );
         // A timeline row: focus, picked, and the studio shows its text.
-        let (x, y) = r.locate("written by hand · in 12 min");
+        let (x, y) = r.locate("written by hand · text only");
         r.click(x, y);
         assert_eq!(r.ui.studio.focus, Focus::Timeline);
         let screen = r.draw();
         assert!(
-            screen.contains("▸ ♪ aside · written by hand"),
+            screen.contains("▸ ♪  NEWS  written by hand"),
             "picked:\n{screen}"
         );
         assert!(matches!(r.ui.studio.selected, Some(Sel::Entry(_))));
         assert!(
-            screen.contains("aside · written by hand · hand-"),
+            screen.contains(" NEWS  written by hand · hand-"),
             "its text:\n{screen}"
         );
         println!("  -> timeline row picked; the studio shows its text");
@@ -799,7 +1035,7 @@ mod tests {
     fn double_click_plays_and_right_click_opens_the_menu() {
         println!("double-click and the right-click menu:");
         let mut r = rig("menu");
-        let (x, y) = r.locate("♪ station_id · station-id · after this track");
+        let (x, y) = r.locate("ROUTINE·station id  station-id · ready");
         let outs = r.double(x, y);
         assert!(
             says(&r.ui, "air now: station-id"),
@@ -809,14 +1045,17 @@ mod tests {
         println!("  -> {} outs, log: air now: station-id", outs.len());
         // Right-click the timed jingle: the menu.
         let entries = r.ui.station.schedule.entries.len();
-        let (x, y) = r.locate("written by hand · in 12 min");
+        let (x, y) = r.locate("written by hand · text only");
         r.right(x + 4, y);
         let screen = r.draw();
         for item in [
-            "play now",
+            "air now",
+            "preview (listen, not aired)",
+            "regenerate text",
             "voice",
             "edit",
             "reschedule",
+            "1 min earlier",
             "remove from the schedule",
         ] {
             assert!(screen.contains(item), "{item} missing:\n{screen}");
@@ -837,7 +1076,7 @@ mod tests {
         assert!(says(&r.ui, "unscheduled written by hand (in 12 min)"));
         println!("  -> rescheduled: in 12 min -> after this track");
         // Right-click it again, remove.
-        let (x, y) = r.locate("♪ aside · written by hand · after this track");
+        let (x, y) = r.locate("NEWS  written by hand · text only");
         r.right(x, y);
         let (x, y) = r.locate("x remove from the schedule");
         r.click(x, y);
@@ -924,7 +1163,7 @@ mod tests {
         assert_eq!(r.ui.studio.log_scroll, 2);
         assert!(r.draw().contains("LOG · 2 newer below"));
         let before = r.ui.studio.index(&r.ui.station);
-        let (x, y) = r.locate("JINGLES (2)");
+        let (x, y) = r.locate("JINGLES (2/2)");
         r.wheel(x, y, false);
         assert_eq!(r.ui.studio.index(&r.ui.station), before.map(|i| i + 1));
         println!("  -> timeline +2, log 2 back, studio selection one down");
@@ -934,20 +1173,20 @@ mod tests {
     fn studio_buttons_and_the_dialogs() {
         println!("studio buttons, the write and schedule dialogs:");
         let mut r = rig("dialogs");
-        let (x, y) = r.locate("[w write]");
+        let (x, y) = r.locate("[w my own]");
         r.click(x + 1, y);
         assert!(matches!(r.ui.studio.dialog, Some(Dialog::Write(_))));
         // A kind by click.
-        let (x, y) = r.locate("  roundup  ");
+        let (x, y) = r.locate("  retro  ");
         r.click(x + 3, y);
         let Some(Dialog::Write(ed)) = &r.ui.studio.dialog else {
             panic!()
         };
-        assert_eq!(ed.kind(), "roundup");
+        assert_eq!(ed.kind(), "retro");
         // Outside the dialog: cancel.
         r.click(2, 58);
         assert_eq!(r.ui.studio.dialog, None);
-        println!("  -> write dialog: kind roundup by click, closed by a click outside");
+        println!("  -> write dialog: kind retro by click, closed by a click outside");
         // Schedule the library jingle in 6 minutes by clicks.
         let (x, y) = r.locate("station-id (library)");
         r.click(x, y);
