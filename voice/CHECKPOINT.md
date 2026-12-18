@@ -1,225 +1,190 @@
-# Voice track: checkpoint V2 "voice worker + settings" (all Rust)
+# Voice track: checkpoint V2b "languages"
 
-Branch `track/voice`, 4 commits on top of master (`541b881`, `6c9b1ac`, `1f48710`, `edf607a`, plus this report).
-**Result:** scripts in `$RADIO_HOME/scripts/` now turn into contract-valid segments in
-`$RADIO_HOME/segments/`. Rendering uses station voice B and the stings, pauses and tempo from the
-jingles you approved. The voice worker runs on its own, writes its status file and stops cleanly on
-SIGTERM/SIGINT. The TTS runtime has not changed (TrevorS/qwen3-tts-rs @711ceee).
+Branch `track/voice`, 2 code commits on top of master `e262f4e` (`cca6a19`, `0186f7e`), plus this report.
+**Result:** the announcer now reads each sentence in its own language: English, Russian or
+Spanish. All three use the same station voice B, as a cross-lingual clone. In dry mode the stings
+are lifted so they sit about 4 dB under the voice. The preview always bakes the radio sound and
+now greets in all three languages. Nothing runs on its own: `watch`, `render` and `preview` still
+start only when someone runs them.
 
 ## 1. What was built
 
-- **Station reference committed** (`voice/ref/`). `station-B.wav` + `.txt` is the station voice
-  (spike take `V1_seed2`, blind letter B). `station-D.wav` + `.txt` is the alternative (`V1_seed1`).
-  Both are 24 kHz mono and 430–510 KB each. The transcript is `texts/s1_ident.txt`, and
-  `ref/README.md` records where each file came from. Production no longer reads anything in `spike/`.
-- **`radio-voice render SCRIPT.json --out-dir DIR`** writes `DIR/<id>.segment.json` + `DIR/<id>.wav`.
-  It is a Rust port of `integration/lib_audio.sh`:
-  1. ICL clone in the station voice: 0.6B Base, `--split sentence`, seed 7.
-  2. Layout: intro silence, then the sting for the kind + a 0.35 s gap, then the voice, then
-     [0.35 s gap + closing sting], then outro silence. `breaking` gets the flash and a closing chime.
-     `station_id` and `roundup` get the chime. `aside` gets no sting. With `stings = false` no kind
-     gets one.
-  3. One ffmpeg pass: `atempo=<speed>`, then either loudnorm alone or the full am_1930s chain
-     (`bake_effect`), then 44.1 kHz mono s16 WAV.
-     - `bake_effect = false` (the default) writes dry audio and sets `"effect": "am_1930s"`.
-     - `bake_effect = true` bakes the chain (loudnorm at the configured target) and leaves `effect` out.
-  4. Integrated loudness is measured with ffmpeg `ebur128` and written to `loudness_lufs`.
+- **Per-sentence language** (new `src/lang.rs`; `src/tts.rs` no longer hard-codes `Language::English`).
+  The text is split with the existing sentence splitter, and each sentence is tagged:
+  - **Russian** if it has any Cyrillic letter.
+  - **Spanish** if it has `¡`, `¿` or `ñ`. Also Spanish: an accented vowel (á é í ó ú) plus one
+    common Spanish word, or two common Spanish words. The word list includes `hola amigos
+    equipo buenos buenas días noches gracias todos`.
+  - **English** otherwise. One stray word such as "Gracias to the whole crew" stays English.
 
-  Intro and outro silences are stretched by `speed` before the tempo stage, so they come out at the
-  set length. Sentence pauses use the `sentence_pause` setting: after `...` a pause is 0.23 s longer,
-  and at a blank line it is 0.48 s longer. Audio is written first and the segment JSON last, both as
-  `.tmp` + rename. An expired script is logged and skipped, and nothing is written for it.
-- **Stings in Rust** (`src/stings.rs`), synthesised sample by sample, no ffmpeg:
-  - The chime is the ascending D-major arpeggio D4 F#4 A4 D5, 180 ms apart, with an exp(−3.2t)
-    decay, 1.74 s long.
-  - The flash is a 1 kHz telegraph pattern, 1.6 s long.
-
-  A unit test checks that their peak and RMS match the ffmpeg originals from `lib_audio.sh` (measured
-  with `astats`). The originals are chime −18.36 / −31.24 dB and flash −27.18 / −34.77 dB. The Rust
-  chime is within 0.32 dB, because ffmpeg evaluates the decay once per frame.
-- **`radio-voice watch`** is the long-running worker. Each cycle (default every 2 s, `--poll-ms`):
-  - it re-reads `config/voice.toml` if it changed and scans `scripts/*.script.json`;
-  - it skips any script that already has `segments/<id>.segment.json` or `aired/<id>.aired.json`;
-  - it never renders an expired script (logged once) and logs an invalid one once;
-  - it renders the best remaining script: highest priority first, then the oldest `created_at`,
-    then id. It rescans after every render, so a breaking script that arrives mid-render goes next.
-
-  The model and the clone prompts (one per voice) stay loaded between renders. A failed render is
-  logged and skipped until its script file changes. `--exit-when-idle` is for demos and tests.
-- **Shutdown.** On SIGTERM/SIGINT/SIGHUP a guard thread kills any running ffmpeg, removes the
-  current script's `.tmp` files and writes status `"stopped"`. `watch` then exits with 0, and
-  `render`/`preview` exit with 128+signal and write nothing.
-- **Settings.**
-  - `radio-voice settings --schema` prints the settings v1 descriptor (`track: voice`,
-    `preview: ["radio-voice","preview"]`). It has eight settings, all `live: false`: `voice` (choice
-    B|D), `speed`, `intro_silence`, `outro_silence`, `sentence_pause`, `loudness_lufs`, `stings`
-    (bool) and `bake_effect` (bool).
-  - `radio-voice settings` with no flag prints the settings currently in effect.
-  - `config/voice.toml` follows the contract: unknown keys are ignored, missing keys take the
-    default, out-of-range numbers are clamped, and bad values are logged and fall back to the default.
-  - **`radio-voice preview [--text ...]`** renders one short station-ID line with the current
-    settings, then prints the WAV path (`$RADIO_HOME/cache/voice/preview/preview.wav`).
-- **Status.** `$RADIO_HOME/status/voice.status.json` (status v1) is rewritten on every state change
-  and every 10 s.
-  - States: `starting` / `idle` / `working` / `error` (model load failed) / `stopped`.
-  - Message: e.g. `rendering fx-002-roundup (7 s), 0 queued`.
-  - `current`: the id being rendered.
-  - `counters`: `queue`, `rendered_today` (taken from today's segment files at start, reset at local
-    midnight), `failed_today` and `last_render_s`.
-  - `stopped` is final, so the render loop cannot overwrite it while the process exits.
-- **Build.** `build.rs` sets `cfg(models_absent)` when the 0.6B weights are missing, which marks the
-  real-model test `#[ignore]`. Paths can be overridden with `RADIO_VOICE_MODELS` and `RADIO_VOICE_REF`.
-- **Make targets.** `make test`, `make demo-v2` and `make preview` (all in `voice/`; `demo-v2` also
-  works from the repo root).
+  Each chunk goes to Qwen3-TTS with `Language::English`, `Russian` or `Spanish`, and the clone
+  prompt is the same station reference for every chunk.
+- **Short sentences merge only within one language.** The old rule merges sentences under 3 words
+  into a neighbour. It now applies only inside a run of sentences in the same language, so
+  `¡Hola, equipo!` is rendered on its own in Spanish instead of being read in English.
+- **Splitter fix.** A sentence that starts with `¡`, `¿` or `«` was not seen as a new sentence, so
+  `Добрый вечер, друзья! ¡Buenas noches, amigos!` came out as one chunk. It is now two.
+- **Setting `language`** (choice `auto | en | ru | es`, default `auto`, group Delivery, `live: false`).
+  It sits second in the descriptor, after `voice`. `en`, `ru` or `es` forces one language for the
+  whole text. A bad value is logged and falls back to `auto`. The `clone`, `design` and `split`
+  CLIs take `--language`.
+- **Per-sentence log.** Every render line now shows the language, e.g.
+  `[2/4] [ru] 1.7s audio in 5.0s "Добрый вечер, друзья!"`. `radio-voice split` prints
+  `pause | lang | text` without loading the model.
+- **Stings in dry mode lifted 10 dB** (`stings::sting_gain_db`). A baked render keeps the original
+  level, because its compressor still lifts the stings. The decision was "from about 12 dB under
+  the voice to about 4 dB under it". I measured the gap instead of using the V2 estimate: on a dry
+  station_id render, the loudest 100 ms RMS of the chime was 13.9 dB under the speech unlifted. An
+  8 dB lift left it 5.9 dB under, so the lift is 10 dB, which puts it 4.1 dB under (see §2).
+- **Preview always bakes the am_1930s chain**, whatever `bake_effect` says, so it sounds like air.
+  The default preview line is now
+  `This is Samurai Radio, testing the wire. Добрый вечер, друзья! ¡Buenas noches, amigos! Stay tuned, folks!`
+  (en, ru, es, en).
+- **`make demo-v2b`** (in `voice/`, or from the repo root) renders the demo line dry and baked
+  into a temp dir and prints the language of each sentence. It also prints the chime-to-voice gap
+  of the dry render and the segment JSONs, runs `validate.py`, then plays the baked file.
+  `SILENT=1` plays through `mpv --ao=null`.
 
 ## 2. How it was tested (real output)
 
-`make test`: 43 unit tests, no model (the last one runs ffmpeg), plus 1 real-model integration test:
+`make test`: 54 unit tests, no model, 11 of them new. There are also 2 real-model tests, which are
+ignored when the weights are absent:
 ```
-running 43 tests
-test audio::tests::cosine_basics ... ok
-...
-test config::tests::values_are_read_clamped_and_bad_ones_reported ... ok
+running 54 tests
+test lang::tests::cyrillic_is_russian ... ok
+test lang::tests::english_is_the_default ... ok
+test lang::tests::mixed_line_gets_one_language_per_sentence ... ok
+test lang::tests::forced_language_wins ... ok
+test lang::tests::spanish_markers ... ok
+test lang::tests::whole_chunk_splits_take_the_chunk_language ... ok
+test lang::tests::short_sentences_merge_only_within_one_language ... ok
+test config::tests::language_is_read_and_bad_values_fall_back ... ok
 test config::tests::descriptor_has_every_key_with_its_default_and_is_not_live ... ok
-test config::tests::unknown_voice_and_broken_toml_fall_back ... ok
-test config::tests::watched_reloads_on_change ... ok
-test radio::tests::loudness_target_replaces_only_the_loudnorm_level ... ok
-test render::tests::dry_graph_has_tempo_and_loudness_only ... ok
-test render::tests::parses_ebur128_summary ... ok
-test script::tests::rejects_bad_ids_and_empty_text ... ok
-test script::tests::expiry ... ok
-test script::tests::segment_serializes_effect_only_when_set ... ok
-test script::tests::ties_break_by_age_then_id ... ok
-test script::tests::every_fixture_script_parses ... ok
-test script::tests::plan_orders_by_priority_and_skips_expired_done_and_invalid ... ok
-test status::tests::json_shape_per_state ... ok
-test stings::tests::assemble_lengths ... ok
-test stings::tests::chime_shape ... ok
-test stings::tests::flash_pattern ... ok
-test stings::tests::sting_selection_by_kind ... ok
-test stings::tests::levels_match_the_ffmpeg_originals ... ok
-test text::tests::scale_pause_keeps_extra_length ... ok
-...
+test text::tests::spanish_openers_and_cyrillic_start_sentences ... ok
+test tests::preview_always_bakes_and_speaks_three_languages ... ok
+test stings::tests::dry_stings_are_lifted_10_db_and_baked_ones_are_not ... ok
 test render::tests::finish_writes_a_dry_or_baked_segment ... ok
-test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
-running 1 test
+...
+test result: ok. 54 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+running 2 tests
 test renders_station_id_fixture_with_the_real_model ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.44s
+test renders_a_three_language_line_with_the_real_model ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 54.08s
 ```
 
-- The integration test renders `fx-003-station-id` with the real model, checks every segment field
-  and the loudness (±1.5 LU), checks that no `.tmp` files are left and runs
-  `contracts/validate.py` on the output.
-- `finish_writes_a_dry_or_baked_segment` runs the whole post-model pipeline through ffmpeg with a
-  synthetic voice, in both dry and baked mode.
-- Without weights (`RADIO_VOICE_MODELS=/nonexistent`) the test prints:
-  `test renders_station_id_fixture_with_the_real_model ... ignored, Qwen3-TTS 0.6B Base not in voice/models (make models-base)`.
+What the new tests check:
+- **Language detection:**
+  - English: plain English, "The café on Main Street", "Los Angeles", empty text.
+  - Russian: any Cyrillic.
+  - Spanish: `¡ ¿ ñ`; an accent plus a Spanish word; two Spanish words.
+  - One Spanish word inside English stays English.
+- **Mixed line:** the demo line gives en / ru / es / en, with the right pauses.
+- **Merging:** short sentences merge only within one language.
+- **Forced mode:** `ru`, `es` or `en` applies to every chunk.
+- **Sting level math:**
+  - the gain is +10 dB in dry mode and 0 dB baked;
+  - the RMS gain is exactly 10 dB for the chime and the flash;
+  - the lifted peak stays under 0.45, while the voice is normalised to 0.89;
+  - inside `assemble`, only the sting samples are scaled.
+- **Preview:** it forces `bake_effect` and its line covers en / ru / es.
+- **Model test:** it runs `radio-voice preview --text "<demo line>"` with `bake_effect = false` in
+  the settings. It checks that stderr shows `[en] [ru] [es] [en]` with no frame-cap hit, that the
+  segment has no `effect` (so it was baked), and that it is −16 ±1.5 LUFS.
 
-`SILENT=1 make demo-v2` from the repo root took 1:52 wall and exited with rc 0:
+`SILENT=1 make demo-v2b` from the repo root, rc 0, 55 s wall:
 ```
-id:fx-001-breaking kind:breaking priority:90 expires_at:2030-01-01T00:00:00Z
-id:fx-002-roundup kind:roundup priority:50 expires_at:2030-01-01T00:00:00Z
-id:fx-004-expired kind:aside priority:10 expires_at:2020-01-01T00:00:00Z
-id:fx-005-git-merge kind:breaking priority:80 expires_at:2030-01-01T00:00:00Z
-13:01:13 voice: model 0.6b-base loaded in 1.5 s
-13:01:13 voice: config: Config { voice: "B", speed: 1.05, intro_silence: 0.4, outro_silence: 0.6, sentence_pause: 0.22, stings: true, loudness_lufs: -16.0, bake_effect: false }
-13:01:13 voice: skip fx-004-expired: expired, never rendered
-13:01:13 voice: render fx-001-breaking (kind breaking, priority 90, voice B, 2 queued after it)
-13:01:37 voice: wrote .../segments/fx-001-breaking.segment.json (16.3 s audio, -16.2 LUFS, effect am_1930s) in 24.7 s
-13:01:37 voice: render fx-005-git-merge (kind breaking, priority 80, voice B, 1 queued after it)
-13:01:56 voice: wrote .../segments/fx-005-git-merge.segment.json (13.5 s audio, -16.4 LUFS, effect am_1930s) in 18.6 s
-13:01:56 voice: render fx-002-roundup (kind roundup, priority 50, voice B, 0 queued after it)
-13:02:28 voice: wrote .../segments/fx-002-roundup.segment.json (19.9 s audio, -16.4 LUFS, effect am_1930s) in 32.1 s
-13:02:28 voice: queue empty, exiting
-== segments/:  fx-001-breaking.{segment.json,wav}  fx-002-roundup.{...}  fx-005-git-merge.{...}
-== fx-004 (expired): no fx-004 segment: OK
-== status: {"counters":{"failed_today":0,"last_render_s":32.1,"queue":0,"rendered_today":3},
-            "message":"queue empty, exited (--exit-when-idle)","state":"stopped","track":"voice",...}
-== contracts/validate.py (dev tool): 9 files checked, 0 errors
+== line: Good evening, ladies and gentlemen! Добрый вечер, друзья! ¡Buenas noches, amigos! This is Samurai Radio.
+
+== per-sentence languages (language = auto):
+    220ms | en | Good evening, ladies and gentlemen!
+    220ms | ru | Добрый вечер, друзья!
+    220ms | es | ¡Buenas noches, amigos!
+      0ms | en | This is Samurai Radio.
+
+== render dry (bake_effect = false):
+   [1/4] [en]   2.2s audio in   5.6s (rtf 2.60) "Good evening, ladies and gentlemen!"
+   [2/4] [ru]   1.7s audio in   5.9s (rtf 3.51) "Добрый вечер, друзья!"
+   [3/4] [es]   1.8s audio in   4.9s (rtf 2.67) "¡Buenas noches, amigos!"
+   [4/4] [en]   1.9s audio in   4.4s (rtf 2.28) "This is Samurai Radio."
+   13:19:14 voice: rendered v2b-languages in 21.3 s: 10.43 s audio, -15.5 LUFS
+
+== render baked (bake_effect = true):
+   [1/4] [en]   2.2s audio in   5.1s (rtf 2.37) "Good evening, ladies and gentlemen!"
+   [2/4] [ru]   1.7s audio in   4.4s (rtf 2.61) "Добрый вечер, друзья!"
+   [3/4] [es]   1.8s audio in   4.4s (rtf 2.37) "¡Buenas noches, amigos!"
+   [4/4] [en]   1.9s audio in   4.5s (rtf 2.32) "This is Samurai Radio."
+   13:19:34 voice: rendered v2b-languages in 18.8 s: 10.47 s audio, -15.8 LUFS
+
+== dry render: loudest 100 ms RMS of the chime vs the voice (station_id: 0.4 s, chime, gap, voice, 0.6 s)
+   chime -15.829250 dB, voice -11.738017 dB: chime 4.1 dB under the voice
+
+== segments:
+   dry   { ... "duration_seconds": 10.432, "loudness_lufs": -15.5, "transcript": "Good evening, ... This is Samurai Radio.", "effect": "am_1930s"}
+   baked { ... "duration_seconds": 10.469, "loudness_lufs": -15.8, "transcript": "Good evening, ... This is Samurai Radio."}
+   validate.py dry: 1 files checked, 0 errors
+   validate.py baked: 1 files checked, 0 errors
+
+== playing the baked render: /var/folders/.../radio-v2b.jpgAtT/baked/v2b-languages.wav
 ```
-The demo then plays `fx-001-breaking.wav` dry, and then the same file through `radio-voice radio`
-as a rough idea of the on-air sound. The 100 ms RMS envelope of `fx-001-breaking.wav` has the
-expected shape: 0.4 s of silence, the flash (3 dots, a pause, 4 dots, about −28 dB), a gap, the
-voice (−12 to −17 dB), a gap, a decaying chime and 0.6 s of silence.
 
-Live worker checks, run by hand on a temp `RADIO_HOME`:
-- **Idle status:** `"state":"idle","message":"watching scripts/, 0 rendered today"`.
-- **Config reload with the worker running:** I wrote `voice = "D"`, `bake_effect = true`,
-  `stings = false` and `speed = 1.0`. The log showed `config reloaded ... voice: "D" ... bake_effect: true`.
-  The next render used voice D and baked the chain, and its segment JSON has no `effect` key
-  (4.2 s, −15.6 LUFS).
-- **SIGTERM mid-render** (`fx-002-roundup`, 8 s into a render): the worker exited with rc 0. The
-  status file says `"state":"stopped","message":"stopped by signal 15"`, the log says
-  `stopped (abandoned fx-002-roundup)`, and no `.tmp`, worker or ffmpeg was left behind.
-- **Restart:** `fx-003` already had a segment and was not rendered again. `fx-002` was rendered.
-- **Failure:** with `RADIO_VOICE_REF=/nonexistent` the log says
-  `FAILED fx-003-station-id: reading /nonexistent/station-B.txt ... (skipped until the script changes)`,
-  the counter shows `failed_today: 1` and the worker went on. An invalid
-  `bad.script.json` was logged once as `skip invalid script`.
-- **`render` on `fx-004-expired`:** the log says `skip fx-004-expired: expired at 2020-01-01T00:00:00Z, not rendered`,
-  the exit code is 0 and no files were written. **SIGINT during `render`:** rc 130, the log says
-  `interrupted by signal 2; nothing written`, and the output folder is empty.
-- **`preview`:** it printed `.../cache/voice/preview/preview.wav` in 12.3 s wall, model load included.
+The same demo with the first lift I tried (+8 dB) measured `chime 5.9 dB under the voice`.
+Without any lift the gap was about 13.9 dB.
 
-Speed: about 1.5× the audio length. For example, 16.3 s of audio took 24.7 s, and the model loads in
-about 1.5 s when shaders are warm.
+Extra checks, run by hand:
+- **Flash (breaking, dry, fx-003 text).** Same 100 ms RMS measure: flash −18.2 dB, voice
+  −10.7 dB, closing chime −17.9 dB. Both stings sit about 7 dB under the voice. The voice in this
+  short line ("You're listening to Samurai Radio! ... Stay tuned!") peaks louder than in the demo
+  line, so the gap depends on the text.
+- **Cross-lingual speaker similarity.** Each line was cloned from `ref/station-B.wav` (seed 7),
+  then I took the cosine of its speaker embedding against the reference:
+  ```
+  0.992  en.wav  "Good evening, ladies and gentlemen, this is Samurai Radio."
+  0.988  ru.wav  "Добрый вечер, друзья, это Самурай Радио."
+  0.988  es.wav  "¡Buenas noches, amigos, esto es Samurai Radio!"
+  ```
+  The Russian and Spanish lines stay in voice B by this objective measure.
+- **Speed:** the per-sentence language tag adds no time. The renders run at rtf about 2.3–3.5,
+  and short chunks have the worst rtf.
 
 ## 3. Try it
 
 ```sh
 cd voice
-make test                       # 43 unit + 1 real-model test, silent
-make demo-v2                    # worker on a temp RADIO_HOME, then plays fx-001 (SILENT=1 for mpv --ao=null)
-make preview                    # one line with $RADIO_HOME/config/voice.toml, played
-./target/release/radio-voice settings --schema
-./target/release/radio-voice render ../contracts/fixtures/scripts/fx-001-breaking.script.json --out-dir /tmp/seg
-RADIO_HOME=~/.samurai-radio ./target/release/radio-voice watch      # the real worker (Ctrl-C to stop)
+make test                     # 54 unit + 2 real-model tests, silent
+make demo-v2b                 # en/ru/es line, dry + baked, plays the baked one (SILENT=1: mpv --ao=null)
+make preview                  # three-language preview, always with the radio sound baked in
+./target/release/radio-voice split --text "¡Hola, equipo! Добрый вечер! Here is the news."
+echo 'language = "es"' >> ~/.samurai-radio/config/voice.toml   # force one language
 ```
 
 ## 4. Known limitations
 
-- **I could not listen.** Voice quality and how the stings balance against the voice are checked
-  only by levels and envelopes. Renders are deterministic (seed 7), so a line in voice B should
-  sound like the `make jingle` output you liked. It will not be bit-identical: the silences are new,
-  the chime is 1.74 s long, and loudnorm in dry mode replaces the radio chain.
-- **Dry mode leaves the stings quiet.** They are about 12 dB below the speech: the level ratio is
-  the original one, but the original then went through the chain's compressor, which lifted them.
-  If the player's live chain has no compressor, the stings will sound quieter than before. See decision 3.
-- **Polling, not filesystem events.** The worker scans every 2 s, so a new script waits up to 2 s
-  plus the current render. The model call cannot be interrupted, so a signal stops the process from
-  the guard thread rather than between sentences.
-- **Memory.** `preview` loads its own copy of the model, so running it alongside a busy `watch`
-  needs another 4–5 GB.
-- **Paths are baked in at build time.** The binary finds `voice/models` and `voice/ref` through
-  the build path (`CARGO_MANIFEST_DIR`), so a moved binary needs `RADIO_VOICE_MODELS` and
-  `RADIO_VOICE_REF` set.
-- **WAV output, not m4a.** That is about 88 KB/s, so a 20 s jingle is about 1.7 MB. Nobody deletes
-  aired segments yet.
-- **Defaults differ from the contract fixture.** `speed` is 1.05 and `sentence_pause` is 0.22 s,
-  the values of the jingles you liked. The sample in `contracts/fixtures/settings/voice.settings.json`
-  uses 1.08 and 0.25. The descriptor also adds `voice`, `loudness_lufs` and `bake_effect`. Treat
-  the fixture as a sample: the TUI must read the descriptor from `settings --schema`.
+- **I could not listen.** Pronunciation and accent were not checked by ear. What I checked: the
+  language tag passed to the model, that there is no frame-cap runaway, the length of each chunk
+  (1.7–1.8 s for a three-word greeting, which is plausible) and the speaker similarity. Please
+  listen to how voice B sounds in Russian and Spanish.
+- **Detection is rule based.** Spanish with no `¡ ¿ ñ`, no accents and only one common word reads
+  as English (e.g. "Amigos, the news!"). A writer that wants Spanish can open with `¡`. Any
+  Cyrillic word makes the whole sentence Russian, so an English sentence that quotes one Russian
+  word is read in Russian. Other languages (French, German, ...) are read as English.
+- **Short foreign greetings are separate model calls.** Each is a 1.5–2 s chunk, and short chunks
+  have the worst rtf, so a line with two greetings takes about 8 s more to render than all-English.
+- **The sting lift is one number for both stings.** The target was taken from the chime on the
+  demo line (4.1 dB under the voice). The flash on the fx-003 text came out about 7 dB under the
+  voice, partly because that voice line was louder.
+- The pre-existing `cargo fmt` drift and 2 clippy warnings (`render.rs` `.last()`, `watch.rs`
+  `matches!`) are unchanged. None of them is in new code.
 
 ## 5. Decisions needed from you
 
-1. **Runtime license (not switched in this milestone, as asked).** We still use
-   TrevorS/qwen3-tts-rs, whose MIT license appears only in its Cargo.toml (the repo has no LICENSE
-   file). The option is the `qwen_tts` crate on crates.io (danielclough; MIT OR Apache-2.0 with a
-   LICENSE file). Its Metal build works here, but its quality and speed are untested. Switching
-   touches only `src/tts.rs` (about half a day, plus a listening check). Keep, or switch in V3?
-2. **Integration stand-in.** `integration/lib_audio.sh` could now call
-   `radio-voice render`, or rely on `radio-voice watch`, instead of chaining `clone` + ffmpeg
-   itself. Its jingle library could be rendered the same way. That file belongs to the
-   orchestrator, so I did not touch it.
-3. **Sting level in dry mode.** Keep the original ratio (stings about 12 dB under the voice), or
-   lift the stings by about 6–8 dB when `bake_effect = false`?
-4. **Preview sound.** Right now the preview follows `bake_effect`, so by default it is dry speech with no
-   radio sound. Should the preview always bake the am_1930s chain? Or should the TUI apply its
-   live effect when it plays a preview?
-5. **Cleanup and disk.** Who deletes old segments after they air: the player, or a voice
-   janitor? Should segments be m4a (smaller, but needs an AAC encode step)? The 1.7B
-   VoiceDesign weights (3.8 GB) are still on disk, untouched as instructed. Production uses only
-   the 0.6B Base model and the tokenizer.
-6. **Contract nit (proposal, `contracts/` untouched).** The description inside
-   `status.v1.schema.json` says `status/<track>.json`, but the README and `validate.py` use
-   `<track>.status.json`. I write `status/voice.status.json`.
+1. **Listening check.** Does voice B sound acceptable in Russian and Spanish? `make demo-v2b`
+   plays it. If the accent is too strong, the fallback is a per-language reference clip. That
+   needs a new designed take per language (VoiceDesign 1.7B, already on disk) and your blind pick.
+2. **Writer side (not mine to change).** The writer decides when the announcer "adds a few words"
+   for the team. It should write those words in the real script: Cyrillic for Russian, and `¡`/`¿`
+   or accents for Spanish. Then detection is reliable. No contract change is needed: `text` is
+   already free UTF-8.
+3. **Separate flash level?** If the flash sounds too quiet next to the chime, I can give it its own
+   lift, e.g. +12 dB instead of +10.
+4. Still open from V2: the runtime license (keep TrevorS/qwen3-tts-rs, or switch to `qwen_tts`),
+   cleanup of aired segments, m4a output, and the `integration/lib_audio.sh` stand-in.
