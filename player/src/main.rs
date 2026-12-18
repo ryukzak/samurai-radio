@@ -23,6 +23,9 @@ radio-player — Samurai Radio (plays music for programming through mpv)
 
 USAGE:
     radio-player settings --schema     print the player's settings descriptor
+    radio-player render-break [--out WAV] [--jingle AUDIO] [--music AUDIO] [--seconds N]
+                 [--break-at S] [--sweep] [--between]
+                                       render one radio break-in to a WAV (PFX demo; needs ffmpeg)
     radio-player [--episode N] [--start-at S] [--fresh] [--url URL] [--ao NAME]
     radio-player --headless [--seconds N] [--seek-test | --air-test | --studio-test] [--resume]
                  [--episode N] [--start-at S] [--url URL] [--ao NAME]
@@ -336,6 +339,15 @@ fn main() -> ExitCode {
         eprintln!("radio-player: usage: radio-player settings --schema");
         return ExitCode::from(2);
     }
+    if argv.first().map(String::as_str) == Some("render-break") {
+        return match render_break(&argv[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("radio-player: {e:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let args = match parse_args(argv.into_iter()) {
         Ok(Some(args)) => args,
         Ok(None) => {
@@ -354,4 +366,47 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `render-break`: one break-in to a WAV, with the player's settings
+/// (config/player.toml under $RADIO_HOME, else the defaults). Prints JSON
+/// lines: the file, then each phase with its times and loudness.
+fn render_break(argv: &[String]) -> Result<()> {
+    use radio_player::render::{self, Render};
+    let settings = PlayerSettings::load();
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut r = Render {
+        out: manifest.join("out/pfx-demo.wav"),
+        jingle: manifest.join("../contracts/fixtures/segments/fx-001-breaking.m4a"),
+        music: None,
+        seconds: 20.,
+        break_at: 3.,
+        transition: settings.transition.clone(),
+        duck_level: settings.duck_level,
+        between: false,
+    };
+    r.transition.on = true;
+    let mut it = argv.iter();
+    while let Some(arg) = it.next() {
+        let mut value = |name: &str| {
+            it.next()
+                .cloned()
+                .with_context(|| format!("{name} needs a value"))
+        };
+        match arg.as_str() {
+            "--out" => r.out = PathBuf::from(value("--out")?),
+            "--jingle" => r.jingle = PathBuf::from(value("--jingle")?),
+            "--music" => r.music = Some(PathBuf::from(value("--music")?)),
+            "--seconds" => r.seconds = value("--seconds")?.parse().context("--seconds")?,
+            "--break-at" => r.break_at = value("--break-at")?.parse().context("--break-at")?,
+            "--sweep" => r.transition.tuning_sweep = true,
+            "--between" => r.between = true,
+            other => bail!("render-break: unknown argument `{other}`"),
+        }
+    }
+    r.jingle = r.jingle.canonicalize().unwrap_or(r.jingle);
+    for line in render::render(&r)? {
+        println!("{line}");
+    }
+    Ok(())
 }
