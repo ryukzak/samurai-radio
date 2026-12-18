@@ -712,11 +712,12 @@ pub const AGE_PENALTY_MAX: u32 = 30;
 /// Newsworthiness 0..=100: the kind first, then freshness, then size. W1 retune: size adds at
 /// most 5 (a commit per 4, capped at 20 commits) and age takes 1 point per 6 hours (4 a day, at
 /// most 30), so a merge from today outranks a bigger one from a few days ago; a day-old
-/// merge still beats a fresh new branch.
+/// merge still beats a fresh new branch. W-4: a merge's size adds nothing, so among merges of
+/// the same 6 hours the newest leads (ties go to the newer event).
 pub fn score(e: &GitEvent, now: DateTime<Utc>) -> u32 {
     let hours = (now - e.ts).num_hours().clamp(0, 24 * 30) as u32;
     let size = match e.kind {
-        GitKind::Merge | GitKind::Commits => (e.count as u32).min(20),
+        GitKind::Commits => (e.count as u32).min(20),
         _ => 0,
     };
     (e.kind.base_score() + size / 4)

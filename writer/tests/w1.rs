@@ -551,6 +551,11 @@ fn a_fresh_merge_outranks_a_bigger_older_one() {
     // A day-old merge still beats a brand-new branch.
     let branch = score(&ev(0, Duration::minutes(5), GitKind::NewBranch), now);
     assert!(yesterday_big > branch);
+    // W-4: the merge that just landed ranks with (and, newer, sorts before) a bigger one from
+    // five hours ago.
+    let fresh_small = score(&ev(1, Duration::minutes(2), GitKind::Merge), now);
+    let morning_big = score(&ev(12, Duration::hours(5), GitKind::Merge), now);
+    assert!(fresh_small >= morning_big, "{fresh_small} vs {morning_big}");
 }
 
 #[test]
