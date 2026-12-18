@@ -2,9 +2,16 @@
 //! and run it through the 1930s AM radio chain.
 
 mod audio;
+mod config;
 mod radio;
+mod render;
+mod script;
+mod signals;
+mod status;
+mod stings;
 mod text;
 mod tts;
+mod watch;
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
@@ -57,6 +64,40 @@ enum Cmd {
         wavs: Vec<PathBuf>,
         #[arg(long)]
         model_dir: Option<PathBuf>,
+        #[arg(long, default_value = "auto")]
+        device: String,
+    },
+    /// Render one script v1 into DIR/<id>.segment.json + DIR/<id>.wav (station voice, stings,
+    /// settings from $RADIO_HOME/config/voice.toml). Expired scripts are skipped.
+    Render {
+        script: PathBuf,
+        #[arg(long)]
+        out_dir: PathBuf,
+        /// auto | metal | cpu
+        #[arg(long, default_value = "auto")]
+        device: String,
+    },
+    /// Voice worker: render new scripts from $RADIO_HOME/scripts/ into $RADIO_HOME/segments/,
+    /// highest priority first, until SIGTERM/SIGINT.
+    Watch {
+        /// Exit once nothing is left to render (demos and tests).
+        #[arg(long)]
+        exit_when_idle: bool,
+        /// How often to look for new scripts and config changes, in milliseconds.
+        #[arg(long, default_value_t = 2000)]
+        poll_ms: u64,
+        #[arg(long, default_value = "auto")]
+        device: String,
+    },
+    /// Print the settings v1 descriptor (--schema) or the effective settings.
+    Settings {
+        #[arg(long)]
+        schema: bool,
+    },
+    /// Render one short line with the current settings and print the audio path.
+    Preview {
+        #[arg(long, default_value = PREVIEW_LINE)]
+        text: String,
         #[arg(long, default_value = "auto")]
         device: String,
     },
@@ -143,7 +184,7 @@ fn main() -> Result<()> {
             let prompt = tts::clone_prompt(&model, &ref_wav, ref_text.as_deref())?;
             let mode = if ref_text.is_some() { "clone-icl" } else { "clone-xvec" };
             let mut stats = tts::Stats { model: dir_name(&dir), mode, load_s, prompt_s: secs(t), ..Default::default() };
-            let voice = tts::Voice::Clone { prompt };
+            let voice = tts::Voice::Clone { prompt: &prompt };
             synth_and_save(&model, &voice, &text, &common, &mut stats)
         }
         Cmd::Radio { input, output, tempo } => radio::apply(&input, &output, tempo),
@@ -157,6 +198,22 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Cmd::Render { script, out_dir, device } => cmd_render(&script, &out_dir, &device),
+        Cmd::Watch { exit_when_idle, poll_ms, device } => watch::run(
+            &config::radio_home(),
+            watch::Opts { exit_when_idle, poll: std::time::Duration::from_millis(poll_ms), device },
+        ),
+        Cmd::Settings { schema } => {
+            if schema {
+                println!("{}", serde_json::to_string_pretty(&config::Config::descriptor())?);
+            } else {
+                let path = config::config_path(&config::radio_home());
+                let w = config::Watched::new(path.clone());
+                println!("# effective settings ({})\n{:#?}", path.display(), w.config);
+            }
+            Ok(())
+        }
+        Cmd::Preview { text, device } => cmd_preview(&text, &device),
         Cmd::Split { text, split } => {
             for c in text::chunks(&text.get()?, split) {
                 println!("{:>4}ms | {}", c.pause_ms, c.text);
@@ -164,6 +221,67 @@ fn main() -> Result<()> {
             Ok(())
         }
     }
+}
+
+const PREVIEW_LINE: &str = "This is Samurai Radio, testing the wire. Stay tuned, folks!";
+
+/// Timestamped log line on stderr.
+pub fn log(msg: &str) {
+    eprintln!("{} voice: {msg}", chrono::Local::now().format("%H:%M:%S"));
+}
+
+/// Stop `render`/`preview` cleanly on a signal: kill ffmpeg, drop `.tmp` files, exit 128+sig.
+fn guard_one_shot(out_dir: &Path, id: &str) {
+    let (dir, id) = (out_dir.to_path_buf(), id.to_string());
+    signals::guard(
+        std::time::Duration::from_secs(3600),
+        || {},
+        move |sig| {
+            render::remove_tmp(&dir, &id);
+            log(&format!("interrupted by signal {sig}; nothing written for {id}"));
+        },
+        |sig| 128 + sig,
+    );
+}
+
+fn cmd_render(path: &Path, out_dir: &Path, device: &str) -> Result<()> {
+    let s = script::Script::load(path)?;
+    if s.is_expired(chrono::Utc::now()) {
+        log(&format!("skip {}: expired at {}, not rendered", s.id, s.expires_at));
+        return Ok(());
+    }
+    let cfg = config::Watched::new(config::config_path(&config::radio_home())).config;
+    guard_one_shot(out_dir, &s.id);
+    let mut engine = render::Engine::load(device)?;
+    let t = Instant::now();
+    let seg = render::render_script(&mut engine, &s, &cfg, out_dir)?;
+    log(&format!("rendered {} in {:.1} s: {:.2} s audio, {} LUFS", s.id, secs(t), seg.duration_seconds, seg.loudness_lufs));
+    println!("{}", script::segment_path(out_dir, &s.id).display());
+    Ok(())
+}
+
+fn cmd_preview(text: &str, device: &str) -> Result<()> {
+    let home = config::radio_home();
+    let cfg = config::Watched::new(config::config_path(&home)).config;
+    let dir = home.join("cache").join("voice").join("preview");
+    let s = script::Script {
+        v: 1,
+        id: "preview".into(),
+        kind: script::Kind::StationId,
+        priority: 0,
+        created_at: chrono::Utc::now().to_rfc3339(),
+        expires_at: "2099-01-01T00:00:00Z".into(),
+        target_seconds: 5.0,
+        text: text.to_string(),
+    };
+    if s.text.trim().is_empty() {
+        bail!("nothing to say: text is empty");
+    }
+    guard_one_shot(&dir, &s.id);
+    let mut engine = render::Engine::load(device)?;
+    let seg = render::render_script(&mut engine, &s, &cfg, &dir)?;
+    println!("{}", dir.join(seg.audio).display());
+    Ok(())
 }
 
 /// Read the text and reject an empty one before the (slow) model load and Metal init.
@@ -183,7 +301,7 @@ fn synth_and_save(
     stats: &mut tts::Stats,
 ) -> Result<()> {
     let knobs = tts::Knobs { seed: c.seed, temperature: c.temperature, top_p: c.top_p };
-    let (samples, rate) = tts::render(model, voice, text, c.split, &knobs, stats)?;
+    let (samples, rate) = tts::render(model, voice, text, c.split, &knobs, None, stats)?;
     audio::write_wav(&c.out, &samples, rate)?;
     let json = stats.to_json();
     eprintln!("wrote {} | {json}", c.out.display());

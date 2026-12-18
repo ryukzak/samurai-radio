@@ -40,7 +40,7 @@ impl Knobs {
 /// What to condition the voice on.
 pub enum Voice<'a> {
     Design { description: &'a str },
-    Clone { prompt: VoiceClonePrompt },
+    Clone { prompt: &'a VoiceClonePrompt },
 }
 
 /// Per-run statistics, printed as one JSON line on stderr and optionally written to a file.
@@ -105,9 +105,15 @@ pub fn render(
     full_text: &str,
     split: Split,
     knobs: &Knobs,
+    sentence_pause_ms: Option<u32>,
     stats: &mut Stats,
 ) -> Result<(Vec<f32>, u32)> {
-    let chunks: Vec<Chunk> = text::chunks(full_text, split);
+    let mut chunks: Vec<Chunk> = text::chunks(full_text, split);
+    if let Some(sp) = sentence_pause_ms {
+        for c in &mut chunks {
+            c.pause_ms = text::scale_pause(c.pause_ms, sp);
+        }
+    }
     if chunks.is_empty() {
         bail!("nothing to say: text is empty");
     }

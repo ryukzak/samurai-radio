@@ -40,17 +40,33 @@ pub const MIX_CHAIN: &str = "[1:a]highpass=f=400,lowpass=f=5000[hiss];[2:a]highp
 /// Build the `-filter_complex` graph. `tempo` (e.g. 1.08) inserts a pitch-preserving `atempo`
 /// before the chain, as the research suggests for a too-slow read.
 pub fn filter_graph(tempo: Option<f64>) -> Result<String> {
-    let tempo_stage = match tempo {
+    filter_graph_lufs(tempo, -16.0)
+}
+
+/// `atempo=<t>,` (empty for None), validated.
+pub fn tempo_stage(tempo: Option<f64>) -> Result<String> {
+    Ok(match tempo {
         None => String::new(),
         Some(t) if (0.5..=2.0).contains(&t) => format!("atempo={t},"),
         Some(t) => bail!("tempo {t} out of range 0.5..=2.0"),
-    };
-    Ok(format!("[0:a]{tempo_stage}{VOICE_CHAIN}[v];{MIX_CHAIN}"))
+    })
+}
+
+/// The same graph with the loudness target `lufs` instead of -16.
+pub fn filter_graph_lufs(tempo: Option<f64>, lufs: f64) -> Result<String> {
+    let tempo_stage = tempo_stage(tempo)?;
+    let mix = MIX_CHAIN.replace("loudnorm=I=-16:", &format!("loudnorm=I={lufs}:"));
+    Ok(format!("[0:a]{tempo_stage}{VOICE_CHAIN}[v];{mix}"))
 }
 
 /// Full ffmpeg argument list (without the program name). Output is 44.1 kHz mono s16 WAV,
 /// forced with `-f wav` so it can be written to a `.tmp` name and renamed.
 pub fn ffmpeg_args(input: &Path, output: &Path, tempo: Option<f64>) -> Result<Vec<String>> {
+    ffmpeg_args_graph(input, output, filter_graph(tempo)?)
+}
+
+/// ffmpeg arguments for the chain with any `-filter_complex` graph built by this module.
+pub fn ffmpeg_args_graph(input: &Path, output: &Path, graph: String) -> Result<Vec<String>> {
     let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"]
         .iter()
         .map(|s| s.to_string())
@@ -59,7 +75,7 @@ pub fn ffmpeg_args(input: &Path, output: &Path, tempo: Option<f64>) -> Result<Ve
     for src in [HISS_SRC, CRACKLE_SRC, HUM_SRC] {
         a.extend(["-f".into(), "lavfi".into(), "-i".into(), src.to_string()]);
     }
-    a.extend(["-filter_complex".into(), filter_graph(tempo)?]);
+    a.extend(["-filter_complex".into(), graph]);
     a.extend(["-c:a".into(), "pcm_s16le".into(), "-f".into(), "wav".into()]);
     a.push(output.display().to_string());
     Ok(a)
@@ -112,6 +128,13 @@ mod tests {
     #[test]
     fn graph_matches_research_doc_exactly() {
         assert_eq!(filter_graph(None).unwrap(), RESEARCH_GRAPH);
+    }
+
+    #[test]
+    fn loudness_target_replaces_only_the_loudnorm_level() {
+        let g = filter_graph_lufs(Some(1.05), -18.0).unwrap();
+        assert_eq!(g, RESEARCH_GRAPH.replace("[0:a]", "[0:a]atempo=1.05,").replace("loudnorm=I=-16:", "loudnorm=I=-18:"));
+        assert_eq!(filter_graph_lufs(None, -16.0).unwrap(), RESEARCH_GRAPH);
     }
 
     #[test]

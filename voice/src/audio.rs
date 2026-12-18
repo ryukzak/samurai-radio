@@ -77,6 +77,20 @@ pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
 /// Write mono 16-bit PCM WAV via `<path>.tmp` + rename.
 pub fn write_wav(path: &Path, samples: &[f32], rate: u32) -> Result<()> {
     let tmp = tmp_path(path);
+    write_wav_direct(&tmp, samples, rate)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// Length of a WAV file in seconds.
+pub fn wav_duration(path: &Path) -> Result<f64> {
+    let r = hound::WavReader::open(path)?;
+    let spec = r.spec();
+    Ok(r.duration() as f64 / spec.sample_rate as f64)
+}
+
+/// Write mono 16-bit PCM WAV straight to `path` (for scratch files that are already `.tmp`).
+pub fn write_wav_direct(tmp: &Path, samples: &[f32], rate: u32) -> Result<()> {
     let spec = hound::WavSpec {
         channels: 1,
         sample_rate: rate,
@@ -84,13 +98,12 @@ pub fn write_wav(path: &Path, samples: &[f32], rate: u32) -> Result<()> {
         sample_format: hound::SampleFormat::Int,
     };
     {
-        let mut w = hound::WavWriter::create(&tmp, spec)?;
+        let mut w = hound::WavWriter::create(tmp, spec)?;
         for &x in samples {
             w.write_sample((x.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16)?;
         }
         w.finalize()?;
     }
-    std::fs::rename(&tmp, path)?;
     Ok(())
 }
 
