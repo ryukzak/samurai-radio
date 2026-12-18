@@ -1,0 +1,402 @@
+//! T2a: newsworthy events from a LOCAL git repository, read with plain `git` subprocess calls.
+//!
+//! Only committed history and refs are read (log, for-each-ref, reflog, worktree list); the
+//! working tree and the index are never looked at.
+
+use anyhow::{Context, Result, bail};
+use chrono::{DateTime, Duration, Utc};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum GitKind {
+    /// A merge commit on the default branch's first-parent line.
+    Merge,
+    Tag,
+    NewBranch,
+    Worktree,
+    /// Non-merge commits on one branch, batched into one story.
+    Commits,
+}
+
+impl GitKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GitKind::Merge => "merge",
+            GitKind::Tag => "tag",
+            GitKind::NewBranch => "branch",
+            GitKind::Worktree => "worktree",
+            GitKind::Commits => "commits",
+        }
+    }
+    /// Newsworthiness: merges into the default branch lead the bulletin.
+    fn base_score(self) -> u32 {
+        match self {
+            GitKind::Merge => 90,
+            GitKind::Tag => 75,
+            GitKind::NewBranch => 50,
+            GitKind::Worktree => 40,
+            GitKind::Commits => 20,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct GitEvent {
+    /// `git-<kind>-<16 hex>`, stable for the same merge/tag/branch/worktree/batch tip.
+    pub id: String,
+    pub kind: GitKind,
+    /// Branch, tag or worktree branch the story is about (raw, not yet speakable).
+    pub subject: String,
+    /// One-line summary for logs and the script's `sources[].title` (may hold raw names).
+    pub title: String,
+    /// Commit subjects that tell what changed (newest first, at most 8).
+    pub details: Vec<String>,
+    /// Commits involved (merged commits, batched commits).
+    pub count: usize,
+    pub ts: DateTime<Utc>,
+    pub score: u32,
+}
+
+pub struct Repo {
+    pub path: PathBuf,
+}
+
+/// `7d`, `24h`, `2w`, `30m` or an RFC 3339 / `YYYY-MM-DD` date.
+pub fn parse_since(s: &str, now: DateTime<Utc>) -> Result<DateTime<Utc>> {
+    let s = s.trim();
+    if let Some((num, unit)) = s.char_indices().last().map(|(i, c)| (&s[..i], c))
+        && let Ok(n) = num.parse::<i64>()
+    {
+        let d = match unit {
+            'm' => Duration::minutes(n),
+            'h' => Duration::hours(n),
+            'd' => Duration::days(n),
+            'w' => Duration::weeks(n),
+            _ => bail!("bad --since unit in {s:?} (use m, h, d or w)"),
+        };
+        return Ok(now - d);
+    }
+    if let Ok(t) = DateTime::parse_from_rfc3339(s) {
+        return Ok(t.with_timezone(&Utc));
+    }
+    if let Ok(d) = chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+        return Ok(d.and_hms_opt(0, 0, 0).unwrap().and_utc());
+    }
+    bail!("bad --since {s:?}: use 7d, 24h, 2w or a date like 2026-12-01")
+}
+
+fn hash_id(kind: GitKind, key: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(b"git\0");
+    h.update(kind.as_str().as_bytes());
+    h.update(b"\0");
+    h.update(key.as_bytes());
+    let hex: String = h.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect();
+    format!("git-{}-{hex}", kind.as_str())
+}
+
+const FS: char = '\u{1f}';
+
+/// (sha, parent shas, author date, subject).
+type Commit = (String, Vec<String>, DateTime<Utc>, String);
+
+impl Repo {
+    pub fn open(path: &Path) -> Result<Self> {
+        let r = Repo { path: path.to_path_buf() };
+        let top = r.git(&["rev-parse", "--show-toplevel"]).with_context(|| format!("{} is not a git repository", path.display()))?;
+        Ok(Repo { path: PathBuf::from(top.trim()) })
+    }
+
+    fn git(&self, args: &[&str]) -> Result<String> {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&self.path)
+            .args(args)
+            .env("GIT_PAGER", "cat")
+            .output()
+            .context("run git (is it installed?)")?;
+        if !out.status.success() {
+            bail!("git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    /// `master`, else `main`, else whatever HEAD points at.
+    pub fn default_branch(&self) -> Result<String> {
+        for b in ["master", "main"] {
+            if self.git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{b}")]).is_ok() {
+                return Ok(b.into());
+            }
+        }
+        Ok(self.git(&["rev-parse", "--abbrev-ref", "HEAD"])?.trim().to_string())
+    }
+
+    fn branches(&self) -> Result<Vec<(String, String)>> {
+        let out = self.git(&["for-each-ref", "--format=%(refname:short)%1f%(objectname)", "refs/heads"])?;
+        Ok(out
+            .lines()
+            .filter_map(|l| l.split_once(FS))
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect())
+    }
+
+    /// (sha, parents, author date, subject) for `git log <args>`.
+    fn log(&self, args: &[&str]) -> Result<Vec<Commit>> {
+        let mut a = vec!["log", "--format=%H%x1f%P%x1f%aI%x1f%s"];
+        a.extend_from_slice(args);
+        let out = self.git(&a)?;
+        let mut v = Vec::new();
+        for l in out.lines() {
+            let f: Vec<&str> = l.splitn(4, FS).collect();
+            if f.len() < 4 {
+                continue;
+            }
+            let Ok(ts) = DateTime::parse_from_rfc3339(f[2]) else { continue };
+            v.push((
+                f[0].to_string(),
+                f[1].split_whitespace().map(String::from).collect(),
+                ts.with_timezone(&Utc),
+                f[3].to_string(),
+            ));
+        }
+        Ok(v)
+    }
+
+    /// When the branch was created: oldest reflog entry, else its oldest own commit.
+    fn branch_created(&self, branch: &str, default: &str) -> Option<DateTime<Utc>> {
+        let r = format!("refs/heads/{branch}");
+        if let Ok(out) = self.git(&["reflog", "show", "--date=iso-strict", "--format=%gd", &r])
+            && let Some(last) = out.lines().last()
+            && let Some(ts) = last.rsplit_once("@{").and_then(|(_, t)| t.strip_suffix('}'))
+            && let Ok(t) = DateTime::parse_from_rfc3339(ts)
+        {
+            return Some(t.with_timezone(&Utc));
+        }
+        let range = format!("{default}..{branch}");
+        self.log(&["--reverse", "--no-merges", &range]).ok()?.first().map(|c| c.2)
+    }
+
+    /// All newsworthy events since `since`, best first.
+    pub fn events(&self, since: DateTime<Utc>, now: DateTime<Utc>) -> Result<Vec<GitEvent>> {
+        let default = self.default_branch()?;
+        let since_arg = format!("--since={}", since.to_rfc3339());
+        let branches = self.branches()?;
+        let default_tip = branches.iter().find(|(b, _)| *b == default).map(|(_, s)| s.clone()).unwrap_or_default();
+        let mut ev = Vec::new();
+
+        // 1. Merges into the default branch (first-parent line only: the trunk's own story).
+        for (sha, parents, ts, subj) in self.log(&[&default, "--first-parent", "--merges", &since_arg])? {
+            if parents.len() < 2 {
+                continue;
+            }
+            let range = format!("{}..{}", parents[0], parents[1]);
+            let merged = self.log(&["--no-merges", &range]).unwrap_or_default();
+            let branch = merged_branch_name(&subj).unwrap_or_else(|| "a side branch".into());
+            ev.push(GitEvent {
+                id: hash_id(GitKind::Merge, &sha),
+                kind: GitKind::Merge,
+                title: format!("Merge {branch} into {default} ({} commits): {subj}", merged.len()),
+                subject: branch,
+                // The merge message's own summary ("Merge x: what it brings") leads the details.
+                details: subj
+                    .split_once(": ")
+                    .map(|(_, tail)| tail.to_string())
+                    .into_iter()
+                    .chain(merged.iter().take(8).map(|c| c.3.clone()))
+                    .collect(),
+                count: merged.len(),
+                ts,
+                score: 0,
+            });
+        }
+
+        // 2. Commits made straight on the default branch (no merge), batched.
+        let direct = self.log(&[&default, "--first-parent", "--no-merges", &since_arg])?;
+        if !direct.is_empty() {
+            ev.push(batch(&default, &direct));
+        }
+
+        // 3. Other branches: newly created ones, plus their own commits batched.
+        for (b, tip) in &branches {
+            if *b == default || (["main", "master"].contains(&b.as_str()) && *tip == default_tip) {
+                continue;
+            }
+            let range = format!("{default}..{b}");
+            let own = self.log(&["--no-merges", &range, &since_arg])?;
+            if let Some(created) = self.branch_created(b, &default)
+                && created >= since
+            {
+                ev.push(GitEvent {
+                    id: hash_id(GitKind::NewBranch, &format!("{b}\0{}", created.timestamp())),
+                    kind: GitKind::NewBranch,
+                    title: format!("New branch {b}"),
+                    subject: b.clone(),
+                    details: own.iter().take(3).map(|c| c.3.clone()).collect(),
+                    count: own.len(),
+                    ts: created,
+                    score: 0,
+                });
+            }
+            if !own.is_empty() {
+                ev.push(batch(b, &own));
+            }
+        }
+
+        // 4. Tags (creation date: tagger date for annotated, commit date for light tags).
+        let tags = self.git(&[
+            "for-each-ref",
+            "--format=%(refname:short)%1f%(creatordate:iso-strict)%1f%(objectname)%1f%(contents:subject)",
+            "refs/tags",
+        ])?;
+        for l in tags.lines() {
+            let f: Vec<&str> = l.splitn(4, FS).collect();
+            if f.len() < 4 {
+                continue;
+            }
+            let Ok(ts) = DateTime::parse_from_rfc3339(f[1]) else { continue };
+            let ts = ts.with_timezone(&Utc);
+            if ts < since {
+                continue;
+            }
+            ev.push(GitEvent {
+                id: hash_id(GitKind::Tag, &format!("{}\0{}", f[0], f[2])),
+                kind: GitKind::Tag,
+                title: format!("Tag {}", f[0]),
+                subject: f[0].to_string(),
+                details: if f[3].is_empty() { vec![] } else { vec![f[3].to_string()] },
+                count: 0,
+                ts,
+                score: 0,
+            });
+        }
+
+        // 5. Linked worktrees (the main one is the repo itself, never news).
+        ev.extend(self.worktrees(since)?);
+
+        for e in &mut ev {
+            let hours = (now - e.ts).num_hours().clamp(0, 24 * 30) as u32;
+            let size = match e.kind {
+                GitKind::Merge | GitKind::Commits => (e.count as u32).min(20),
+                _ => 0,
+            };
+            // Fresher and bigger is better; recency never outweighs the kind.
+            e.score = e.kind.base_score() + size / 2 - (hours / 24).min(9);
+        }
+        ev.sort_by(|a, b| b.score.cmp(&a.score).then(b.ts.cmp(&a.ts)).then(a.id.cmp(&b.id)));
+        Ok(ev)
+    }
+
+    fn worktrees(&self, since: DateTime<Utc>) -> Result<Vec<GitEvent>> {
+        let common = self.git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+        let admin = PathBuf::from(common.trim()).join("worktrees");
+        let out = self.git(&["worktree", "list", "--porcelain"])?;
+        let mut v = Vec::new();
+        for block in out.split("\n\n").skip(1) {
+            let mut path = None;
+            let mut branch = None;
+            for l in block.lines() {
+                if let Some(p) = l.strip_prefix("worktree ") {
+                    path = Some(PathBuf::from(p));
+                } else if let Some(b) = l.strip_prefix("branch refs/heads/") {
+                    branch = Some(b.to_string());
+                }
+            }
+            let Some(path) = path else { continue };
+            // Creation time: git writes <common>/worktrees/<name>/commondir once, at `worktree add`.
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let ts = find_admin_dir(&admin, &path, &name)
+                .and_then(|d| std::fs::metadata(d.join("commondir")).ok())
+                .and_then(|m| m.modified().ok())
+                .map(DateTime::<Utc>::from);
+            let Some(ts) = ts else { continue };
+            if ts < since {
+                continue;
+            }
+            let subject = branch.clone().unwrap_or_else(|| name.clone());
+            v.push(GitEvent {
+                id: hash_id(GitKind::Worktree, &format!("{}\0{}", path.display(), ts.timestamp())),
+                kind: GitKind::Worktree,
+                title: format!("New worktree {name} on {}", branch.as_deref().unwrap_or("a detached head")),
+                subject,
+                details: vec![],
+                count: 0,
+                ts,
+                score: 0,
+            });
+        }
+        Ok(v)
+    }
+}
+
+/// The admin dir whose `gitdir` file points at `<worktree>/.git`.
+fn find_admin_dir(admin: &Path, wt: &Path, name: &str) -> Option<PathBuf> {
+    let want = wt.join(".git");
+    let guess = admin.join(name);
+    let points_here = |d: &Path| {
+        std::fs::read_to_string(d.join("gitdir"))
+            .map(|s| Path::new(s.trim()) == want || std::fs::canonicalize(s.trim()).ok() == std::fs::canonicalize(&want).ok())
+            .unwrap_or(false)
+    };
+    if points_here(&guess) {
+        return Some(guess);
+    }
+    std::fs::read_dir(admin).ok()?.flatten().map(|e| e.path()).find(|d| points_here(d))
+}
+
+fn batch(branch: &str, commits: &[Commit]) -> GitEvent {
+    let tip = &commits[0].0;
+    GitEvent {
+        id: hash_id(GitKind::Commits, &format!("{branch}\0{tip}")),
+        kind: GitKind::Commits,
+        title: format!("{} new commit(s) on {branch}", commits.len()),
+        subject: branch.to_string(),
+        details: commits.iter().take(8).map(|c| c.3.clone()).collect(),
+        count: commits.len(),
+        ts: commits[0].2,
+        score: 0,
+    }
+}
+
+/// Branch name from a merge subject: "Merge branch 'x'", "Merge x: ...", "Merge x into y",
+/// "Merge pull request #1 from owner/x".
+pub fn merged_branch_name(subject: &str) -> Option<String> {
+    let s = subject.trim();
+    if let Some(rest) = s.strip_prefix("Merge branch '") {
+        return rest.split('\'').next().map(String::from);
+    }
+    if let Some(rest) = s.strip_prefix("Merge pull request ")
+        && let Some((_, from)) = rest.split_once(" from ")
+    {
+        let b = from.split_whitespace().next()?;
+        return Some(b.split_once('/').map(|(_, x)| x).unwrap_or(b).to_string());
+    }
+    let rest = s.strip_prefix("Merge ")?;
+    let word = rest.split_whitespace().next()?.trim_end_matches(':').trim_matches('\'');
+    (!word.is_empty()).then(|| word.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_subjects() {
+        assert_eq!(merged_branch_name("Merge branch 'track/voice'").as_deref(), Some("track/voice"));
+        assert_eq!(merged_branch_name("Merge branch 'x' into master").as_deref(), Some("x"));
+        assert_eq!(merged_branch_name("Merge track/player: P1 plays MFP").as_deref(), Some("track/player"));
+        assert_eq!(merged_branch_name("Merge pull request #12 from me/feature/seek").as_deref(), Some("feature/seek"));
+        assert_eq!(merged_branch_name("Add thing"), None);
+    }
+
+    #[test]
+    fn since_forms() {
+        let now = DateTime::parse_from_rfc3339("2026-12-18T12:00:00Z").unwrap().with_timezone(&Utc);
+        assert_eq!(parse_since("7d", now).unwrap(), now - Duration::days(7));
+        assert_eq!(parse_since("24h", now).unwrap(), now - Duration::hours(24));
+        assert_eq!(parse_since("2w", now).unwrap(), now - Duration::weeks(2));
+        assert_eq!(parse_since("2026-12-01", now).unwrap().to_rfc3339(), "2026-12-01T00:00:00+00:00");
+        assert!(parse_since("7x", now).is_err());
+    }
+}

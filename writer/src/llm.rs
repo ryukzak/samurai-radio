@@ -1,0 +1,96 @@
+//! Text generation through the signed-in Claude Code CLI (`claude -p ... --output-format json`).
+//! Minimal overhead: custom system prompt, no tools, no MCP, no settings, one turn, no session.
+
+use anyhow::{Context, Result, bail};
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+pub const TIMEOUT: Duration = Duration::from_secs(90);
+
+pub const SYSTEM_PROMPT: &str = "You write copy for Samurai Radio, a small station whose announcer \
+is an original 1930s mid-Atlantic AM radio newsreader: brisk, warm, a little theatrical, period \
+phrasing (\"Flash!\", \"ladies and gentlemen\", \"this just in\"). Reply with ONLY the words to be \
+read aloud: plain English sentences, no markdown, no lists, no emoji, no quotes around the text, \
+no stage directions, no commit hashes, no URLs, no file paths. Use \"...\" for a short pause. \
+Never invent facts beyond the ones given; you may leave details out.";
+
+/// Run `claude -p <prompt>` and return `.result`. Any failure (missing binary, timeout,
+/// non-zero exit, `is_error`, bad JSON) is an error; callers fall back to a template.
+pub fn ask_claude(prompt: &str, timeout: Duration) -> Result<String> {
+    let bin = std::env::var("RADIO_WRITER_CLAUDE").unwrap_or_else(|_| "claude".into());
+    let mut child = Command::new(&bin)
+        .args(["-p", prompt, "--output-format", "json", "--system-prompt", SYSTEM_PROMPT])
+        .args(["--tools", "", "--max-turns", "1", "--no-session-persistence"])
+        .args(["--strict-mcp-config", "--disable-slash-commands", "--setting-sources", ""])
+        // Run outside any project so no CLAUDE.md is picked up.
+        .current_dir(std::env::temp_dir())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("start {bin} (is Claude Code installed and signed in?)"))?;
+    let mut out = child.stdout.take().unwrap();
+    let mut err = child.stderr.take().unwrap();
+    let t_out = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = out.read_to_string(&mut s);
+        s
+    });
+    let t_err = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = err.read_to_string(&mut s);
+        s
+    });
+    let start = Instant::now();
+    let status = loop {
+        if let Some(st) = child.try_wait()? {
+            break st;
+        }
+        if start.elapsed() > timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("claude timed out after {} s", timeout.as_secs());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let stdout = t_out.join().unwrap_or_default();
+    let stderr = t_err.join().unwrap_or_default();
+    if !status.success() {
+        bail!("claude exited with {status}: {}", first_line(&stderr).or(first_line(&stdout)).unwrap_or(""));
+    }
+    parse_result(&stdout)
+}
+
+fn first_line(s: &str) -> Option<&str> {
+    s.lines().map(str::trim).find(|l| !l.is_empty())
+}
+
+/// `.result` of `claude --output-format json`, refusing `is_error` replies.
+pub fn parse_result(json: &str) -> Result<String> {
+    let v: serde_json::Value = serde_json::from_str(json.trim()).context("claude output is not JSON")?;
+    if v.get("is_error").and_then(|x| x.as_bool()) == Some(true) {
+        bail!("claude reported an error: {}", v.get("result").and_then(|r| r.as_str()).unwrap_or("?"));
+    }
+    v.get("result").and_then(|r| r.as_str()).map(String::from).context("claude output has no .result")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_result() {
+        assert_eq!(parse_result(r#"{"type":"result","is_error":false,"result":"Flash!"}"#).unwrap(), "Flash!");
+        assert!(parse_result(r#"{"is_error":true,"result":"Not logged in"}"#).is_err());
+        assert!(parse_result("nope").is_err());
+    }
+
+    #[test]
+    fn missing_binary_is_an_error_not_a_panic() {
+        // SAFETY: single-threaded use of this env var within this test binary.
+        unsafe { std::env::set_var("RADIO_WRITER_CLAUDE", "/nonexistent/claude") };
+        assert!(ask_claude("hi", Duration::from_secs(1)).is_err());
+        unsafe { std::env::remove_var("RADIO_WRITER_CLAUDE") };
+    }
+}
