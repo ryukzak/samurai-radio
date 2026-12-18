@@ -110,7 +110,7 @@ pub fn run(home: &Path, args: &SetupArgs) -> Result<Config> {
         println!("  {o}: {} repos visible", list.len());
         all_repos.extend(list);
     }
-    all_repos.sort_by(|a, b| b.pushed_at.cmp(&a.pushed_at));
+    all_repos.sort_by_key(|r| std::cmp::Reverse(r.pushed_at));
 
     let explicit: Vec<String> = args.repos.iter().map(|r| qualify(r, &orgs)).collect();
     let repos: Vec<String> = if interactive {

@@ -415,7 +415,7 @@ pub fn list_org_repos(api: &dyn GhApi, org: &str, max_pages: u32) -> anyhow::Res
             break;
         }
     }
-    all.sort_by(|a, b| b.pushed_at.cmp(&a.pushed_at));
+    all.sort_by_key(|r| std::cmp::Reverse(r.pushed_at));
     Ok(all)
 }
 

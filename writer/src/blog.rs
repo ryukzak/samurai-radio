@@ -92,7 +92,7 @@ pub fn check_feed(url: &str, found_via: &'static str) -> Result<FeedCheck> {
         .iter()
         .map(|e| (e.published.or(e.updated), e.title.as_ref().map(|t| one_line(&t.content)).unwrap_or_default()))
         .collect();
-    latest.sort_by(|a, b| b.0.cmp(&a.0));
+    latest.sort_by_key(|x| std::cmp::Reverse(x.0));
     latest.truncate(3);
     Ok(FeedCheck {
         url: url.to_string(),

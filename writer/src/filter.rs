@@ -55,16 +55,14 @@ impl Filters {
         if !enabled {
             return Some(format!("event type {} is off", ev.kind.as_str()));
         }
-        if let Some(repo) = &ev.repo {
-            if self.excluded.contains(&repo.to_ascii_lowercase()) {
+        if let Some(repo) = &ev.repo
+            && self.excluded.contains(&repo.to_ascii_lowercase()) {
                 return Some(format!("repo {repo} excluded"));
             }
-        }
-        if let Some(a) = &ev.actor {
-            if self.is_bot(a) && !(ev.kind == Kind::Release && self.allow_bot_releases) {
+        if let Some(a) = &ev.actor
+            && self.is_bot(a) && !(ev.kind == Kind::Release && self.allow_bot_releases) {
                 return Some(format!("bot author {a}"));
             }
-        }
         // For first-contribution events, match the PR title, not our "First contribution..." prefix.
         let title = match ev.kind {
             Kind::FirstContribution => ev.title.split_once(": ").map(|x| x.1).unwrap_or(&ev.title),

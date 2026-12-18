@@ -95,12 +95,13 @@ fn filters_drop_real_bots_and_chores() {
     for (e, why) in &ev.dropped {
         assert!(why.starts_with("bot author") || why.starts_with("title matches"), "{}: {why}", e.title);
     }
+    let bump = Regex::new(r"(?i)\bbump\b").unwrap();
     for k in &ev.kept {
         let e = &k.event;
         let bot = e.actor.as_deref().is_some_and(|a| a.ends_with("[bot]"));
         assert!(!bot || e.kind == Kind::Release, "bot event kept: {} {:?}", e.title, e.actor);
         assert!(!e.title.to_lowercase().starts_with("chore"), "chore kept: {}", e.title);
-        assert!(!Regex::new(r"(?i)\bbump\b").unwrap().is_match(&e.title), "bump kept: {}", e.title);
+        assert!(!bump.is_match(&e.title), "bump kept: {}", e.title);
     }
 }
 
