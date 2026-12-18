@@ -269,7 +269,7 @@ fn main() -> Result<()> {
             } else {
                 let w = cfgfile::Watched::open(&cfgfile::radio_home());
                 println!(
-                    "# effective [voice] settings ({}: {})\n{:#?}",
+                    "# effective [voice] settings ({}; {})\n{:#?}",
                     w.path().display(),
                     w.note.as_deref().unwrap_or("absent, all defaults"),
                     w.config
