@@ -20,7 +20,10 @@ pub fn trim_silence(samples: &[f32], rate: u32, threshold: f32, keep_ms: u32) ->
     let Some(first) = samples.iter().position(|x| x.abs() >= threshold) else {
         return Vec::new();
     };
-    let last = samples.iter().rposition(|x| x.abs() >= threshold).unwrap_or(first);
+    let last = samples
+        .iter()
+        .rposition(|x| x.abs() >= threshold)
+        .unwrap_or(first);
     let keep = ms_to_samples(keep_ms, rate);
     let start = first.saturating_sub(keep);
     let end = (last + 1 + keep).min(samples.len());
@@ -43,7 +46,10 @@ pub fn fade_edges(samples: &mut [f32], rate: u32, ms: u32) {
 
 /// Concatenate rendered chunks, each followed by its pause in milliseconds.
 pub fn join(parts: &[(Vec<f32>, u32)], rate: u32) -> Vec<f32> {
-    let total: usize = parts.iter().map(|(s, p)| s.len() + ms_to_samples(*p, rate)).sum();
+    let total: usize = parts
+        .iter()
+        .map(|(s, p)| s.len() + ms_to_samples(*p, rate))
+        .sum();
     let mut out = Vec::with_capacity(total);
     for (s, pause) in parts {
         out.extend_from_slice(s);
@@ -71,12 +77,30 @@ pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
     let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
     let na = a.iter().map(|x| x * x).sum::<f32>().sqrt();
     let nb = b.iter().map(|x| x * x).sum::<f32>().sqrt();
-    if na == 0.0 || nb == 0.0 { 0.0 } else { dot / (na * nb) }
+    if na == 0.0 || nb == 0.0 {
+        0.0
+    } else {
+        dot / (na * nb)
+    }
 }
 
 /// Write mono 16-bit PCM WAV via `<path>.tmp` + rename.
 pub fn write_wav(path: &Path, samples: &[f32], rate: u32) -> Result<()> {
     let tmp = tmp_path(path);
+    write_wav_direct(&tmp, samples, rate)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// Length of a WAV file in seconds.
+pub fn wav_duration(path: &Path) -> Result<f64> {
+    let r = hound::WavReader::open(path)?;
+    let spec = r.spec();
+    Ok(r.duration() as f64 / spec.sample_rate as f64)
+}
+
+/// Write mono 16-bit PCM WAV straight to `path` (for scratch files that are already `.tmp`).
+pub fn write_wav_direct(tmp: &Path, samples: &[f32], rate: u32) -> Result<()> {
     let spec = hound::WavSpec {
         channels: 1,
         sample_rate: rate,
@@ -84,13 +108,12 @@ pub fn write_wav(path: &Path, samples: &[f32], rate: u32) -> Result<()> {
         sample_format: hound::SampleFormat::Int,
     };
     {
-        let mut w = hound::WavWriter::create(&tmp, spec)?;
+        let mut w = hound::WavWriter::create(tmp, spec)?;
         for &x in samples {
             w.write_sample((x.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16)?;
         }
         w.finalize()?;
     }
-    std::fs::rename(&tmp, path)?;
     Ok(())
 }
 
@@ -100,7 +123,10 @@ mod tests {
 
     #[test]
     fn tmp_path_appends_suffix() {
-        assert_eq!(tmp_path(Path::new("/a/b/out.wav")), PathBuf::from("/a/b/out.wav.tmp"));
+        assert_eq!(
+            tmp_path(Path::new("/a/b/out.wav")),
+            PathBuf::from("/a/b/out.wav.tmp")
+        );
     }
 
     #[test]

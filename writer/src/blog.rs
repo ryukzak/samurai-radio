@@ -18,15 +18,23 @@ pub fn http_get(url: &str) -> Result<String> {
         .user_agent(USER_AGENT)
         .redirects(5)
         .build();
-    let resp = agent.get(url).call().with_context(|| format!("GET {url}"))?;
+    let resp = agent
+        .get(url)
+        .call()
+        .with_context(|| format!("GET {url}"))?;
     let mut body = String::new();
-    resp.into_reader().take(MAX_BYTES).read_to_string(&mut body).with_context(|| format!("read {url}"))?;
+    resp.into_reader()
+        .take(MAX_BYTES)
+        .read_to_string(&mut body)
+        .with_context(|| format!("read {url}"))?;
     Ok(body)
 }
 
 fn origin(site: &str) -> String {
     let re = Regex::new(r"^(https?://[^/]+)").unwrap();
-    re.captures(site).map(|c| c[1].to_string()).unwrap_or_else(|| site.trim_end_matches('/').to_string())
+    re.captures(site)
+        .map(|c| c[1].to_string())
+        .unwrap_or_else(|| site.trim_end_matches('/').to_string())
 }
 
 fn absolutize(site: &str, href: &str) -> String {
@@ -50,7 +58,12 @@ pub fn feed_links_in_html(site: &str, html: &str) -> Vec<String> {
     for t in tag.find_iter(html) {
         let (mut rel, mut ty, mut href) = (String::new(), String::new(), String::new());
         for c in attr.captures_iter(t.as_str()) {
-            let v = c.get(2).or(c.get(3)).map(|m| m.as_str()).unwrap_or("").to_string();
+            let v = c
+                .get(2)
+                .or(c.get(3))
+                .map(|m| m.as_str())
+                .unwrap_or("")
+                .to_string();
             match c[1].to_ascii_lowercase().as_str() {
                 "rel" => rel = v.to_ascii_lowercase(),
                 "type" => ty = v.to_ascii_lowercase(),
@@ -69,8 +82,16 @@ pub fn feed_links_in_html(site: &str, html: &str) -> Vec<String> {
     out
 }
 
-pub const COMMON_FEED_PATHS: &[&str] =
-    &["/rss.xml", "/feed.xml", "/atom.xml", "/blog/rss.xml", "/feed", "/blog/feed", "/index.xml", "/rss"];
+pub const COMMON_FEED_PATHS: &[&str] = &[
+    "/rss.xml",
+    "/feed.xml",
+    "/atom.xml",
+    "/blog/rss.xml",
+    "/feed",
+    "/blog/feed",
+    "/index.xml",
+    "/rss",
+];
 
 /// A feed that was found and test-fetched.
 #[derive(Debug, Clone)]
@@ -86,11 +107,20 @@ pub struct FeedCheck {
 /// Test-fetch one feed URL and summarize it.
 pub fn check_feed(url: &str, found_via: &'static str) -> Result<FeedCheck> {
     let body = http_get(url)?;
-    let feed = feed_rs::parser::parse(body.as_bytes()).with_context(|| format!("{url} is not an RSS/Atom feed"))?;
+    let feed = feed_rs::parser::parse(body.as_bytes())
+        .with_context(|| format!("{url} is not an RSS/Atom feed"))?;
     let mut latest: Vec<_> = feed
         .entries
         .iter()
-        .map(|e| (e.published.or(e.updated), e.title.as_ref().map(|t| one_line(&t.content)).unwrap_or_default()))
+        .map(|e| {
+            (
+                e.published.or(e.updated),
+                e.title
+                    .as_ref()
+                    .map(|t| one_line(&t.content))
+                    .unwrap_or_default(),
+            )
+        })
         .collect();
     latest.sort_by_key(|x| std::cmp::Reverse(x.0));
     latest.truncate(3);
@@ -136,9 +166,18 @@ pub fn discover(site: &str) -> Result<Vec<FeedCheck>> {
 
 /// Drop tracking query params (`utm_*`) so the URL (and the id) is stable.
 pub fn clean_url(u: &str) -> String {
-    let Some((base, q)) = u.split_once('?') else { return u.to_string() };
-    let kept: Vec<&str> = q.split('&').filter(|kv| !kv.to_ascii_lowercase().starts_with("utm_")).collect();
-    if kept.is_empty() { base.to_string() } else { format!("{base}?{}", kept.join("&")) }
+    let Some((base, q)) = u.split_once('?') else {
+        return u.to_string();
+    };
+    let kept: Vec<&str> = q
+        .split('&')
+        .filter(|kv| !kv.to_ascii_lowercase().starts_with("utm_"))
+        .collect();
+    if kept.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base}?{}", kept.join("&"))
+    }
 }
 
 /// Display name of a feed author, never an email. RSS `<author>` is
@@ -151,7 +190,11 @@ pub fn author_name(name: &str, email: Option<&str>) -> Option<String> {
         }
     }
     let n = name.trim();
-    if n.is_empty() || n.contains('@') || n.eq_ignore_ascii_case("author") { None } else { Some(n.to_string()) }
+    if n.is_empty() || n.contains('@') || n.eq_ignore_ascii_case("author") {
+        None
+    } else {
+        Some(n.to_string())
+    }
 }
 
 /// Parse an RSS/Atom document into blog events published at or after `since`.
@@ -159,15 +202,32 @@ pub fn parse_feed(xml: &str, since: DateTime<Utc>) -> Result<Vec<Event>> {
     let feed = feed_rs::parser::parse(xml.as_bytes()).context("parse RSS/Atom")?;
     let mut out = Vec::new();
     for e in feed.entries {
-        let Some(ts) = e.published.or(e.updated) else { continue };
+        let Some(ts) = e.published.or(e.updated) else {
+            continue;
+        };
         if ts < since {
             continue;
         }
-        let link = e.links.first().map(|l| clean_url(&l.href)).unwrap_or_default();
+        let link = e
+            .links
+            .first()
+            .map(|l| clean_url(&l.href))
+            .unwrap_or_default();
         // feed-rs synthesizes an id when <guid> is missing; prefer the guid, else the clean link.
-        let key = if e.id.is_empty() { link.clone() } else { clean_url(&e.id) };
-        let title = e.title.as_ref().map(|t| one_line(&t.content)).unwrap_or_default();
-        let actor = e.authors.first().and_then(|p| author_name(&p.name, p.email.as_deref()));
+        let key = if e.id.is_empty() {
+            link.clone()
+        } else {
+            clean_url(&e.id)
+        };
+        let title = e
+            .title
+            .as_ref()
+            .map(|t| one_line(&t.content))
+            .unwrap_or_default();
+        let actor = e
+            .authors
+            .first()
+            .and_then(|p| author_name(&p.name, p.email.as_deref()));
         let summary = e
             .summary
             .as_ref()
@@ -191,12 +251,19 @@ pub fn parse_feed(xml: &str, since: DateTime<Utc>) -> Result<Vec<Event>> {
 }
 
 fn strip_tags(s: &str) -> String {
-    Regex::new(r"(?s)<[^>]*>").unwrap().replace_all(s, " ").into_owned()
+    Regex::new(r"(?s)<[^>]*>")
+        .unwrap()
+        .replace_all(s, " ")
+        .into_owned()
 }
 
 /// Keep the first `n` items/entries of a feed document (for small committed fixtures).
 pub fn trim_feed(xml: &str, n: usize) -> String {
-    let (close, tail) = if xml.contains("</item>") { ("</item>", "\n  </channel>\n</rss>\n") } else { ("</entry>", "\n</feed>\n") };
+    let (close, tail) = if xml.contains("</item>") {
+        ("</item>", "\n  </channel>\n</rss>\n")
+    } else {
+        ("</entry>", "\n</feed>\n")
+    };
     let mut end = 0;
     for _ in 0..n {
         match xml[end..].find(close) {

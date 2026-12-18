@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# Local mirror of .github/workflows/ci.yml. Runs every check, prints PASS/FAIL/SKIP per check,
+# and exits 1 if anything FAILED. A SKIP means a tool is missing locally (install it, or drop
+# the binary into .tools/bin/); STRICT=1 turns SKIPs into failures.
+#
+#   ci/run.sh                 everything
+#   ci/run.sh player          one crate: fmt, clippy, build, test, deny
+#   ci/run.sh contracts|shell|actions|hygiene|secrets
+#
+# Full logs: .ci-logs/<check>.log (gitignored).
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT" || exit 2
+export PATH="$ROOT/.tools/bin:$PATH"
+LOGS="$ROOT/.ci-logs"
+mkdir -p "$LOGS"
+CRATES="player writer voice"
+RESULTS=""
+FAILED=0
+SKIPPED=0
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+record() { # name status
+  RESULTS="${RESULTS}$(printf '%-16s %s' "$1" "$2")
+"
+}
+
+# run <name> <cmd...>: run a check, log its output, record PASS/FAIL.
+run() {
+  name=$1; shift
+  log="$LOGS/$(echo "$name" | tr ':/' '__').log"
+  printf '==> %-16s ' "$name"
+  start=$(date +%s)
+  if "$@" >"$log" 2>&1; then
+    echo "PASS ($(($(date +%s) - start))s)"
+    record "$name" PASS
+  else
+    echo "FAIL ($(($(date +%s) - start))s), last lines of $log:"
+    tail -n 25 "$log" | sed 's/^/      /'
+    record "$name" FAIL
+    FAILED=$((FAILED + 1))
+  fi
+}
+
+skip() { # name reason
+  printf '==> %-16s SKIP (%s)\n' "$1" "$2"
+  record "$1" "SKIP ($2)"
+  SKIPPED=$((SKIPPED + 1))
+}
+
+crate_test() {
+  case $1 in
+    # writer's make test also runs the binary offline and validates its output with contracts/validate.py.
+    writer) make -C writer test ;;
+    # Needs ffmpeg. Without weights in voice/models/, build.rs marks the real-model test #[ignore]
+    # (with weights present, e.g. in the main checkout, that test runs the model).
+    voice) (cd voice && cargo test --locked --release) ;;
+    # Integration tests drive a real mpv, always with --ao null (silent).
+    player) (cd player && cargo test --locked) ;;
+  esac
+}
+
+crate() {
+  c=$1
+  run "fmt:$c" sh -c "cd $c && cargo fmt --check -- --color=never"
+  run "clippy:$c" sh -c "cd $c && cargo clippy --locked --all-targets -- -D warnings"
+  run "build:$c" sh -c "cd $c && cargo build --locked --release"
+  if [ "$c" = player ] && ! have mpv; then skip "test:$c" "mpv missing"
+  elif [ "$c" = voice ] && ! have ffmpeg; then skip "test:$c" "ffmpeg missing"
+  else run "test:$c" crate_test "$c"; fi
+  if have cargo-deny; then
+    run "deny:$c" cargo deny --config deny.toml --manifest-path "$c/Cargo.toml" check
+  else
+    skip "deny:$c" "cargo-deny missing"
+  fi
+}
+
+contracts() {
+  run "contracts" python3 contracts/validate.py
+  run "schemas" python3 ci/check_schemas.py
+}
+
+shell_scripts() { git ls-files '*.sh'; }
+
+shell_syntax() {
+  rc=0
+  for f in $(shell_scripts); do
+    case $(head -n 1 "$f") in
+      *bash*) bash -n "$f" || rc=1 ;;
+      *) sh -n "$f" || rc=1 ;;
+    esac
+  done
+  return $rc
+}
+
+shell() {
+  run "sh-syntax" shell_syntax
+  # shellcheck disable=SC2046
+  if have shellcheck; then run "shellcheck" shellcheck $(shell_scripts); else skip "shellcheck" "shellcheck missing"; fi
+}
+
+actions() {
+  if have actionlint; then run "actionlint" actionlint; else skip "actionlint" "actionlint missing"; fi
+}
+
+hygiene() { run "hygiene" ci/hygiene.sh; }
+
+secrets() {
+  if have gitleaks; then
+    run "gitleaks" gitleaks git --config .gitleaks.toml --redact --no-banner .
+  else
+    skip "gitleaks" "gitleaks missing; ci/hygiene.sh still greps for common token formats"
+  fi
+}
+
+TARGETS=${*:-all}
+for t in $TARGETS; do
+  case $t in
+    all) for c in $CRATES; do crate "$c"; done; contracts; shell; actions; hygiene; secrets ;;
+    player|writer|voice) crate "$t" ;;
+    contracts) contracts ;;
+    shell) shell ;;
+    actions) actions ;;
+    hygiene) hygiene ;;
+    secrets) secrets ;;
+    *) echo "unknown target: $t" >&2; exit 2 ;;
+  esac
+done
+
+echo
+echo "---- summary ----"
+printf '%s' "$RESULTS"
+echo "failed: $FAILED, skipped: $SKIPPED (logs in .ci-logs/)"
+if [ "$FAILED" -gt 0 ]; then exit 1; fi
+if [ "${STRICT:-0}" = 1 ] && [ "$SKIPPED" -gt 0 ]; then echo "STRICT=1: skips count as failures"; exit 1; fi
+exit 0

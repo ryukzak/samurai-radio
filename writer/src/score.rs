@@ -12,7 +12,9 @@ fn semver() -> &'static Regex {
 }
 
 fn has_label(ev: &Event, names: &[&str]) -> bool {
-    ev.labels.iter().any(|l| names.iter().any(|n| l.eq_ignore_ascii_case(n)))
+    ev.labels
+        .iter()
+        .any(|l| names.iter().any(|n| l.eq_ignore_ascii_case(n)))
 }
 
 pub fn base(kind: Kind) -> f64 {
@@ -36,7 +38,11 @@ pub fn score(ev: &Event, now: DateTime<Utc>) -> (f64, String) {
     let title = ev.title.to_ascii_lowercase();
     match ev.kind {
         Kind::Release => {
-            if has_label(ev, &["prerelease"]) || title.contains("alpha") || title.contains("beta") || title.contains("-rc") {
+            if has_label(ev, &["prerelease"])
+                || title.contains("alpha")
+                || title.contains("beta")
+                || title.contains("-rc")
+            {
                 s -= 0.25;
                 why.push("pre-release".into());
             } else if let Some(c) = semver().captures(&ev.title) {
@@ -66,7 +72,11 @@ pub fn score(ev: &Event, now: DateTime<Utc>) -> (f64, String) {
             } else if title.starts_with("fix") || has_label(ev, &["bug"]) {
                 s += 0.05;
                 why.push("fix".into());
-            } else if title.starts_with("docs") || title.starts_with("test") || title.starts_with("refactor") || title.starts_with("ci") {
+            } else if title.starts_with("docs")
+                || title.starts_with("test")
+                || title.starts_with("refactor")
+                || title.starts_with("ci")
+            {
                 s -= 0.15;
                 why.push("routine".into());
             }
@@ -106,7 +116,11 @@ pub struct Scored {
 /// Sort newest-news-first: score desc, then newest, then id (stable).
 pub fn rank(mut v: Vec<Scored>) -> Vec<Scored> {
     v.sort_by(|a, b| {
-        b.score.partial_cmp(&a.score).unwrap().then(b.event.ts.cmp(&a.event.ts)).then(a.event.id.cmp(&b.event.id))
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap()
+            .then(b.event.ts.cmp(&a.event.ts))
+            .then(a.event.id.cmp(&b.event.id))
     });
     v
 }

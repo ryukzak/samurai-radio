@@ -7,7 +7,15 @@ HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(dirname "$HERE")
 export RADIO_HOME=${RADIO_HOME:-$HOME/.samurai-radio}
 mkdir -p "$RADIO_HOME/scripts" "$RADIO_HOME/segments/library" "$RADIO_HOME/aired" "$RADIO_HOME/config" "$RADIO_HOME/logs"
 PLAYER=$ROOT/player/target/release/radio-player
-[ -x "$PLAYER" ] || (cd "$ROOT/player" && cargo build --release -q)
+# Let the TUI find the writer and voice (Settings tabs, Preview, studio buttons) without installing them.
+for c in writer voice; do (cd "$ROOT/$c" && cargo build --release -q); done
+export PATH="$ROOT/voice/target/release:$ROOT/writer/target/release:$PATH"
+export RADIO_WRITER_BIN=$ROOT/writer/target/release/radio-writer RADIO_VOICE_BIN=$ROOT/voice/target/release/radio-voice
+# Voice model weights are gitignored; use master's if present, else the voice worktree's.
+if [ -z "${RADIO_VOICE_MODELS:-}" ] && [ ! -d "$ROOT/voice/models" ]; then
+  export RADIO_VOICE_MODELS="$(dirname "$ROOT")/samurai-radio-wt/voice/voice/models"
+fi
+(cd "$ROOT/player" && cargo build --release -q)
 PIDS=""
 cleanup() { for p in $PIDS; do kill "$p" 2>/dev/null || true; done; }
 trap cleanup EXIT INT TERM

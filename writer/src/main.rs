@@ -7,8 +7,11 @@ use radio_writer::fixtures::{self, Fixture};
 use radio_writer::gh::GhCli;
 use radio_writer::setup::{self, SetupArgs};
 use radio_writer::store::Store;
+use radio_writer::watch::{self, WatchArgs};
 use radio_writer::{gitlog, news, paths, preview};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 /// Samurai Radio writer: turns local git history into 1930s radio news scripts.
 #[derive(Parser)]
@@ -23,13 +26,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Write the opening station ident ("Good evening, ladies and gentlemen ...").
+    /// Write the opening station ident ("Good evening, ladies and gentlemen! Добрый вечер, друзья! ...").
     Intro {
         #[arg(long)]
         out_dir: PathBuf,
         /// Use the built-in template instead of the Claude CLI.
         #[arg(long)]
         offline: bool,
+        #[command(flatten)]
+        words: WordsFlags,
     },
     /// Read a local git repo's history and write radio news scripts for the top stories.
     GitNews {
@@ -46,6 +51,29 @@ enum Cmd {
         /// Use the built-in templates instead of the Claude CLI.
         #[arg(long)]
         offline: bool,
+        #[command(flatten)]
+        words: WordsFlags,
+    },
+    /// Long-running git news worker: scans the repos every interval and writes scripts for new
+    /// events to $RADIO_HOME/scripts (settings: $RADIO_HOME/config/writer.toml, reloaded on change).
+    Watch {
+        /// Repo to watch (repeatable). Default: the repo the worker was started in.
+        /// The `repos` setting in config/writer.toml wins when set.
+        #[arg(long = "repo")]
+        repos: Vec<PathBuf>,
+        /// Seconds between scans (default 60; the `interval_seconds` setting wins when set).
+        #[arg(long)]
+        interval: Option<u64>,
+        /// Use the built-in templates, never the Claude CLI.
+        #[arg(long)]
+        offline: bool,
+    },
+    /// Print the watch worker's status line from $RADIO_HOME/status/writer.status.json.
+    Status,
+    /// Settings for the TUI: `settings --schema` prints the settings v1 descriptor.
+    Settings {
+        #[arg(long)]
+        schema: bool,
     },
     /// Print the spoken text of script files.
     Show { files: Vec<PathBuf> },
@@ -96,6 +124,43 @@ enum Cmd {
         #[arg(long, default_value_t = 15)]
         blog_items: usize,
     },
+}
+
+/// Team languages for the one-shot commands (default: the `languages` and `phrase_chance`
+/// settings in $RADIO_HOME/config/writer.toml, else ru,es and 0.25).
+#[derive(Args)]
+struct WordsFlags {
+    /// Comma separated language codes (ru, es); "" = English only.
+    #[arg(long)]
+    languages: Option<String>,
+    /// Chance (0-1) that a news script ends with a phrase in a team language.
+    #[arg(long)]
+    phrase_chance: Option<f64>,
+}
+
+impl WordsFlags {
+    fn words_gen(&self, home: &std::path::Path, offline: bool) -> news::Gen {
+        let s = radio_writer::settings::load(home);
+        let languages = match &self.languages {
+            Some(l) => {
+                let (v, unknown) = radio_writer::lang::parse_languages(l);
+                if !unknown.is_empty() {
+                    eprintln!("ignored unknown language code(s): {}", unknown.join(", "));
+                }
+                v
+            }
+            None => s.languages,
+        };
+        news::Gen {
+            offline,
+            languages,
+            phrase_chance: self
+                .phrase_chance
+                .unwrap_or(s.phrase_chance)
+                .clamp(0.0, 1.0),
+            ..Default::default()
+        }
+    }
 }
 
 #[derive(Args)]
@@ -155,33 +220,113 @@ fn run() -> Result<()> {
     let cli = Cli::parse();
     let home = cli.home.clone().unwrap_or_else(paths::default_radio_home);
     match cli.cmd {
-        Cmd::Intro { out_dir, offline } => {
-            let (s, origin) = news::intro(&news::Gen { offline }, Utc::now());
+        Cmd::Intro {
+            out_dir,
+            offline,
+            words,
+        } => {
+            let (s, origin) = news::intro(&words.words_gen(&home, offline), Utc::now());
             let p = news::write_script(&out_dir, &s)?;
             eprintln!("intro written ({})", origin_str(origin));
             println!("{}", p.display());
         }
-        Cmd::GitNews { repo, since, max, out_dir, offline } => {
+        Cmd::GitNews {
+            repo,
+            since,
+            max,
+            out_dir,
+            offline,
+            words,
+        } => {
             let now = Utc::now();
             let since_ts = gitlog::parse_since(&since, now)?;
-            let g = news::Gen { offline };
+            let g = words.words_gen(&home, offline);
             let (events, written) = news::git_news(&g, &repo, since_ts, max, &out_dir, now)?;
-            eprintln!("git news from {} since {since} ({} events):", repo.display(), events.len());
+            eprintln!(
+                "git news from {} since {since} ({} events):",
+                repo.display(),
+                events.len()
+            );
             for (i, e) in events.iter().enumerate() {
                 let mark = if i < max { "->" } else { "  " };
-                eprintln!(" {mark} [{:>3}] {:<8} {}", e.score, e.kind.as_str(), e.title);
+                eprintln!(
+                    " {mark} [{:>3}] {:<8} {}",
+                    e.score,
+                    e.kind.as_str(),
+                    e.title
+                );
             }
             if events.is_empty() {
                 eprintln!("  nothing happened in this window: no script written (try --since 30d)");
             }
             for (p, origin) in &written {
-                eprintln!("written ({}): {}", origin_str(*origin), p.display());
+                let id = p
+                    .file_name()
+                    .and_then(|f| f.to_str())
+                    .unwrap_or("")
+                    .trim_end_matches(".script.json");
+                let phrase = match g.phrase_for(id) {
+                    Some(pk) => format!(", {} phrase", pk.lang.code()),
+                    None => ", no phrase".into(),
+                };
+                eprintln!("written ({}{phrase}): {}", origin_str(*origin), p.display());
                 println!("{}", p.display());
             }
         }
+        Cmd::Watch {
+            repos,
+            interval,
+            offline,
+        } => {
+            let stop = Arc::new(AtomicBool::new(false));
+            for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
+                signal_hook::flag::register(sig, stop.clone()).context("install signal handler")?;
+            }
+            let start_repo = std::env::current_dir()
+                .ok()
+                .and_then(|d| gitlog::Repo::open(&d).ok())
+                .map(|r| r.path);
+            watch::run(
+                WatchArgs {
+                    home,
+                    repos,
+                    interval,
+                    offline,
+                    start_repo,
+                },
+                stop,
+            )?;
+        }
+        Cmd::Status => {
+            let p = radio_writer::status::status_path(&home);
+            let v: serde_json::Value = serde_json::from_str(
+                &std::fs::read_to_string(&p).with_context(|| format!("read {}", p.display()))?,
+            )?;
+            let age = radio_writer::util::parse_ts(v.get("updated_at"))
+                .map(|t| (Utc::now() - t).num_seconds())
+                .unwrap_or(-1);
+            let stale = if age > 90 { " STALE" } else { "" };
+            println!(
+                "{:<8} {} (updated {age} s ago{stale})",
+                v["state"].as_str().unwrap_or("?"),
+                v["message"].as_str().unwrap_or("")
+            );
+        }
+        Cmd::Settings { schema } => {
+            if !schema {
+                anyhow::bail!("use: radio-writer settings --schema");
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&radio_writer::settings::descriptor())?
+            );
+        }
         Cmd::Show { files } => {
             for f in files {
-                let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&f).with_context(|| format!("read {}", f.display()))?)?;
+                let v: serde_json::Value = serde_json::from_str(
+                    &std::fs::read_to_string(&f)
+                        .with_context(|| format!("read {}", f.display()))?,
+                )?;
                 println!(
                     "--- {} ({}, ~{} s) ---\n{}\n",
                     v["id"].as_str().unwrap_or("?"),
@@ -198,7 +343,9 @@ fn run() -> Result<()> {
                 top_repos: f.top_repos,
                 events: f.events,
                 bot_logins: f.bot_logins,
-                title_patterns: f.title_patterns.map(|v| v.into_iter().filter(|s| !s.is_empty()).collect()),
+                title_patterns: f
+                    .title_patterns
+                    .map(|v| v.into_iter().filter(|s| !s.is_empty()).collect()),
                 labels: f.labels,
                 exclude_repos: f.exclude_repos,
                 blog_site: f.blog_site,
@@ -224,7 +371,13 @@ fn run() -> Result<()> {
                 std::thread::sleep(std::time::Duration::from_secs(mins as u64 * 60));
             }
         }
-        Cmd::Preview { days, from_db, fixtures, show_dropped, json } => {
+        Cmd::Preview {
+            days,
+            from_db,
+            fixtures,
+            show_dropped,
+            json,
+        } => {
             let (cfg, now, ev, warnings) = if let Some(dir) = fixtures {
                 let fx = Fixture::load(&dir)?;
                 let now = fx.recorded_at;
@@ -261,7 +414,14 @@ fn run() -> Result<()> {
                 print!("{}", preview::render(&ev, now, show_dropped));
             }
         }
-        Cmd::DumpFixtures { out, days, repos, orgs, per_page, blog_items } => {
+        Cmd::DumpFixtures {
+            out,
+            days,
+            repos,
+            orgs,
+            per_page,
+            blog_items,
+        } => {
             let mut cfg = Config::load_or_default(&paths::config_path(&home))?;
             if !repos.is_empty() {
                 cfg.github.repos = repos;
@@ -311,7 +471,12 @@ fn collect_once(cfg: &Config, store: &Store, days: Option<u32>) -> Result<()> {
     let since = match (days, store.get_meta(WATERMARK)?) {
         (Some(d), _) => now - Duration::days(d as i64),
         // Overlap one hour: late-arriving events; dedupe makes it free.
-        (None, Some(ts)) => chrono::DateTime::parse_from_rfc3339(&ts).context("bad watermark")?.with_timezone(&Utc) - Duration::hours(1),
+        (None, Some(ts)) => {
+            chrono::DateTime::parse_from_rfc3339(&ts)
+                .context("bad watermark")?
+                .with_timezone(&Utc)
+                - Duration::hours(1)
+        }
         (None, None) => now - Duration::days(cfg.collect.lookback_days as i64),
     };
     let blog_since = since.min(now - Duration::days(cfg.collect.lookback_days.max(1) as i64));

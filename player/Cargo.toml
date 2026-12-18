@@ -3,7 +3,7 @@ name = "radio-player"
 version = "0.1.0"
 edition = "2024"
 description = "Samurai Radio player: music for programming, played by mpv, in a terminal UI"
-license = "MIT"
+license = "BSD-3-Clause"
 publish = false
 
 [[bin]]

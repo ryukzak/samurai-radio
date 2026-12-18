@@ -16,7 +16,11 @@ pub struct Filters {
 }
 
 fn norm_login(s: &str) -> String {
-    s.trim().trim_start_matches('@').to_ascii_lowercase().trim_end_matches("[bot]").to_string()
+    s.trim()
+        .trim_start_matches('@')
+        .to_ascii_lowercase()
+        .trim_end_matches("[bot]")
+        .to_string()
 }
 
 impl Filters {
@@ -34,10 +38,25 @@ impl Filters {
             })
             .collect::<Result<_>>()?;
         Ok(Filters {
-            bots: cfg.filters.bot_logins.iter().map(|b| norm_login(b)).collect(),
+            bots: cfg
+                .filters
+                .bot_logins
+                .iter()
+                .map(|b| norm_login(b))
+                .collect(),
             titles,
-            labels: cfg.filters.labels.iter().map(|l| l.trim().to_ascii_lowercase()).collect(),
-            excluded: cfg.filters.excluded_repos.iter().map(|r| r.trim().to_ascii_lowercase()).collect(),
+            labels: cfg
+                .filters
+                .labels
+                .iter()
+                .map(|l| l.trim().to_ascii_lowercase())
+                .collect(),
+            excluded: cfg
+                .filters
+                .excluded_repos
+                .iter()
+                .map(|r| r.trim().to_ascii_lowercase())
+                .collect(),
             allow_bot_releases: cfg.filters.allow_bot_releases,
             events: cfg.events.clone(),
             blog_enabled: cfg.blog.enabled,
@@ -51,18 +70,25 @@ impl Filters {
 
     /// `None` = may be announced; `Some(reason)` = never announce.
     pub fn check(&self, ev: &Event) -> Option<String> {
-        let enabled = if ev.kind == Kind::BlogPost { self.blog_enabled } else { self.events.allows(ev.kind) };
+        let enabled = if ev.kind == Kind::BlogPost {
+            self.blog_enabled
+        } else {
+            self.events.allows(ev.kind)
+        };
         if !enabled {
             return Some(format!("event type {} is off", ev.kind.as_str()));
         }
         if let Some(repo) = &ev.repo
-            && self.excluded.contains(&repo.to_ascii_lowercase()) {
-                return Some(format!("repo {repo} excluded"));
-            }
+            && self.excluded.contains(&repo.to_ascii_lowercase())
+        {
+            return Some(format!("repo {repo} excluded"));
+        }
         if let Some(a) = &ev.actor
-            && self.is_bot(a) && !(ev.kind == Kind::Release && self.allow_bot_releases) {
-                return Some(format!("bot author {a}"));
-            }
+            && self.is_bot(a)
+            && !(ev.kind == Kind::Release && self.allow_bot_releases)
+        {
+            return Some(format!("bot author {a}"));
+        }
         // For first-contribution events, match the PR title, not our "First contribution..." prefix.
         let title = match ev.kind {
             Kind::FirstContribution => ev.title.split_once(": ").map(|x| x.1).unwrap_or(&ev.title),
@@ -71,7 +97,11 @@ impl Filters {
         if let Some((p, _)) = self.titles.iter().find(|(_, r)| r.is_match(title)) {
             return Some(format!("title matches {p:?}"));
         }
-        if let Some(l) = ev.labels.iter().find(|l| self.labels.contains(&l.to_ascii_lowercase())) {
+        if let Some(l) = ev
+            .labels
+            .iter()
+            .find(|l| self.labels.contains(&l.to_ascii_lowercase()))
+        {
             return Some(format!("label {l:?}"));
         }
         None

@@ -16,17 +16,29 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 fn fixture() -> Fixture {
-    Fixture::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")).expect("load tests/data")
+    Fixture::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data"))
+        .expect("load tests/data")
 }
 
 fn replay() -> (Fixture, Vec<Event>) {
     let fx = fixture();
     let got = fx.collect(&fx.cfg, fx.since());
-    assert!(got.warnings.is_empty(), "replay warnings: {:?}", got.warnings);
+    assert!(
+        got.warnings.is_empty(),
+        "replay warnings: {:?}",
+        got.warnings
+    );
     (fx, got.events)
 }
 
-fn ev(kind: Kind, repo: &str, actor: &str, title: &str, labels: &[&str], ts: DateTime<Utc>) -> Event {
+fn ev(
+    kind: Kind,
+    repo: &str,
+    actor: &str,
+    title: &str,
+    labels: &[&str],
+    ts: DateTime<Utc>,
+) -> Event {
     Event {
         id: stable_id(Source::Github, kind, &format!("{repo}:{title}")),
         source: Source::Github,
@@ -50,19 +62,40 @@ fn now() -> DateTime<Utc> {
 #[test]
 fn replay_real_sample_normalizes_events() {
     let (fx, events) = replay();
-    assert!(events.len() >= 20, "expected a real sample, got {}", events.len());
+    assert!(
+        events.len() >= 20,
+        "expected a real sample, got {}",
+        events.len()
+    );
     let id_re = Regex::new(r"^[A-Za-z0-9._-]{1,120}$").unwrap();
     for e in &events {
-        assert!(id_re.is_match(&e.id), "id {} must fit the script id pattern", e.id);
-        assert!(e.ts >= fx.since() && e.ts <= fx.recorded_at, "{} outside window", e.id);
+        assert!(
+            id_re.is_match(&e.id),
+            "id {} must fit the script id pattern",
+            e.id
+        );
+        assert!(
+            e.ts >= fx.since() && e.ts <= fx.recorded_at,
+            "{} outside window",
+            e.id
+        );
         assert!(!e.title.is_empty(), "{} has no title", e.id);
         assert!(e.url.starts_with("https://"), "{} url {}", e.id, e.url);
         if e.source == Source::Github {
-            assert!(e.repo.as_deref().is_some_and(|r| r.starts_with("HealthSamurai/")));
+            assert!(
+                e.repo
+                    .as_deref()
+                    .is_some_and(|r| r.starts_with("HealthSamurai/"))
+            );
         }
     }
     let kinds: std::collections::HashSet<Kind> = events.iter().map(|e| e.kind).collect();
-    for k in [Kind::PrMerged, Kind::Release, Kind::RepoCreated, Kind::BlogPost] {
+    for k in [
+        Kind::PrMerged,
+        Kind::Release,
+        Kind::RepoCreated,
+        Kind::BlogPost,
+    ] {
         assert!(kinds.contains(&k), "real sample should contain {k:?}");
     }
     // ids unique, sorted newest first
@@ -75,11 +108,18 @@ fn replay_real_sample_normalizes_events() {
 fn ids_are_stable_across_runs() {
     let (fx, a) = replay();
     let b = fx.collect(&fx.cfg, fx.since()).events;
-    assert_eq!(a.iter().map(|e| &e.id).collect::<Vec<_>>(), b.iter().map(|e| &e.id).collect::<Vec<_>>());
+    assert_eq!(
+        a.iter().map(|e| &e.id).collect::<Vec<_>>(),
+        b.iter().map(|e| &e.id).collect::<Vec<_>>()
+    );
     // A merged PR's id is derived from repo#number only, so retitling cannot duplicate it.
     let pr = a.iter().find(|e| e.kind == Kind::PrMerged).unwrap();
     let number = pr.url.rsplit('/').next().unwrap();
-    let expected = stable_id(Source::Github, Kind::PrMerged, &format!("{}#{number}", pr.repo.as_ref().unwrap()));
+    let expected = stable_id(
+        Source::Github,
+        Kind::PrMerged,
+        &format!("{}#{number}", pr.repo.as_ref().unwrap()),
+    );
     assert_eq!(pr.id, expected);
 }
 
@@ -87,20 +127,34 @@ fn ids_are_stable_across_runs() {
 fn filters_drop_real_bots_and_chores() {
     let (fx, events) = replay();
     let ev = evaluate(events, &fx.cfg, fx.recorded_at).unwrap();
-    let dropped = |pred: &dyn Fn(&Event) -> bool| ev.dropped.iter().filter(|(e, _)| pred(e)).count();
+    let dropped =
+        |pred: &dyn Fn(&Event) -> bool| ev.dropped.iter().filter(|(e, _)| pred(e)).count();
     // dependabot "Bump next ..." and the github-actions "Version Packages" PRs are real data.
     assert!(dropped(&|e| e.actor.as_deref() == Some("dependabot[bot]")) >= 1);
     assert!(dropped(&|e| e.title == "Version Packages") >= 1);
     assert!(dropped(&|e| e.title.to_lowercase().starts_with("chore:")) >= 1);
     for (e, why) in &ev.dropped {
-        assert!(why.starts_with("bot author") || why.starts_with("title matches"), "{}: {why}", e.title);
+        assert!(
+            why.starts_with("bot author") || why.starts_with("title matches"),
+            "{}: {why}",
+            e.title
+        );
     }
     let bump = Regex::new(r"(?i)\bbump\b").unwrap();
     for k in &ev.kept {
         let e = &k.event;
         let bot = e.actor.as_deref().is_some_and(|a| a.ends_with("[bot]"));
-        assert!(!bot || e.kind == Kind::Release, "bot event kept: {} {:?}", e.title, e.actor);
-        assert!(!e.title.to_lowercase().starts_with("chore"), "chore kept: {}", e.title);
+        assert!(
+            !bot || e.kind == Kind::Release,
+            "bot event kept: {} {:?}",
+            e.title,
+            e.actor
+        );
+        assert!(
+            !e.title.to_lowercase().starts_with("chore"),
+            "chore kept: {}",
+            e.title
+        );
         assert!(!bump.is_match(&e.title), "bump kept: {}", e.title);
     }
 }
@@ -114,7 +168,13 @@ fn bot_releases_follow_the_allow_flag() {
             .unwrap()
             .kept
             .iter()
-            .filter(|k| k.event.kind == Kind::Release && k.event.actor.as_deref().is_some_and(|a| a.ends_with("[bot]")))
+            .filter(|k| {
+                k.event.kind == Kind::Release
+                    && k.event
+                        .actor
+                        .as_deref()
+                        .is_some_and(|a| a.ends_with("[bot]"))
+            })
             .count()
     };
     assert!(bot_releases(&cfg) > 0, "sample has CI-published releases");
@@ -126,12 +186,33 @@ fn bot_releases_follow_the_allow_flag() {
 fn real_ranking_is_sensible() {
     let (fx, events) = replay();
     let ev = evaluate(events, &fx.cfg, fx.recorded_at).unwrap();
-    assert!(ev.kept.windows(2).all(|w| w[0].score >= w[1].score), "ranked by score");
-    assert!(ev.kept.iter().all(|k| (0.0..=1.0).contains(&k.score) && !k.reason.is_empty()));
+    assert!(
+        ev.kept.windows(2).all(|w| w[0].score >= w[1].score),
+        "ranked by score"
+    );
+    assert!(
+        ev.kept
+            .iter()
+            .all(|k| (0.0..=1.0).contains(&k.score) && !k.reason.is_empty())
+    );
     let top = &ev.kept[0].event;
-    assert_ne!(top.kind, Kind::PrMerged, "a release/blog/new repo should outrank plain merged PRs");
-    let best_pr = ev.kept.iter().filter(|k| k.event.kind == Kind::PrMerged).map(|k| k.score).fold(0.0, f64::max);
-    let best_blog = ev.kept.iter().filter(|k| k.event.kind == Kind::BlogPost).map(|k| k.score).fold(0.0, f64::max);
+    assert_ne!(
+        top.kind,
+        Kind::PrMerged,
+        "a release/blog/new repo should outrank plain merged PRs"
+    );
+    let best_pr = ev
+        .kept
+        .iter()
+        .filter(|k| k.event.kind == Kind::PrMerged)
+        .map(|k| k.score)
+        .fold(0.0, f64::max);
+    let best_blog = ev
+        .kept
+        .iter()
+        .filter(|k| k.event.kind == Kind::BlogPost)
+        .map(|k| k.score)
+        .fold(0.0, f64::max);
     assert!(best_blog > best_pr);
 }
 
@@ -139,35 +220,137 @@ fn real_ranking_is_sensible() {
 
 #[test]
 fn filters_rules_table() {
-    let cfg = Config { filters: radio_writer::config::FiltersCfg { excluded_repos: vec!["HealthSamurai/secret-sauce".into()], ..Default::default() }, ..Default::default() };
+    let cfg = Config {
+        filters: radio_writer::config::FiltersCfg {
+            excluded_repos: vec!["HealthSamurai/secret-sauce".into()],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
     let f = Filters::new(&cfg).unwrap();
     let t = now();
     let r = "HealthSamurai/aidbox";
     let cases: Vec<(Event, Option<&str>)> = vec![
-        (ev(Kind::PrMerged, r, "dependabot[bot]", "Update serde", &[], t), Some("bot author")),
-        (ev(Kind::PrMerged, r, "renovate", "Update serde", &[], t), Some("bot author")),
-        (ev(Kind::PrMerged, r, "Renovate[bot]", "Update serde", &[], t), Some("bot author")),
-        (ev(Kind::PrMerged, r, "some-ci[bot]", "Nightly", &[], t), Some("bot author")),
-        (ev(Kind::PrMerged, r, "github-actions", "Sync", &[], t), Some("bot author")),
-        (ev(Kind::PrMerged, r, "alice", "chore: tidy", &[], t), Some("title matches")),
-        (ev(Kind::PrMerged, r, "alice", "Chore(deps): tidy", &[], t), Some("title matches")),
-        (ev(Kind::PrMerged, r, "alice", "BUMP version", &[], t), Some("title matches")),
-        (ev(Kind::PrMerged, r, "alice", "[WIP] new parser", &[], t), Some("title matches")),
-        (ev(Kind::PrMerged, r, "alice", "Fix CVE", &["Security"], t), Some("label")),
-        (ev(Kind::PrMerged, r, "alice", "Partner deal", &["do-not-announce"], t), Some("label")),
-        (ev(Kind::PrMerged, "HealthSamurai/secret-sauce", "alice", "Great feature", &[], t), Some("repo")),
-        (ev(Kind::Push, r, "alice", "@alice pushed 3 commits", &[], t), Some("event type push is off")),
-        (ev(Kind::Release, r, "github-actions[bot]", "v2.0.0", &[], t), None),
+        (
+            ev(Kind::PrMerged, r, "dependabot[bot]", "Update serde", &[], t),
+            Some("bot author"),
+        ),
+        (
+            ev(Kind::PrMerged, r, "renovate", "Update serde", &[], t),
+            Some("bot author"),
+        ),
+        (
+            ev(Kind::PrMerged, r, "Renovate[bot]", "Update serde", &[], t),
+            Some("bot author"),
+        ),
+        (
+            ev(Kind::PrMerged, r, "some-ci[bot]", "Nightly", &[], t),
+            Some("bot author"),
+        ),
+        (
+            ev(Kind::PrMerged, r, "github-actions", "Sync", &[], t),
+            Some("bot author"),
+        ),
+        (
+            ev(Kind::PrMerged, r, "alice", "chore: tidy", &[], t),
+            Some("title matches"),
+        ),
+        (
+            ev(Kind::PrMerged, r, "alice", "Chore(deps): tidy", &[], t),
+            Some("title matches"),
+        ),
+        (
+            ev(Kind::PrMerged, r, "alice", "BUMP version", &[], t),
+            Some("title matches"),
+        ),
+        (
+            ev(Kind::PrMerged, r, "alice", "[WIP] new parser", &[], t),
+            Some("title matches"),
+        ),
+        (
+            ev(Kind::PrMerged, r, "alice", "Fix CVE", &["Security"], t),
+            Some("label"),
+        ),
+        (
+            ev(
+                Kind::PrMerged,
+                r,
+                "alice",
+                "Partner deal",
+                &["do-not-announce"],
+                t,
+            ),
+            Some("label"),
+        ),
+        (
+            ev(
+                Kind::PrMerged,
+                "HealthSamurai/secret-sauce",
+                "alice",
+                "Great feature",
+                &[],
+                t,
+            ),
+            Some("repo"),
+        ),
+        (
+            ev(Kind::Push, r, "alice", "@alice pushed 3 commits", &[], t),
+            Some("event type push is off"),
+        ),
+        (
+            ev(Kind::Release, r, "github-actions[bot]", "v2.0.0", &[], t),
+            None,
+        ),
         // words that merely contain the patterns survive
-        (ev(Kind::PrMerged, r, "alice", "Chorus of bumpers and wipers", &[], t), None),
-        (ev(Kind::PrMerged, r, "alice", "Add bulk export", &["enhancement"], t), None),
-        (ev(Kind::FirstContribution, r, "bob", "First contribution from @bob: Add docs", &[], t), None),
+        (
+            ev(
+                Kind::PrMerged,
+                r,
+                "alice",
+                "Chorus of bumpers and wipers",
+                &[],
+                t,
+            ),
+            None,
+        ),
+        (
+            ev(
+                Kind::PrMerged,
+                r,
+                "alice",
+                "Add bulk export",
+                &["enhancement"],
+                t,
+            ),
+            None,
+        ),
+        (
+            ev(
+                Kind::FirstContribution,
+                r,
+                "bob",
+                "First contribution from @bob: Add docs",
+                &[],
+                t,
+            ),
+            None,
+        ),
     ];
     for (e, want) in cases {
         let got = f.check(&e);
         match want {
-            None => assert!(got.is_none(), "{:?} by {:?} should pass, got {got:?}", e.title, e.actor),
-            Some(w) => assert!(got.as_deref().is_some_and(|g| g.starts_with(w)), "{:?} by {:?}: want {w}, got {got:?}", e.title, e.actor),
+            None => assert!(
+                got.is_none(),
+                "{:?} by {:?} should pass, got {got:?}",
+                e.title,
+                e.actor
+            ),
+            Some(w) => assert!(
+                got.as_deref().is_some_and(|g| g.starts_with(w)),
+                "{:?} by {:?}: want {w}, got {got:?}",
+                e.title,
+                e.actor
+            ),
         }
     }
 }
@@ -182,17 +365,33 @@ fn scoring_order() {
     let major = ev(Kind::Release, r, "a", "Aidbox v3.0.0", &[], t);
     let minor = ev(Kind::Release, r, "a", "Aidbox v2.4.0", &[], t);
     let patch = ev(Kind::Release, r, "a", "Aidbox v2.4.1", &[], t);
-    let pre = ev(Kind::Release, r, "a", "Aidbox v3.0.0-rc.1", &["prerelease"], t);
+    let pre = ev(
+        Kind::Release,
+        r,
+        "a",
+        "Aidbox v3.0.0-rc.1",
+        &["prerelease"],
+        t,
+    );
     let feat = ev(Kind::PrMerged, r, "a", "feat: bulk export", &[], t);
     let plain = ev(Kind::PrMerged, r, "a", "Bulk export", &[], t);
     let docs = ev(Kind::PrMerged, r, "a", "docs: typo", &[], t);
-    let old_plain = ev(Kind::PrMerged, r, "a", "Bulk export", &[], t - Duration::days(5));
+    let old_plain = ev(
+        Kind::PrMerged,
+        r,
+        "a",
+        "Bulk export",
+        &[],
+        t - Duration::days(5),
+    );
     assert!(s(&major) > s(&minor) && s(&minor) > s(&patch) && s(&patch) > s(&pre));
     assert!(s(&minor) > s(&feat) && s(&feat) > s(&plain) && s(&plain) > s(&docs));
     assert!(s(&plain) > s(&old_plain));
     let (_, why) = score(&major, t);
     assert!(why.contains("major version"), "{why}");
-    for e in [&major, &minor, &patch, &pre, &feat, &plain, &docs, &old_plain] {
+    for e in [
+        &major, &minor, &patch, &pre, &feat, &plain, &docs, &old_plain,
+    ] {
         assert!((0.0..=1.0).contains(&s(e)));
     }
 }
@@ -217,12 +416,18 @@ fn store_dedupes_by_id_and_keeps_first_seen_at() {
 
     let rows = store.since(fx.since()).unwrap();
     assert_eq!(rows.len(), events.len());
-    assert!(rows.iter().all(|r| r.seen_at == fx.recorded_at), "seen_at is the first sighting");
+    assert!(
+        rows.iter().all(|r| r.seen_at == fx.recorded_at),
+        "seen_at is the first sighting"
+    );
     // Round trip of the event itself, and the stored verdicts.
     let by_id: std::collections::HashMap<_, _> = events.iter().map(|e| (e.id.clone(), e)).collect();
     for r in &rows {
         assert_eq!(&r.event, by_id[&r.event.id]);
-        assert!(r.drop_reason.is_some() != r.score.is_some(), "either dropped or scored");
+        assert!(
+            r.drop_reason.is_some() != r.score.is_some(),
+            "either dropped or scored"
+        );
     }
 }
 
@@ -244,8 +449,20 @@ fn collect_all_dedupes_within_a_batch() {
     let mut cfg = Config::default();
     cfg.github.repos = vec!["o/r".into(), "o/r".into()];
     cfg.blog.enabled = false;
-    let got = collect_all(&Twice, &|_| unreachable!(), &cfg, now() - Duration::days(7), now() - Duration::days(7));
-    assert_eq!(got.events.iter().filter(|e| e.kind == Kind::PrMerged).count(), 1);
+    let got = collect_all(
+        &Twice,
+        &|_| unreachable!(),
+        &cfg,
+        now() - Duration::days(7),
+        now() - Duration::days(7),
+    );
+    assert_eq!(
+        got.events
+            .iter()
+            .filter(|e| e.kind == Kind::PrMerged)
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -257,7 +474,8 @@ fn pagination_respects_caps_and_stops_at_window() {
             self.0.lock().unwrap().push(path.to_string());
             let page: i64 = path.rsplit("page=").next().unwrap().parse().unwrap();
             // 2 items per page, each page one day older
-            let ts = (Utc.with_ymd_and_hms(2026, 12, 18, 0, 0, 0).unwrap() - Duration::days(page)).to_rfc3339();
+            let ts = (Utc.with_ymd_and_hms(2026, 12, 18, 0, 0, 0).unwrap() - Duration::days(page))
+                .to_rfc3339();
             Ok(json!([{"created_at": ts}, {"created_at": ts}]))
         }
     }
@@ -266,13 +484,21 @@ fn pagination_respects_caps_and_stops_at_window() {
     cfg.github.max_pages = 10;
     let api = Pages(Mutex::new(vec![]));
     let since = Utc.with_ymd_and_hms(2026, 12, 14, 12, 0, 0).unwrap();
-    let items = radio_writer::github::paged(&api, "x/y", &cfg, None, Some(("created_at", since))).unwrap();
-    assert_eq!(api.0.lock().unwrap().len(), 4, "stops after the first page older than the window");
+    let items =
+        radio_writer::github::paged(&api, "x/y", &cfg, None, Some(("created_at", since))).unwrap();
+    assert_eq!(
+        api.0.lock().unwrap().len(),
+        4,
+        "stops after the first page older than the window"
+    );
     assert_eq!(items.len(), 8);
     cfg.github.max_pages = 2;
     let api = Pages(Mutex::new(vec![]));
     radio_writer::github::paged(&api, "x/y?a=1", &cfg, None, None).unwrap();
-    assert_eq!(*api.0.lock().unwrap(), vec!["x/y?a=1&per_page=2&page=1", "x/y?a=1&per_page=2&page=2"]);
+    assert_eq!(
+        *api.0.lock().unwrap(),
+        vec!["x/y?a=1&per_page=2&page=1", "x/y?a=1&per_page=2&page=2"]
+    );
 }
 
 // ---------- config ----------
@@ -281,7 +507,10 @@ fn pagination_respects_caps_and_stops_at_window() {
 fn config_round_trips() {
     let mut cfg = Config::default();
     cfg.github.orgs = vec!["HealthSamurai".into()];
-    cfg.github.repos = vec!["HealthSamurai/aidbox-docs".into(), "HealthSamurai/fhirtone".into()];
+    cfg.github.repos = vec![
+        "HealthSamurai/aidbox-docs".into(),
+        "HealthSamurai/fhirtone".into(),
+    ];
     cfg.events.pushes = true;
     cfg.filters.title_patterns.push(r"^\[skip\]".into());
     cfg.filters.excluded_repos = vec!["HealthSamurai/internal".into()];
@@ -292,12 +521,18 @@ fn config_round_trips() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("writer.toml");
     cfg.save(&path).unwrap();
-    assert!(!dir.path().join("writer.toml.tmp").exists(), "atomic write leaves no .tmp");
+    assert!(
+        !dir.path().join("writer.toml.tmp").exists(),
+        "atomic write leaves no .tmp"
+    );
     assert_eq!(Config::load(&path).unwrap(), cfg);
 
     // the committed fixture config also round-trips
     let fx = fixture();
-    assert_eq!(Config::from_toml(&fx.cfg.to_toml().unwrap()).unwrap(), fx.cfg);
+    assert_eq!(
+        Config::from_toml(&fx.cfg.to_toml().unwrap()).unwrap(),
+        fx.cfg
+    );
 }
 
 #[test]
@@ -324,10 +559,21 @@ fn blog_fixture_parses_without_emails() {
     assert!(all.len() >= 5);
     for e in &all {
         assert_eq!(e.kind, Kind::BlogPost);
-        assert!(!e.url.contains("utm_"), "tracking params stripped: {}", e.url);
-        assert!(e.actor.as_deref().is_none_or(|a| !a.contains('@')), "no emails as actor: {:?}", e.actor);
+        assert!(
+            !e.url.contains("utm_"),
+            "tracking params stripped: {}",
+            e.url
+        );
+        assert!(
+            e.actor.as_deref().is_none_or(|a| !a.contains('@')),
+            "no emails as actor: {:?}",
+            e.actor
+        );
     }
-    assert!(all.iter().any(|e| e.actor.is_some()), "author names extracted");
+    assert!(
+        all.iter().any(|e| e.actor.is_some()),
+        "author names extracted"
+    );
 }
 
 #[test]
@@ -339,11 +585,23 @@ fn feed_discovery_from_html() {
     </head></html>"#;
     assert_eq!(
         blog::feed_links_in_html("https://www.health-samurai.io/", html),
-        vec!["https://www.health-samurai.io/rss.xml", "https://cdn.example.com/atom.xml"]
+        vec![
+            "https://www.health-samurai.io/rss.xml",
+            "https://cdn.example.com/atom.xml"
+        ]
     );
-    assert_eq!(blog::clean_url("https://x.io/a?utm_source=rss&utm_medium=feed"), "https://x.io/a");
-    assert_eq!(blog::clean_url("https://x.io/a?id=3&utm_source=rss"), "https://x.io/a?id=3");
-    assert_eq!(blog::author_name("author", Some("noreply@x.io (Jane Doe)")).as_deref(), Some("Jane Doe"));
+    assert_eq!(
+        blog::clean_url("https://x.io/a?utm_source=rss&utm_medium=feed"),
+        "https://x.io/a"
+    );
+    assert_eq!(
+        blog::clean_url("https://x.io/a?id=3&utm_source=rss"),
+        "https://x.io/a?id=3"
+    );
+    assert_eq!(
+        blog::author_name("author", Some("noreply@x.io (Jane Doe)")).as_deref(),
+        Some("Jane Doe")
+    );
     assert_eq!(blog::author_name("jane@x.io", None), None);
 }
 
@@ -360,7 +618,10 @@ fn atom_feeds_parse_too() {
     assert_eq!(v[0].url, "https://x.io/p1");
     assert_eq!(v[0].actor.as_deref(), Some("Ann"));
     assert_eq!(v[0].labels, vec!["News"]);
-    assert!(blog::parse_feed(atom, now()).unwrap().is_empty(), "older than the window");
+    assert!(
+        blog::parse_feed(atom, now()).unwrap().is_empty(),
+        "older than the window"
+    );
 }
 
 // ---------- sanitizing ----------
@@ -381,7 +642,10 @@ fn sanitize_strips_private_and_secrets() {
     assert!(o.get("owner").is_none() && o.get("url").is_none() && o.get("issues_url").is_none());
     assert_eq!(o["html_url"], "https://github.com/o/public");
     let body = o["body"].as_str().unwrap();
-    assert!(!body.contains("jane@example.com") && !body.contains("ghp_"), "{body}");
+    assert!(
+        !body.contains("jane@example.com") && !body.contains("ghp_"),
+        "{body}"
+    );
 }
 
 #[test]
@@ -393,9 +657,16 @@ fn committed_fixtures_hold_no_secrets() {
         let text = std::fs::read_to_string(dir.join(f)).unwrap();
         assert!(!token.is_match(&text), "{f} contains a token-shaped string");
         for m in email.find_iter(&text) {
-            assert_eq!(m.as_str(), "author@redacted.invalid", "{f} contains an email");
+            assert_eq!(
+                m.as_str(),
+                "author@redacted.invalid",
+                "{f} contains an email"
+            );
         }
-        assert!(!text.contains("\"private\": true"), "{f} contains a private repo");
+        assert!(
+            !text.contains("\"private\": true"),
+            "{f} contains a private repo"
+        );
     }
 }
 

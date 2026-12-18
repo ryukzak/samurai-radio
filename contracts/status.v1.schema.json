@@ -2,18 +2,57 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "samurai-radio/status.v1",
   "title": "Worker status v1",
-  "description": "$RADIO_HOME/status/<track>.json, rewritten (tmp + rename) by each background worker at least every 30 s and on every state change. The TUI's Station panel shows one line per file; a file older than 90 s means the worker is stale.",
+  "description": "$RADIO_HOME/status/<track>.status.json, rewritten (tmp + rename) by each background worker at least every 30 s and on every state change. The TUI's Station panel shows one line per file; a file older than 90 s means the worker is stale.",
   "type": "object",
-  "required": ["v", "track", "state", "message", "updated_at"],
+  "required": [
+    "v",
+    "track",
+    "state",
+    "message",
+    "updated_at"
+  ],
   "additionalProperties": false,
   "properties": {
-    "v": { "const": 1 },
-    "track": { "enum": ["player", "writer", "voice"] },
-    "state": { "enum": ["starting", "idle", "working", "error", "stopped"] },
-    "message": { "type": "string", "description": "One short human line, e.g. 'watching git, 11 events today' or 'rendering git-merge-1092 (12 s)'." },
-    "updated_at": { "type": "string", "format": "date-time" },
-    "pid": { "type": "integer" },
-    "counters": { "type": "object", "additionalProperties": { "type": "number" }, "description": "Free-form numbers, e.g. queue, rendered_today, events_today." },
-    "current": { "type": "string", "description": "Id of the script or segment being worked on, if any." }
+    "v": {
+      "const": 1
+    },
+    "track": {
+      "enum": [
+        "player",
+        "writer",
+        "voice"
+      ]
+    },
+    "state": {
+      "enum": [
+        "starting",
+        "idle",
+        "working",
+        "error",
+        "stopped"
+      ]
+    },
+    "message": {
+      "type": "string",
+      "description": "One short human line, e.g. 'watching git, 11 events today' or 'rendering git-merge-1092 (12 s)'."
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "pid": {
+      "type": "integer"
+    },
+    "counters": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      },
+      "description": "Free-form numbers, e.g. queue, rendered_today, events_today."
+    },
+    "current": {
+      "type": "string",
+      "description": "Id of the script or segment being worked on, if any."
+    }
   }
 }

@@ -3,7 +3,9 @@
 
 use anyhow::{Context, Result, bail};
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub const TIMEOUT: Duration = Duration::from_secs(90);
@@ -18,18 +20,71 @@ Never invent facts beyond the ones given; you may leave details out.";
 /// Run `claude -p <prompt>` and return `.result`. Any failure (missing binary, timeout,
 /// non-zero exit, `is_error`, bad JSON) is an error; callers fall back to a template.
 pub fn ask_claude(prompt: &str, timeout: Duration) -> Result<String> {
+    ask_claude_cancellable(prompt, timeout, None)
+}
+
+/// [`ask_claude`] that also gives up (killing `claude`) as soon as `cancel` becomes true,
+/// so a worker stops promptly on SIGTERM.
+pub fn ask_claude_cancellable(
+    prompt: &str,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<String> {
     let bin = std::env::var("RADIO_WRITER_CLAUDE").unwrap_or_else(|_| "claude".into());
-    let mut child = Command::new(&bin)
-        .args(["-p", prompt, "--output-format", "json", "--system-prompt", SYSTEM_PROMPT])
-        .args(["--tools", "", "--max-turns", "1", "--no-session-persistence"])
-        .args(["--strict-mcp-config", "--disable-slash-commands", "--setting-sources", ""])
+    ask_claude_with(&bin, prompt, timeout, cancel)
+}
+
+/// Kill the whole process group led by `child` (claude and anything it started), then reap it.
+fn kill_group(child: &mut Child) {
+    let pgid = child.id() as libc::pid_t;
+    // SAFETY: plain kill(2) on the group this process created for the child.
+    unsafe {
+        libc::kill(-pgid, libc::SIGKILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// [`ask_claude_cancellable`] with an explicit binary. The CLI runs in its own process group,
+/// and on cancel or timeout the whole group is killed, so no grandchild (node, MCP helpers)
+/// outlives the call or keeps its pipes open.
+pub fn ask_claude_with(
+    bin: &str,
+    prompt: &str,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<String> {
+    let mut child = Command::new(bin)
+        .args([
+            "-p",
+            prompt,
+            "--output-format",
+            "json",
+            "--system-prompt",
+            SYSTEM_PROMPT,
+        ])
+        .args([
+            "--tools",
+            "",
+            "--max-turns",
+            "1",
+            "--no-session-persistence",
+        ])
+        .args([
+            "--strict-mcp-config",
+            "--disable-slash-commands",
+            "--setting-sources",
+            "",
+        ])
         // Run outside any project so no CLAUDE.md is picked up.
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .process_group(0)
         .spawn()
         .with_context(|| format!("start {bin} (is Claude Code installed and signed in?)"))?;
+    let pgid = child.id() as libc::pid_t;
     let mut out = child.stdout.take().unwrap();
     let mut err = child.stderr.take().unwrap();
     let t_out = std::thread::spawn(move || {
@@ -47,17 +102,29 @@ pub fn ask_claude(prompt: &str, timeout: Duration) -> Result<String> {
         if let Some(st) = child.try_wait()? {
             break st;
         }
+        if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+            kill_group(&mut child);
+            bail!("cancelled (worker stopping)");
+        }
         if start.elapsed() > timeout {
-            let _ = child.kill();
-            let _ = child.wait();
+            kill_group(&mut child);
             bail!("claude timed out after {} s", timeout.as_secs());
         }
         std::thread::sleep(Duration::from_millis(100));
     };
+    // Leftover group members (if any) would keep the pipes open: end them too. The group id
+    // cannot be reused while any member is alive, so this never hits an unrelated process.
+    // SAFETY: plain kill(2) on our child's group.
+    unsafe {
+        libc::kill(-pgid, libc::SIGKILL);
+    }
     let stdout = t_out.join().unwrap_or_default();
     let stderr = t_err.join().unwrap_or_default();
     if !status.success() {
-        bail!("claude exited with {status}: {}", first_line(&stderr).or(first_line(&stdout)).unwrap_or(""));
+        bail!(
+            "claude exited with {status}: {}",
+            first_line(&stderr).or(first_line(&stdout)).unwrap_or("")
+        );
     }
     parse_result(&stdout)
 }
@@ -68,11 +135,18 @@ fn first_line(s: &str) -> Option<&str> {
 
 /// `.result` of `claude --output-format json`, refusing `is_error` replies.
 pub fn parse_result(json: &str) -> Result<String> {
-    let v: serde_json::Value = serde_json::from_str(json.trim()).context("claude output is not JSON")?;
+    let v: serde_json::Value =
+        serde_json::from_str(json.trim()).context("claude output is not JSON")?;
     if v.get("is_error").and_then(|x| x.as_bool()) == Some(true) {
-        bail!("claude reported an error: {}", v.get("result").and_then(|r| r.as_str()).unwrap_or("?"));
+        bail!(
+            "claude reported an error: {}",
+            v.get("result").and_then(|r| r.as_str()).unwrap_or("?")
+        );
     }
-    v.get("result").and_then(|r| r.as_str()).map(String::from).context("claude output has no .result")
+    v.get("result")
+        .and_then(|r| r.as_str())
+        .map(String::from)
+        .context("claude output has no .result")
 }
 
 #[cfg(test)]
@@ -81,7 +155,10 @@ mod tests {
 
     #[test]
     fn parses_result() {
-        assert_eq!(parse_result(r#"{"type":"result","is_error":false,"result":"Flash!"}"#).unwrap(), "Flash!");
+        assert_eq!(
+            parse_result(r#"{"type":"result","is_error":false,"result":"Flash!"}"#).unwrap(),
+            "Flash!"
+        );
         assert!(parse_result(r#"{"is_error":true,"result":"Not logged in"}"#).is_err());
         assert!(parse_result("nope").is_err());
     }

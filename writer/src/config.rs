@@ -126,13 +126,21 @@ impl Default for EventsCfg {
 impl Default for FiltersCfg {
     fn default() -> Self {
         FiltersCfg {
-            bot_logins: vec!["dependabot".into(), "renovate".into(), "github-actions".into()],
+            bot_logins: vec![
+                "dependabot".into(),
+                "renovate".into(),
+                "github-actions".into(),
+            ],
             title_patterns: vec![
                 r"^\s*chore(\(.*?\))?!?:".into(),
                 r"\bbump\b".into(),
                 r"\bwip\b".into(),
             ],
-            labels: vec!["security".into(), "confidential".into(), "do-not-announce".into()],
+            labels: vec![
+                "security".into(),
+                "confidential".into(),
+                "do-not-announce".into(),
+            ],
             excluded_repos: vec![],
             allow_bot_releases: true,
         }
@@ -141,13 +149,20 @@ impl Default for FiltersCfg {
 
 impl Default for BlogCfg {
     fn default() -> Self {
-        BlogCfg { enabled: true, site: DEFAULT_BLOG_SITE.into(), feed_url: String::new() }
+        BlogCfg {
+            enabled: true,
+            site: DEFAULT_BLOG_SITE.into(),
+            feed_url: String::new(),
+        }
     }
 }
 
 impl Default for CollectCfg {
     fn default() -> Self {
-        CollectCfg { lookback_days: 3, interval_minutes: 15 }
+        CollectCfg {
+            lookback_days: 3,
+            interval_minutes: 15,
+        }
     }
 }
 
@@ -239,7 +254,11 @@ impl Config {
     }
 
     pub fn load_or_default(path: &Path) -> Result<Self> {
-        if path.exists() { Self::load(path) } else { Ok(Self::default()) }
+        if path.exists() {
+            Self::load(path)
+        } else {
+            Ok(Self::default())
+        }
     }
 
     pub fn from_toml(text: &str) -> Result<Self> {

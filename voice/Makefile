@@ -4,12 +4,13 @@ BIN := ./target/release/radio-voice
 LINE ?= Good evening, ladies and gentlemen! This is Samurai Radio, and the news is hot off the wire.
 
 .PHONY: build test models-design models-base spike spike-design spike-s5 spike-blind \
-        demo-v1 demo-v1-radio pick-ref clean-spike
+        demo-v1 demo-v1-radio demo-v2 demo-v2b demo-v2c preview pick-ref clean-spike
 
 build:
 	cargo build --release
 
-# Unit tests (text splitting, ffmpeg args, audio helpers). Release profile shares the build.
+# Unit tests (no model) + one real-model render of fx-003 (marked ignored when the weights are
+# absent). Release profile shares the build. Silent: nothing is played.
 test:
 	cargo test --release
 
@@ -52,6 +53,25 @@ demo-v1-radio: build
 	$(BIN) radio spike/demo/line.wav spike/demo/line_radio.wav
 	@echo "dry:   spike/demo/line.wav"; scripts/play.sh spike/demo/line.wav
 	@echo "radio: spike/demo/line_radio.wav"; scripts/play.sh spike/demo/line_radio.wav
+
+# V2: the voice worker on a temp RADIO_HOME (fx-001/002/005 rendered, fx-004 expired and skipped).
+demo-v2: build
+	scripts/demo_v2.sh
+
+# V2b: an English/Russian/Spanish line rendered dry and baked into a temp dir; prints the
+# language of each sentence and plays the baked render (SILENT=1 for mpv --ao=null).
+demo-v2b: build
+	scripts/demo_v2b.sh
+
+# Language check: English lines with Spanish-looking names, the writer's es/ru phrases, one mixed
+# line (no model); then renders the mixed line baked and plays it. NO_RENDER=1 skips the audio.
+demo-v2c: build
+	scripts/demo_v2c.sh
+
+# One short line (English, Russian, Spanish) with the settings in $$RADIO_HOME/config/voice.toml,
+# always with the am_1930s chain baked in; prints the audio path.
+preview: build
+	@f=$$($(BIN) preview) && echo "$$f" && scripts/play.sh "$$f"
 
 pick-ref:
 	scripts/pick_ref.sh $(TAKE)

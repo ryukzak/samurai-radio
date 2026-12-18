@@ -10,17 +10,27 @@ pub const WORDS_PER_SECOND: f64 = 2.5;
 
 static HEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b[0-9a-f]{7,40}\b").unwrap());
 static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bhttps?://\S+").unwrap());
-static PREFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z][\w\-]*( [A-Z]\d+)?(\([^)]*\))?!?:\s+").unwrap());
+static PREFIX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z][\w\-]*( [A-Z]\d+)?(\([^)]*\))?!?:\s+").unwrap());
 static ISSUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\(?#\d+\)?").unwrap());
-static BORING: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\b(checkpoint|report|clippy|cleanups?|fmt|format|typo|lint|bump|wip|readme|docs?)\b").unwrap());
+static BORING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(checkpoint|report|clippy|cleanups?|fmt|format|typo|lint|bump|wip|readme|docs?)\b",
+    )
+    .unwrap()
+});
 static PARENS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*\([^)]*\)").unwrap());
 static SPACES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]+").unwrap());
 
 /// `track/player` -> "the player track", `feature/live-seek` -> "the live seek feature",
 /// `fix/x` -> "the x fix", `master` -> "the master line", anything else -> "the x branch".
 pub fn speak_branch(b: &str) -> String {
-    let words = |s: &str| s.replace(['-', '_', '.', '/'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
+    let words = |s: &str| {
+        s.replace(['-', '_', '.', '/'], " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
     if matches!(b, "master" | "main" | "trunk") {
         return format!("the {b} line");
     }
@@ -36,9 +46,15 @@ pub fn speak_branch(b: &str) -> String {
 
 /// `v1.2.0` -> "version 1 point 2 point 0".
 pub fn speak_version(t: &str) -> String {
-    let core = t.strip_prefix('v').or_else(|| t.strip_prefix('V')).unwrap_or(t);
+    let core = t
+        .strip_prefix('v')
+        .or_else(|| t.strip_prefix('V'))
+        .unwrap_or(t);
     if !core.is_empty() && core.chars().all(|c| c.is_ascii_digit() || c == '.') {
-        return format!("version {}", core.split('.').collect::<Vec<_>>().join(" point "));
+        return format!(
+            "version {}",
+            core.split('.').collect::<Vec<_>>().join(" point ")
+        );
     }
     t.replace(['-', '_', '/'], " ")
 }
@@ -64,30 +80,42 @@ pub fn clean_subject(s: &str) -> String {
     let s = s.trim_end_matches(['.', ',', ';', ':']).trim();
     // Cap long subjects: a newsreader says a headline, not a paragraph.
     let w: Vec<&str> = s.split_whitespace().collect();
-    if w.len() > 12 { w[..12].join(" ") } else { s.to_string() }
+    if w.len() > 12 {
+        w[..12].join(" ")
+    } else {
+        s.to_string()
+    }
 }
 
 /// Lower-case the first letter unless it looks like an acronym ("MFP", "P2").
 fn decap(s: &str) -> String {
     let mut it = s.chars();
     match (it.next(), it.next()) {
-        (Some(a), Some(b)) if a.is_uppercase() && b.is_lowercase() => a.to_lowercase().chain(s.chars().skip(1)).collect(),
+        (Some(a), Some(b)) if a.is_uppercase() && b.is_lowercase() => {
+            a.to_lowercase().chain(s.chars().skip(1)).collect()
+        }
         _ => s.to_string(),
     }
 }
 
 /// "a, b and c".
-fn join_and(items: &[String]) -> String {
+pub fn join_and(items: &[String]) -> String {
     match items.len() {
         0 => String::new(),
         1 => items[0].clone(),
+        2 => format!("{} and {}", items[0], items[1]),
         n => format!("{}, and {}", items[..n - 1].join(", "), items[n - 1]),
     }
 }
 
-fn number(n: usize) -> String {
-    const W: [&str; 13] = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
-    W.get(n).map(|s| s.to_string()).unwrap_or_else(|| n.to_string())
+pub fn number(n: usize) -> String {
+    const W: [&str; 13] = [
+        "no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve",
+    ];
+    W.get(n)
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| n.to_string())
 }
 
 /// Speakable subject of the event (branch, tag or worktree branch).
@@ -123,34 +151,142 @@ pub fn highlights(e: &GitEvent, max: usize) -> Vec<String> {
 pub fn template_news(e: &GitEvent) -> String {
     let who = speak_subject(e);
     let hl = highlights(e, 2);
-    let among = if hl.is_empty() { String::new() } else { format!(" ... Among the changes: {}.", join_and(&hl)) };
-    let commits = |n: usize| if n == 1 { "one commit".to_string() } else { format!("{} commits", number(n)) };
+    let among = if hl.is_empty() {
+        String::new()
+    } else {
+        format!(" ... Among the changes: {}.", join_and(&hl))
+    };
+    let commits = |n: usize| {
+        if n == 1 {
+            "one commit".to_string()
+        } else {
+            format!("{} commits", number(n))
+        }
+    };
     let body = match e.kind {
         GitKind::Merge => format!(
             "Flash! From the Samurai workshop ... {} has just been merged into the main line, {} in all.{among}",
             capital(&who),
             commits(e.count)
         ),
-        GitKind::Tag => format!("Flash! A new milestone is marked in the Samurai workshop: {who}.{among}"),
-        GitKind::NewBranch => format!("This just in from the Samurai workshop ... work has begun on {who}.{among}"),
-        GitKind::Worktree => format!("Word from the Samurai workshop ... a fresh workbench has been set up for {who}."),
-        GitKind::Commits => format!("And now, the workshop roundup ... {} on {who}.{among}", commits(e.count)),
+        GitKind::Tag => {
+            format!("Flash! A new milestone is marked in the Samurai workshop: {who}.{among}")
+        }
+        GitKind::NewBranch => {
+            format!("This just in from the Samurai workshop ... work has begun on {who}.{among}")
+        }
+        GitKind::Worktree => format!(
+            "Word from the Samurai workshop ... a fresh workbench has been set up for {who}."
+        ),
+        GitKind::Commits => format!(
+            "And now, the workshop roundup ... {} on {who}.{among}",
+            commits(e.count)
+        ),
     };
     format!("{body} ... More news as it breaks. Now, back to the music!")
 }
 
-pub const INTRO_TEMPLATE: &str =
-    "Good evening, ladies and gentlemen ... this is Samurai Radio, bringing you the latest from the workshop. ... Stay tuned!";
-
-fn capital(s: &str) -> String {
+pub fn capital(s: &str) -> String {
     let mut c = s.chars();
-    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+/// Short spoken phrase for one event, used in roundups and status lines:
+/// "merge of the voice track", "work begun on the writer track", "three commits on the player track".
+pub fn headline(e: &GitEvent) -> String {
+    let who = speak_subject(e);
+    match e.kind {
+        GitKind::Merge => format!("merge of {who}"),
+        GitKind::Tag => format!("new milestone {who}"),
+        GitKind::NewBranch => format!("work begun on {who}"),
+        GitKind::Worktree => format!("a new workbench for {who}"),
+        GitKind::Commits if e.count == 1 => format!("one commit on {who}"),
+        GitKind::Commits => format!("{} commits on {who}", number(e.count)),
+    }
+}
+
+/// Events grouped by what they are about (branch or tag), in first-seen order: a roundup says
+/// one thing per branch, not "work began on the writer track" and "five commits on the writer track".
+pub fn by_subject(events: &[GitEvent]) -> Vec<Vec<&GitEvent>> {
+    let mut groups: Vec<Vec<&GitEvent>> = Vec::new();
+    for e in events {
+        match groups.iter_mut().find(|g| g[0].subject == e.subject) {
+            Some(g) => g.push(e),
+            None => groups.push(vec![e]),
+        }
+    }
+    groups
+}
+
+/// What happened to one subject, as short clauses: "work has begun", "five new commits landed, among them x".
+fn group_clauses(g: &[&GitEvent]) -> Vec<String> {
+    let mut v = Vec::new();
+    for e in g {
+        let hl = highlights(e, 1);
+        v.push(match e.kind {
+            GitKind::NewBranch => "work has begun".to_string(),
+            GitKind::Worktree => "a fresh workbench has been set up".to_string(),
+            GitKind::Commits => match (e.count, hl.first()) {
+                (1, Some(h)) => format!("one new commit landed: {h}"),
+                (1, None) => "one new commit landed".to_string(),
+                (n, Some(h)) => format!("{} new commits landed, among them {h}", number(n)),
+                (n, None) => format!("{} new commits landed", number(n)),
+            },
+            GitKind::Merge => "it was merged into the main line".to_string(),
+            GitKind::Tag => "a new milestone was marked".to_string(),
+        });
+    }
+    v
+}
+
+/// Prompt facts for a roundup: one line per subject.
+pub fn roundup_facts(events: &[GitEvent]) -> String {
+    let mut facts = String::new();
+    for g in by_subject(events) {
+        let mut hl: Vec<String> = Vec::new();
+        for e in &g {
+            for h in highlights(e, 3) {
+                if !hl.contains(&h) && hl.len() < 3 {
+                    hl.push(h);
+                }
+            }
+        }
+        let what: Vec<String> = g.iter().map(|e| headline(e)).collect();
+        facts.push_str(&format!("\n- {}: {}", speak_subject(g[0]), what.join("; ")));
+        if !hl.is_empty() {
+            facts.push_str(&format!(" (changes: {})", hl.join("; ")));
+        }
+    }
+    facts
+}
+
+/// Deterministic roundup of several small events (the offline / fallback path), one sentence per subject.
+pub fn template_roundup(events: &[GitEvent]) -> String {
+    let parts: Vec<String> = by_subject(events)
+        .iter()
+        .map(|g| {
+            format!(
+                "on {}, {}",
+                speak_subject(g[0]),
+                join_and(&group_clauses(g))
+            )
+        })
+        .collect();
+    format!(
+        "And now, the workshop roundup ... {}. ... That is the roundup. Now, back to the music!",
+        capital(&parts.join(" ... "))
+    )
 }
 
 /// Clean LLM output into plain spoken text, or `None` if it is unusable.
-/// Keeps `...` pauses and blank-line paragraph breaks; drops markdown, emoji, hashes, URLs.
+/// Keeps `...` pauses, blank-line paragraph breaks and letters of any alphabet (the team's Russian
+/// and Spanish words); drops markdown, emoji, hashes, URLs.
 pub fn sanitize(raw: &str, target_seconds: f64) -> Option<String> {
-    let t = raw.trim().trim_matches(|c| c == '"' || c == '\u{201c}' || c == '\u{201d}');
+    let t = raw
+        .trim()
+        .trim_matches(|c| c == '"' || c == '\u{201c}' || c == '\u{201d}');
     let t = URL.replace_all(t, "");
     let t = HEX.replace_all(&t, "");
     let mut paras = Vec::new();
@@ -165,7 +301,11 @@ pub fn sanitize(raw: &str, target_seconds: f64) -> Option<String> {
             .replace(['\u{2018}', '\u{2019}'], "'")
             .replace(['\u{201c}', '\u{201d}'], "\"")
             .chars()
-            .filter(|c| c.is_ascii() && !matches!(c, '*' | '#' | '`' | '_' | '~' | '<' | '>' | '[' | ']' | '|') && (!c.is_control()))
+            .filter(|c| {
+                (c.is_ascii() || c.is_alphabetic() || matches!(c, '¡' | '¿'))
+                    && !matches!(c, '*' | '#' | '`' | '_' | '~' | '<' | '>' | '[' | ']' | '|')
+                    && (!c.is_control())
+            })
             .collect();
         let line = SPACES.replace_all(line.trim(), " ").to_string();
         if !line.is_empty() {
@@ -175,7 +315,11 @@ pub fn sanitize(raw: &str, target_seconds: f64) -> Option<String> {
     let text = paras.join("\n\n");
     let words = text.split_whitespace().count() as f64;
     let max_words = (target_seconds * WORDS_PER_SECOND * 1.8).max(12.0);
-    if words < 4.0 || words > max_words || text.len() > 4000 || !text.chars().any(|c| c.is_ascii_alphabetic()) {
+    if words < 4.0
+        || words > max_words
+        || text.len() > 4000
+        || !text.chars().any(|c| c.is_ascii_alphabetic())
+    {
         return None;
     }
     Some(text)
@@ -189,7 +333,10 @@ mod tests {
     fn branches_are_speakable() {
         assert_eq!(speak_branch("track/player"), "the player track");
         assert_eq!(speak_branch("feature/live-seek"), "the live seek feature");
-        assert_eq!(speak_branch("hotfix/crash_on_start"), "the crash on start fix");
+        assert_eq!(
+            speak_branch("hotfix/crash_on_start"),
+            "the crash on start fix"
+        );
         assert_eq!(speak_branch("master"), "the master line");
         assert_eq!(speak_branch("spike-tts"), "the spike tts branch");
         assert_eq!(speak_branch("release/v2.0"), "release version 2 point 0");
@@ -198,19 +345,49 @@ mod tests {
 
     #[test]
     fn subjects_are_clean() {
-        assert_eq!(clean_subject("player: mpv seek, volume and start offset"), "mpv seek, volume and start offset");
-        assert_eq!(clean_subject("feat(voice)!: add `radio` cmd (#12)"), "add radio cmd");
-        assert_eq!(clean_subject("writer T1: config and store"), "config and store");
-        assert_eq!(clean_subject("Merge track/player: P1 plays MFP (approved)"), "Merge track player: P1 plays MFP");
-        assert_eq!(clean_subject("revert 5f887381fc1e see https://x.y/z"), "revert see");
-        assert_eq!(clean_subject("contracts: add 'git' source type to script v1 (+ fixture)"), "add 'git' source type to script v1");
+        assert_eq!(
+            clean_subject("player: mpv seek, volume and start offset"),
+            "mpv seek, volume and start offset"
+        );
+        assert_eq!(
+            clean_subject("feat(voice)!: add `radio` cmd (#12)"),
+            "add radio cmd"
+        );
+        assert_eq!(
+            clean_subject("writer T1: config and store"),
+            "config and store"
+        );
+        assert_eq!(
+            clean_subject("Merge track/player: P1 plays MFP (approved)"),
+            "Merge track player: P1 plays MFP"
+        );
+        assert_eq!(
+            clean_subject("revert 5f887381fc1e see https://x.y/z"),
+            "revert see"
+        );
+        assert_eq!(
+            clean_subject("contracts: add 'git' source type to script v1 (+ fixture)"),
+            "add 'git' source type to script v1"
+        );
     }
 
     #[test]
     fn sanitize_strips_markup_and_rejects_junk() {
         let s = sanitize("**Flash!** From the workshop \u{2014} the *player* track landed 🎉\n\n# Back to the music!", 20.0).unwrap();
-        assert_eq!(s, "Flash! From the workshop ... the player track landed\n\nBack to the music!");
+        assert_eq!(
+            s,
+            "Flash! From the workshop ... the player track landed\n\nBack to the music!"
+        );
         assert!(sanitize("", 20.0).is_none());
+        // Team-language words survive; emoji do not.
+        assert_eq!(
+            sanitize(
+                "Good evening! Добрый вечер, друзья! ¡Buenas noches, amigos! 📻",
+                10.0
+            )
+            .unwrap(),
+            "Good evening! Добрый вечер, друзья! ¡Buenas noches, amigos!"
+        );
         assert!(sanitize(&"word ".repeat(500), 20.0).is_none());
     }
 }
