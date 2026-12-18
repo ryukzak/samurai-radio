@@ -149,7 +149,7 @@ pub struct View<'a> {
 /// Plans the timeline for the screen.
 pub fn plan_of(station: &Station, studio: &Studio, view: &View) -> Plan {
     let voicing = studio.voicing(view.now);
-    timeline::plan(&timeline::Input {
+    let mut plan = timeline::plan(&timeline::Input {
         now: view.local,
         history: &station.history,
         app: &station.app,
@@ -160,7 +160,9 @@ pub fn plan_of(station: &Station, studio: &Studio, view: &View) -> Plan {
         voicing: &voicing,
         auto_voice: studio.voice_worker().is_some(),
         episodes_ahead: 3,
-    })
+    });
+    timeline::add_placeholders(&mut plan, &station.asap.placeholders);
+    plan
 }
 
 /// The wide screen. Returns the playlist dialog's visible rows (0 when it
@@ -574,6 +576,19 @@ fn draw_header(frame: &mut Frame, station: &Station, view: &View, area: Rect) {
             None,
         ),
     ];
+    if let Some(banner) = station.banner(view.now) {
+        left.push((Span::raw("   "), None));
+        left.push((
+            Span::styled(
+                format!(" {banner} "),
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Green)
+                    .add_modifier(BOLD),
+            ),
+            None,
+        ));
+    }
     if let Some(next) = next_text(station) {
         left.push((Span::raw("   "), None));
         left.push((Span::styled(next, Style::default().fg(Color::Yellow)), None));

@@ -108,12 +108,14 @@ watcher() {
 # --- merge news: on every start where master moved since the last start -------------------------------------
 merge_news() {
   cur=$(master || true); last=$(state_field last_commit || true); last_start=$(state_field last_start || true)
+  since=""
   if [ -z "$last" ]; then
     log "first start: recording $BRANCH at $(short "$cur"), no merge news"
   elif [ -n "$cur" ] && [ "$cur" != "$last" ]; then
     off=""; [ "${OFFLINE:-0}" = 1 ] && off=--offline
     if "$RADIO_WRITER_BIN" git-news --help 2>/dev/null | grep -q -- --since-commit; then
       log "merge news: $BRANCH moved $(short "$last") -> $(short "$cur"); writer git-news --since-commit"
+      since=$last
       "$RADIO_WRITER_BIN" git-news --repo "$ROOT" --since-commit "$last" --air-asap \
         --out-dir "$RADIO_HOME/scripts" ${off:+"$off"} >>"$RADIO_HOME/logs/station-news.log" 2>&1 &
     else
@@ -126,7 +128,8 @@ merge_news() {
     fi
     PIDS="$PIDS $!"
   fi
-  [ -z "$cur" ] || put "$STATE" "{\"last_commit\":\"$cur\",\"last_start\":\"$(now)\"}"
+  # news_since: the player shows "merge news: writing… / voicing…" on its timeline until the news is voiced.
+  [ -z "$cur" ] || put "$STATE" "{\"last_commit\":\"$cur\",\"last_start\":\"$(now)\"${since:+,\"news_since\":\"$since\"}}"
 }
 
 start_voice() {

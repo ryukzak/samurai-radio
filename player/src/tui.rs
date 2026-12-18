@@ -488,7 +488,7 @@ pub fn run(
     form: Form,
     start: f64,
     state_path: Option<&Path>,
-) -> Result<()> {
+) -> Result<crate::restart::Exit> {
     let mut logs = vec![];
     let run_all = |outs: Vec<Out>, logs: &mut Vec<serde_json::Value>| -> Result<bool> {
         for out in &outs {
@@ -512,9 +512,28 @@ pub fn run(
     let size = terminal.size()?;
     let mut ui = Ui::new(station, studio, form, (size.width, size.height), preview_tx);
     let mut last_save = Instant::now();
-    let result = (|| -> Result<()> {
+    let mut restart = crate::restart::Watch::new(crate::restart::request_path(), Instant::now());
+    let mut leaving: Option<crate::restart::Pending> = None;
+    let result = (|| -> Result<crate::restart::Exit> {
         loop {
             let now = Instant::now();
+            // G3: the station has a new build: save, fade out, exit 75.
+            if let Some(request) = restart.poll(now) {
+                save(&ui.station, deck, state_path);
+                let (pending, outs) = crate::restart::begin(
+                    &mut ui.station,
+                    deck.music.time_pos(),
+                    request,
+                    &crate::restart::marker_path(),
+                    now,
+                );
+                leaving = Some(pending);
+                run_all(outs, &mut logs)?;
+            }
+            if leaving.as_ref().is_some_and(|p| now >= p.exit_at) {
+                restart.done();
+                return Ok(crate::restart::Exit::Restart);
+            }
             while let Ok(event) = events.music.try_recv() {
                 let outs = ui.station.music_event(&event);
                 run_all(outs, &mut logs)?;
@@ -587,7 +606,7 @@ pub fn run(
                 _ => continue,
             };
             if !run_all(outs, &mut logs)? {
-                return Ok(());
+                return Ok(crate::restart::Exit::Quit);
             }
         }
     })();

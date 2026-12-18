@@ -13,6 +13,7 @@ use radio_player::form::Form;
 use radio_player::headless::{self, Plan};
 use radio_player::mpv::{self, Options};
 use radio_player::player_settings::PlayerSettings;
+use radio_player::restart::{self, Exit, Marker};
 use radio_player::schedule::{self, Schedule};
 use radio_player::state::{self, Saved};
 use radio_player::station::{Spool, Station};
@@ -179,12 +180,18 @@ struct Choice {
 
 /// A URL; else `--episode`; else the saved resume point (unless `--fresh`
 /// or `saved` is None); else the newest episode.
-fn choose(args: &Args, saved: Option<&Saved>) -> Result<Choice> {
+///
+/// After a station restart (`marker`), the same audio at the same spot,
+/// unless the arguments say otherwise.
+fn choose(args: &Args, saved: Option<&Saved>, marker: Option<&Marker>) -> Result<Choice> {
     let volume = saved.map_or(100, |s| s.volume);
+    let marker =
+        marker.filter(|_| !args.fresh && args.start_at.is_none() && args.episode.is_none());
     if let Some(url) = &args.url {
+        let back = marker.filter(|m| m.url == *url).map(Marker::start_at);
         return Ok(Choice {
             app: App::single(url, volume),
-            start: args.start_at.unwrap_or(0.),
+            start: args.start_at.or(back).unwrap_or(0.),
             resumed: false,
             catalog: None,
         });
@@ -194,6 +201,11 @@ fn choose(args: &Args, saved: Option<&Saved>) -> Result<Choice> {
     let resume = saved
         .filter(|_| !args.fresh)
         .and_then(|s| state::resume_point(s, &episodes));
+    let back = marker.and_then(|m| {
+        let index = episodes.iter().position(|e| Some(e.number) == m.episode)?;
+        Some((index, m.start_at()))
+    });
+    let resume = back.or(resume);
     let (index, start, resumed) = match (args.episode, resume) {
         (Some(n), _) => {
             let index = episodes
@@ -255,7 +267,13 @@ fn run(mut args: Args) -> Result<ExitCode> {
     let uses_state = !args.headless || args.resume;
     let state_path = uses_state.then(state::default_path);
     let saved = state_path.as_deref().and_then(state::load);
-    let choice = choose(&args, saved.as_ref())?;
+    // Started again by the station after a merge (G3)?
+    let marker = restart::take_marker(&restart::marker_path());
+    let choice = choose(&args, saved.as_ref(), marker.as_ref())?;
+    let restarted = |exit: Exit| match exit {
+        Exit::Restart => ExitCode::from(restart::EXIT_CODE),
+        Exit::Quit => ExitCode::SUCCESS,
+    };
 
     if args.headless {
         let options = Options {
@@ -291,12 +309,14 @@ fn run(mut args: Args) -> Result<ExitCode> {
             studio_test: args.studio_test,
             state_path: state_path.filter(|_| choice.catalog.is_some()),
             about,
+            back_after: marker.as_ref().map(Marker::banner),
         };
-        let ok = headless::run(&options, choice.app, &plan, &mut std::io::stdout().lock())?;
-        return Ok(if ok {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
+        let (ok, exit) =
+            headless::run_until(&options, choice.app, &plan, &mut std::io::stdout().lock())?;
+        return Ok(match exit {
+            Exit::Restart => restarted(exit),
+            Exit::Quit if ok => ExitCode::SUCCESS,
+            Exit::Quit => ExitCode::FAILURE,
         });
     }
 
@@ -312,7 +332,12 @@ fn run(mut args: Args) -> Result<ExitCode> {
         std::time::Instant::now(),
     )
     .with_schedule(Schedule::load(&schedule::default_path()))
-    .with_history(radio_player::station::history_path());
+    .with_history(radio_player::station::history_path())
+    .with_asap(radio_player::asap::default_path());
+    let mut station = station;
+    if let Some(m) = &marker {
+        station.back_after_update(m.banner(), std::time::Instant::now(), restart::FADE_IN);
+    }
     let result = tui::run(
         &deck,
         &events,
@@ -322,7 +347,7 @@ fn run(mut args: Args) -> Result<ExitCode> {
         state_path.as_deref(),
     );
     drop(deck); // quits both mpvs before we return
-    result.map(|()| ExitCode::SUCCESS)
+    result.map(restarted)
 }
 
 fn main() -> ExitCode {

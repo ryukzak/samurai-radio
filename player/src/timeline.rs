@@ -136,6 +136,15 @@ fn jingle_row(at: DateTime<Local>, e: &Entry, input: &Input) -> Row {
     row
 }
 
+/// Merge news the station asked for that is not voiced yet (G3): rows
+/// right after the one on now ("♪ merge news: writing…").
+pub fn add_placeholders(plan: &mut Plan, placeholders: &[String]) {
+    for (i, text) in placeholders.iter().enumerate() {
+        let row = Row::new(None, Tone::Jingle, format!("♪ {text}"));
+        plan.rows.insert(plan.current + 1 + i, row);
+    }
+}
+
 pub fn plan(input: &Input) -> Plan {
     let now = input.now;
     let app = input.app;
@@ -488,5 +497,37 @@ mod tests {
         assert_eq!((at - now).num_minutes(), 10);
         // The episode starts after the jingle: 30 min left + 3 s.
         assert_eq!((p.rows[5].time.unwrap() - now).num_seconds(), 1803);
+    }
+
+    #[test]
+    fn merge_news_placeholders_come_right_after_now() {
+        let a = App::new(episodes(3), 0, String::new(), 100);
+        let schedule = Schedule::default();
+        let voicing = HashMap::new();
+        let mut p = plan(&Input {
+            now: Local::now(),
+            history: &[],
+            app: &a,
+            on_air: None,
+            between: false,
+            schedule: &schedule,
+            jingles: &[],
+            voicing: &voicing,
+            auto_voice: true,
+            episodes_ahead: 1,
+        });
+        let n = p.rows.len();
+        add_placeholders(
+            &mut p,
+            &[
+                "merge news: writing…".into(),
+                "merge news: voicing… x".into(),
+            ],
+        );
+        assert_eq!(p.rows.len(), n + 2);
+        assert_eq!(p.rows[p.current].tone, Tone::Now);
+        assert_eq!(p.rows[p.current + 1].text, "♪ merge news: writing…");
+        assert_eq!(p.rows[p.current + 2].text, "♪ merge news: voicing… x");
+        assert_eq!(p.rows[p.current + 2].tone, Tone::Jingle);
     }
 }
