@@ -1,6 +1,7 @@
 # Release: on each v* tag, check that the tag builds and installs, create the GitHub release
 # (notes only, no binaries: Homebrew builds from the source tarball), then point the formula in
-# ryukzak/homebrew-tap at the new tag. Mirrors the release workflow of ryukzak/wtf.
+# ryukzak/homebrew-tap at the new tag (scripts/bump-formula.sh). Mirrors the release workflow of
+# ryukzak/wtf. Start it with scripts/release.sh, which tags and pushes.
 #
 # Secret HOMEBREW_TAP_TOKEN (repo settings > Secrets and variables > Actions): a fine-grained
 # personal access token with "Contents: Read and write" on ryukzak/homebrew-tap only. Without it
@@ -31,7 +32,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # The tag names the version that every crate's Cargo.toml holds.
+      # The tag names the version that the three crates' Cargo.toml files hold.
       - name: Check version
         run: |
           for c in player writer voice; do
@@ -73,7 +74,8 @@ jobs:
         run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes --verify-tag
 
       - name: Bump the Homebrew formula
-        # bash with pipefail: a failed download must fail the step, not hash empty input.
+        # bash with pipefail: a failed download must fail the step, not hash empty input
+        # (scripts/bump-formula.sh also refuses the sha256 of empty input).
         shell: bash
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
@@ -82,24 +84,17 @@ jobs:
           url="https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$GITHUB_REF_NAME.tar.gz"
           sha=$(curl -sfL --retry 3 "$url" | shasum -a 256 | cut -d' ' -f1)
           echo "source tarball: $url"
-          # e3b0c442... is the sha256 of empty input: never publish it.
-          if [ "$sha" = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" ]; then
-            echo "::error::Empty download of $url"; exit 1
-          fi
           echo "sha256: $sha"
           if [ -z "$TAP_TOKEN" ]; then
             echo "::warning::No HOMEBREW_TAP_TOKEN secret; update ryukzak/homebrew-tap by hand:"
-            echo "  packaging/bump-formula.sh <tap checkout> $version $sha"
+            echo "  scripts/bump-formula.sh <tap checkout> $version $sha"
             exit 0
           fi
-          git clone "https://x-access-token:$TAP_TOKEN@github.com/ryukzak/homebrew-tap.git" "$RUNNER_TEMP/tap"
-          packaging/bump-formula.sh "$RUNNER_TEMP/tap" "$version" "$sha"
-          cd "$RUNNER_TEMP/tap"
-          if git diff --quiet && [ -z "$(git status --porcelain)" ]; then
-            echo "Formula already at $version"; exit 0
-          fi
+          git clone "https://x-access-token:$TAP_TOKEN@github.com/ryukzak/homebrew-tap.git" tap
+          scripts/bump-formula.sh tap "$version" "$sha"
+          cd tap
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/samurai-radio.rb
+          git add -A
           git commit -m "samurai-radio $version"
           git push
