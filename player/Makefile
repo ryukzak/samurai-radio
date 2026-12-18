@@ -141,7 +141,7 @@ demo-p3c: demo-p3b
 # and close, q quits, capture released; mouse = false ignores clicks).
 demo-p3c-headless:
 	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture ui:: mouse:: 2>&1 | grep -v '^$$'
-	@$(CARGO) test --quiet --test p3c_pty -- --test-threads=1 --nocapture 2>&1 | grep -v '^$$'
+	@$(CARGO) test --quiet --test mouse_pty -- --test-threads=1 --nocapture 2>&1 | grep -v '^$$'
 	@echo "--- quieter noise (hiss, crackle 0.35) and Breaking news skips the minimum gap:"
 	@$(CARGO) test --lib -- breaking defaults_and_file_values the_player_tab 2>&1 | grep '^test \|test result'
 
@@ -228,7 +228,7 @@ demo-pfx:
 # with the transcript of every command (volume ramps, static on/off, the
 # jingle's load time), then the pure-curve unit tests.
 demo-pfx-headless:
-	@$(CARGO) test --quiet --test pfx -- --test-threads=1 --nocapture 2>&1 | grep -v '^$$'
+	@$(CARGO) test --quiet --test break_in -- --test-threads=1 --nocapture 2>&1 | grep -v '^$$'
 	@$(CARGO) test --lib -- transition:: station::tests::the_break station::tests::a_pause_during station::tests::pause_and_seek station::tests::between_episodes station::tests::the_break_in_off render:: 2>&1 | grep '^test \|test result'
 
 # ROLL: the one position line lives in NOW (the header has no bar). While
