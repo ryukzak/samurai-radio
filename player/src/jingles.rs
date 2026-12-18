@@ -412,7 +412,8 @@ pub fn replace_text(dirs: &Dirs, jingle: &Jingle, new_script: &Path) -> Result<E
         bail!("{} has no script", jingle.id);
     };
     let new: Value = serde_json::from_slice(
-        &std::fs::read(new_script).with_context(|| format!("cannot read {}", new_script.display()))?,
+        &std::fs::read(new_script)
+            .with_context(|| format!("cannot read {}", new_script.display()))?,
     )
     .context("the writer's script is not JSON")?;
     let text = check_text(new["text"].as_str().unwrap_or_default())?;
@@ -425,7 +426,15 @@ pub fn replace_text(dirs: &Dirs, jingle: &Jingle, new_script: &Path) -> Result<E
         .context("cannot keep the old script")?;
     script["text"] = json!(text);
     script["target_seconds"] = json!(target_seconds(&text));
-    for k in ["kind", "priority", "routine", "covers", "event", "sources", "created_at"] {
+    for k in [
+        "kind",
+        "priority",
+        "routine",
+        "covers",
+        "event",
+        "sources",
+        "created_at",
+    ] {
         match new.get(k) {
             Some(v) => script[k] = v.clone(),
             None if ["routine", "covers", "event"].contains(&k) => {

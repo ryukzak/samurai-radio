@@ -223,7 +223,10 @@ mod tests {
             got.push((name, k.kind, k.badge(), k.aired_kind()));
         }
         for (name, kind, badge, aired) in &got {
-            println!("  {name:<34} {:<9} {badge:<18} aired kind {aired}", kind.as_str());
+            println!(
+                "  {name:<34} {:<9} {badge:<18} aired kind {aired}",
+                kind.as_str()
+            );
         }
         let find = |n: &str| got.iter().find(|g| g.0.starts_with(n)).unwrap().clone();
         assert_eq!(find("fx-001").1, Kind::Breaking);
@@ -254,7 +257,9 @@ mod tests {
         assert_eq!(future.kind, Kind::Other);
         assert_eq!(future.badge(), "OTHER·horoscope");
         assert_eq!(future.aired_kind(), "roundup");
-        let week = KindInfo::from_json(&json!({"kind": "retro", "covers": {"from": "2026-12-14T00:00:00Z", "to": "2026-12-18T17:00:00Z", "label": "this week"}}));
+        let week = KindInfo::from_json(
+            &json!({"kind": "retro", "covers": {"from": "2026-12-14T00:00:00Z", "to": "2026-12-18T17:00:00Z", "label": "this week"}}),
+        );
         assert_eq!(week.badge(), "RETRO·this week");
         assert_eq!(routine_arg("time_check"), "time-check");
     }

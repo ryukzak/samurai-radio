@@ -536,7 +536,10 @@ impl Station {
         };
         let to = (target.max(0.).min((length - 0.2).max(0.)) * 100.).round() / 100.;
         let mut out = vec![];
-        if let Air::Airing { pos, skip: None, .. } = &mut self.air {
+        if let Air::Airing {
+            pos, skip: None, ..
+        } = &mut self.air
+        {
             *pos = to;
             out.push(Out::SegmentSeek(to));
             let text = format!("jingle seek {}", crate::tui::clock(to));
@@ -553,7 +556,9 @@ impl Station {
     /// back up, and aired/ records it as skipped where it was cut.
     pub fn skip_jingle(&mut self, now: Instant) -> Vec<Out> {
         let mut out = vec![];
-        if let Air::Airing { skip, pos, item, .. } = &mut self.air
+        if let Air::Airing {
+            skip, pos, item, ..
+        } = &mut self.air
             && skip.is_none()
         {
             *skip = Some(now);
@@ -1309,7 +1314,10 @@ mod tests {
         let out = s.key(Key::Forward, Some(600.), 10, ms(t0, 2800));
         println!("  → : {out:?}");
         assert!(out.contains(&Out::SegmentSeek(7.)), "{out:?}");
-        assert!(!out.iter().any(|o| matches!(o, Out::Music(_))), "the music stays");
+        assert!(
+            !out.iter().any(|o| matches!(o, Out::Music(_))),
+            "the music stays"
+        );
         // ← twice: back to the start (clamped).
         s.key(Key::Back, None, 10, ms(t0, 2900));
         let out = s.key(Key::Back, None, 10, ms(t0, 3000));
@@ -1338,14 +1346,20 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(fading.len() == 1 && fading[0] < 80. && fading[0] > 0., "{fading:?}");
+        assert!(
+            fading.len() == 1 && fading[0] < 80. && fading[0] > 0.,
+            "{fading:?}"
+        );
         let out = s.tick(ms(t0, 3700), at(NOW));
         println!("  skip: {:?}", logs(&out));
         assert!(out.contains(&Out::SegmentStop), "{out:?}");
         assert_eq!(logs(&out), ["aired", "unduck"]);
         assert!(s.jingle_progress().is_none());
         let aired = std::fs::read_to_string(dir.join("aired/fx-001-breaking.aired.json")).unwrap();
-        println!("  aired/fx-001-breaking.aired.json: {}", aired.replace('\n', " "));
+        println!(
+            "  aired/fx-001-breaking.aired.json: {}",
+            aired.replace('\n', " ")
+        );
         assert!(
             aired.contains(r#""completed": false"#) && aired.contains(r#""played_seconds": 6.5"#),
             "{aired}"
@@ -1357,7 +1371,10 @@ mod tests {
         assert_eq!((how.as_deref(), *completed), (Some("auto"), false));
         // With nothing on air, → seeks the music again.
         let out = s.key(Key::Forward, Some(600.), 10, ms(t0, 9000));
-        assert!(out.iter().any(|o| matches!(o, Out::Music(Command::SeekTo(_)))));
+        assert!(
+            out.iter()
+                .any(|o| matches!(o, Out::Music(Command::SeekTo(_))))
+        );
         assert!(s.skip_jingle(ms(t0, 9100)).is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }

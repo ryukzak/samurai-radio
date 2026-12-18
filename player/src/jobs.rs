@@ -89,9 +89,14 @@ pub const NO_RENDER: &str = "voice: render not available";
 /// with "unrecognized subcommand", "invalid value", "unexpected argument").
 pub fn is_unavailable(line: &str) -> bool {
     let l = line.to_lowercase();
-    ["unrecognized subcommand", "invalid value", "unexpected argument", "unknown command"]
-        .iter()
-        .any(|w| l.contains(w))
+    [
+        "unrecognized subcommand",
+        "invalid value",
+        "unexpected argument",
+        "unknown command",
+    ]
+    .iter()
+    .any(|w| l.contains(w))
 }
 
 /// The `--out-dir` among a job's arguments.
@@ -215,7 +220,10 @@ impl Jobs {
 
     /// When this job started, if it runs.
     pub fn started(&self, kind: &JobKind) -> Option<Instant> {
-        self.running.iter().find(|r| &r.kind == kind).map(|r| r.started)
+        self.running
+            .iter()
+            .find(|r| &r.kind == kind)
+            .map(|r| r.started)
     }
 
     /// Script ids being rendered, and since when.
@@ -329,7 +337,10 @@ impl Jobs {
             let new_scripts: Vec<PathBuf> = new.iter().map(|n| r.out_dir.join(n)).collect();
             let new: Vec<String> = new
                 .iter()
-                .map(|n| n.trim_end_matches(crate::jingles::SCRIPT_SUFFIX).to_string())
+                .map(|n| {
+                    n.trim_end_matches(crate::jingles::SCRIPT_SUFFIX)
+                        .to_string()
+                })
                 .collect();
             let message = if no_render {
                 NO_RENDER.to_string()

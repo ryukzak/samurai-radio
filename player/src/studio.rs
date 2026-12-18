@@ -76,7 +76,10 @@ impl Gen {
     /// with the reason).
     pub fn for_jingle(j: &Jingle) -> Result<Gen, String> {
         if j.origin == Origin::Library {
-            return Err(format!("{} is in the library: it cannot be regenerated", j.title));
+            return Err(format!(
+                "{} is in the library: it cannot be regenerated",
+                j.title
+            ));
         }
         if j.hand {
             return Err(format!("{} was written by hand: e edits it", j.title));
@@ -87,7 +90,9 @@ impl Gen {
         Ok(match j.info.kind {
             Kind::Routine => match j.info.routine.as_deref() {
                 Some("reminder") => {
-                    return Err("writer: command not available (reminders come from the calendar)".into());
+                    return Err(
+                        "writer: command not available (reminders come from the calendar)".into(),
+                    );
                 }
                 Some(r) => Gen::Routine(r.to_string()),
                 None => Gen::Routine("station_id".into()),
@@ -466,7 +471,10 @@ impl Menu {
                     key: key.to_string(),
                 }),
             ),
-            ("v voice / re-voice".to_string(), MenuDo::Key(KeyCode::Char('v'))),
+            (
+                "v voice / re-voice".to_string(),
+                MenuDo::Key(KeyCode::Char('v')),
+            ),
             ("e edit text".to_string(), MenuDo::Key(KeyCode::Char('e'))),
         ];
         match entry {
@@ -475,7 +483,10 @@ impl Menu {
                     "t reschedule (after track / in N min / at HH:MM)".to_string(),
                     MenuDo::Reschedule(n),
                 ));
-                items.push(("[ 1 min earlier".to_string(), MenuDo::Key(KeyCode::Char('['))));
+                items.push((
+                    "[ 1 min earlier".to_string(),
+                    MenuDo::Key(KeyCode::Char('[')),
+                ));
                 items.push(("] 1 min later".to_string(), MenuDo::Key(KeyCode::Char(']'))));
                 items.push((
                     "x remove from the schedule".to_string(),
@@ -601,7 +612,9 @@ impl Studio {
         self.aired = crate::segments::aired_records(&self.dirs.aired, since, AIRED_KEEP);
         // Older airings too for the marks (a jingle aired last month).
         self.aired_marks.clear();
-        for a in crate::segments::aired_records(&self.dirs.aired, DateTime::<Utc>::MIN_UTC, usize::MAX) {
+        for a in
+            crate::segments::aired_records(&self.dirs.aired, DateTime::<Utc>::MIN_UTC, usize::MAX)
+        {
             let mut ids = vec![a.id.clone()];
             if a.script_id != a.id {
                 ids.push(a.script_id.clone());
@@ -674,7 +687,11 @@ impl Studio {
             .entries
             .iter()
             .map(|e| Sel::Entry(e.n))
-            .chain(self.visible().into_iter().map(|j| Sel::Jingle(j.key.clone())))
+            .chain(
+                self.visible()
+                    .into_iter()
+                    .map(|j| Sel::Jingle(j.key.clone())),
+            )
             .collect()
     }
 
@@ -784,7 +801,12 @@ impl Studio {
     /// What a finished job leads to: a regenerated text replaces the old
     /// one; a jingle written for a place is scheduled there and voiced; a
     /// failure is kept for the row (and said in the LOG).
-    fn follow_up(&mut self, d: &jobs::Done, station: &mut Station, logs: &mut Vec<serde_json::Value>) {
+    fn follow_up(
+        &mut self,
+        d: &jobs::Done,
+        station: &mut Station,
+        logs: &mut Vec<serde_json::Value>,
+    ) {
         match &d.kind {
             JobKind::Render(id) => {
                 self.auto_voice.remove(id);
@@ -801,8 +823,9 @@ impl Studio {
                     (false, _, _) => Err(d.message.clone()),
                     (true, None, _) => Err("the writer wrote nothing".to_string()),
                     (true, _, None) => Err("the jingle is gone".to_string()),
-                    (true, Some(path), Some(j)) => jingles::replace_text(&self.dirs, &j, path)
-                        .map_err(|e| format!("{e:#}")),
+                    (true, Some(path), Some(j)) => {
+                        jingles::replace_text(&self.dirs, &j, path).map_err(|e| format!("{e:#}"))
+                    }
                 };
                 let _ = std::fs::remove_dir_all(&dir);
                 self.refresh();
@@ -813,7 +836,10 @@ impl Studio {
                             .moved_aside
                             .map(|p| format!(" (old files in {})", short_path(&p)))
                             .unwrap_or_default();
-                        (true, format!("regenerated {id}: new text, text only{aside}"))
+                        (
+                            true,
+                            format!("regenerated {id}: new text, text only{aside}"),
+                        )
                     }
                     Err(why) => {
                         self.failed.insert(id.clone(), why.clone());
@@ -853,16 +879,27 @@ impl Studio {
     }
 
     /// A script written for a place: scheduled there, and voiced.
-    fn land(&mut self, id: &str, slot: &Slot, station: &mut Station, logs: &mut Vec<serde_json::Value>) {
+    fn land(
+        &mut self,
+        id: &str,
+        slot: &Slot,
+        station: &mut Station,
+        logs: &mut Vec<serde_json::Value>,
+    ) {
         self.refresh();
         let key = format!("script:{id}");
         let Some(j) = self.find(&key).cloned() else {
             station.say(format!("{id} is not in scripts/: not scheduled"));
             return;
         };
-        let e = station
-            .schedule
-            .add(&j.key, &j.title, &j.kind, slot.when.clone(), &slot.said, Utc::now());
+        let e = station.schedule.add(
+            &j.key,
+            &j.title,
+            &j.kind,
+            slot.when.clone(),
+            &slot.said,
+            Utc::now(),
+        );
         let voicing = match &j.script {
             Some(script) => {
                 let args = jobs::render_args(script, &self.dirs.segments);
@@ -961,10 +998,7 @@ impl Studio {
                         let _ = std::fs::remove_dir_all(&dir);
                         let _ = std::fs::create_dir_all(&dir);
                         let args = match &what {
-                            Gen::News => self
-                                .repo
-                                .as_ref()
-                                .map(|r| jobs::git_news_args(r, &dir)),
+                            Gen::News => self.repo.as_ref().map(|r| jobs::git_news_args(r, &dir)),
                             Gen::Routine(r) => Some(jobs::routine_args(r, &dir)),
                             Gen::Retro(p) => Some(jobs::retro_args(p, self.repo.as_deref(), &dir)),
                         };
@@ -974,7 +1008,14 @@ impl Studio {
                                 match self.jobs.start(JobKind::Regenerate(j.id.clone()), args) {
                                     Ok(()) => {
                                         self.failed.remove(&j.id);
-                                        (true, format!("regenerating {} ({})…", j.id, what.job().name()))
+                                        (
+                                            true,
+                                            format!(
+                                                "regenerating {} ({})…",
+                                                j.id,
+                                                what.job().name()
+                                            ),
+                                        )
                                     }
                                     Err(e) => (false, e),
                                 }
@@ -986,7 +1027,10 @@ impl Studio {
             Action::Preview { key } => match self.find(key).cloned() {
                 None => (false, "that jingle is gone".to_string()),
                 Some(j) => match &j.ready {
-                    None => (false, format!("{} is text only: v voices it first", j.title)),
+                    None => (
+                        false,
+                        format!("{} is text only: v voices it first", j.title),
+                    ),
                     Some(r) => {
                         outs = station.preview(
                             &j.title,
@@ -1016,7 +1060,10 @@ impl Studio {
             Action::DropPending { i } => {
                 if *i < self.pending.len() {
                     let p = self.pending.remove(*i);
-                    (true, format!("{} for {}: removed", p.job.name(), p.slot.said))
+                    (
+                        true,
+                        format!("{} for {}: removed", p.job.name(), p.slot.said),
+                    )
                 } else {
                     (false, "nothing there".to_string())
                 }
@@ -1087,7 +1134,9 @@ impl Studio {
                 None => (false, "that jingle is gone".to_string()),
                 Some(j) => {
                     outs = station.air_now(&j, now);
-                    let refused = outs.iter().any(|o| matches!(o, Out::Log(v) if v.get("refused").is_some()));
+                    let refused = outs
+                        .iter()
+                        .any(|o| matches!(o, Out::Log(v) if v.get("refused").is_some()));
                     if refused {
                         already_said = true;
                         let why = station
@@ -1128,7 +1177,10 @@ impl Studio {
                         } else {
                             String::new()
                         };
-                        (true, format!("deleted {} ({} files{extra})", j.title, files.len()))
+                        (
+                            true,
+                            format!("deleted {} ({} files{extra})", j.title, files.len()),
+                        )
                     }
                     Err(e) => (false, format!("{e:#}")),
                 },

@@ -198,7 +198,9 @@ fn item_row(at: DateTime<Local>, item: Item, input: &Input) -> (Row, f64, String
     match item {
         Item::Entry(e) => {
             let j = input.jingles.iter().find(|j| j.key == e.jingle);
-            let info = j.map(|j| j.info.clone()).unwrap_or_else(|| KindInfo::of(&e.kind));
+            let info = j
+                .map(|j| j.info.clone())
+                .unwrap_or_else(|| KindInfo::of(&e.kind));
             let mut row = Row::new(
                 Some(at),
                 Tone::Jingle,
@@ -291,7 +293,9 @@ pub fn plan(input: &Input) -> Plan {
             .jingles
             .iter()
             .find(|j| j.id == a.script_id || j.id == a.id);
-        let info = j.map(|j| j.info.clone()).unwrap_or_else(|| KindInfo::of(&a.kind));
+        let info = j
+            .map(|j| j.info.clone())
+            .unwrap_or_else(|| KindInfo::of(&a.kind));
         let mut r = Row::new(
             Some(a.aired_at.with_timezone(&Local)),
             Tone::Past,
@@ -364,7 +368,11 @@ pub fn plan(input: &Input) -> Plan {
             clock(duration)
         );
         if let Some(item) = input.on_air {
-            text.push_str(&format!("  ON AIR ♪ {} · {}", on_air_badge(item), item.title));
+            text.push_str(&format!(
+                "  ON AIR ♪ {} · {}",
+                on_air_badge(item),
+                item.title
+            ));
         }
         let mut r = Row::new(Some(now), Tone::Now, text);
         r.slot = Some(When::At {
@@ -376,13 +384,25 @@ pub fn plan(input: &Input) -> Plan {
         row.jingle = input
             .jingles
             .iter()
-            .find(|j| j.id == item.id || item.ready.as_ref().is_some_and(|r| r.segment.script_id == j.id))
+            .find(|j| {
+                j.id == item.id
+                    || item
+                        .ready
+                        .as_ref()
+                        .is_some_and(|r| r.segment.script_id == j.id)
+            })
             .map(|j| j.key.clone());
     }
 
     // The plan: schedule entries and jingles being written.
     let mut items: Vec<Item> = input.schedule.entries.iter().map(Item::Entry).collect();
-    items.extend(input.pending.iter().enumerate().map(|(i, p)| Item::Pending(i, p)));
+    items.extend(
+        input
+            .pending
+            .iter()
+            .enumerate()
+            .map(|(i, p)| Item::Pending(i, p)),
+    );
     let mut timed: Vec<Item> = items
         .iter()
         .copied()
@@ -631,8 +651,18 @@ mod tests {
             seconds: 180.,
         }];
         let jingles = vec![
-            jingle("lib:lib-weather-B", "station_id", "weather", "And now the weather."),
-            jingle("script:x", "aside", "hand", "Добрый вечер, ¡amigos!\nsecond line"),
+            jingle(
+                "lib:lib-weather-B",
+                "station_id",
+                "weather",
+                "And now the weather.",
+            ),
+            jingle(
+                "script:x",
+                "aside",
+                "hand",
+                "Добрый вечер, ¡amigos!\nsecond line",
+            ),
         ];
         let progress = Progress::default();
         let input = Input {
@@ -755,7 +785,10 @@ mod tests {
             t[1].ends_with("NEWS “From the wire: the…” · skipped at 0:07"),
             "the legacy aired kind reads as news: {t:?}"
         );
-        assert_eq!(p.rows[0].jingle.as_deref(), Some("script:fx-006-routine-intro"));
+        assert_eq!(
+            p.rows[0].jingle.as_deref(),
+            Some("script:fx-006-routine-intro")
+        );
         assert_eq!(p.rows[0].tone, Tone::Past);
         let (head, text) = p.rows[1].aired.clone().unwrap();
         assert!(head.starts_with("NEWS · aired "), "{head}");

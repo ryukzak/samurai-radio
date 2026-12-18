@@ -656,7 +656,11 @@ fn draw_header(frame: &mut Frame, station: &Station, view: &View, area: Rect) {
     let gauge = match station.jingle_progress() {
         Some((pos, length, badge)) => Gauge::default()
             .gauge_style(Style::default().fg(Color::Yellow).bg(Color::Black))
-            .ratio(if length > 0. { (pos / length).clamp(0., 1.) } else { 0. })
+            .ratio(if length > 0. {
+                (pos / length).clamp(0., 1.)
+            } else {
+                0.
+            })
             .label(format!(
                 "JINGLE · {badge} · {} / {} · ←/→ ±5 s · k skip",
                 clock(pos),
@@ -1078,7 +1082,10 @@ pub fn draw_studio(
                     ),
                     None,
                 ),
-                (Span::styled("  newest first · library last · ", dim()), None),
+                (
+                    Span::styled("  newest first · library last · ", dim()),
+                    None,
+                ),
                 (
                     Span::styled(format!("f {filter}"), Style::default().fg(Color::Cyan)),
                     Some(Target::StudioKey(KeyCode::Char('f'))),
@@ -1147,7 +1154,10 @@ pub fn draw_studio(
             Span::raw(" "),
             Span::styled(fit(&title, title_w), sel_style(on)),
             Span::raw(" "),
-            Span::styled(fit(&studio.aired_mark(j), mark_w), Style::default().fg(Color::Green)),
+            Span::styled(
+                fit(&studio.aired_mark(j), mark_w),
+                Style::default().fg(Color::Green),
+            ),
             Span::raw(" "),
             Span::styled(fit(&state, state_w), state_style),
         ]));
@@ -1169,7 +1179,10 @@ pub fn draw_studio(
         (None, Some(j)) => {
             let mut v = vec![Line::from(vec![
                 badge_span(&j.info.badge(), j.info.kind),
-                Span::styled(format!(" {} ", j.title), Style::default().add_modifier(BOLD)),
+                Span::styled(
+                    format!(" {} ", j.title),
+                    Style::default().add_modifier(BOLD),
+                ),
                 Span::styled(format!("· {} ", j.id), dim()),
                 Span::styled(studio.aired_mark(j), Style::default().fg(Color::Green)),
             ])];
