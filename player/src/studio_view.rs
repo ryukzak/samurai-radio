@@ -158,6 +158,7 @@ pub fn plan_of(station: &Station, studio: &Studio, view: &View) -> Plan {
         schedule: &station.schedule,
         jingles: &studio.list,
         voicing: &voicing,
+        auto_voice: studio.voice_worker().is_some(),
         episodes_ahead: 3,
     })
 }
@@ -810,6 +811,7 @@ fn state_of(j: &Jingle, studio: &Studio, now: Instant) -> (String, Style) {
             Style::default().fg(Color::Green),
         );
     }
+    let worker = studio.voice_worker();
     match studio.jobs.rendering().get(&j.id) {
         Some(since) => (
             format!(
@@ -819,6 +821,18 @@ fn state_of(j: &Jingle, studio: &Studio, now: Instant) -> (String, Style) {
             ),
             Style::default().fg(Color::Yellow),
         ),
+        None if worker.as_ref().and_then(|w| w.current.as_deref()) == Some(j.id.as_str()) => (
+            format!(
+                "{} voicing {} s",
+                SPINNER[(std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() / 100) as usize)
+                    % SPINNER.len()],
+                worker.map_or(0, |w| w.seconds)
+            ),
+            Style::default().fg(Color::Yellow),
+        ),
+        None if worker.is_some() => ("⏳ in voice queue".into(), Style::default().fg(Color::Cyan)),
         None => (
             "text only - press v".into(),
             Style::default().fg(Color::Magenta),

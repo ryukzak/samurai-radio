@@ -640,7 +640,7 @@ impl StudioTest {
             .map(|j| {
                 json!({
                     "key": j.key,
-                    "state": crate::timeline::voice_state(Some(j), &voicing),
+                    "state": crate::timeline::voice_state(Some(j), &voicing, studio.voice_worker().is_some()),
                     "deletable": j.deletable(),
                 })
             })
@@ -655,6 +655,7 @@ impl StudioTest {
             schedule: &station.schedule,
             jingles: &studio.list,
             voicing: &voicing,
+            auto_voice: studio.voice_worker().is_some(),
             episodes_ahead: 2,
         });
         let rows: Vec<String> = plan

@@ -67,6 +67,8 @@ pub struct Input<'a> {
     pub jingles: &'a [Jingle],
     /// Script ids being voiced, with seconds so far.
     pub voicing: &'a HashMap<String, u64>,
+    /// The automatic voice worker is running: text-only jingles are queued, not waiting for v.
+    pub auto_voice: bool,
     /// How many episodes after this one to plan.
     pub episodes_ahead: usize,
 }
@@ -83,8 +85,8 @@ fn secs(d: f64) -> TimeDelta {
     TimeDelta::milliseconds((d.max(0.) * 1000.) as i64)
 }
 
-/// "voiced 0:11", "voicing 12 s", "text only - press v".
-pub fn voice_state(j: Option<&Jingle>, voicing: &HashMap<String, u64>) -> String {
+/// "voiced 0:11", "voicing 12 s", "in voice queue", "text only - press v".
+pub fn voice_state(j: Option<&Jingle>, voicing: &HashMap<String, u64>, auto: bool) -> String {
     let Some(j) = j else {
         return "missing".into();
     };
@@ -98,6 +100,7 @@ pub fn voice_state(j: Option<&Jingle>, voicing: &HashMap<String, u64>) -> String
     }
     match voicing.get(&j.id) {
         Some(s) => format!("voicing {s} s"),
+        None if auto => "in voice queue".into(),
         None => "text only - press v".into(),
     }
 }
@@ -122,7 +125,7 @@ fn jingle_row(at: DateTime<Local>, e: &Entry, input: &Input) -> Row {
             e.kind,
             e.title,
             e.said,
-            voice_state(j, input.voicing)
+            voice_state(j, input.voicing, input.auto_voice)
         ),
     );
     row.detail = j
@@ -452,6 +455,7 @@ mod tests {
             schedule: &schedule,
             jingles: &jingles,
             voicing: &voicing,
+            auto_voice: false,
             episodes_ahead: 2,
         };
         let p = plan(&input);
