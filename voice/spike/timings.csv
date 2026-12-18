@@ -8,3 +8,4 @@ date,label,model,mode,chunks,chars,audio_s,load_s,prompt_s,synth_s,wall_s,rtf_sy
 2026-12-18T10:45:06Z,clone_S5_ref-provisional_sentence,0.6b-base,clone-icl,14,905,52.01,1.08,0.72,89.90,91.85,1.728,1.766,4170,10281
 2026-12-18T10:46:32Z,clone_S5_ref-provisional_single-pass,0.6b-base,clone-icl,1,918,47.84,1.11,0.06,78.22,79.77,1.635,1.667,4892,14558
 2026-12-18T10:48:00Z,design_S5_V3_sentence,1.7b-voicedesign,design,14,905,49.87,3.09,0.00,84.85,88.10,1.701,1.767,6194,8750
+2026-12-18T10:55:20Z,clone_S5_announcer-ref_sentence,0.6b-base,clone-icl,14,905,52.01,1.47,0.07,90.25,92.12,1.735,1.771,3516,9967
