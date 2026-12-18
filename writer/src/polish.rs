@@ -1,0 +1,354 @@
+//! T3c: `radio-writer polish`: Claude rewrites a hand-written jingle draft in the station's house
+//! style (the 1930s mid-Atlantic announcer, [`crate::llm::HOUSE_STYLE`]), keeping every fact,
+//! name, number and link target, to fit the target length. For the player's "write a jingle"
+//! editor (P3e): it prints `{"text", "notes", "seconds"}` and writes nothing.
+//!
+//! There is no template fallback: polishing without Claude makes no sense. No Claude (missing,
+//! not signed in, failing, timed out) = [`PolishError::NoClaude`] (exit 4); a reply that is not
+//! the asked JSON = [`PolishError::Malformed`] (exit 5).
+
+use crate::lang::Lang;
+use crate::llm;
+use crate::speak::{self, WORDS_PER_SECOND};
+use regex::Regex;
+use serde::Serialize;
+use std::sync::LazyLock;
+use std::time::Duration;
+
+/// Jingle kinds a draft can be for (script v1 `kind`).
+pub const KINDS: [&str; 7] = [
+    "routine",
+    "news",
+    "breaking",
+    "retro",
+    "roundup",
+    "aside",
+    "station_id",
+];
+/// Routines (script v1 `routine`).
+pub const ROUTINES: [&str; 6] = [
+    "intro",
+    "closing",
+    "station_id",
+    "weather",
+    "time_check",
+    "reminder",
+];
+
+#[derive(Debug, Clone)]
+pub struct Request {
+    pub kind: String,
+    pub routine: Option<String>,
+    pub draft: String,
+    /// The person's own wish ("make it funnier").
+    pub instruction: Option<String>,
+    pub target_seconds: f64,
+    /// Team languages: phrases in them are kept and spelled right.
+    pub languages: Vec<Lang>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Polished {
+    pub text: String,
+    pub notes: String,
+    /// Estimated read-aloud length of `text` (at [`WORDS_PER_SECOND`]).
+    pub seconds: f64,
+}
+
+#[derive(Debug)]
+pub enum PolishError {
+    /// No usable Claude CLI (exit 4).
+    NoClaude(String),
+    /// Claude answered, but not with the asked JSON (exit 5).
+    Malformed(String),
+}
+
+impl PolishError {
+    pub fn exit_code(&self) -> i32 {
+        match self {
+            PolishError::NoClaude(_) => 4,
+            PolishError::Malformed(_) => 5,
+        }
+    }
+}
+
+impl std::fmt::Display for PolishError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PolishError::NoClaude(m) => write!(f, "polish needs the Claude CLI: {m}"),
+            PolishError::Malformed(m) => write!(f, "claude's reply is malformed: {m}"),
+        }
+    }
+}
+
+/// The usual length of a jingle of this kind (the writer's own defaults).
+pub fn default_target(kind: &str, routine: Option<&str>) -> f64 {
+    match (kind, routine) {
+        ("routine", Some("station_id" | "time_check")) | ("station_id", _) => 6.0,
+        ("routine", Some("weather")) => 20.0,
+        ("routine", _) => 10.0,
+        ("breaking", _) => 18.0,
+        ("retro", _) => 30.0,
+        _ => 20.0,
+    }
+}
+
+/// Estimated seconds to read `text` aloud.
+pub fn estimate_seconds(text: &str) -> f64 {
+    let s = text.split_whitespace().count() as f64 / WORDS_PER_SECOND;
+    (s * 10.0).round() / 10.0
+}
+
+static URL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(?:https?://|www\.)\S+").unwrap());
+static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+(?:[.,:]\d+)*%?").unwrap());
+/// A capitalised word (or run of them) that does not start a sentence: a name.
+static NAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[^.!?\s]\s+((?:\p{Lu}[\p{L}\d'-]*)(?:\s+\p{Lu}[\p{L}\d'-]*)*)").unwrap()
+});
+/// A run of words in a non-Latin script (the team's Russian).
+static CYRILLIC: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\p{Cyrillic}[\p{Cyrillic}\s,!?-]*\p{Cyrillic}[!?]?").unwrap());
+
+/// The facts a polish must keep, in draft order: links, numbers, names, foreign phrases.
+pub fn facts(draft: &str) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    let mut add = |s: &str| {
+        let s = s
+            .trim()
+            .trim_end_matches([',', '.', ';', ':', ')'])
+            .to_string();
+        if !s.is_empty() && !v.contains(&s) {
+            v.push(s);
+        }
+    };
+    let urls: Vec<&str> = URL.find_iter(draft).map(|m| m.as_str()).collect();
+    for u in &urls {
+        add(u);
+    }
+    let rest = URL.replace_all(draft, " ");
+    for m in NUMBER.find_iter(&rest) {
+        add(m.as_str());
+    }
+    for c in NAME.captures_iter(&rest) {
+        let n = &c[1];
+        if !["I", "I'm", "I'll", "OK"].contains(&n) {
+            add(n);
+        }
+    }
+    for m in CYRILLIC.find_iter(&rest) {
+        add(m.as_str());
+    }
+    v
+}
+
+/// The system prompt: the house style, and the JSON reply.
+pub fn system_prompt() -> String {
+    format!(
+        "{} You polish drafts that people on the team write by hand for the station. Reply with \
+         ONLY a JSON object, no markdown fences, no prose around it.",
+        llm::HOUSE_STYLE
+    )
+}
+
+/// The prompt for one polish (the draft verbatim, the facts to keep, the length, the instruction).
+pub fn prompt(r: &Request) -> String {
+    let what = match (r.kind.as_str(), r.routine.as_deref()) {
+        ("routine", Some(x)) => format!("a routine jingle ({})", x.replace('_', " ")),
+        ("routine", None) => "a routine jingle (station furniture)".to_string(),
+        ("breaking", _) => "a breaking news flash".to_string(),
+        ("retro", _) => "a look back at a day or a week".to_string(),
+        ("station_id", _) => "a station identification".to_string(),
+        _ => "a news bulletin".to_string(),
+    };
+    let opening = match r.kind.as_str() {
+        "breaking" => "It may open with \"Flash!\".",
+        "news" | "roundup" | "aside" => "It may open like a 1930s newsreader (\"This just in\").",
+        _ => crate::routine::NO_FLASH,
+    };
+    let words = (r.target_seconds * WORDS_PER_SECOND).round() as usize;
+    let mut p = format!(
+        "Polish this hand-written draft of {what} for Samurai Radio. Rewrite it in the station's \
+         voice: an original 1930s mid-Atlantic radio announcer, brisk, warm, a little theatrical, \
+         period phrasing. {opening}\n\
+         Length: at most {words} words ({t} seconds read aloud at {wps} words per second); \
+         shorten the draft if it is longer, do not pad it if it is shorter.\n\
+         Keep every fact, name, number and link target of the draft; never add a fact, a name or \
+         a number that is not in it.",
+        t = r.target_seconds,
+        wps = WORDS_PER_SECOND,
+    );
+    let f = facts(&r.draft);
+    if !f.is_empty() {
+        p.push_str(&format!(
+            " These must all still be there, spelled the same (a number may be spelled out in \
+             words, a link stays exactly as written): {}.",
+            f.iter()
+                .map(|x| format!("\"{x}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    if !r.languages.is_empty() {
+        let names: Vec<String> = r.languages.iter().map(|l| l.name().to_string()).collect();
+        p.push_str(&format!(
+            "\nThe team also speaks {}. Keep any phrase in those languages in that language (do \
+             not translate it), spelled, accented and punctuated correctly: fix it if the draft got \
+             it wrong.",
+            speak::join_and(&names)
+        ));
+    }
+    if let Some(i) = r
+        .instruction
+        .as_deref()
+        .map(str::trim)
+        .filter(|i| !i.is_empty())
+    {
+        p.push_str(&format!(
+            "\nThe person who wrote it asks: \"{i}\". Follow that, as long as the facts stay."
+        ));
+    }
+    p.push_str(&format!(
+        "\n\nThe draft:\n<<<\n{}\n>>>\n\n\
+         Reply with ONLY this JSON object: {{\"text\": \"<the polished words to read aloud: plain \
+         sentences, no markdown, no emoji, no stage directions, '...' for a short pause, a blank \
+         line for a longer one>\", \"notes\": \"<one or two short sentences for the person: what \
+         you changed, and anything you had to drop or could not do>\"}}",
+        r.draft.trim()
+    ));
+    p
+}
+
+/// `{"text", "notes"}` from Claude's reply (tolerates ```json fences and prose around it).
+pub fn parse_reply(raw: &str) -> Result<(String, String), PolishError> {
+    let t = raw.trim();
+    let (Some(a), Some(b)) = (t.find('{'), t.rfind('}')) else {
+        return Err(PolishError::Malformed(format!(
+            "no JSON object in {:?}",
+            crate::util::truncate(&crate::util::one_line(t), 80)
+        )));
+    };
+    if b < a {
+        return Err(PolishError::Malformed("no JSON object".into()));
+    }
+    let v: serde_json::Value = serde_json::from_str(&t[a..=b])
+        .map_err(|e| PolishError::Malformed(format!("not JSON ({e})")))?;
+    let text = v["text"]
+        .as_str()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| PolishError::Malformed("no \"text\" in the reply".into()))?;
+    let notes = v["notes"].as_str().unwrap_or("").trim().to_string();
+    Ok((text, notes))
+}
+
+/// The draft's names and links that the polished text lost (numbers may be spelled out).
+pub fn lost(draft: &str, text: &str) -> Vec<String> {
+    facts(draft)
+        .into_iter()
+        .filter(|f| !f.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        .filter(|f| !text.contains(f.as_str()))
+        .collect()
+}
+
+/// Polish with the Claude CLI at `bin`.
+pub fn polish_with(bin: &str, r: &Request, timeout: Duration) -> Result<Polished, PolishError> {
+    let out = llm::run_claude(bin, &system_prompt(), &prompt(r), timeout, None)
+        .map_err(|e| PolishError::NoClaude(format!("{e:#}")))?;
+    let v: serde_json::Value = serde_json::from_str(out.trim()).map_err(|_| {
+        PolishError::Malformed(format!(
+            "claude output is not JSON: {:?}",
+            crate::util::truncate(&crate::util::one_line(&out), 80)
+        ))
+    })?;
+    if v["is_error"].as_bool() == Some(true) {
+        return Err(PolishError::NoClaude(format!(
+            "claude reported an error: {}",
+            crate::util::one_line(v["result"].as_str().unwrap_or("?"))
+        )));
+    }
+    let result = v["result"]
+        .as_str()
+        .ok_or_else(|| PolishError::Malformed("claude output has no .result".into()))?;
+    let (text, mut notes) = parse_reply(result)?;
+    let gone = lost(&r.draft, &text);
+    if !gone.is_empty() {
+        if !notes.is_empty() {
+            notes.push(' ');
+        }
+        notes.push_str(&format!(
+            "Check: the draft's {} not in the text.",
+            gone.iter()
+                .map(|g| format!("\"{g}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+                + if gone.len() == 1 { " is" } else { " are" }
+        ));
+    }
+    Ok(Polished {
+        seconds: estimate_seconds(&text),
+        text,
+        notes,
+    })
+}
+
+/// Polish with `$RADIO_WRITER_CLAUDE` (default `claude` on PATH).
+pub fn polish(r: &Request) -> Result<Polished, PolishError> {
+    let bin = std::env::var("RADIO_WRITER_CLAUDE").unwrap_or_else(|_| "claude".into());
+    polish_with(&bin, r, llm::TIMEOUT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn facts_are_links_numbers_names_and_foreign_phrases() {
+        let f = facts(
+            "Big news: the player now has 3 panels. Ask Anna Petrova at https://example.com/p3 \
+             today ... Отличная работа, друзья! Version 0.4.1 is out.",
+        );
+        for want in [
+            "https://example.com/p3",
+            "3",
+            "Anna Petrova",
+            "Отличная работа, друзья!",
+            "0.4.1",
+        ] {
+            assert!(f.contains(&want.to_string()), "{want} missing in {f:?}");
+        }
+        // A sentence opener is not a name.
+        assert!(!f.contains(&"Big".to_string()) && !f.contains(&"Version".to_string()));
+    }
+
+    #[test]
+    fn reply_parsing() {
+        assert_eq!(
+            parse_reply("```json\n{\"text\": \"Flash! Hello.\", \"notes\": \"shorter\"}\n```")
+                .unwrap(),
+            ("Flash! Hello.".into(), "shorter".into())
+        );
+        assert_eq!(
+            parse_reply("{\"text\": \"Hi there.\"}").unwrap().1,
+            String::new()
+        );
+        assert!(matches!(
+            parse_reply("Sure! Here it is: Flash!"),
+            Err(PolishError::Malformed(_))
+        ));
+        assert!(matches!(
+            parse_reply("{\"notes\": \"x\"}"),
+            Err(PolishError::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn default_targets() {
+        assert_eq!(default_target("news", None), 20.0);
+        assert_eq!(default_target("breaking", None), 18.0);
+        assert_eq!(default_target("routine", Some("station_id")), 6.0);
+        assert_eq!(default_target("routine", Some("weather")), 20.0);
+        assert_eq!(default_target("retro", None), 30.0);
+        assert_eq!(estimate_seconds("one two three four five"), 2.0);
+    }
+}

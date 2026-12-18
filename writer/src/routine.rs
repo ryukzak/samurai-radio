@@ -65,6 +65,7 @@ fn routine_script(
         }],
         routine: Some(r.as_str().into()),
         covers: None,
+        air_asap: false,
     }
 }
 

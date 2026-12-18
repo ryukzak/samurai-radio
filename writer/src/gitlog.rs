@@ -313,7 +313,12 @@ impl Repo {
         !rev.is_empty()
             && !rev.starts_with('-')
             && self
-                .git(&["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")])
+                .git(&[
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    &format!("{rev}^{{commit}}"),
+                ])
                 .is_ok()
     }
 
@@ -323,7 +328,12 @@ impl Repo {
             bail!("bad commit {rev:?}");
         }
         Ok(self
-            .git(&["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")])
+            .git(&[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{rev}^{{commit}}"),
+            ])
             .with_context(|| format!("unknown commit {rev}"))?
             .trim()
             .to_string())

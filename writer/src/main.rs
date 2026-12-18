@@ -80,6 +80,8 @@ enum Cmd {
         words: WordsFlags,
     },
     /// Read a local git repo's history and write radio news scripts for the top stories.
+    /// With --since-commit: the news about what was merged since that commit (the station's
+    /// merge news after a restart).
     GitNews {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
@@ -89,6 +91,16 @@ enum Cmd {
         /// How many stories to write.
         #[arg(long, default_value_t = 1)]
         max: usize,
+        /// The merges (first-parent, default branch) and tags after this commit, in every repo
+        /// of config.toml [[writer.repos]] (paths) and --repo that has it: one news script per
+        /// item, one roundup for more than 3. Already announced items are skipped (re-running
+        /// writes nothing new). Unknown commit: exit 2.
+        #[arg(long, value_name = "SHA", conflicts_with_all = ["since", "max"])]
+        since_commit: Option<String>,
+        /// With --since-commit: mark the scripts "air_asap": true (aired as soon as voiced, even
+        /// in manual mode) with a high priority.
+        #[arg(long, requires = "since_commit")]
+        air_asap: bool,
         #[arg(long)]
         out_dir: PathBuf,
         /// Use the built-in templates instead of the Claude CLI.
@@ -97,6 +109,10 @@ enum Cmd {
         #[command(flatten)]
         words: WordsFlags,
     },
+    /// Polish a hand-written jingle draft with Claude in the station's 1930s announcer style
+    /// (keeps every fact, name, number and link; fits the length). Prints JSON
+    /// {"text", "notes", "seconds"}; writes nothing. No Claude: exit 4; a malformed reply: exit 5.
+    Polish(PolishFlags),
     /// Long-running git news worker: scans the repos every interval and writes scripts for new
     /// events to $RADIO_HOME/scripts (settings: $RADIO_HOME/config.toml [writer], re-read within
     /// a second of a change).
@@ -219,6 +235,38 @@ impl WordsFlags {
             ..Default::default()
         }
     }
+}
+
+#[derive(Args)]
+#[command(group(clap::ArgGroup::new("draft").required(true).args(["text_file", "text", "json_in"])))]
+struct PolishFlags {
+    /// The jingle kind (script v1): routine, news, breaking, retro (default with --json-in: the
+    /// script's kind).
+    #[arg(long, value_parser = radio_writer::polish::KINDS, required_unless_present = "json_in")]
+    kind: Option<String>,
+    /// For --kind routine: intro, closing, station_id, weather, time_check, reminder.
+    #[arg(long, value_parser = radio_writer::polish::ROUTINES)]
+    routine: Option<String>,
+    /// The draft from a file ("-" = stdin).
+    #[arg(long)]
+    text_file: Option<PathBuf>,
+    /// The draft itself.
+    #[arg(long)]
+    text: Option<String>,
+    /// Polish the text of an existing script file (its kind, routine and target_seconds are
+    /// the defaults). The file is not changed.
+    #[arg(long)]
+    json_in: Option<PathBuf>,
+    /// What to change, in the person's words ("make it funnier").
+    #[arg(long)]
+    instruction: Option<String>,
+    /// Length to fit, seconds (default: the kind's usual length, or the script's).
+    #[arg(long)]
+    target_seconds: Option<f64>,
+    /// Team languages whose phrases are kept and spelled right (comma separated: ru, es;
+    /// default: the `languages` setting).
+    #[arg(long, alias = "languages")]
+    language: Option<String>,
 }
 
 #[derive(Args)]
@@ -395,11 +443,75 @@ fn run() -> Result<()> {
         }
         Cmd::GitNews {
             repo,
+            since_commit: Some(sha),
+            air_asap,
+            out_dir,
+            offline,
+            words,
+            ..
+        } => {
+            let now = Utc::now();
+            let g = words.words_gen(&home, offline);
+            // The repos of config.toml (their local paths), then --repo.
+            let mut candidates: Vec<PathBuf> = match radio_writer::cfgfile::load(&home) {
+                Ok(l) => l.cfg.repos.iter().flat_map(|r| r.local_paths()).collect(),
+                Err(e) => {
+                    eprintln!("config.toml not read ({e}); using --repo only");
+                    vec![]
+                }
+            };
+            candidates.push(repo.clone());
+            let found = match radio_writer::merges::find(&candidates, &sha, now) {
+                Ok(f) => f,
+                Err(e) if e.is::<radio_writer::merges::UnknownCommit>() => {
+                    eprintln!("error: {e}");
+                    std::process::exit(2);
+                }
+                Err(e) => return Err(e),
+            };
+            let rep = radio_writer::merges::write(&g, &found, air_asap, &home, &out_dir, now)?;
+            let repos: Vec<String> = found
+                .repos
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect();
+            eprintln!(
+                "merge news since {sha} in {}: {} item(s), {} new, {} already announced",
+                repos.join(", "),
+                found.events.len(),
+                rep.fresh.len(),
+                rep.skipped.len()
+            );
+            for e in &found.events {
+                let mark = if rep.skipped.iter().any(|s| s.id == e.id) {
+                    "  (already announced)"
+                } else {
+                    ""
+                };
+                eprintln!("  {:<6} {}{mark}", e.kind.as_str(), e.title);
+            }
+            if rep.written.is_empty() {
+                eprintln!("  nothing new to announce: no script written");
+            }
+            for (p, origin) in &rep.written {
+                eprintln!(
+                    "written ({}{}): {}",
+                    origin_str(*origin),
+                    if air_asap { ", air asap" } else { "" },
+                    p.display()
+                );
+                println!("{}", p.display());
+            }
+        }
+        Cmd::Polish(f) => polish_cmd(&home, f)?,
+        Cmd::GitNews {
+            repo,
             since,
             max,
             out_dir,
             offline,
             words,
+            ..
         } => {
             let now = Utc::now();
             let since_ts = gitlog::parse_since(&since, now)?;
@@ -688,6 +800,72 @@ fn run() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn polish_cmd(home: &std::path::Path, f: PolishFlags) -> Result<()> {
+    use radio_writer::polish::{self, Request};
+    let script: Option<serde_json::Value> = match &f.json_in {
+        Some(p) => Some(
+            serde_json::from_str(
+                &std::fs::read_to_string(p).with_context(|| format!("read {}", p.display()))?,
+            )
+            .with_context(|| format!("{} is not a script JSON", p.display()))?,
+        ),
+        None => None,
+    };
+    let field = |k: &str| {
+        script
+            .as_ref()
+            .and_then(|s| s[k].as_str())
+            .map(String::from)
+    };
+    let draft = match (&f.text, &f.text_file, &script) {
+        (Some(t), _, _) => t.clone(),
+        (_, Some(p), _) if p.as_os_str() == "-" => {
+            let mut s = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)?;
+            s
+        }
+        (_, Some(p), _) => {
+            std::fs::read_to_string(p).with_context(|| format!("read {}", p.display()))?
+        }
+        _ => field("text").context("the script has no \"text\"")?,
+    };
+    if draft.trim().is_empty() {
+        anyhow::bail!("the draft is empty");
+    }
+    let kind = f
+        .kind
+        .or_else(|| field("kind"))
+        .unwrap_or_else(|| "news".into());
+    let routine = f.routine.or_else(|| field("routine"));
+    let target = f
+        .target_seconds
+        .or_else(|| script.as_ref().and_then(|s| s["target_seconds"].as_f64()))
+        .unwrap_or_else(|| polish::default_target(&kind, routine.as_deref()))
+        .clamp(3.0, 180.0);
+    let languages = match &f.language {
+        Some(l) => radio_writer::lang::parse_languages(l).0,
+        None => radio_writer::settings::load(home).languages,
+    };
+    let req = Request {
+        kind,
+        routine,
+        draft,
+        instruction: f.instruction,
+        target_seconds: target,
+        languages,
+    };
+    match polish::polish(&req) {
+        Ok(p) => {
+            println!("{}", serde_json::to_string(&p)?);
+            Ok(())
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            std::process::exit(e.exit_code());
+        }
+    }
 }
 
 /// The GitHub / blog collectors' config from config.toml ([writer.sources] + [[writer.repos]]).

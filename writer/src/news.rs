@@ -38,6 +38,9 @@ pub struct Script {
     /// For kind `retro`: the period it looks back on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub covers: Option<Covers>,
+    /// T3c: air as soon as it is voiced, even in manual mode (the merge news after a restart).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub air_asap: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -285,12 +288,14 @@ pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Origin) 
         }],
         routine: Some("intro".into()),
         covers: None,
+        air_asap: false,
     };
     (s, origin)
 }
 
-/// The prompt facts for one event: speakable names and cleaned subjects only (no SHAs, no paths).
-pub fn news_prompt(e: &GitEvent, target: f64, now: DateTime<Utc>, breaking: bool) -> String {
+/// The facts of one event for a prompt: what happened, then what changed (speakable names and
+/// cleaned subjects only: no SHAs, no paths).
+pub fn event_facts(e: &GitEvent) -> String {
     let what = match e.kind {
         GitKind::Merge => format!(
             "{} was merged into the main line ({} commits).",
@@ -310,11 +315,19 @@ pub fn news_prompt(e: &GitEvent, target: f64, now: DateTime<Utc>, breaking: bool
         ),
     };
     let hl = speak::highlights(e, 5);
-    let changes = if hl.is_empty() {
-        String::new()
+    if hl.is_empty() {
+        what
     } else {
-        format!("\nWhat changed (commit subjects):\n- {}", hl.join("\n- "))
-    };
+        format!(
+            "{what}\nWhat changed (commit subjects):\n- {}",
+            hl.join("\n- ")
+        )
+    }
+}
+
+/// The prompt for one event's bulletin.
+pub fn news_prompt(e: &GitEvent, target: f64, now: DateTime<Utc>, breaking: bool) -> String {
+    let facts = event_facts(e);
     let hours = (now - e.ts).num_hours();
     let when = if hours < 1 {
         "within the last hour".to_string()
@@ -327,7 +340,7 @@ pub fn news_prompt(e: &GitEvent, target: f64, now: DateTime<Utc>, breaking: bool
         "Write a {kind} radio news bulletin of at most {words} words ({target} seconds read aloud) \
          about this event in the Samurai workshop's code repository (the workshop is where Samurai \
          Radio itself is being built by its players, voice and writer tracks).\n\
-         Event, {when}: {what}{changes}\n\
+         Event, {when}: {facts}\n\
          Open like a 1930s newsreader (\"Flash!\", \"This just in from the Samurai workshop\"), \
          turn one or two of the changes into plain words a listener understands, and close by \
          handing back to the music.",
@@ -385,6 +398,7 @@ pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Origin) {
         }],
         routine: None,
         covers: None,
+        air_asap: false,
     };
     (s, origin)
 }
@@ -466,6 +480,7 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Ori
             .collect(),
         routine: None,
         covers: None,
+        air_asap: false,
     };
     (s, origin)
 }
