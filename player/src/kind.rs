@@ -246,7 +246,9 @@ mod tests {
             .to_string();
         assert_eq!(reminder.2, format!("REMINDER {want}"));
         assert_eq!(find("fx-010").2, "NEWS");
-        assert_eq!(got.len(), 10);
+        // A desk v2 script (draft, origin, replaces, air_hint): still breaking.
+        assert_eq!(find("fx-011").1, Kind::Breaking);
+        assert_eq!(got.len(), 11);
     }
 
     #[test]
