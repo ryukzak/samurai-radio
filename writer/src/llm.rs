@@ -4,6 +4,7 @@
 use anyhow::{Context, Result, bail};
 use std::io::Read;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub const TIMEOUT: Duration = Duration::from_secs(90);
@@ -18,6 +19,12 @@ Never invent facts beyond the ones given; you may leave details out.";
 /// Run `claude -p <prompt>` and return `.result`. Any failure (missing binary, timeout,
 /// non-zero exit, `is_error`, bad JSON) is an error; callers fall back to a template.
 pub fn ask_claude(prompt: &str, timeout: Duration) -> Result<String> {
+    ask_claude_cancellable(prompt, timeout, None)
+}
+
+/// [`ask_claude`] that also gives up (killing `claude`) as soon as `cancel` becomes true,
+/// so a worker stops promptly on SIGTERM.
+pub fn ask_claude_cancellable(prompt: &str, timeout: Duration, cancel: Option<&AtomicBool>) -> Result<String> {
     let bin = std::env::var("RADIO_WRITER_CLAUDE").unwrap_or_else(|_| "claude".into());
     let mut child = Command::new(&bin)
         .args(["-p", prompt, "--output-format", "json", "--system-prompt", SYSTEM_PROMPT])
@@ -46,6 +53,11 @@ pub fn ask_claude(prompt: &str, timeout: Duration) -> Result<String> {
     let status = loop {
         if let Some(st) = child.try_wait()? {
             break st;
+        }
+        if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("cancelled (worker stopping)");
         }
         if start.elapsed() > timeout {
             let _ = child.kill();

@@ -57,6 +57,9 @@ pub struct GitEvent {
     pub count: usize,
     pub ts: DateTime<Utc>,
     pub score: u32,
+    /// (sha, subject) of every commit in a [`GitKind::Commits`] batch, newest first (empty for
+    /// other kinds). The watch worker uses it to never re-announce a commit.
+    pub commits: Vec<(String, String)>,
 }
 
 pub struct Repo {
@@ -209,6 +212,7 @@ impl Repo {
                 count: merged.len(),
                 ts,
                 score: 0,
+                commits: vec![],
             });
         }
 
@@ -237,6 +241,7 @@ impl Repo {
                     count: own.len(),
                     ts: created,
                     score: 0,
+                    commits: vec![],
                 });
             }
             if !own.is_empty() {
@@ -269,6 +274,7 @@ impl Repo {
                 count: 0,
                 ts,
                 score: 0,
+                commits: vec![],
             });
         }
 
@@ -276,13 +282,7 @@ impl Repo {
         ev.extend(self.worktrees(since)?);
 
         for e in &mut ev {
-            let hours = (now - e.ts).num_hours().clamp(0, 24 * 30) as u32;
-            let size = match e.kind {
-                GitKind::Merge | GitKind::Commits => (e.count as u32).min(20),
-                _ => 0,
-            };
-            // Fresher and bigger is better; recency never outweighs the kind.
-            e.score = e.kind.base_score() + size / 2 - (hours / 24).min(9);
+            e.score = score(e, now);
         }
         ev.sort_by(|a, b| b.score.cmp(&a.score).then(b.ts.cmp(&a.ts)).then(a.id.cmp(&b.id)));
         Ok(ev)
@@ -324,6 +324,7 @@ impl Repo {
                 count: 0,
                 ts,
                 score: 0,
+                commits: vec![],
             });
         }
         Ok(v)
@@ -345,6 +346,30 @@ fn find_admin_dir(admin: &Path, wt: &Path, name: &str) -> Option<PathBuf> {
     std::fs::read_dir(admin).ok()?.flatten().map(|e| e.path()).find(|d| points_here(d))
 }
 
+/// Newsworthiness 0..=100: fresher and bigger is better; recency never outweighs the kind.
+pub fn score(e: &GitEvent, now: DateTime<Utc>) -> u32 {
+    let hours = (now - e.ts).num_hours().clamp(0, 24 * 30) as u32;
+    let size = match e.kind {
+        GitKind::Merge | GitKind::Commits => (e.count as u32).min(20),
+        _ => 0,
+    };
+    e.kind.base_score() + size / 2 - (hours / 24).min(9)
+}
+
+/// A commit batch reduced to the given commits (newest first), or `None` if none are left.
+/// Same id scheme as [`Repo::events`], keyed by the new tip.
+pub fn batch_of(e: &GitEvent, keep: Vec<(String, String)>, now: DateTime<Utc>) -> Option<GitEvent> {
+    let (tip, _) = keep.first()?.clone();
+    let mut b = e.clone();
+    b.id = hash_id(GitKind::Commits, &format!("{}\0{tip}", e.subject));
+    b.title = format!("{} new commit(s) on {}", keep.len(), e.subject);
+    b.details = keep.iter().take(8).map(|c| c.1.clone()).collect();
+    b.count = keep.len();
+    b.commits = keep;
+    b.score = score(&b, now);
+    Some(b)
+}
+
 fn batch(branch: &str, commits: &[Commit]) -> GitEvent {
     let tip = &commits[0].0;
     GitEvent {
@@ -356,6 +381,7 @@ fn batch(branch: &str, commits: &[Commit]) -> GitEvent {
         count: commits.len(),
         ts: commits[0].2,
         score: 0,
+        commits: commits.iter().map(|c| (c.0.clone(), c.3.clone())).collect(),
     }
 }
 

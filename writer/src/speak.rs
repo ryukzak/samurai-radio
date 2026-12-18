@@ -77,7 +77,7 @@ fn decap(s: &str) -> String {
 }
 
 /// "a, b and c".
-fn join_and(items: &[String]) -> String {
+pub fn join_and(items: &[String]) -> String {
     match items.len() {
         0 => String::new(),
         1 => items[0].clone(),
@@ -85,7 +85,7 @@ fn join_and(items: &[String]) -> String {
     }
 }
 
-fn number(n: usize) -> String {
+pub fn number(n: usize) -> String {
     const W: [&str; 13] = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
     W.get(n).map(|s| s.to_string()).unwrap_or_else(|| n.to_string())
 }
@@ -142,9 +142,51 @@ pub fn template_news(e: &GitEvent) -> String {
 pub const INTRO_TEMPLATE: &str =
     "Good evening, ladies and gentlemen ... this is Samurai Radio, bringing you the latest from the workshop. ... Stay tuned!";
 
-fn capital(s: &str) -> String {
+pub fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// Short spoken phrase for one event, used in roundups and status lines:
+/// "merge of the voice track", "work begun on the writer track", "three commits on the player track".
+pub fn headline(e: &GitEvent) -> String {
+    let who = speak_subject(e);
+    match e.kind {
+        GitKind::Merge => format!("merge of {who}"),
+        GitKind::Tag => format!("new milestone {who}"),
+        GitKind::NewBranch => format!("work begun on {who}"),
+        GitKind::Worktree => format!("a new workbench for {who}"),
+        GitKind::Commits if e.count == 1 => format!("one commit on {who}"),
+        GitKind::Commits => format!("{} commits on {who}", number(e.count)),
+    }
+}
+
+/// Deterministic roundup of several small events (the offline / fallback path).
+pub fn template_roundup(events: &[GitEvent]) -> String {
+    let mut parts = Vec::new();
+    for e in events {
+        let who = speak_subject(e);
+        let hl = highlights(e, 1);
+        let p = match e.kind {
+            GitKind::NewBranch => format!("work has begun on {who}"),
+            GitKind::Worktree => format!("a fresh workbench has been set up for {who}"),
+            GitKind::Commits => {
+                match (e.count, hl.first()) {
+                    (1, Some(h)) => format!("one new commit on {who}: {h}"),
+                    (1, None) => format!("one new commit on {who}"),
+                    (n, Some(h)) => format!("{} new commits on {who}, among them {h}", number(n)),
+                    (n, None) => format!("{} new commits on {who}", number(n)),
+                }
+            }
+            GitKind::Merge => format!("{who} was merged into the main line"),
+            GitKind::Tag => format!("a new milestone was marked, {who}"),
+        };
+        parts.push(p);
+    }
+    format!(
+        "And now, the workshop roundup ... {}. ... That is the roundup. Now, back to the music!",
+        capital(&parts.join(" ... "))
+    )
 }
 
 /// Clean LLM output into plain spoken text, or `None` if it is unusable.

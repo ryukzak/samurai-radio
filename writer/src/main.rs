@@ -7,7 +7,10 @@ use radio_writer::fixtures::{self, Fixture};
 use radio_writer::gh::GhCli;
 use radio_writer::setup::{self, SetupArgs};
 use radio_writer::store::Store;
+use radio_writer::watch::{self, WatchArgs};
 use radio_writer::{gitlog, news, paths, preview};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::path::PathBuf;
 
 /// Samurai Radio writer: turns local git history into 1930s radio news scripts.
@@ -46,6 +49,27 @@ enum Cmd {
         /// Use the built-in templates instead of the Claude CLI.
         #[arg(long)]
         offline: bool,
+    },
+    /// Long-running git news worker: scans the repos every interval and writes scripts for new
+    /// events to $RADIO_HOME/scripts (settings: $RADIO_HOME/config/writer.toml, reloaded on change).
+    Watch {
+        /// Repo to watch (repeatable). Default: the repo the worker was started in.
+        /// The `repos` setting in config/writer.toml wins when set.
+        #[arg(long = "repo")]
+        repos: Vec<PathBuf>,
+        /// Seconds between scans (default 60; the `interval_seconds` setting wins when set).
+        #[arg(long)]
+        interval: Option<u64>,
+        /// Use the built-in templates, never the Claude CLI.
+        #[arg(long)]
+        offline: bool,
+    },
+    /// Print the watch worker's status line from $RADIO_HOME/status/writer.status.json.
+    Status,
+    /// Settings for the TUI: `settings --schema` prints the settings v1 descriptor.
+    Settings {
+        #[arg(long)]
+        schema: bool,
     },
     /// Print the spoken text of script files.
     Show { files: Vec<PathBuf> },
@@ -156,7 +180,7 @@ fn run() -> Result<()> {
     let home = cli.home.clone().unwrap_or_else(paths::default_radio_home);
     match cli.cmd {
         Cmd::Intro { out_dir, offline } => {
-            let (s, origin) = news::intro(&news::Gen { offline }, Utc::now());
+            let (s, origin) = news::intro(&news::Gen { offline, ..Default::default() }, Utc::now());
             let p = news::write_script(&out_dir, &s)?;
             eprintln!("intro written ({})", origin_str(origin));
             println!("{}", p.display());
@@ -164,7 +188,7 @@ fn run() -> Result<()> {
         Cmd::GitNews { repo, since, max, out_dir, offline } => {
             let now = Utc::now();
             let since_ts = gitlog::parse_since(&since, now)?;
-            let g = news::Gen { offline };
+            let g = news::Gen { offline, ..Default::default() };
             let (events, written) = news::git_news(&g, &repo, since_ts, max, &out_dir, now)?;
             eprintln!("git news from {} since {since} ({} events):", repo.display(), events.len());
             for (i, e) in events.iter().enumerate() {
@@ -178,6 +202,27 @@ fn run() -> Result<()> {
                 eprintln!("written ({}): {}", origin_str(*origin), p.display());
                 println!("{}", p.display());
             }
+        }
+        Cmd::Watch { repos, interval, offline } => {
+            let stop = Arc::new(AtomicBool::new(false));
+            for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
+                signal_hook::flag::register(sig, stop.clone()).context("install signal handler")?;
+            }
+            let start_repo = std::env::current_dir().ok().and_then(|d| gitlog::Repo::open(&d).ok()).map(|r| r.path);
+            watch::run(WatchArgs { home, repos, interval, offline, start_repo }, stop)?;
+        }
+        Cmd::Status => {
+            let p = radio_writer::status::status_path(&home);
+            let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&p).with_context(|| format!("read {}", p.display()))?)?;
+            let age = radio_writer::util::parse_ts(v.get("updated_at")).map(|t| (Utc::now() - t).num_seconds()).unwrap_or(-1);
+            let stale = if age > 90 { " STALE" } else { "" };
+            println!("{:<8} {} (updated {age} s ago{stale})", v["state"].as_str().unwrap_or("?"), v["message"].as_str().unwrap_or(""));
+        }
+        Cmd::Settings { schema } => {
+            if !schema {
+                anyhow::bail!("use: radio-writer settings --schema");
+            }
+            println!("{}", serde_json::to_string_pretty(&radio_writer::settings::descriptor())?);
         }
         Cmd::Show { files } => {
             for f in files {
