@@ -5,9 +5,10 @@
 #   LINE="..." VOICE=B SILENT=1
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(dirname "$HERE"); export ROOT
+# shellcheck source=integration/lib_audio.sh
 . "$HERE/lib_audio.sh"
-export RADIO_HOME=${RADIO_HOME:-$HOME/.samurai-radio}
-[ -d "$ROOT/voice/models" ] || export RADIO_VOICE_MODELS=${RADIO_VOICE_MODELS:-$WT/voice/voice/models}
+export RADIO_HOME="${RADIO_HOME:-$HOME/.samurai-radio}"
+[ -d "$ROOT/voice/models" ] || export RADIO_VOICE_MODELS="${RADIO_VOICE_MODELS:-$WT/voice/voice/models}"
 LINE=${LINE:-"Flash! This just in from the Samurai workshop: the player track has joined the main line, twelve changes strong! And now, back to the music!"}
 OUT=$ROOT/integration/out/compare; rm -rf "$OUT"; mkdir -p "$OUT/v2"
 echo "V1: rendering..."; render_jingle "$LINE" flash "$OUT/v1.wav"
@@ -18,6 +19,6 @@ PY
 CFG=$RADIO_HOME/config/voice.toml; echo "V2: rendering with $( [ -f "$CFG" ] && tr '\n' ' ' < "$CFG" || echo defaults)"
 TMPH=$(mktemp -d); mkdir -p "$TMPH/config"; [ -f "$CFG" ] && grep -v '^bake_effect' "$CFG" > "$TMPH/config/voice.toml"; echo "bake_effect = true" >> "$TMPH/config/voice.toml"
 RADIO_HOME=$TMPH "$VOICE_BIN" render "$OUT/s.script.json" --out-dir "$OUT/v2" >/dev/null 2>&1
-V2=$(ls "$OUT"/v2/*.wav "$OUT"/v2/*.m4a 2>/dev/null | head -1); rm -rf "$TMPH"
+V2=$(find "$OUT/v2" -maxdepth 1 \( -name "*.wav" -o -name "*.m4a" \) | sort | head -1); rm -rf "$TMPH"
 echo "-- V1"; play_wav "$OUT/v1.wav"; sleep 0.6; echo "-- V2"; play_wav "$V2"
 echo "Files: $OUT/v1.wav  $V2"

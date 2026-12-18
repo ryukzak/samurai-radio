@@ -5,6 +5,7 @@
 #   integration/jingle.sh --text "..." [--sting chime|flash|none]
 # Env: VOICE=B|D (station voice take), SILENT=1 (no sound), FRESH=1 (re-render), TEMPO=1.05
 set -eu
+# shellcheck source=integration/lib_audio.sh
 . "$(cd "$(dirname "$0")" && pwd)/lib_audio.sh"
 J=$ROOT/integration/jingles; OUT=$ROOT/integration/out/jingles; mkdir -p "$OUT"
 if [ $# -eq 0 ]; then
@@ -15,7 +16,7 @@ if [ "$1" = --text ]; then
   t=$2; s=${4:-chime}; o=$OUT/custom.wav
   echo "rendering custom jingle..."; render_jingle "$t" "$s" "$o"; echo "on air: $t"; play_wav "$o"; exit 0
 fi
-[ "$1" = all ] && set -- $(ls "$J" | sed 's/\.txt$//')
+if [ "$1" = all ]; then set --; for f in "$J"/*.txt; do set -- "$@" "$(basename "$f" .txt)"; done; fi
 for n in "$@"; do
   f=$J/$n.txt; [ -f "$f" ] || { echo "no jingle '$n' (run: make jingle)" >&2; exit 1; }
   s=$(sed -n 's/^# sting: *//p' "$f" | head -1); t=$(grep -v '^#' "$f")

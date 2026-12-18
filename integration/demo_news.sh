@@ -2,6 +2,7 @@
 # Integration demo (after the writer merge): local git history -> writer scripts -> station voice -> radio news.
 # Env: VOICE=B|D, SILENT=1, OFFLINE=1 (writer templates, no claude), REPO=path (default: this repo), WRITER_BIN=path
 set -eu
+# shellcheck source=integration/lib_audio.sh
 . "$(cd "$(dirname "$0")" && pwd)/lib_audio.sh"
 WRITER=${WRITER_BIN:-}; [ -n "$WRITER" ] || WRITER=$(pick "$ROOT/writer/target/release/radio-writer" "$WT/writer/writer/target/release/radio-writer")
 OUT=$ROOT/integration/out/news; rm -rf "$OUT"; mkdir -p "$OUT/scripts"

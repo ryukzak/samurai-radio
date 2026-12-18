@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Shared by jingle.sh and demo_news.sh: station voice + original stings + 1930s AM radio sound.
 ROOT=${ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
 WT=${RADIO_WT:-$(dirname "$ROOT")/samurai-radio-wt}
@@ -26,7 +27,8 @@ make_stings() {
   $FF -f lavfi -i anullsrc=r=44100:cl=mono -t 0.35 "$1/gap.wav"
 }
 join_wavs() { _jo=$1; shift; _ji=""; _jn=0; for _jf in "$@"; do _ji="$_ji -i $_jf"; _jn=$((_jn+1)); done
-  $FF $_ji -filter_complex "$(k=0; while [ $k -lt $_jn ]; do printf "[$k]aresample=44100,pan=mono|c0=c0[s$k];"; k=$((k+1)); done)$(k=0; while [ $k -lt $_jn ]; do printf "[s$k]"; k=$((k+1)); done)concat=n=$_jn:v=0:a=1" "$_jo"; }
+  # shellcheck disable=SC2086 # $FF and $_ji are flag lists: word splitting is intended (wav paths have no spaces).
+  $FF $_ji -filter_complex "$(k=0; while [ $k -lt $_jn ]; do printf '[%s]aresample=44100,pan=mono|c0=c0[s%s];' "$k" "$k"; k=$((k+1)); done)$(k=0; while [ $k -lt $_jn ]; do printf '[s%s]' "$k"; k=$((k+1)); done)concat=n=$_jn:v=0:a=1" "$_jo"; }
 
 # render_jingle TEXT STING(chime|flash|none) OUT.wav : voice + stings, then the AM radio chain.
 render_jingle() {

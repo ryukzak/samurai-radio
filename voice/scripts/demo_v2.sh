@@ -23,6 +23,7 @@ echo "== radio-voice watch --exit-when-idle (log also in $RADIO_HOME/watch.log)"
 $BIN watch --exit-when-idle 2>&1 | grep -v '^\s*\[' | tee "$RADIO_HOME/watch.log"
 echo
 echo "== segments/:"
+# shellcheck disable=SC2012 # a human-readable listing for the demo, not parsed
 ls -l "$RADIO_HOME/segments" | sed 1d
 echo
 echo "== fx-004 (expired):"
