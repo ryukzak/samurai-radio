@@ -224,7 +224,10 @@ impl Menu {
         match entry {
             Some(n) => {
                 items.push(("t reschedule".to_string(), MenuDo::Reschedule(n)));
-                items.push(("x remove from the schedule".to_string(), MenuDo::Key(KeyCode::Char('x'))));
+                items.push((
+                    "x remove from the schedule".to_string(),
+                    MenuDo::Key(KeyCode::Char('x')),
+                ));
             }
             None => {
                 items.push(("t schedule".to_string(), MenuDo::Key(KeyCode::Char('t'))));
@@ -688,7 +691,9 @@ impl Studio {
         };
         match code {
             KeyCode::Up => m.choice = m.choice.saturating_sub(1),
-            KeyCode::Down | KeyCode::Tab => m.choice = (m.choice + 1).min(m.items.len().saturating_sub(1)),
+            KeyCode::Down | KeyCode::Tab => {
+                m.choice = (m.choice + 1).min(m.items.len().saturating_sub(1))
+            }
             KeyCode::Enter => {
                 let item = m.items.get(m.choice).map(|(_, d)| d.clone());
                 self.dialog = None;

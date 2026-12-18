@@ -334,7 +334,10 @@ pub fn draw_dialogs(
                     (Span::raw(" "), None),
                     (button("Cancel"), Some(Target::Key(KeyCode::Esc))),
                     (Span::raw("  "), None),
-                    (Span::styled(hint, Style::default().add_modifier(BOLD)), None),
+                    (
+                        Span::styled(hint, Style::default().add_modifier(BOLD)),
+                        None,
+                    ),
                 ],
             );
             frame.render_widget(
@@ -384,7 +387,11 @@ pub fn draw_dialogs(
             for i in 0..3u16 {
                 if i < body.height {
                     mouse::add(
-                        Rect { y: body.y + i, height: 1, ..body },
+                        Rect {
+                            y: body.y + i,
+                            height: 1,
+                            ..body
+                        },
                         Target::PickerChoice(i as usize),
                     );
                 }
@@ -392,15 +399,27 @@ pub fn draw_dialogs(
             if body.height > 1 {
                 // ‹ and › around the minutes.
                 let before = format!("{}in ", mark(1)).width() as u16;
-                let less = Rect { x: body.x + before, y: body.y + 1, width: 1, height: 1 };
+                let less = Rect {
+                    x: body.x + before,
+                    y: body.y + 1,
+                    width: 1,
+                    height: 1,
+                };
                 let more_at = format!("{}in ‹ {} ", mark(1), p.minutes).width() as u16;
-                let more = Rect { x: body.x + more_at, ..less };
+                let more = Rect {
+                    x: body.x + more_at,
+                    ..less
+                };
                 mouse::add(less, Target::PickerMinutes(false));
                 mouse::add(more, Target::PickerMinutes(true));
             }
             if body.height > 3 {
                 lines.push(hot_line(
-                    Rect { y: body.y + 3, height: 1, ..body },
+                    Rect {
+                        y: body.y + 3,
+                        height: 1,
+                        ..body
+                    },
                     vec![
                         (button("Schedule"), Some(Target::Key(KeyCode::Enter))),
                         (Span::raw(" "), None),
@@ -479,7 +498,11 @@ fn draw_menu(frame: &mut Frame, m: &Menu, area: Rect) {
         )));
         if (i as u16) < inner.height {
             mouse::add(
-                Rect { y: inner.y + i as u16, height: 1, ..inner },
+                Rect {
+                    y: inner.y + i as u16,
+                    height: 1,
+                    ..inner
+                },
                 Target::MenuItem(i),
             );
         }
@@ -521,10 +544,19 @@ fn draw_header(frame: &mut Frame, station: &Station, view: &View, area: Rect) {
     // ▶ while playing, ⏸ while paused: a click toggles (with the fade).
     let play = if app.paused { "⏸ " } else { "▶ " };
     let mut left = vec![
-        (Span::styled("SAMURAI RADIO", red().add_modifier(BOLD)), None),
+        (
+            Span::styled("SAMURAI RADIO", red().add_modifier(BOLD)),
+            None,
+        ),
         (Span::raw("   "), None),
-        (Span::styled(play, red().add_modifier(BOLD)), Some(Target::PlayPause)),
-        (Span::styled(app.now_playing(), Style::default().add_modifier(BOLD)), None),
+        (
+            Span::styled(play, red().add_modifier(BOLD)),
+            Some(Target::PlayPause),
+        ),
+        (
+            Span::styled(app.now_playing(), Style::default().add_modifier(BOLD)),
+            None,
+        ),
         (Span::raw("   "), None),
         (lamp, None),
         (Span::raw("   "), None),
@@ -557,13 +589,25 @@ fn draw_header(frame: &mut Frame, station: &Station, view: &View, area: Rect) {
     let right = hot_line(
         right_area,
         vec![
-            (Span::styled(volume, Style::default().fg(Color::Cyan)), Some(Target::Volume)),
+            (
+                Span::styled(volume, Style::default().fg(Color::Cyan)),
+                Some(Target::Volume),
+            ),
             (Span::raw("   "), None),
-            (Span::styled(clock_text, Style::default().add_modifier(BOLD)), None),
+            (
+                Span::styled(clock_text, Style::default().add_modifier(BOLD)),
+                None,
+            ),
         ],
     );
     frame.render_widget(Paragraph::new(right), right_area);
-    mouse::add(bar, Target::Progress { x: bar.x, width: bar.width });
+    mouse::add(
+        bar,
+        Target::Progress {
+            x: bar.x,
+            width: bar.width,
+        },
+    );
     let total = app.duration.map(clock).unwrap_or_else(|| "--:--".into());
     frame.render_widget(
         Gauge::default()
@@ -606,10 +650,16 @@ fn draw_now(frame: &mut Frame, station: &Station, plan: &Plan, view: &View, area
             Some(Target::PlayPause),
         ),
         (Span::raw("   "), None),
-        (Span::raw(format!("vol {}", app.volume)), Some(Target::Volume)),
+        (
+            Span::raw(format!("vol {}", app.volume)),
+            Some(Target::Volume),
+        ),
     ];
     if !app.single_url {
-        spans.push((Span::styled(format!("   {}", app.place_text()), dim()), None));
+        spans.push((
+            Span::styled(format!("   {}", app.place_text()), dim()),
+            None,
+        ));
     }
     if let Some(note) = app.flash(view.now) {
         spans.push((Span::raw("   "), None));
@@ -625,7 +675,13 @@ fn draw_now(frame: &mut Frame, station: &Station, plan: &Plan, view: &View, area
         ));
     }
     frame.render_widget(Paragraph::new(hot_line(state, spans)), state);
-    mouse::add(bar, Target::Progress { x: bar.x, width: bar.width });
+    mouse::add(
+        bar,
+        Target::Progress {
+            x: bar.x,
+            width: bar.width,
+        },
+    );
     frame.render_widget(
         Paragraph::new(Span::styled(
             app.now_playing(),
@@ -676,10 +732,13 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
         if i == plan.current {
             current_line = lines.len();
         }
-        let picked = studio.timeline_pick.as_ref().is_some_and(|p| match p.entry {
-            Some(n) => row.entry == Some(n),
-            None => p.index == i,
-        });
+        let picked = studio
+            .timeline_pick
+            .as_ref()
+            .is_some_and(|p| match p.entry {
+                Some(n) => row.entry == Some(n),
+                None => p.index == i,
+            });
         let time = row
             .time
             .map(|t| t.format("%H:%M").to_string())
@@ -728,7 +787,11 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
     for (y, &i) in line_rows.iter().skip(top as usize).take(height).enumerate() {
         let row = &plan.rows[i];
         mouse::add(
-            Rect { y: inner.y + y as u16, height: 1, ..inner },
+            Rect {
+                y: inner.y + y as u16,
+                height: 1,
+                ..inner
+            },
             Target::TimelineRow {
                 index: i,
                 entry: row.entry,
@@ -818,7 +881,11 @@ pub fn draw_studio(
         let y = 1 + k as u16;
         if y < sched.height {
             mouse::add(
-                Rect { y: sched.y + y, height: 1, ..sched },
+                Rect {
+                    y: sched.y + y,
+                    height: 1,
+                    ..sched
+                },
                 Target::StudioRow(Sel::Entry(e.n)),
             );
         }
@@ -881,7 +948,11 @@ pub fn draw_studio(
     }
     for (i, j) in studio.list.iter().enumerate().skip(top).take(visible) {
         mouse::add(
-            Rect { y: list_rows.y + (i - top) as u16, height: 1, ..list_rows },
+            Rect {
+                y: list_rows.y + (i - top) as u16,
+                height: 1,
+                ..list_rows
+            },
             Target::StudioRow(Sel::Jingle(j.key.clone())),
         );
         let on = sel_jingle == Some(i);
@@ -1073,7 +1144,9 @@ fn draw_station(frame: &mut Frame, station: &Station, studio: &Studio, view: &Vi
 const RESULT_FOR_SECS: i64 = 20;
 
 fn draw_log(frame: &mut Frame, station: &Station, studio: &Studio, area: Rect) {
-    let back = studio.log_scroll.min(station.log_lines.len().saturating_sub(1));
+    let back = studio
+        .log_scroll
+        .min(station.log_lines.len().saturating_sub(1));
     let title = if back > 0 {
         format!("LOG · {back} newer below")
     } else {
@@ -1125,7 +1198,7 @@ fn draw_keys(frame: &mut Frame, area: Rect) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::jingles::tests::{seed, voice};
     use crate::jobs::Jobs;

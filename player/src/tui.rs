@@ -187,7 +187,13 @@ fn draw_now_playing(frame: &mut Frame, station: &Station, area: Rect, now: Insta
         )),
         title,
     );
-    mouse::add(bar, Target::Progress { x: bar.x, width: bar.width });
+    mouse::add(
+        bar,
+        Target::Progress {
+            x: bar.x,
+            width: bar.width,
+        },
+    );
     frame.render_widget(
         Gauge::default()
             .gauge_style(Style::default().fg(Color::Red).bg(Color::Black))
@@ -303,7 +309,11 @@ pub(crate) fn draw_list(frame: &mut Frame, app: &mut App, area: Rect) -> usize {
     let range = app.list.layout(rows_shown);
     for (y, i) in range.clone().enumerate() {
         mouse::add(
-            Rect { y: inner.y + y as u16, height: 1, ..inner },
+            Rect {
+                y: inner.y + y as u16,
+                height: 1,
+                ..inner
+            },
             Target::PlaylistRow(i),
         );
     }
@@ -531,7 +541,9 @@ pub fn run(
                 last_watch = Instant::now();
                 if watch.changed(&player_toml) {
                     ui.form.reload("player");
-                    let outs = ui.station.set_settings(PlayerSettings::load(), Instant::now());
+                    let outs = ui
+                        .station
+                        .set_settings(PlayerSettings::load(), Instant::now());
                     run_all(outs, &mut logs)?;
                     ui.studio.repo = news_repo(&ui.station.settings);
                 }
@@ -548,7 +560,8 @@ pub fn run(
             // The deck's verdicts on filter changes: shown as a note.
             for log in logs.drain(..) {
                 if log["mpv"].as_str().is_some_and(|v| v != "success") {
-                    ui.form.say_now(format!("mpv refused a filter change: {}", log["mpv"]));
+                    ui.form
+                        .say_now(format!("mpv refused a filter change: {}", log["mpv"]));
                 }
             }
             if last_save.elapsed() >= SAVE_EVERY {

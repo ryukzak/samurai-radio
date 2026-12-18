@@ -41,7 +41,10 @@ pub enum Target {
     /// A studio button: focuses the studio, then presses the key.
     StudioKey(KeyCode),
     /// The progress bar, `width` columns from `x`: seek there.
-    Progress { x: u16, width: u16 },
+    Progress {
+        x: u16,
+        width: u16,
+    },
     /// ▶/⏸: play/pause (with the fade).
     PlayPause,
     /// The volume: the wheel changes it.
@@ -62,7 +65,11 @@ pub enum Target {
     /// A settings row (its place in the screen order).
     SettingRow(usize),
     /// A settings slider: `width` columns from `x`.
-    Slider { row: usize, x: u16, width: u16 },
+    Slider {
+        row: usize,
+        x: u16,
+        width: u16,
+    },
     /// A toggle, choice or text control.
     SettingToggle(usize),
     /// Settings [Preview].
@@ -199,7 +206,10 @@ pub fn key_parts(
     code: impl Fn(&str) -> Option<KeyCode>,
 ) -> Vec<(Span<'static>, Option<Target>)> {
     if label.chars().count() == 3 && label.chars().nth(1) == Some('/') {
-        let (a, b) = (&label[..label.find('/').unwrap()], &label[label.find('/').unwrap() + 1..]);
+        let (a, b) = (
+            &label[..label.find('/').unwrap()],
+            &label[label.find('/').unwrap() + 1..],
+        );
         return vec![
             (Span::styled(a, style), code(a).map(Target::Key)),
             (Span::styled("/", style), None),
@@ -239,20 +249,35 @@ mod tests {
     fn the_topmost_target_wins_and_the_wheel_stops_at_a_dialog() {
         let hits = Hits(vec![
             (r(0, 0, 100, 50), Target::Pane(Pane::Timeline)),
-            (r(2, 5, 50, 1), Target::TimelineRow { index: 3, entry: Some(7), jingle: None }),
+            (
+                r(2, 5, 50, 1),
+                Target::TimelineRow {
+                    index: 3,
+                    entry: Some(7),
+                    jingle: None,
+                },
+            ),
             (r(0, 0, 100, 50), Target::Cancel),
             (r(30, 10, 40, 10), Target::Pane(Pane::Dialog)),
             (r(32, 12, 10, 1), Target::PickerChoice(1)),
         ]);
         assert_eq!(hits.at(33, 12), Some(&Target::PickerChoice(1)));
         assert_eq!(hits.at(31, 11), Some(&Target::Pane(Pane::Dialog)));
-        assert_eq!(hits.at(3, 5), Some(&Target::Cancel), "the dialog covers the timeline");
+        assert_eq!(
+            hits.at(3, 5),
+            Some(&Target::Cancel),
+            "the dialog covers the timeline"
+        );
         assert_eq!(hits.at(200, 5), None);
         assert_eq!(hits.wheel_at(3, 5), None, "no scrolling under a dialog");
         let open = Hits(hits.0[..2].to_vec());
         assert_eq!(
             open.at(3, 5),
-            Some(&Target::TimelineRow { index: 3, entry: Some(7), jingle: None })
+            Some(&Target::TimelineRow {
+                index: 3,
+                entry: Some(7),
+                jingle: None
+            })
         );
         assert_eq!(open.wheel_at(3, 5), Some(Wheel::Pane(Pane::Timeline)));
         assert_eq!(open.wheel_at(90, 40), Some(Wheel::Pane(Pane::Timeline)));
@@ -268,13 +293,23 @@ mod tests {
                 (Span::raw("ab "), None),
                 (Span::raw("[ok]"), Some(Target::Key(KeyCode::Enter))),
                 (Span::raw(" "), None),
-                (Span::raw("[a long button past the end]"), Some(Target::Key(KeyCode::Esc))),
+                (
+                    Span::raw("[a long button past the end]"),
+                    Some(Target::Key(KeyCode::Esc)),
+                ),
             ],
         );
         assert_eq!(line.spans.len(), 4);
         let hits = take();
-        assert_eq!(hits.find(&Target::Key(KeyCode::Enter)), Some(r(13, 3, 4, 1)));
-        assert_eq!(hits.find(&Target::Key(KeyCode::Esc)), Some(r(18, 3, 12, 1)), "cut to the row");
+        assert_eq!(
+            hits.find(&Target::Key(KeyCode::Enter)),
+            Some(r(13, 3, 4, 1))
+        );
+        assert_eq!(
+            hits.find(&Target::Key(KeyCode::Esc)),
+            Some(r(18, 3, 12, 1)),
+            "cut to the row"
+        );
         assert_eq!(take(), Hits::default(), "taken");
     }
 
@@ -284,7 +319,11 @@ mod tests {
         let targets: Vec<_> = parts.into_iter().map(|(_, t)| t).collect();
         assert_eq!(
             targets,
-            [Some(Target::Key(KeyCode::Left)), None, Some(Target::Key(KeyCode::Right))]
+            [
+                Some(Target::Key(KeyCode::Left)),
+                None,
+                Some(Target::Key(KeyCode::Right))
+            ]
         );
         let parts = key_parts("space", Style::default(), code_of);
         assert_eq!(parts[0].1, Some(Target::Key(KeyCode::Char(' '))));

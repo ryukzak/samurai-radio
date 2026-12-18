@@ -205,7 +205,11 @@ pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, n
             // where it is clicked or dragged).
             for (y, row) in line_rows.iter().skip(offset).take(height).enumerate() {
                 let Some((place, kind)) = *row else { continue };
-                let line = Rect { y: body.y + y as u16, height: 1, ..body };
+                let line = Rect {
+                    y: body.y + y as u16,
+                    height: 1,
+                    ..body
+                };
                 mouse::add(line, Target::SettingRow(place));
                 let x = line.x + 2 + label_w as u16 + 1;
                 let control = Rect {
@@ -336,7 +340,10 @@ pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, n
                     text(" volume  "),
                     key("q"),
                     text(" quit   "),
-                    vec![(Span::styled("saved to config/<track>.toml at once", dim()), None)],
+                    vec![(
+                        Span::styled("saved to config/<track>.toml at once", dim()),
+                        None,
+                    )],
                 ]
                 .concat(),
             ),

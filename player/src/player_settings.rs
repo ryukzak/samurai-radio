@@ -347,8 +347,15 @@ mod tests {
         assert_eq!(s.max_per_hour, 8);
         assert_eq!(s.air_mode, AirMode::Manual, "manual first");
         assert_eq!(s.news_repo, "");
-        assert_eq!((s.radio.hiss, s.radio.crackle), (0.35, 0.35), "quieter noise");
-        assert!(s.breaking_skips_gap, "breaking news skips the gap by default");
+        assert_eq!(
+            (s.radio.hiss, s.radio.crackle),
+            (0.35, 0.35),
+            "quieter noise"
+        );
+        assert!(
+            s.breaking_skips_gap,
+            "breaking news skips the gap by default"
+        );
         assert!(s.mouse, "the mouse is on by default");
         let mut table = toml::Table::new();
         table.insert("hiss".into(), toml::Value::Float(0.9));

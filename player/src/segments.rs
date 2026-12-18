@@ -396,7 +396,10 @@ pub(crate) mod tests {
             strict.check(&log, at("2026-12-18T12:01:00Z"), true),
             Err(Hold::Gap(at("2026-12-18T12:05:03.450Z")))
         );
-        assert_eq!(policy.check(&log, at("2026-12-18T12:05:04Z"), false), Ok(()));
+        assert_eq!(
+            policy.check(&log, at("2026-12-18T12:05:04Z"), false),
+            Ok(())
+        );
         let mut busy = log.clone();
         busy.airings
             .push((at("2026-12-18T11:30:00Z"), at("2026-12-18T11:30:10Z")));
@@ -409,7 +412,10 @@ pub(crate) mod tests {
             policy.check(&busy, at("2026-12-18T12:20:00Z"), true),
             Err(Hold::HourFull)
         );
-        assert_eq!(policy.check(&busy, at("2026-12-18T12:31:00Z"), false), Ok(()));
+        assert_eq!(
+            policy.check(&busy, at("2026-12-18T12:31:00Z"), false),
+            Ok(())
+        );
         assert_eq!(
             policy.check(&AiredLog::default(), at("2026-12-18T12:00:00Z"), false),
             Ok(())

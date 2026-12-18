@@ -1257,7 +1257,8 @@ mod tests {
     #[test]
     fn breaking_news_skips_the_min_gap_when_the_setting_says_so() {
         for skips in [true, false] {
-            let Rig { mut s, t0, dir } = rig(&format!("breaking-gap-{skips}"), &["fx-001-breaking"]);
+            let Rig { mut s, t0, dir } =
+                rig(&format!("breaking-gap-{skips}"), &["fx-001-breaking"]);
             s.settings.min_gap_minutes = 5.;
             s.settings.breaking_skips_gap = skips;
             std::fs::create_dir_all(dir.join("aired")).unwrap();
@@ -1273,7 +1274,11 @@ mod tests {
                 assert_eq!(s.on_air().unwrap().id, "fx-001-breaking");
             } else {
                 assert!(logs(&out).is_empty());
-                assert!(s.hold.as_deref().unwrap().contains("min gap"), "{:?}", s.hold);
+                assert!(
+                    s.hold.as_deref().unwrap().contains("min gap"),
+                    "{:?}",
+                    s.hold
+                );
             }
             std::fs::remove_dir_all(dir).unwrap();
         }
