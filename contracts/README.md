@@ -3,6 +3,8 @@
 - `script.v1.schema.json` — writer → voice, `scripts/<id>.script.json`
 - `segment.v1.schema.json` — voice → player, `segments/<id>.segment.json` + `segments/<audio>`
 - `aired.v1.schema.json` — player → writer, `aired/<id>.aired.json`
+- `draft.v1.schema.json` — writer only (writer desk), `drafts/<draft-id>/draft.json` + `drafts/<draft-id>/v<N>.json`
+- `inbox.v1.schema.json` — writer only (writer desk), `inbox/items.json` + `inbox/state.json`
 
 `fixtures/` holds samples for standalone tests. `fx-004-expired` has `expires_at` in the past and
 must never air. Fixture audio is placeholder macOS `say` output, not the station voice.
@@ -24,6 +26,42 @@ Reserved, not contracts: `state/` holds each track's private state (`state/playe
 Older values stay valid in v1 and mean: `roundup` and `aside` = `news`, `station_id` = `routine` with
 `routine: station_id`. Readers must accept all seven values; writers should emit the four new ones
 once the readers on master accept them.
+
+## Writer desk (v1, additive)
+
+Two writer-owned spool folders. Only the writer writes them; the player reads them only through
+`radio-writer ... --json`; the voice never reads them.
+
+- `drafts/<draft-id>/` (`draft.v1.schema.json`): `draft.json` (kind, title, langs, target, priority, expires,
+  sources, `current` version, `auto`), `v<N>.json` (one immutable version: text, `origin`, `parent`,
+  `instruction`, `note`, `fallback_reason`, words, `seconds_est`, `created_at`; `n` matches the file name),
+  `working.txt` (autosave text, plain), `drafts/.trash/<draft-id>/` (deleted drafts, purged after
+  `trash_days`). Draft ids `d-<MMDD>-<HHMM>-<slug>` (`-2`, `-3` on a clash); never reused. No status field:
+  published = a script exists in `scripts/`, voiced = a segment exists, aired = an `aired/` record.
+- `inbox/items.json` (`$defs/items_file`): the cache of `radio-writer sources --json` (feeds + items, stable
+  item ids such as `ci:OWNER/NAME:run:8812`). `inbox/state.json` (`$defs/state_file`): seen/archived per item
+  id; items not listed are new.
+
+Publishing a draft version writes an ordinary `scripts/<draft-id>-v<N>.script.json` with the optional
+fields below; the voice copies them into the segment unchanged (the player reads only `segments/`):
+
+| field | meaning |
+|---|---|
+| `title` | Short human title; never read on air |
+| `draft` | `{id, version}`: the draft version it was published from |
+| `origin` | `claude`, `template`, `human`, `claude-polish`, `restore`, `auto` |
+| `replaces` | Script id of an older version of the same jingle. The old one keeps its breaks until the new segment exists, then the breaks switch. A new version of an already aired jingle airs again at the chosen break |
+| `air_hint` | `{mode: next\|at\|after\|pool, at?, after?}`: where the user asked it to air. Absent = pool |
+
+`sources[].type` gains `ci`; `sources[]` gains optional `id` (inbox item id) and `repo`.
+
+Segments also gain optional `created_at` (the script's `created_at`, copied by the voice: when the text was
+generated) and `voiced_at` (when the audio was rendered). The player shows the generation time next to a
+jingle: relative ("25 min ago") when under 4 hours, the clock time otherwise.
+
+Strict readers (`additionalProperties: false`) reject the new fields, so the voice copy-through and the
+player's segment reader must accept them in the same merge as this contract change.
+Fixtures: `fixtures/drafts/`, `fixtures/inbox/`, `fx-011-desk-v2` (script + segment).
 
 ## Settings (v1)
 
@@ -51,6 +89,13 @@ paths = ["~/src/samurai-radio", "~/src/samurai-radio-wt/*"]
 
 [writer.sources]  # the rest of the old top-level writer.toml: orgs to watch for new repos, events, filters, blog
 orgs = ["HealthSamurai"]
+
+[writer.desk]     # the writer desk (TUI tab 2); all optional
+polish_timeout_s = 60   # Ask-Claude polish / draft generation timeout, then the template fallback (draft only)
+queue_size = 4          # writer jobs run by the TUI at once; more wait in the queue
+autosave_s = 5          # editor autosave to drafts/<id>/working.txt
+trash_days = 30         # deleted drafts stay in drafts/.trash this long
+refresh_minutes = 10    # background inbox refresh (sources --refresh)
 
 [voice]           # keys from `radio-voice settings --schema`
 speed = 1.05
