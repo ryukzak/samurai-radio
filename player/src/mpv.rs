@@ -91,6 +91,9 @@ pub struct Options {
 /// A running mpv. Dropping it quits mpv.
 pub struct Player {
     socket: Mutex<UnixStream>,
+    /// mpv's latest `time-pos`, unthrottled (positions in events come once
+    /// a second); None while nothing plays.
+    time_pos: Arc<Mutex<Option<f64>>>,
     child: Mutex<Option<Child>>,
     pid: u32,
     next_request: AtomicU64,
@@ -145,11 +148,16 @@ impl Player {
         }
         let (events, rx) = channel();
         let reader = ours.try_clone().context("cannot share the socket")?;
-        std::thread::Builder::new()
-            .name("radio-mpv".into())
-            .spawn(move || read_events(reader, &events, &last_words))?;
+        let time_pos = Arc::new(Mutex::new(None));
+        {
+            let time_pos = time_pos.clone();
+            std::thread::Builder::new()
+                .name("radio-mpv".into())
+                .spawn(move || read_events(reader, &events, &last_words, &time_pos))?;
+        }
         let player = Self {
             socket: Mutex::new(ours),
+            time_pos,
             child: Mutex::new(Some(child)),
             pid,
             next_request: AtomicU64::new(1),
@@ -169,8 +177,37 @@ impl Player {
     /// Plays `url` (or a file path) from its start, unpaused, replacing the
     /// current track.
     pub fn play(&self, url: &str) -> Result<()> {
+        self.play_from(url, 0.)
+    }
+
+    /// Plays `url` from `start` seconds, unpaused, replacing the current
+    /// track.
+    pub fn play_from(&self, url: &str, start: f64) -> Result<()> {
         self.command(json!(["set_property", "pause", false]))?;
-        self.command(json!(["loadfile", url, "replace"]))
+        if start > 0. {
+            // mpv ≥ 0.38: loadfile <url> <flags> <index> <options>.
+            let options = format!("start={start:.3}");
+            self.command(json!(["loadfile", url, "replace", -1, options]))
+        } else {
+            self.command(json!(["loadfile", url, "replace"]))
+        }
+    }
+
+    /// Jumps to `seconds` in the current track. The caller clamps it: a
+    /// seek past the end ends the track.
+    pub fn seek_to(&self, seconds: f64) -> Result<()> {
+        self.command(json!(["seek", seconds.max(0.), "absolute"]))
+    }
+
+    /// mpv's volume, 0–100.
+    pub fn set_volume(&self, volume: u32) -> Result<()> {
+        self.command(json!(["set_property", "volume", volume.min(100)]))
+    }
+
+    /// The position right now, to the millisecond (not throttled like
+    /// [`Event::Position`]). None while nothing plays.
+    pub fn time_pos(&self) -> Option<f64> {
+        *self.time_pos.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn set_paused(&self, paused: bool) -> Result<()> {
@@ -218,11 +255,18 @@ impl Drop for Player {
     }
 }
 
-fn read_events(socket: UnixStream, events: &Sender<Event>, last_words: &Mutex<Option<String>>) {
+fn read_events(
+    socket: UnixStream,
+    events: &Sender<Event>,
+    last_words: &Mutex<Option<String>>,
+    time_pos: &Mutex<Option<f64>>,
+) {
     let mut decoder = Decoder::default();
     for line in BufReader::new(socket).lines() {
         let Ok(line) = line else { break };
-        if let Some(event) = decoder.decode(&line)
+        let event = decoder.decode(&line);
+        *time_pos.lock().unwrap_or_else(|e| e.into_inner()) = decoder.time_pos;
+        if let Some(event) = event
             && events.send(event).is_err()
         {
             return;
@@ -256,6 +300,9 @@ fn keep_last_line(stderr: impl std::io::Read, last: &Mutex<Option<String>>) {
 pub struct Decoder {
     /// The whole second last reported: positions come once a second.
     second: Option<i64>,
+    /// The latest `time-pos`, every update; None when mpv says null or a
+    /// new track starts.
+    pub time_pos: Option<f64>,
 }
 
 impl Decoder {
@@ -268,7 +315,8 @@ impl Decoder {
                     "pause" => Some(Event::Paused(data?.as_bool()?)),
                     "paused-for-cache" => Some(Event::Buffering(data?.as_bool()?)),
                     "time-pos" => {
-                        let seconds = data?.as_f64()?;
+                        self.time_pos = data.and_then(Value::as_f64);
+                        let seconds = self.time_pos?;
                         let second = seconds.floor() as i64;
                         if self.second == Some(second) {
                             return None;
@@ -282,9 +330,16 @@ impl Decoder {
             }
             "start-file" => {
                 self.second = None;
+                self.time_pos = None;
                 Some(Event::Loading)
             }
             "playback-restart" => Some(Event::Playing),
+            "seek" => {
+                // Report the first position after a seek even if it falls
+                // in the second last reported.
+                self.second = None;
+                None
+            }
             "end-file" => Some(Event::Ended(
                 match value.get("reason").and_then(Value::as_str) {
                     Some("eof") => End::Finished,
@@ -390,6 +445,30 @@ mod tests {
                 Event::Position(0.1),
             ]
         );
+    }
+
+    #[test]
+    fn a_seek_reports_its_landing_and_keeps_the_exact_position() {
+        let mut decoder = Decoder::default();
+        let mut events = vec![];
+        for line in [
+            r#"{"event":"property-change","name":"time-pos","data":40.2}"#,
+            r#"{"event":"property-change","name":"time-pos","data":40.7}"#,
+            r#"{"event":"seek"}"#,
+            r#"{"event":"property-change","name":"time-pos","data":40.9}"#,
+            r#"{"event":"playback-restart"}"#,
+        ] {
+            events.extend(decoder.decode(line));
+        }
+        assert_eq!(
+            events,
+            [Event::Position(40.2), Event::Position(40.9), Event::Playing]
+        );
+        assert_eq!(decoder.time_pos, Some(40.9));
+        decoder.decode(r#"{"event":"property-change","name":"time-pos","data":41.3}"#);
+        assert_eq!(decoder.time_pos, Some(41.3), "unthrottled");
+        decoder.decode(r#"{"event":"start-file"}"#);
+        assert_eq!(decoder.time_pos, None);
     }
 
     #[test]
