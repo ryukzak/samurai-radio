@@ -23,7 +23,7 @@ pin the user name, use it as usually as possible."
     Devin, when the address is a noreply or vendor one, or missing). "Claude Dupont
     <claude@dupont...>" is still a person.
   - Speakable names: "Ivan Petrov" -> Ivan, "Petrov, Ivan" -> Ivan, "J. Robert Smith" -> Robert.
-    Handles and addresses: "giga.bidze@..." -> Giga, "ivan_p" -> Ivan, "ivanPetrov" -> Ivan,
+    Handles and addresses: "nino.beridze@..." -> Nino, "ivan_p" -> Ivan, "ivanPetrov" -> Ivan,
     "ryukzak" -> Ryukzak, "123+login@users.noreply.github.com" -> the login.
   - Same email, best name: a handle or address name takes the real name another commit gives the
     same address (counted over all refs, `.mailmap` applied). A real name is never replaced, so a
@@ -90,7 +90,7 @@ pin the user name, use it as usually as possible."
    6fce8bc kenji_s                      writer: names in the news
    58a208b Ivan Petrov                  Merge track/voice: the announcer on Metal
    edf9127 maria.lopez@example.invalid  voice: a warmer microphone
-   05d755b giga.bidze@example.invalid   voice: the announcer renders on Metal
+   05d755b nino.beridze@example.invalid   voice: the announcer renders on Metal
    22755b2 Ivan Petrov                  Merge track/player: seek and a playlist
    1d9d543 Ivan Petrov                  player: a playlist panel
    847d793 Ivan Petrov                  player: seek with the arrow keys
@@ -102,7 +102,7 @@ pin the user name, use it as usually as possible."
 
 $ radio-writer people --repo REPO --since-commit 11eb7c663 --offline
    merge of the player track                    Ivan, Anna
-   merge of the voice track                     Maria, Giga
+   merge of the voice track                     Maria, Nino
    merge of the writer track                    Olga, Kenji
    new milestone version 0 point 4 point 0      Ivan
    roundup crew: Ivan, Anna, Maria and friends
@@ -112,7 +112,7 @@ $ radio-writer people --repo REPO --since-commit 11eb7c663 --offline
 Flash! From the Samurai workshop ... The writer track was merged into the main line forty minutes ago, three commits in all. ... Among the changes: names in the news and when-words for every story. ... Credit where it is due: Olga and Kenji. ... More news as it breaks. Now, back to the music!
 
 --- git-merge-affbd93e5392af2f (breaking, ~18.0 s) ---
-Flash! From the Samurai workshop ... The voice track was merged into the main line about two hours ago, two commits in all. ... Among the changes: the announcer on Metal and a warmer microphone. ... Our thanks to Maria and Giga for that one. ... More news as it breaks. Now, back to the music!
+Flash! From the Samurai workshop ... The voice track was merged into the main line about two hours ago, two commits in all. ... Among the changes: the announcer on Metal and a warmer microphone. ... Our thanks to Maria and Nino for that one. ... More news as it breaks. Now, back to the music!
 
 --- git-merge-fc381b844d491041 (breaking, ~18.0 s) ---
 Flash! From the Samurai workshop ... The player track was merged into the main line about three hours ago, two commits in all. ... Among the changes: seek and a playlist and a playlist panel. ... Our thanks to Ivan and Anna for that one. ... More news as it breaks. Now, back to the music!
@@ -132,14 +132,14 @@ Welcome back, ladies and gentlemen ... Samurai Radio returns on a fresh build, w
    aliases = { kenji_s = "Ken" }
    never_name = ["maria.lopez@example.invalid"]
    merge of the player track                    Ivan, Anna
-   merge of the voice track                     Giga
+   merge of the voice track                     Nino
    merge of the writer track                    Olga, Ken
    new milestone version 0 point 4 point 0      Ivan
-   roundup crew: Ivan, Anna, Giga and friends
+   roundup crew: Ivan, Anna, Nino and friends
 --- git-merge-3435892e0660a42c (breaking, ~18.0 s) ---
 Flash! ... Credit where it is due: Olga and Ken. ... More news as it breaks. Now, back to the music!
 --- git-merge-affbd93e5392af2f (breaking, ~18.0 s) ---
-Flash! ... Our thanks to Giga for that one. ... More news as it breaks. Now, back to the music!
+Flash! ... Our thanks to Nino for that one. ... More news as it breaks. Now, back to the music!
 2 files checked, 0 errors
 
 == 4. what claude is told (a stub claude records the prompt; its reply is canned)
@@ -148,7 +148,7 @@ Flash! ... Our thanks to Giga for that one. ... More news as it breaks. Now, bac
      Who did it: Olga and Kenji. Credit them by these first names, naturally and once or twice ("thanks to ...", "... has done it again"), not in every sentence; never invent other names.
    roundup:
      - Merge of the player track (changes: seek and a playlist; a playlist panel) [by: Ivan and Anna] [when: about three hours ago]
-     - Merge of the voice track (changes: the announcer on Metal; a warmer microphone) [by: Maria and Giga] [when: about two hours ago]
+     - Merge of the voice track (changes: the announcer on Metal; a warmer microphone) [by: Maria and Nino] [when: about two hours ago]
      - Merge of the writer track (changes: names in the news; when-words for every story) [by: Olga and Kenji] [when: forty minutes ago]
      - New milestone version 0 point 4 point 0 (changes: names on air) [by: Ivan] [when: half an hour ago]
      The main contributors: Ivan, Anna, Maria (and others). Name them once, naturally (at most 3 names, then "and friends"), and you may credit an item's person in its sentence; not every sentence; never invent other names.
