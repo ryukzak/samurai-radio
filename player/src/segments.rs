@@ -200,6 +200,8 @@ pub fn read_aired(dir: &Path) -> AiredLog {
 pub struct Policy {
     pub min_gap_minutes: f64,
     pub max_per_hour: u32,
+    /// Breaking segments ignore the min gap (they still count per hour).
+    pub breaking_skips_gap: bool,
 }
 
 /// Why nothing may air now.
@@ -212,11 +214,15 @@ pub enum Hold {
 }
 
 impl Policy {
-    pub fn check(&self, log: &AiredLog, now: DateTime<Utc>) -> Result<(), Hold> {
+    /// May a segment air now? `breaking`: the segment is breaking news.
+    pub fn check(&self, log: &AiredLog, now: DateTime<Utc>, breaking: bool) -> Result<(), Hold> {
         let hour_ago = now - TimeDelta::hours(1);
         let in_hour = log.airings.iter().filter(|(at, _)| *at > hour_ago).count();
         if in_hour >= self.max_per_hour as usize {
             return Err(Hold::HourFull);
+        }
+        if breaking && self.breaking_skips_gap {
+            return Ok(());
         }
         if let Some(last_end) = log.airings.iter().map(|(_, end)| *end).max() {
             let free = last_end + TimeDelta::milliseconds((self.min_gap_minutes * 60_000.) as i64);
@@ -374,22 +380,38 @@ pub(crate) mod tests {
         let policy = Policy {
             min_gap_minutes: 5.,
             max_per_hour: 2,
+            breaking_skips_gap: true,
         };
         assert_eq!(
-            policy.check(&log, at("2026-12-18T12:01:00Z")),
+            policy.check(&log, at("2026-12-18T12:01:00Z"), false),
             Err(Hold::Gap(at("2026-12-18T12:05:03.450Z")))
         );
-        assert_eq!(policy.check(&log, at("2026-12-18T12:05:04Z")), Ok(()));
+        // Breaking news skips the gap, unless the setting is off.
+        assert_eq!(policy.check(&log, at("2026-12-18T12:01:00Z"), true), Ok(()));
+        let strict = Policy {
+            breaking_skips_gap: false,
+            ..policy
+        };
+        assert_eq!(
+            strict.check(&log, at("2026-12-18T12:01:00Z"), true),
+            Err(Hold::Gap(at("2026-12-18T12:05:03.450Z")))
+        );
+        assert_eq!(policy.check(&log, at("2026-12-18T12:05:04Z"), false), Ok(()));
         let mut busy = log.clone();
         busy.airings
             .push((at("2026-12-18T11:30:00Z"), at("2026-12-18T11:30:10Z")));
         assert_eq!(
-            policy.check(&busy, at("2026-12-18T12:20:00Z")),
+            policy.check(&busy, at("2026-12-18T12:20:00Z"), false),
             Err(Hold::HourFull)
         );
-        assert_eq!(policy.check(&busy, at("2026-12-18T12:31:00Z")), Ok(()));
+        // The hourly cap holds breaking news too.
         assert_eq!(
-            policy.check(&AiredLog::default(), at("2026-12-18T12:00:00Z")),
+            policy.check(&busy, at("2026-12-18T12:20:00Z"), true),
+            Err(Hold::HourFull)
+        );
+        assert_eq!(policy.check(&busy, at("2026-12-18T12:31:00Z"), false), Ok(()));
+        assert_eq!(
+            policy.check(&AiredLog::default(), at("2026-12-18T12:00:00Z"), false),
             Ok(())
         );
         std::fs::remove_dir_all(dir).unwrap();

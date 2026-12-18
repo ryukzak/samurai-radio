@@ -174,7 +174,7 @@ mod tests {
             "volume@drive=volume=2.5,asoftclip=type=atan:threshold=0.7,volume@trim=volume=0.57143",
             "acrusher@grit=bits=10:samples=1:mix=0.25",
             "vibrato=f=0.6:d=0.012",
-            "weights=1 0.25 0.15 0.012 0.5 0.012",
+            "weights=1 0.25 0.15 0.0084 0.35 0.012",
             "duration=first",
         ] {
             assert!(g.contains(part), "{part} not in {g}");
@@ -201,7 +201,7 @@ mod tests {
             [
                 "highpass@lc1 f 400",
                 "highpass@lc2 f 400",
-                "amix@mix weights 1 0.25 0.15 0.024 0.5 0.012",
+                "amix@mix weights 1 0.25 0.15 0.024 0.35 0.012",
             ]
         );
         let mut sat = old.clone();

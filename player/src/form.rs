@@ -420,6 +420,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn breaking_skips_gap_is_a_toggle_on_the_player_tab() {
+        let dir = temp_dir("form-breaking");
+        let mut f = form_in(&dir);
+        while f.selected().unwrap().0.key != "breaking_skips_gap" {
+            f.key(FormKey::Down);
+        }
+        let (s, v) = f.selected().unwrap();
+        assert_eq!(s.label, "Breaking news skips the minimum gap");
+        assert_eq!(s.group.as_deref(), Some(crate::player_settings::ON_AIR));
+        assert_eq!(v, SettingValue::Bool(true));
+        assert_eq!(
+            f.key(FormKey::Enter),
+            FormOut::Changed {
+                track: "player".into(),
+                key: "breaking_skips_gap".into()
+            }
+        );
+        assert_eq!(file(&dir, "player"), "breaking_skips_gap = false\n");
+        let p = crate::player_settings::PlayerSettings::from_config(
+            &crate::player_settings::descriptor(),
+            f.config("player").unwrap(),
+        );
+        assert!(!p.breaking_skips_gap);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn sliders_step_and_save_at_once() {
         let dir = temp_dir("form-sliders");
         let mut f = form_in(&dir);
@@ -431,11 +458,11 @@ pub(crate) mod tests {
                 key: "hiss".into()
             }
         );
-        assert_eq!(file(&dir, "player"), "hiss = 0.55\n");
+        assert_eq!(file(&dir, "player"), "hiss = 0.4\n");
         f.key(FormKey::Left);
         f.key(FormKey::Left);
-        assert_eq!(file(&dir, "player"), "hiss = 0.45\n");
-        assert_eq!(f.note(Instant::now()), Some("Hiss = 0.45"));
+        assert_eq!(file(&dir, "player"), "hiss = 0.3\n");
+        assert_eq!(f.note(Instant::now()), Some("Hiss = 0.30"));
         // Band low cut: whole Hz, kept within 200–500.
         f.key(FormKey::Down);
         f.key(FormKey::Down);

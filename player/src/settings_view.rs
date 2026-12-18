@@ -125,6 +125,14 @@ pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, n
             let selected = order.get(form.row).copied();
             let mut lines: Vec<Line> = vec![];
             let mut selected_line = 0;
+            // The label column fits the longest label (26 at least).
+            let label_w = descriptor
+                .settings
+                .iter()
+                .map(|s| s.label.chars().count())
+                .max()
+                .unwrap_or(0)
+                .clamp(26, 40);
             if let Some(why) = broken {
                 lines.push(Line::from(Span::styled(
                     format!("config file unreadable, showing defaults: {why}"),
@@ -165,7 +173,7 @@ pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, n
                     }
                     let marker = if is_selected { "▸ " } else { "  " };
                     lines.push(Line::from(vec![
-                        Span::styled(format!("{marker}{:<26}", s.label), row_style),
+                        Span::styled(format!("{marker}{:<label_w$}", s.label), row_style),
                         Span::styled(
                             format!(" {:<width$} ", control(s, &v, editing), width = SLIDER),
                             row_style,
@@ -350,7 +358,7 @@ mod tests {
             " Voice ",
             "Radio sound",
             "▸ Hiss",
-            "0.55",
+            "0.40",
             "live",
             "Band low cut",
             "300 Hz",
@@ -365,14 +373,15 @@ mod tests {
             "Fade time",
             "0.7 s",
             "Hiss: Pink tube-radio hiss",
-            "default 0.50 · heard at once",
-            "Hiss = 0.55",
+            "default 0.35 · heard at once",
+            "Hiss = 0.40",
+            "Breaking news skips the minimum gap",
             "←/→ change",
         ] {
             assert!(s.contains(part), "missing {part:?} in\n{s}");
         }
-        // Hiss at 0.55: the knob just past the middle.
-        assert!(s.contains("━━━━━━━━━━━●─────────"), "{s}");
+        // Hiss at 0.40: the knob at 8 of 20.
+        assert!(s.contains("━━━━━━━━●────────────"), "{s}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -407,7 +416,7 @@ mod tests {
     fn a_short_terminal_scrolls_to_the_selection() {
         let dir = temp_dir("view-scroll");
         let mut form = form_in(&dir);
-        for _ in 0..12 {
+        for _ in 0..13 {
             form.key(FormKey::Down);
         }
         let s = screen_of(&form, &station(), 100, 22);

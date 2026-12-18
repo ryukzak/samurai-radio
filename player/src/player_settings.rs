@@ -45,7 +45,7 @@ pub fn descriptor() -> Descriptor {
             "hiss",
             "Hiss",
             RADIO_SOUND,
-            0.5,
+            0.35,
             (0., 1., 0.05),
             None,
             true,
@@ -55,7 +55,7 @@ pub fn descriptor() -> Descriptor {
             "crackle",
             "Crackle",
             RADIO_SOUND,
-            0.5,
+            0.35,
             (0., 1., 0.05),
             None,
             true,
@@ -146,6 +146,11 @@ pub fn descriptor() -> Descriptor {
             false,
             "Counted over the last 60 minutes from aired/.",
         )),
+        json!({
+            "key": "breaking_skips_gap", "label": "Breaking news skips the minimum gap",
+            "group": ON_AIR, "type": "bool", "default": true, "live": true,
+            "help": "A breaking segment airs without waiting out the min gap (it still counts toward the hourly cap).",
+        }),
         whole(number(
             "duck_level",
             "Music under a jingle",
@@ -189,6 +194,8 @@ pub struct PlayerSettings {
     pub radio: RadioSound,
     pub min_gap_minutes: f64,
     pub max_per_hour: u32,
+    /// Breaking segments ignore `min_gap_minutes` (not `max_per_hour`).
+    pub breaking_skips_gap: bool,
     /// The music's level under a jingle, 0–1.
     pub duck_level: f64,
     pub fade_seconds: f64,
@@ -252,6 +259,10 @@ impl PlayerSettings {
             },
             min_gap_minutes: n("min_gap_minutes"),
             max_per_hour: n("max_per_hour").round().max(1.) as u32,
+            breaking_skips_gap: d
+                .get("breaking_skips_gap")
+                .and_then(|s| c.value(s).as_bool())
+                .unwrap_or(true),
             duck_level: n("duck_level") / 100.,
             fade_seconds: n("fade_seconds"),
             air_mode: match text("air_mode").as_str() {
@@ -324,10 +335,13 @@ mod tests {
         assert_eq!(s.max_per_hour, 8);
         assert_eq!(s.air_mode, AirMode::Manual, "manual first");
         assert_eq!(s.news_repo, "");
+        assert_eq!((s.radio.hiss, s.radio.crackle), (0.35, 0.35), "quieter noise");
+        assert!(s.breaking_skips_gap, "breaking news skips the gap by default");
         let mut table = toml::Table::new();
         table.insert("hiss".into(), toml::Value::Float(0.9));
         table.insert("duck_level".into(), toml::Value::Integer(40));
         table.insert("low_cut".into(), toml::Value::Integer(9000));
+        table.insert("breaking_skips_gap".into(), toml::Value::Boolean(false));
         let c = Config {
             path: Default::default(),
             table,
@@ -336,5 +350,6 @@ mod tests {
         assert_eq!(s.radio.hiss, 0.9);
         assert_eq!(s.duck_level, 0.4);
         assert_eq!(s.radio.low_cut, 500., "kept in range");
+        assert!(!s.breaking_skips_gap);
     }
 }
