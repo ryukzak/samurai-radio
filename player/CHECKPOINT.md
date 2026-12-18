@@ -1,3 +1,107 @@
+# Player: checkpoint SMALL, merged with master `85af946` (P3d + PT on top of ROLL + HOTFIX)
+
+Branch `track/player-small`. `git merge master` (85af946), conflicts resolved in `timeline.rs`, `ui.rs`,
+`studio_view.rs`, `jingles.rs`, `studio.rs`, `mouse.rs`, `headless.rs`, `Makefile`, `CHECKPOINT.md`. Changed:
+`player/` only.
+
+## Run it
+
+```
+cd /Users/samurai/src/samurai-radio-wt/player-small/player && make demo-small            # out loud, stand-in voice worker
+cd /Users/samurai/src/samurai-radio-wt/player-small/player && make demo-small-headless   # silent: tests + fake worker status check
+```
+
+## How the two sides were joined
+
+- **Both sides kept.** From P3d/PT: `timeline::Progress`, row identities and pick by identity, kind badges, aired
+  marks, PT written/voiced ages, pending writes, row drag, `plan_at`. From ROLL: the NOW position line. From
+  HOTFIX: air-now on an unvoiced jingle waits and airs once voiced. From SMALL: the volume slider, double-click
+  play, the voice-queue labels and badge, and the `ready to air` LOG line.
+- `timeline::Progress` now carries SMALL's voice queue: `{ voice: voicing::Queue, writing, failed }`. A row's state
+  is `writing…` (regenerate) first, then the queue's label (`⠋ voicing 14 s (≈35 s)` / `voiced 0:12` /
+  `queued #2` / `voice failed: …` / `text only - press v`). P3d's `failed (see LOG)` is still shown for a
+  regenerate that failed. Being voiced again (R) now shows over the old audio, as P3d did.
+- Wording: P3d said `ready 0:02` and SMALL said `voiced 0:02`. The merge uses `voiced`, so P3d's tests now expect
+  `voiced 0:02`. `ready to air: <title>` stays the LOG line.
+- `Target::TimelineRow` has both P3d's `id` and SMALL's `episode`. `Drag` has both `Volume` and `Row`.
+- Studio list: the state column is 31 wide, so `voice failed: see the voice log` fits. This also fixes an
+  off-by-one in the column sum (the last column was cut by one cell).
+
+## The two fixes asked for
+
+1. **A double-clicked scheduled jingle airs once.** A voiced jingle airs now and its schedule entry is removed (if
+   the station refuses because it is busy, the entry stays). A jingle that is not voiced yet has its own entry moved
+   to now ("now (when voiced)"), so HOTFIX's wait-and-air finds it and adds no second row. The studio's SCHEDULE
+   rows follow the same rule on a double-click. Tests: `ui::double_click_on_a_jingle_row_airs_it_or_waits_for_its_voice`
+   (unvoiced: one entry, same `n`, moved to now; voiced after-track: entry gone) and the new
+   `ui::double_click_on_a_voiced_timed_jingle_airs_it_once`.
+2. **The header badge shows only while the worker's state is `working`.** `VoiceWorker.working` /
+   `Queue.working`. An idle, stopped or missing worker means no badge, even while a `v` render runs (that render
+   still shows `⠋ voicing …` in its row). Test: `voicing::tests::without_a_worker_...` (a `v` render with no worker
+   and with an idle worker: no badge).
+
+## How it was tested (real output)
+
+- `make test`: 186 lib tests plus all integration suites green. `cargo fmt --check` and
+  `cargo clippy --all-targets -- -D warnings` are clean.
+- `make demo-small-headless`: 14 SMALL tests pass, and the fake worker's status files and segments give
+  `7 files checked, 0 errors`.
+- tmux at 170x60, `make demo-small AO=null`, fake writer and voice, no voice model. Rows are cut.
+
+The badge while the worker works, the slider, and the PT/P3d columns:
+```
+║ SAMURAI RADIO   ▶ Episode 80: Nicolas Tilly    off air    MANUAL    🎙 voicing 1 · 2 waiting                                             vol ▕██░░░░░░░░▏ 15   17:47:19 ║
+│ ▸  BREAKING            Merge track/player i… ✎ 13:10           queued #1                       │
+│    BREAKING            Release               ✎ 11:00           ⠹ voicing 2 s                   │
+│    ROUTINE·station id  fx-003-station-id     ✎ 11:00           queued #2                       │
+```
+A slider click on the 7th cell, a drag to the end, then a click on the 5th cell:
+```
+                   vol ▕███████░░░▏ 70   17:47:28 ║
+                   vol ▕██████████▏ 100  17:47:29 ║
+                   vol ▕█████░░░░░▏ 50   17:47:30 ║
+```
+A double-click on the timeline row `#79 Corticyte (4:00:00)` plays it now:
+```
+┃17:47   #80 Nicolas Tilly · played 24:15–24:30                        ┃
+┃17:47 ▶ #79 Corticyte · PLAYING 0:01 / 4:00:00                     [+]┃
+```
+`fx-003-station-id` scheduled in 5 min, not voiced yet (`queued #1`). A double-click moves its entry to now
+(SCHEDULE stays at 1), and it waits for its voice:
+```
+│ ▸ at 17:47 (now)          ROUTINE·station id  fx-003-station-id         ⠸ voicing 3 s (≈12 s)  │
+┃17:47 ▸ ♪  ROUTINE·station id  fx-003-station-id · ⠸ voicing 3 s (≈[+]┃
+│ 17:47:46 waiting for fx-003-station-id to be voiced (v)              │
+```
+Once it is voiced it airs once. SCHEDULE is 0 and the badge is gone (the worker is idle):
+```
+║ SAMURAI RADIO   ▶ Episode 79: Corticyte    off air    MANUAL                                                                            vol ▕█████░░░░░▏ 50   17:48:06 ║
+││ SCHEDULE (0)                                                                                   │
+┃17:47   ROUTINE·station id “(fake voice) fx-003-station-id” · schedule┃
+│ 17:47:56 ready to air: fx-003-station-id                             │
+│ 17:47:56 break-in for fx-003-station-id                              │
+│ 17:48:01 aired fx-003-station-id                                     │
+```
+Scheduled again in 5 min, now voiced. A double-click airs it now and removes the entry:
+```
+││ SCHEDULE (0)                                                                                   │
+│ 17:49:03 break-in for fx-003-station-id                              │
+│ 17:49:03 air now: fx-003-station-id                                  │
+```
+
+Note on the tmux check: in tmux, a double-click sent as SGR bytes right after the schedule dialog's Enter, with
+press and release in one `send-keys` write, was sometimes read as keys (an `e` opened the EDIT dialog). Sent as
+separate writes, it worked every time. The rig tests (same code path) pass. This looks like a tmux input artifact,
+not a player bug, but a real-mouse check is worth a minute.
+
+## Decisions needed
+
+- The `voiced` vs `ready` wording (the merge uses `voiced 0:02`).
+- Enter / `▶ air` on a picked scheduled timeline row still airs it without removing its entry (only the double-click
+  does). Should Enter do the same?
+
+---
+
 # Player: checkpoint SMALL (volume slider, double-click plays, the voice queue on screen)
 
 Branch `track/player-small` (its own worktree), **rebased onto master `8cf6e6a`** (after `track/player-roll` and

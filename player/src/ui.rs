@@ -1483,6 +1483,42 @@ mod tests {
         println!("  -> air now: station-id ({} outs)", outs.len());
     }
 
+    #[test]
+    fn double_click_on_a_voiced_timed_jingle_airs_it_once() {
+        println!("double-click on a voiced jingle planned at a time:");
+        let mut r = rig("dbl-timed");
+        let dirs = r.ui.studio.dirs.clone();
+        let j =
+            r.ui.studio
+                .list
+                .iter()
+                .find(|j| j.title == "written by hand")
+                .expect("the hand-written jingle")
+                .clone();
+        crate::jingles::tests::voice(&dirs, &j.id);
+        r.ui.studio.refresh();
+        let entries = |r: &Rig| {
+            r.ui.station
+                .schedule
+                .entries
+                .iter()
+                .filter(|e| e.jingle == j.key)
+                .count()
+        };
+        assert_eq!(entries(&r), 1, "planned at a time");
+        let (x, y) = r.locate("♪  NEWS  written by hand · voiced");
+        assert!(r.click(x, y).is_empty(), "a single click only picks");
+        let outs = r.double(x, y);
+        assert!(
+            outs.iter()
+                .any(|o| matches!(o, Out::Log(v) if v["event"] == "air_now")),
+            "{outs:?}"
+        );
+        assert!(says(&r.ui, "air now: written by hand"));
+        assert_eq!(entries(&r), 0, "aired now, not again at its time");
+        println!("  -> air now: written by hand, its planned airing removed");
+    }
+
     /// The contract's voice status fixture, made fresh and pointed at
     /// `current` (None: idle).
     fn voice_status(home: &Path, current: Option<&str>, last: f64, failed: u64) {
