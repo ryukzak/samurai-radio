@@ -7,7 +7,8 @@
 #      Hugging Face, private keys). The patterns match the real token lengths, so the obviously
 #      fake test token in writer/tests is not a hit. gitleaks (CI job "secrets") is the full scan.
 #   5. warnings only: absolute home-directory paths (/Users/<name>/) in tracked files.
-# Exit 1 on any finding in 1-4.
+#   6. the Rust toolchain pin: every `toolchain:` in .github/workflows is rust-toolchain.toml's channel.
+# Exit 1 on any finding in 1-4 and 6.
 set -eu
 cd "$(dirname "$0")/.."
 MAX_MB=${MAX_MB:-5}
@@ -44,5 +45,12 @@ if [ -n "$hits" ]; then echo "$hits" | sed 's/^/   FAIL /'; rc=1; else echo "   
 echo "5. absolute home paths (warning only)"
 homes=$(git grep -nIE '/Users/[a-z][a-z0-9_-]*/|/home/[a-z][a-z0-9_-]*/' -- . ':!ci/*' | cut -c1-160 || true)
 if [ -n "$homes" ]; then echo "$homes" | sed 's/^/   WARN /'; else echo "   ok"; fi
+
+echo "6. toolchain pin (rust-toolchain.toml = .github/workflows toolchain:)"
+pin=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+off=$(grep -n 'toolchain:' .github/workflows/*.yml | grep -v "toolchain: \"$pin\"" || true)
+if [ -z "$pin" ]; then echo "   FAIL no channel in rust-toolchain.toml"; rc=1
+elif [ -n "$off" ]; then echo "$off" | sed "s/^/   FAIL (pin $pin) /"; rc=1
+else echo "   ok ($pin)"; fi
 
 exit $rc

@@ -41,8 +41,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.100.1" # = rust-toolchain.toml
           components: rustfmt
       - name: cargo fmt --check
         working-directory: ${{ matrix.crate }}
@@ -63,8 +64,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.100.1" # = rust-toolchain.toml
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
@@ -96,7 +98,9 @@ jobs:
           persist-credentials: false
           # writer's `make test` reads this repo's own git history (git-news --repo ..).
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1" # = rust-toolchain.toml
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ${{ matrix.crate }} -> target
@@ -127,6 +131,42 @@ jobs:
       - name: Test
         working-directory: ${{ matrix.crate }}
         run: ${{ matrix.test }}
+
+  # The station end to end (make demo-g3, make demo-e2e): station.sh against fake binaries, then a
+  # merge into a throwaway master becoming news on the air (real player and writer, stub voice,
+  # mpv silent). macOS: the player needs mpv, and the e2e stub voice uses BSD stat.
+  integration:
+    name: integration (g3, e2e)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1" # = rust-toolchain.toml
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            player -> target
+            writer -> target
+          key: integration
+      - name: Install mpv and ffmpeg
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew install mpv ffmpeg && mpv --version | head -n 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install jsonschema (for contracts/validate.py)
+        run: python3 -m pip install jsonschema
+      - name: g3 + e2e (ci/run.sh integration)
+        run: ci/run.sh integration
+      - name: Logs
+        if: failure()
+        run: tail -n 200 .ci-logs/g3.log .ci-logs/e2e.log || true
 
   deny:
     name: cargo-deny ${{ matrix.checks }} (${{ matrix.crate }})
@@ -222,7 +262,7 @@ jobs:
   ci-ok:
     name: CI ok
     if: always()
-    needs: [fmt, clippy, test, deny, contracts, shell, actionlint, hygiene, secrets]
+    needs: [fmt, clippy, test, integration, deny, contracts, shell, actionlint, hygiene, secrets]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

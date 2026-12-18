@@ -49,6 +49,11 @@ count_is() { [ "$(grep -c -- "$1" "$2" 2>/dev/null || true)" -ge "$3" ]; }
 event() { grep "\"event\":\"$1\"" "$OUT" | grep -- "${2:-}" || true; }
 # shellcheck disable=SC2329 # invoked through wait_for
 has_event() { [ -n "$(event "$1" "${2:-}")" ]; }
+# played SECONDS: the music's position has reached SECONDS.
+# shellcheck disable=SC2329 # invoked through wait_for
+played() {
+  event position | sed -n 's/.*"seconds" *: *\([0-9.]*\).*/\1/p' | awk -v s="$1" '$1 >= s { f = 1 } END { exit !f }'
+}
 field() { sed -n "s/.*\"$1\" *: *\"\([^\"]*\)\".*/\1/p" | head -n 1; }
 num() { sed -n "s/.*\"$1\" *: *\([0-9.]*\).*/\1/p" | head -n 1; }
 epoch() { date -u -j -f '%Y-%m-%dT%H:%M:%S' "$(printf '%.19s' "$1")" +%s 2>/dev/null || date -u -d "$1" +%s; }
@@ -120,7 +125,8 @@ SPID=$!
 wait_for 20 "player started" has_event started
 wait_for 10 "station state" has "$C1" "$H/state/station.json"
 step "on air" "station up, master $(printf '%.7s' "$C1"), player pid $(cat "$H/state/station.player.pid"), manual mode"
-sleep 4
+# Some music played (a spot worth saving and resuming 3 s early): wait for it, not for a fixed time.
+wait_for 30 "4 s of music" played 4
 
 # --- 2. a merge into master ------------------------------------------------------------------------------------
 g checkout -q -b track/e2e-demo

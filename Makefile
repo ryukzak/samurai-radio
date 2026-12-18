@@ -30,7 +30,8 @@ demo-%:
 	done; echo "no demo-$* target yet"; exit 1
 
 # CI, locally: the same checks as .github/workflows/ci.yml (fmt, clippy -D warnings, build, test,
-# cargo-deny per crate; contracts; shellcheck; actionlint; publishing hygiene; gitleaks).
+# cargo-deny per crate; integration g3 + e2e; contracts; shellcheck; actionlint; publishing hygiene;
+# gitleaks).
 # Prints PASS/FAIL/SKIP per check; missing tools SKIP (STRICT=1 fails instead). Logs: .ci-logs/
 ci:  ## run every CI check locally before pushing
 	@ci/run.sh all
@@ -38,7 +39,7 @@ ci:  ## run every CI check locally before pushing
 demo-ci:  ## CI milestone demo: the full local CI run (same as make ci)
 	@ci/run.sh all
 
-ci-%:  ## one part: ci-player|ci-writer|ci-voice|ci-contracts|ci-shell|ci-actions|ci-hygiene|ci-secrets
+ci-%:  ## one part: ci-player|ci-writer|ci-voice|ci-integration|ci-contracts|ci-shell|ci-actions|ci-hygiene|ci-secrets
 	@ci/run.sh $*
 
 # Install (also what the Homebrew formula runs): the three crates --release, the `samurai-radio`
