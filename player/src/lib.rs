@@ -12,4 +12,5 @@ pub mod playlist;
 pub mod segments;
 pub mod settings;
 pub mod state;
+pub mod station;
 pub mod tui;
