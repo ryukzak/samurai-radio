@@ -11,7 +11,7 @@ FIXTURE_REPOS := HealthSamurai/hyper-fhir-studio,HealthSamurai/aidbox-docs,Healt
 NEWS_REPO ?= $(abspath $(shell git rev-parse --path-format=absolute --git-common-dir)/..)
 NEWS_OUT  ?= target/demo-news-text
 
-.PHONY: build test demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline demo-t1-offline-all fixtures clean
+.PHONY: build test demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline demo-t1-offline-all fixtures clean
 build:
 	cargo build --release --quiet
 
@@ -25,8 +25,15 @@ test: build
 	python3 ../contracts/validate.py target/test-news
 	python3 ../contracts/validate.py target/test-watch
 	python3 ../contracts/validate.py target/test-t3/routine target/test-t3/retro target/test-t3b/weather-out
+	python3 ../contracts/validate.py target/test-t3c/singles/out target/test-t3c/roundup/out
 	$(BIN) --home target/test-home retro --period week --repo .. --out-dir target/test-news --offline >/dev/null
 	python3 ../contracts/validate.py target/test-news
+
+# T3c: the merge news after a station restart (git-news --since-commit <sha> --air-asap) on a
+# throwaway repo with 4 merges and a tag, then `polish` of a hand-written draft by the real claude
+# (OFFLINE=1: template words and a stub claude). Never touches ~/.samurai-radio or the repo.
+demo-t3c: build
+	./demo_t3c.sh $(abspath $(BIN)) $(OFFLINE)
 
 # T3b: one config.toml, live. Migrates an old-style throwaway home (writer.toml + config/*.toml)
 # into a self-documented config.toml, shows the worker reloading it within a second (in-place
