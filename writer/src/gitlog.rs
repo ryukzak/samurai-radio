@@ -3,10 +3,10 @@
 //! Only committed history and refs are read (log, for-each-ref, reflog, worktree list); the
 //! working tree and the index are never looked at.
 
+use crate::people::{self, Person};
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Duration, Utc};
 use sha2::{Digest, Sha256};
-use crate::people::{self, Person};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -139,7 +139,10 @@ struct Commit {
 }
 
 /// Raw (name, email, commits) of the commits' authors and co-authors, plus `extra` with 0.
-fn contributions(commits: &[Commit], extra: Option<&(String, String)>) -> Vec<(String, String, usize)> {
+fn contributions(
+    commits: &[Commit],
+    extra: Option<&(String, String)>,
+) -> Vec<(String, String, usize)> {
     let mut v: Vec<(String, String, usize)> = Vec::new();
     for c in commits {
         for (n, e) in std::iter::once(&c.author).chain(c.co.iter()) {
@@ -225,7 +228,10 @@ impl Repo {
     }
 
     /// `.mailmap` for "Name <email>" contacts (co-authors; `%aN`/`%aE` already do authors).
-    fn mailmap(&self, contacts: &[(String, String)]) -> HashMap<(String, String), (String, String)> {
+    fn mailmap(
+        &self,
+        contacts: &[(String, String)],
+    ) -> HashMap<(String, String), (String, String)> {
         let mut m = HashMap::new();
         let args: Vec<String> = contacts
             .iter()
@@ -322,10 +328,7 @@ impl Repo {
                 ts: ts.with_timezone(&Utc),
                 subject: f[6].to_string(),
                 author: (f[3].trim().to_string(), f[4].trim().to_string()),
-                co: f[5]
-                    .split(RS)
-                    .filter_map(people::parse_contact)
-                    .collect(),
+                co: f[5].split(RS).filter_map(people::parse_contact).collect(),
             });
         }
         let co: Vec<(String, String)> = v.iter().flat_map(|c| c.co.iter().cloned()).collect();
@@ -543,7 +546,11 @@ impl Repo {
             ts,
             score: 0,
             commits: vec![],
-            people: self.people(&contributions(&merged, Some(&c.author))),
+            // The merger is credited only when nobody else is (all bots, or an empty merge).
+            people: match self.people(&contributions(&merged, None)) {
+                p if p.is_empty() => self.people(&contributions(&[], Some(&c.author))),
+                p => p,
+            },
             pr,
         })
     }
@@ -566,7 +573,11 @@ impl Repo {
                 continue;
             };
             // Annotated: the tagger; light: the commit's author.
-            let (n, e) = if f[3].is_empty() { (f[5], f[6]) } else { (f[3], f[4]) };
+            let (n, e) = if f[3].is_empty() {
+                (f[5], f[6])
+            } else {
+                (f[3], f[4])
+            };
             let who = (
                 n.trim().to_string(),
                 e.trim().trim_matches(['<', '>']).to_string(),
@@ -793,6 +804,15 @@ mod tests {
             Some("feature/seek")
         );
         assert_eq!(merged_branch_name("Add thing"), None);
+    }
+
+    #[test]
+    fn pr_numbers() {
+        assert_eq!(
+            pr_number("Merge pull request #12 from me/feature/seek"),
+            Some(12)
+        );
+        assert_eq!(pr_number("Merge track/voice: x"), None);
     }
 
     #[test]

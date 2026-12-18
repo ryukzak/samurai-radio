@@ -177,7 +177,10 @@ fn type_name(v: &toml::Value) -> &'static str {
 
 /// `[writer.people]`: `aliases = { ryukzak = "Alex" }` (or a sub-table) and
 /// `never_name = ["someone@example.com"]`. Names come only from here and the data.
-fn people_of(v: &toml::Value, warnings: &mut Vec<String>) -> Result<crate::people::PeopleCfg, String> {
+fn people_of(
+    v: &toml::Value,
+    warnings: &mut Vec<String>,
+) -> Result<crate::people::PeopleCfg, String> {
     let t = v
         .as_table()
         .ok_or("writer.people: want a table ([writer.people])")?;
@@ -548,5 +551,28 @@ mod tests {
             let v: toml::Value = toml::Value::try_from(s["default"].clone()).unwrap();
             check(k, *kind, &v).unwrap();
         }
+    }
+
+    #[test]
+    fn people_table() {
+        let b = WatchSettings::default();
+        let t: toml::Table =
+            "[people]\naliases = { kenji_s = \"Ken\" }\nnever_name = [\"x@y.z\"]\nfoo = 1\n"
+                .parse()
+                .unwrap();
+        let (s, w) = from_table(&t, &b).unwrap();
+        assert_eq!(
+            s.people.aliases,
+            vec![("kenji_s".to_string(), "Ken".to_string())]
+        );
+        assert_eq!(s.people.never_name, vec!["x@y.z".to_string()]);
+        assert_eq!(
+            w,
+            vec!["writer.people.foo: unknown key, ignored".to_string()]
+        );
+        let bad: toml::Table = "[people]\nnever_name = \"x\"\n".parse().unwrap();
+        assert!(from_table(&bad, &b).is_err());
+        let bad: toml::Table = "[people]\naliases = { a = 1 }\n".parse().unwrap();
+        assert!(from_table(&bad, &b).is_err());
     }
 }

@@ -319,7 +319,10 @@ fn template_roundup(events: &[GitEvent], clock: &Clock, crew: &[String]) -> Stri
     } else {
         format!(
             " ... {}",
-            crate::people::credit(crew, &events.iter().map(|e| e.id.as_str()).collect::<String>())
+            crate::people::credit(
+                crew,
+                &events.iter().map(|e| e.id.as_str()).collect::<String>()
+            )
         )
     };
     format!(

@@ -90,10 +90,23 @@ pub fn is_bot(name: &str, email: &str) -> bool {
         return true;
     }
     let ai = AI_NAMES.contains(&n.as_str())
-        || AI_NAMES
-            .iter()
-            .any(|a| n.starts_with(&format!("{a} ")) && n.split_whitespace().count() <= 4
-                && n.split_whitespace().skip(1).all(|w| w.chars().any(|c| c.is_ascii_digit()) || ["opus", "sonnet", "haiku", "code", "agent", "assistant", "ai"].contains(&w)));
+        || AI_NAMES.iter().any(|a| {
+            n.starts_with(&format!("{a} "))
+                && n.split_whitespace().count() <= 4
+                && n.split_whitespace().skip(1).all(|w| {
+                    w.chars().any(|c| c.is_ascii_digit())
+                        || [
+                            "opus",
+                            "sonnet",
+                            "haiku",
+                            "code",
+                            "agent",
+                            "assistant",
+                            "ai",
+                        ]
+                        .contains(&w)
+                })
+        });
     ai && (e.is_empty() || e.contains("noreply") || e.contains("no-reply"))
 }
 
@@ -108,13 +121,18 @@ pub fn looks_real(name: &str) -> bool {
         return true;
     }
     let first = n.chars().next().unwrap_or(' ');
-    first.is_uppercase() && n.chars().all(|c| c.is_alphabetic() || c == '-' || c == '\'')
+    first.is_uppercase()
+        && n.chars()
+            .all(|c| c.is_alphabetic() || c == '-' || c == '\'')
 }
 
 fn capital_word(w: &str) -> String {
     let mut c = w.chars();
     match c.next() {
-        Some(f) => f.to_uppercase().chain(c.flat_map(char::to_lowercase)).collect(),
+        Some(f) => f
+            .to_uppercase()
+            .chain(c.flat_map(char::to_lowercase))
+            .collect(),
         None => String::new(),
     }
 }
@@ -192,7 +210,9 @@ pub fn parse_contact(s: &str) -> Option<(String, String)> {
         return None;
     }
     match (s.find('<'), s.rfind('>')) {
-        (Some(a), Some(b)) if b > a => Some((s[..a].trim().to_string(), s[a + 1..b].trim().to_string())),
+        (Some(a), Some(b)) if b > a => {
+            Some((s[..a].trim().to_string(), s[a + 1..b].trim().to_string()))
+        }
         _ => Some((s.to_string(), String::new())),
     }
 }
@@ -258,7 +278,7 @@ pub fn gather(raw: &[(String, String, usize)], best: &HashMap<String, String>) -
         }
     }
     // Stable: equal counts keep their order.
-    v.sort_by(|a, b| b.commits.cmp(&a.commits));
+    v.sort_by_key(|p| std::cmp::Reverse(p.commits));
     v
 }
 
@@ -278,7 +298,9 @@ pub fn credit(names: &[String], seed: &str) -> String {
         return String::new();
     }
     let who = crew_phrase(names);
-    let h = seed.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
+    let h = seed
+        .bytes()
+        .fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
     match h % 5 {
         0 => format!("Hats off to {who}!"),
         1 => format!("That fine work comes from {who}."),
@@ -311,8 +333,16 @@ pub fn crew_rule(names: &[String]) -> String {
          you may credit an item's person in its sentence; not every sentence; never invent other \
          names.",
         shown.join(", "),
-        if names.len() > CREW_MAX { " (and others)" } else { "" },
-        if names.len() > CREW_MAX { ", then \"and friends\"" } else { "" },
+        if names.len() > CREW_MAX {
+            " (and others)"
+        } else {
+            ""
+        },
+        if names.len() > CREW_MAX {
+            ", then \"and friends\""
+        } else {
+            ""
+        },
     )
 }
 
@@ -352,10 +382,20 @@ impl Namer {
     /// The spoken name of one person (`None`: never_name, or nothing speakable).
     pub fn spoken(&self, p: &Person) -> Option<String> {
         let first = first_name(&p.name).unwrap_or_default();
-        if self.cfg.never_name.iter().any(|k| self.matches(p, &first, k)) {
+        if self
+            .cfg
+            .never_name
+            .iter()
+            .any(|k| self.matches(p, &first, k))
+        {
             return None;
         }
-        if let Some((_, alias)) = self.cfg.aliases.iter().find(|(k, _)| self.matches(p, &first, k)) {
+        if let Some((_, alias)) = self
+            .cfg
+            .aliases
+            .iter()
+            .find(|(k, _)| self.matches(p, &first, k))
+        {
             let a = alias.trim();
             return (!a.is_empty()).then(|| a.to_string());
         }
@@ -415,10 +455,10 @@ impl Namer {
         let mut all: Vec<Person> = Vec::new();
         for e in events {
             for p in self.people(e) {
-                match all
-                    .iter_mut()
-                    .find(|q| q.name.eq_ignore_ascii_case(&p.name) || q.keys.iter().any(|k| p.keys.contains(k)))
-                {
+                match all.iter_mut().find(|q| {
+                    q.name.eq_ignore_ascii_case(&p.name)
+                        || q.keys.iter().any(|k| p.keys.contains(k))
+                }) {
                     Some(q) => q.commits += p.commits.max(1),
                     None => all.push(Person {
                         commits: p.commits.max(1),
@@ -427,7 +467,7 @@ impl Namer {
                 }
             }
         }
-        all.sort_by(|a, b| b.commits.cmp(&a.commits));
+        all.sort_by_key(|p| std::cmp::Reverse(p.commits));
         self.names_of(&all)
     }
 
@@ -442,21 +482,23 @@ impl Namer {
             return hit.clone();
         }
         let login = self.gh_api(&format!("repos/{repo}/pulls/{n}"), ".user.login");
-        let person = login.filter(|l| !l.is_empty() && !is_bot(l, "")).map(|login| {
-            let name = self
-                .gh_api(&format!("users/{login}"), ".name // \"\"")
-                .filter(|n| !n.trim().is_empty() && !n.trim().eq("null"))
-                .unwrap_or_else(|| login.clone());
-            let mut keys = vec![name.to_lowercase()];
-            if !keys.contains(&login.to_lowercase()) {
-                keys.push(login.to_lowercase());
-            }
-            Person {
-                name,
-                keys,
-                commits: 0,
-            }
-        });
+        let person = login
+            .filter(|l| !l.is_empty() && !is_bot(l, ""))
+            .map(|login| {
+                let name = self
+                    .gh_api(&format!("users/{login}"), ".name // \"\"")
+                    .filter(|n| !n.trim().is_empty() && !n.trim().eq("null"))
+                    .unwrap_or_else(|| login.clone());
+                let mut keys = vec![name.to_lowercase()];
+                if !keys.contains(&login.to_lowercase()) {
+                    keys.push(login.to_lowercase());
+                }
+                Person {
+                    name,
+                    keys,
+                    commits: 0,
+                }
+            });
         if let Ok(mut c) = self.cache.lock() {
             c.insert(key, person.clone());
         }
@@ -513,7 +555,10 @@ mod tests {
 
     #[test]
     fn handles_and_emails() {
-        assert_eq!(first_name("giga.bidze@example.com").as_deref(), Some("Giga"));
+        assert_eq!(
+            first_name("giga.bidze@example.com").as_deref(),
+            Some("Giga")
+        );
         assert_eq!(first_name("ryukzak").as_deref(), Some("Ryukzak"));
         assert_eq!(first_name("ivan_p").as_deref(), Some("Ivan"));
         assert_eq!(first_name("ivanPetrov").as_deref(), Some("Ivan"));
@@ -522,17 +567,29 @@ mod tests {
             email_handle("12345+octo-cat@users.noreply.github.com").as_deref(),
             Some("octo-cat")
         );
-        assert_eq!(from_handle("12345+octo-cat@users.noreply.github.com").as_deref(), Some("Octo"));
+        assert_eq!(
+            from_handle("12345+octo-cat@users.noreply.github.com").as_deref(),
+            Some("Octo")
+        );
     }
 
     #[test]
     fn bots_and_ai() {
-        assert!(is_bot("dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com"));
+        assert!(is_bot(
+            "dependabot[bot]",
+            "49699333+dependabot[bot]@users.noreply.github.com"
+        ));
         assert!(is_bot("renovate-bot", ""));
-        assert!(is_bot("github-actions", "41898282+github-actions@users.noreply.github.com"));
+        assert!(is_bot(
+            "github-actions",
+            "41898282+github-actions@users.noreply.github.com"
+        ));
         assert!(is_bot("Claude", "noreply@anthropic.com"));
         assert!(is_bot("Claude Opus 4.5", "noreply@anthropic.com"));
-        assert!(is_bot("Copilot", "175728472+Copilot@users.noreply.github.com"));
+        assert!(is_bot(
+            "Copilot",
+            "175728472+Copilot@users.noreply.github.com"
+        ));
         assert!(!is_bot("Claude Dupont", "claude@dupont.example"));
         assert!(!is_bot("Claude", "claude@dupont.example"));
         assert!(!is_bot("John Talbot", "jt@example.com"));
@@ -547,7 +604,11 @@ mod tests {
             (s("giga.bidze@example.com"), s("giga.bidze@example.com"), 2),
             (s("Ivan Petrov"), s("ivan@example.com"), 1),
             (s("Giga Bidze"), s("giga.bidze@example.com"), 1),
-            (s("dependabot[bot]"), s("x[bot]@users.noreply.github.com"), 9),
+            (
+                s("dependabot[bot]"),
+                s("x[bot]@users.noreply.github.com"),
+                9,
+            ),
         ];
         let p = gather(&raw, &best);
         assert_eq!(p.len(), 2);
@@ -602,13 +663,66 @@ mod tests {
         assert_eq!(crew_phrase(&v(&["A"])), "A");
         assert_eq!(crew_phrase(&v(&["A", "B"])), "A and B");
         assert_eq!(crew_phrase(&v(&["A", "B", "C"])), "A, B and C");
-        assert_eq!(crew_phrase(&v(&["A", "B", "C", "D"])), "A, B, C and friends");
+        assert_eq!(
+            crew_phrase(&v(&["A", "B", "C", "D"])),
+            "A, B, C and friends"
+        );
         assert!(credit(&v(&["Ivan"]), "x").contains("Ivan"));
         assert_eq!(credit(&[], "x"), "");
         let phrasings: std::collections::BTreeSet<String> = (0..20)
             .map(|i| credit(&v(&["Ivan"]), &format!("id-{i}")))
             .collect();
         assert!(phrasings.len() >= 3, "{phrasings:?}");
+    }
+
+    #[test]
+    fn pr_author_from_gh_only_when_online() {
+        use crate::gitlog::{GitEvent, GitKind};
+        let tmp = tempfile::tempdir().unwrap();
+        let gh = tmp.path().join("gh");
+        let log = tmp.path().join("gh.log");
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\necho \"$2\" >> '{}'\ncase \"$2\" in\n  repos/o/r/pulls/7) echo octo-dev ;;\n  \
+                 users/octo-dev) echo 'Octavia Dev' ;;\n  *) exit 1 ;;\nesac\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let e = GitEvent {
+            id: "git-merge-x".into(),
+            kind: GitKind::Merge,
+            subject: "feature/x".into(),
+            title: "t".into(),
+            details: vec![],
+            count: 2,
+            ts: chrono::Utc::now(),
+            score: 90,
+            commits: vec![],
+            // The PR author's own commit (a noreply address with the login) and a reviewer's.
+            people: gather(
+                &[
+                    (s("octo-dev"), s("1+octo-dev@users.noreply.github.com"), 1),
+                    (s("Bob Stone"), s("bob@example.com"), 1),
+                ],
+                &HashMap::new(),
+            ),
+            pr: Some((s("o/r"), 7)),
+        };
+        let mut n = Namer::new(PeopleCfg::default(), true);
+        n.gh_bin = Some(gh.clone());
+        assert_eq!(n.names(&e), vec![s("Octavia"), s("Bob")]);
+        // Asked once per run.
+        assert_eq!(n.names(&e), vec![s("Octavia"), s("Bob")]);
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 2);
+        // Offline: never runs gh.
+        let mut off = Namer::new(PeopleCfg::default(), false);
+        off.gh_bin = Some(gh);
+        assert_eq!(off.names(&e), vec![s("Octo"), s("Bob")]);
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 2);
     }
 
     #[test]

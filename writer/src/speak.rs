@@ -294,7 +294,11 @@ fn latest(g: &[&GitEvent]) -> chrono::DateTime<chrono::Utc> {
 /// Deterministic roundup of several small events (the offline / fallback path), one sentence per
 /// subject, each ending with when its latest event happened; then the main contributors (`crew`,
 /// at most three and friends).
-pub fn template_roundup(events: &[GitEvent], clock: &crate::when::Clock, crew: &[String]) -> String {
+pub fn template_roundup(
+    events: &[GitEvent],
+    clock: &crate::when::Clock,
+    crew: &[String],
+) -> String {
     let parts: Vec<String> = by_subject(events)
         .iter()
         .map(|g| {

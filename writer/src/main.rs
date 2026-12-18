@@ -166,6 +166,22 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// T3d: who the news would credit: each git event with its people's spoken names (config
+    /// [writer.people] applied), then a roundup's crew. Never prints an email.
+    People {
+        /// Repository to read (default: the current directory).
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        /// Look back this far (7d, 24h, 2w or a date).
+        #[arg(long, default_value = "7d")]
+        since: String,
+        /// Instead of --since: the merges and tags after this commit (as git-news --since-commit).
+        #[arg(long)]
+        since_commit: Option<String>,
+        /// Never ask gh for pull request authors.
+        #[arg(long)]
+        offline: bool,
+    },
     /// Print the watch worker's status line from $RADIO_HOME/status/writer.status.json.
     Status,
     /// Show $RADIO_HOME/config.toml as the writer reads it: problems, warnings, and each repo with
@@ -501,6 +517,35 @@ fn run(cli: Cli) -> Result<()> {
         progress::install_signals().context("install signal handler")?;
     }
     match cli.cmd {
+        Cmd::People {
+            repo,
+            since,
+            since_commit,
+            offline,
+        } => {
+            let s = radio_writer::settings::load(&home);
+            let namer = radio_writer::people::Namer::new(s.people.clone(), !offline);
+            let now = Utc::now();
+            let r = radio_writer::gitlog::Repo::open(&repo)?;
+            let events = match since_commit {
+                Some(c) => r.merges_since_commit(&c, now)?,
+                None => r.events(radio_writer::gitlog::parse_since(&since, now)?, now)?,
+            };
+            for e in &events {
+                let names = namer.names(e);
+                println!(
+                    "{:<44} {}",
+                    radio_writer::speak::headline(e),
+                    if names.is_empty() {
+                        "(nobody to name)".to_string()
+                    } else {
+                        names.join(", ")
+                    }
+                );
+            }
+            let crew = namer.crew(&events);
+            println!("roundup crew: {}", radio_writer::people::crew_phrase(&crew));
+        }
         Cmd::Kinds { .. } => {
             let s = radio_writer::settings::load(&home);
             progress::init(true);
