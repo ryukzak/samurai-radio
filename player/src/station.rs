@@ -201,6 +201,13 @@ pub struct Station {
     history_path: Option<PathBuf>,
     /// Recent notes with their time, newest last.
     pub log_lines: VecDeque<(DateTime<Local>, String)>,
+    /// Merge news that airs by itself (G3).
+    pub asap: crate::asap::Asap,
+    next_asap: Instant,
+    /// The segment on air came from a merge news row.
+    asap_on_air: Option<String>,
+    /// "back on air after update abc1234", since when.
+    banner: Option<(String, Instant)>,
 }
 
 /// How many timeline items are kept (across runs).
@@ -259,6 +266,97 @@ impl Station {
             history: vec![],
             history_path: None,
             log_lines: VecDeque::new(),
+            asap: crate::asap::Asap::default(),
+            next_asap: now,
+            asap_on_air: None,
+            banner: None,
+        }
+    }
+
+    /// The same station, remembering which merge news it scheduled in
+    /// `path` (G3).
+    pub fn with_asap(mut self, path: PathBuf) -> Self {
+        self.asap = crate::asap::Asap::load(path, Utc::now());
+        self
+    }
+
+    /// The station asked for a restart (a new build): the music fades out
+    /// over `length`; the caller exits when it is done.
+    pub fn fade_out_for_restart(
+        &mut self,
+        commit: &str,
+        now: Instant,
+        length: Duration,
+    ) -> Vec<Out> {
+        let mut out = vec![];
+        self.pause_at = None;
+        self.fade = Ramp::new(self.fade.at(now), 0., now, length);
+        let text = format!(
+            "update {} is ready: fading out, back in a moment",
+            crate::restart::short(commit)
+        );
+        self.log(
+            &mut out,
+            text,
+            json!({"event": "restart", "commit": commit, "fade_seconds": round2(length.as_secs_f64())}),
+        );
+        out
+    }
+
+    /// Started again after a restart: the music fades in over `length`
+    /// and `banner` shows for [`crate::restart::BANNER_FOR`]. Call before
+    /// [`Station::start`].
+    pub fn back_after_update(
+        &mut self,
+        banner: String,
+        now: Instant,
+        length: Duration,
+    ) -> Vec<Out> {
+        let mut out = vec![];
+        self.fade = Ramp::new(0., 1., now, length);
+        self.banner = Some((banner.clone(), now));
+        self.log(
+            &mut out,
+            banner.clone(),
+            json!({"event": "resumed_after_update", "banner": banner, "fade_in_seconds": round2(length.as_secs_f64())}),
+        );
+        out
+    }
+
+    /// The "back on air after update" line, while it is fresh.
+    pub fn banner(&self, now: Instant) -> Option<&str> {
+        self.banner
+            .as_ref()
+            .filter(|(_, at)| now.saturating_duration_since(*at) < crate::restart::BANNER_FOR)
+            .map(|(t, _)| t.as_str())
+    }
+
+    /// Merge news: schedules what was voiced, refreshes the placeholders.
+    fn asap_tick(&mut self, utc: DateTime<Utc>, out: &mut Vec<Out>) {
+        let mut aired = segments::read_aired(&self.spool.aired).ids;
+        aired.extend(self.done.iter().cloned());
+        let delay = self.settings.asap_delay_seconds;
+        for s in self
+            .asap
+            .plan(&self.dirs, &aired, &mut self.schedule, delay, utc)
+        {
+            let local = s.at.with_timezone(&Local).format("%H:%M:%S");
+            let text = format!("{}: {} at {local}", crate::asap::LABEL, s.title);
+            self.log(
+                out,
+                text,
+                json!({"event": "scheduled", "reason": "asap", "id": s.id, "entry": s.n,
+                       "at": crate::segments::timestamp(s.at), "delay_seconds": delay}),
+            );
+        }
+        if self.asap.refresh_placeholders(&self.dirs, utc) {
+            let rows = self.asap.placeholders.clone();
+            if let Some(first) = rows.first() {
+                self.say(first.clone());
+            }
+            out.push(Out::Log(
+                json!({"event": "merge_news", "placeholders": rows}),
+            ));
         }
     }
 
@@ -628,6 +726,10 @@ impl Station {
     /// segment starts, `segments/` is read.
     pub fn tick(&mut self, now: Instant, utc: DateTime<Utc>) -> Vec<Out> {
         let mut out = vec![];
+        if now >= self.next_asap {
+            self.next_asap = now + SCAN_EVERY;
+            self.asap_tick(utc, &mut out);
+        }
         if self.pause_at.is_some_and(|at| now >= at) {
             self.pause_at = None;
             self.paused_since = Some(Local::now());
@@ -765,6 +867,7 @@ impl Station {
                 Some(j) if !j.voiced() => waiting.push(e.title.clone()),
                 Some(j) => {
                     let item = Self::item_of(j, Some(e.n), false).expect("voiced");
+                    self.asap_on_air = crate::asap::is_asap_entry(&e).then(|| item.id.clone());
                     self.hold = None;
                     self.duck_for(item, now, out);
                     return;
@@ -1079,6 +1182,13 @@ impl Station {
                 completed,
             });
         }
+        let reason = if self.asap_on_air.take().is_some_and(|id| id == item.id) {
+            "asap"
+        } else if item.entry.is_some() {
+            "scheduled"
+        } else {
+            "direct"
+        };
         match &item.ready {
             Some(ready) => {
                 self.done.insert(ready.segment.id.clone());
@@ -1096,12 +1206,17 @@ impl Station {
                         completed,
                     ) {
                         Ok(path) => {
-                            let text = format!("aired {}", ready.segment.id);
+                            let text = if reason == "asap" {
+                                format!("aired {} ({})", ready.segment.id, crate::asap::LABEL)
+                            } else {
+                                format!("aired {}", ready.segment.id)
+                            };
                             self.log(
                                 out,
                                 text,
                                 json!({
                                     "event": "aired",
+                                    "reason": reason,
                                     "id": ready.segment.id,
                                     "file": path.display().to_string(),
                                     "played_seconds": round2(played),
@@ -1923,6 +2038,157 @@ mod tests {
         let out = run(&mut s, t0, 3030, 4000);
         assert!(statics(&out).is_empty());
         assert_eq!(s.music_volume(ms(t0, 4000)), 80.);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// fx-002 made a merge news segment (air_asap in the segment).
+    fn merge_news(dir: &std::path::Path, id: &str) {
+        let mut seg: Value = serde_json::from_slice(
+            &std::fs::read(fixtures().join("fx-002-roundup.segment.json")).unwrap(),
+        )
+        .unwrap();
+        seg["id"] = json!(id);
+        seg["script_id"] = json!(id);
+        seg["priority"] = json!(95);
+        seg["audio"] = json!(format!("{id}.m4a"));
+        seg["air_asap"] = json!(true);
+        std::fs::copy(
+            fixtures().join("fx-002-roundup.m4a"),
+            dir.join(format!("segments/{id}.m4a")),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(format!("segments/{id}.segment.json")),
+            seg.to_string(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn manual_mode_airs_merge_news_3_s_after_it_appears_and_nothing_else() {
+        let Rig { mut s, t0, dir } = manual_rig("asap");
+        let now = at(NOW);
+        assert!(
+            logs(&s.tick(ms(t0, 0), now)).is_empty(),
+            "fx-001 waits (manual)"
+        );
+        merge_news(&dir, "git-merge-abc");
+        let out = s.tick(ms(t0, 1100), now);
+        assert_eq!(logs(&out), ["scheduled"]);
+        let e = s.schedule.entries[0].clone();
+        assert_eq!(e.said, crate::asap::LABEL);
+        assert_eq!(
+            e.when,
+            crate::schedule::When::At {
+                at: now + chrono::TimeDelta::seconds(3)
+            }
+        );
+        assert!(
+            s.log_lines
+                .iter()
+                .any(|(_, t)| t.starts_with("news from the update: ")),
+            "said in LOG"
+        );
+        let later = now + chrono::TimeDelta::seconds(2);
+        assert!(logs(&s.tick(ms(t0, 2200), later)).is_empty(), "not yet");
+        let due = now + chrono::TimeDelta::seconds(3);
+        assert_eq!(logs(&s.tick(ms(t0, 3300), due)), ["duck"]);
+        let out = s.tick(ms(t0, 4100), due);
+        assert_eq!(logs(&out), ["on_air"]);
+        assert_eq!(s.on_air().unwrap().id, "git-merge-abc");
+        let out = s.segment_event(&Event::Ended(End::Finished), ms(t0, 20000));
+        let aired = out
+            .iter()
+            .find_map(|o| match o {
+                Out::Log(v) if v["event"] == "aired" => Some(v.clone()),
+                _ => None,
+            })
+            .expect("aired");
+        assert_eq!(aired["reason"], "asap");
+        assert!(dir.join("aired/git-merge-abc.aired.json").exists());
+        assert!(!dir.join("aired/fx-001-breaking.aired.json").exists());
+        // Aired once; fx-001 (not air_asap) still waits for the user.
+        for i in 0..6 {
+            let out = s.tick(ms(t0, 21000 + i * 1100), due);
+            assert!(
+                !logs(&out).iter().any(|l| l == "duck" || l == "scheduled"),
+                "{out:?}"
+            );
+        }
+        assert!(s.schedule.entries.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn merge_news_uses_the_break_in_and_a_moved_or_removed_row_is_respected() {
+        let Rig { mut s, t0, dir } = manual_rig("asap-pfx");
+        s.settings.transition.on = true;
+        s.settings.asap_delay_seconds = 5.;
+        let now = at(NOW);
+        merge_news(&dir, "git-merge-one");
+        merge_news(&dir, "git-merge-two");
+        let out = s.tick(ms(t0, 0), now);
+        assert_eq!(logs(&out), ["scheduled", "scheduled"]);
+        let (a, b) = (s.schedule.entries[0].clone(), s.schedule.entries[1].clone());
+        // The user removes the second row: it does not come back.
+        s.schedule.remove(b.n);
+        let out = s.tick(ms(t0, 1100), now);
+        assert!(logs(&out).is_empty(), "{out:?}");
+        let crate::schedule::When::At { at: when } = a.when else {
+            panic!()
+        };
+        assert_eq!(
+            when,
+            now + chrono::TimeDelta::seconds(5),
+            "the delay setting"
+        );
+        let out = s.tick(ms(t0, 2200), when);
+        let duck = out
+            .iter()
+            .find_map(|o| match o {
+                Out::Log(v) if v["event"] == "duck" => Some(v.clone()),
+                _ => None,
+            })
+            .expect("break-in");
+        assert_eq!(duck["style"], "break_in", "the normal PFX transition");
+        assert!(out.contains(&Out::StaticStart));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_restart_fades_out_and_the_next_start_fades_in_with_a_banner() {
+        let Rig { mut s, t0, dir } = manual_rig("restart");
+        let out = s.fade_out_for_restart("abcdef0123", ms(t0, 0), Duration::from_secs(1));
+        assert_eq!(logs(&out), ["restart"]);
+        assert!(
+            s.log_lines
+                .back()
+                .unwrap()
+                .1
+                .contains("update abcdef0 is ready")
+        );
+        assert_eq!(s.music_volume(ms(t0, 500)), 40.);
+        assert_eq!(s.music_volume(ms(t0, 1000)), 0.);
+        let mut next = Station::new(
+            App::new(episodes(3), 0, String::new(), 80),
+            PlayerSettings::default(),
+            s.spool.clone(),
+            t0,
+        );
+        let out = next.back_after_update(
+            "back on air after update abcdef0".into(),
+            t0,
+            Duration::from_secs(1),
+        );
+        assert_eq!(logs(&out), ["resumed_after_update"]);
+        let start = next.start(100., t0);
+        assert_eq!(start[0], Out::MusicVolume(0.), "starts silent");
+        assert_eq!(next.music_volume(ms(t0, 1000)), 80., "faded in");
+        assert_eq!(
+            next.banner(ms(t0, 9000)),
+            Some("back on air after update abcdef0")
+        );
+        assert_eq!(next.banner(ms(t0, 10_000)), None, "for 10 s");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

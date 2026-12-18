@@ -45,6 +45,8 @@ pub struct Plan {
     pub state_path: Option<PathBuf>,
     /// Extra facts for the first line (episode number, title...).
     pub about: Value,
+    /// Started again after a station restart (G3): fade in, this banner.
+    pub back_after: Option<String>,
 }
 
 /// A seek lands within this many seconds of its target, or the test fails.
@@ -238,6 +240,19 @@ impl Carrier<'_> {
 /// `out`. Returns the exit verdict: the position advanced (and, with a
 /// scripted test, that test passed).
 pub fn run(options: &Options, app: App, plan: &Plan, out: &mut impl Write) -> Result<bool> {
+    Ok(run_until(options, app, plan, out)?.0)
+}
+
+/// [`run`], also telling whether the station asked for a restart (G3:
+/// `control/restart.json` is answered like the TUI does: resume point and
+/// marker saved, the music faded out, the file deleted; the caller exits
+/// with [`crate::restart::EXIT_CODE`]).
+pub fn run_until(
+    options: &Options,
+    app: App,
+    plan: &Plan,
+    out: &mut impl Write,
+) -> Result<(bool, crate::restart::Exit)> {
     let out: &mut dyn Write = out;
     let started = Instant::now();
     let line = |out: &mut dyn Write, mut value: Value| -> Result<()> {
@@ -278,7 +293,12 @@ pub fn run(options: &Options, app: App, plan: &Plan, out: &mut impl Write) -> Re
     let (deck, events) = Deck::start(options)?;
     let mut station = Station::new(app, settings, Spool::default_dirs(), Instant::now())
         .with_schedule(Schedule::load(&crate::schedule::default_path()))
-        .with_history(crate::station::history_path());
+        .with_history(crate::station::history_path())
+        .with_asap(crate::asap::default_path());
+    let back = plan
+        .back_after
+        .clone()
+        .map(|b| station.back_after_update(b, Instant::now(), crate::restart::FADE_IN));
     let mut studio = Studio::default_dirs(crate::tui::news_repo(&station.settings));
     let mut st = StudioTest {
         on: plan.studio_test,
@@ -305,8 +325,13 @@ pub fn run(options: &Options, app: App, plan: &Plan, out: &mut impl Write) -> Re
         logs: vec![],
         printed_volume: None,
     };
+    if let Some(outs) = back {
+        carrier.carry(outs, &station, &mut air, out)?;
+    }
     let outs = station.start(plan.start, Instant::now());
     carrier.carry(outs, &station, &mut air, out)?;
+    let mut restart = crate::restart::Watch::new(crate::restart::request_path(), Instant::now());
+    let mut leaving: Option<crate::restart::Pending> = None;
 
     let deadline = started + Duration::from_secs_f64(plan.seconds.max(0.));
     let mut progress = Progress::default();
@@ -323,6 +348,24 @@ pub fn run(options: &Options, app: App, plan: &Plan, out: &mut impl Write) -> Re
     'run: loop {
         let now = Instant::now();
         if now >= deadline {
+            break;
+        }
+        if let Some(request) = restart.poll(now) {
+            if let Some(path) = &plan.state_path {
+                save(&station.app, &deck, path);
+            }
+            let (pending, outs) = crate::restart::begin(
+                &mut station,
+                deck.music.time_pos(),
+                request,
+                &crate::restart::marker_path(),
+                now,
+            );
+            leaving = Some(pending);
+            carrier.carry(outs, &station, &mut air, out)?;
+        }
+        if leaving.as_ref().is_some_and(|p| now >= p.exit_at) {
+            stop_reason = "restart";
             break;
         }
         // Seek test steps.
@@ -551,8 +594,16 @@ pub fn run(options: &Options, app: App, plan: &Plan, out: &mut impl Write) -> Re
         // The studio test plays a generated tone: no position check.
         verdict = ok;
     }
+    let exit = if leaving.is_some() && stop_reason == "restart" {
+        restart.done();
+        summary["restart"] = json!({"exit_code": crate::restart::EXIT_CODE});
+        verdict = true;
+        crate::restart::Exit::Restart
+    } else {
+        crate::restart::Exit::Quit
+    };
     line(out, summary)?;
-    Ok(verdict)
+    Ok((verdict, exit))
 }
 
 /// `--studio-test`: the jingle studio end to end, on the real mpvs, with
