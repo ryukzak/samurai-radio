@@ -64,7 +64,20 @@ Files are written as `<name>.tmp` and then renamed, so a reader never sees a hal
 - For development only: `python3` with `jsonschema` (`pip install jsonschema`) for
   `contracts/validate.py`.
 
-## Run it
+## Install (Homebrew)
+
+```sh
+brew install ryukzak/tap/samurai-radio   # builds from source (Rust); Apple Silicon only
+samurai-radio models                     # once: the voice model, ~2.5 GB, into ~/.samurai-radio/models
+samurai-radio doctor                     # checks mpv, ffmpeg, claude, the model, the terminal size
+samurai-radio                            # the station (same as `make radio`)
+samurai-radio jingle [NAME|all|--text "..."]
+```
+
+Without Homebrew: `make install PREFIX=$HOME/.local` (and `make uninstall PREFIX=...`). See
+[packaging/](packaging/) for the formula and the release steps.
+
+## Run it (from a checkout)
 
 ```sh
 make radio                         # the station: one TUI; starts background workers, stops them on quit
