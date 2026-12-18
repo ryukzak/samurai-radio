@@ -1,7 +1,7 @@
 # Player: checkpoint P3d, "Timeline manages jingles" (kinds, played history, one config.toml)
 
-Branch `track/player` (worktree `samurai-radio-wt/player`), crate `player/`. Master `b4025f3` (PFX break-in, V2e,
-T3b) is merged in; P3d is 14 small commits around it. Only `player/` changed.
+Branch `track/player` (worktree `samurai-radio-wt/player`), crate `player/`. Master `d74dd3e` (PFX break-in, V2e,
+T3b, T3c, desk contracts, V-a, the STATION update line) is merged in. Only `player/` changed.
 
 ## Try it
 
@@ -9,13 +9,14 @@ T3b) is merged in; P3d is 14 small commits around it. Only `player/` changed.
 cd player
 make demo-p3d             # the station TUI in a throwaway RADIO_HOME (AO=null is silent)
 make demo-p3d-headless    # silent, offline: the P3d tests with their transcript, then the validated studio flow
-make test                 # everything (165 tests), silent and offline
+make test                 # everything (166 tests), silent and offline
 ```
 `make demo-p3d` builds a fresh home with `demo/p3d-home.sh`. Its `config.toml` is the contract fixture, and `aired/`
 holds two past jingles, one of them skipped. The demo uses the real `radio-writer` / `radio-voice` when they are built,
 and the stand-ins in `demo/fake-bin/` when they are not. Your own `~/.samurai-radio/config.toml` is never read or
 written by the demo or by the tests: they use a temporary `RADIO_HOME` only. Open a 170 x 60 window and try:
-- **Timeline = the jingle manager.** Pick a planned jingle row (with keys or a click) and use:
+- **Timeline = the jingle manager.** Pick a planned jingle row (with keys or a click) and use the keys below. They
+  always act on the `▸` row, even after another action (such as adding a jingle) selected something else:
   - `[` / `]` to move it ±1 min, and `{` / `}` for ±5 min. You can also drag the row onto another row. The plan
     redraws at once with the new clock time.
   - `t` for "after this track", "in N min" or "at HH:MM". Double-click (or `▶ air now`) airs it now.
@@ -24,7 +25,8 @@ written by the demo or by the tests: they use a temporary `RADIO_HOME` only. Ope
   - `v` voices it again, `e` edits the text, `o` previews it (heard through the radio sound, not aired, no `aired/`
     record), and `x` removes it.
   - The right-click menu has all of these.
-- **New jingle at a place:** select a row, then press `a` or click its `[+]`. Pick a kind: news, a routine (intro /
+- **New jingle at a place:** select a row, then press `a` or click its `[+]`. The dialog title names the place:
+  `ADD A JINGLE after this track · ~16:44, before #77 Artist 77`. A row's `[+]` means "just before this row". Pick a kind: news, a routine (intro /
   closing / station id / time check / weather), retro (today / this week), or write your own. A placeholder row
   shows `writing… N s`, then `voicing…`, then `ready`. The jingle is scheduled exactly there (after this track, or
   at the row's time). A failure shows `failed: …` on the row (`x` removes it) and goes to LOG. Nothing blocks the UI.
@@ -52,7 +54,7 @@ written by the demo or by the tests: they use a temporary `RADIO_HOME` only. Ope
   are migrated (race-safe), and every key is documented with a comment.
 - **Writer tab, repos list:** this edits `[[writer.repos]]`, the `github = "owner/name"` entries and their local
   `paths` (`~` and globs work). `enter` edits, `x` removes, and `[+]` adds. Each entry checks its paths:
-  `12 git clones ✓` or `✗ not a git repo: ~/src/x`. The save message says the same.
+  `2 git clones ✓` or `✗ not a git repo: ~/src/x`. The save message says the same.
 
 ## Test output (real, `make demo-p3d-headless` and the CFG tests)
 
@@ -142,7 +144,7 @@ seek inside a jingle, then skip it:
   settings: ┃                      ║  s/esc back  space play/pause  +/- volume  q quit   saved to config.toml at once · config.toml: reloaded 15:47:13        ║                      │
 .writer tab: repos list ([[writer.repos]]):
   |┃16:28   ♪  ROUTINE·sta║  Repos  github = GitHub news, paths = local clones (globs ok); enter edit, x remove                                      ║                      │
-  |┃         “You're liste║    HealthSamurai/sansara      ~/src/sansara, ~/src/sansara-*  12 git clones ✓                                            ║                      │
+  |┃         “You're liste║    HealthSamurai/sansara      ~/src/sansara, ~/src/sansara-*  2 git clones ✓                                             ║                      │
   |┃17:29   #76 Artist 76 ║    ryukzak/samurai-radio      ~/src/samurai-radio, ~/src/samurai-radio-wt/*  10 git clones ✓                             ║                      │
   |┃18:30   #75 Artist 75 ║    [+] add a repo (owner/name: ~/src/clone, …)                                                                           ║                      │
   click   ( 28,21) on Some(SettingRow(4))
@@ -158,6 +160,41 @@ seek inside a jingle, then skip it:
 9 files checked, 0 errors
 studio test exit 0, validate exit 0
 ```
+
+## Fix round (verifier findings)
+
+- **Blocking: timeline keys hit the wrong jingle.** The `▸` row came from `timeline_pick`, but `[ ] { } x R v o e t`
+  acted on `studio.selected`. Adding a jingle at a slot moved `selected` to the new jingle, and a picked music row left
+  `selected` on an old jingle. Fix (`ui.rs`, `sync_pick`): before every key while the timeline has focus, the
+  selection is set from the `▸` row. A jingle row selects its entry or jingle, and a music row selects nothing, so
+  `]` and `x` do nothing there. A right-click on a timeline row also selects that row, so the menu's keys act on it.
+  New test `timeline_keys_act_on_the_picked_row_after_generating_at_a_slot` (in `demo-p3d-headless`). Without the
+  fix it fails. Real output:
+  ```
+  ▸ row A, generate at another slot, then ] and x act on A:
+    ▸ NEWS written by hand · text only - press v · ✎ just now
+    [+] AddAt(0)
+    click   ( 79,13) on Some(AddAt(0))
+    ]: A 16:16:02 -> 16:17:02, the time check stays At { at: 2026-12-18T15:05:02.777478Z }
+    x: unscheduled written by hand; the time check stays
+    ▸ on a music row: ] and x leave the schedule alone
+  ```
+- **Branch behind master:** master (`b4025f3` T3c, `a71ee43`, the desk contracts, V-a, `d74dd3e`) is merged in.
+  Master's new fixture `fx-011-desk-v2` (a breaking script with draft, origin, replaces and air_hint) is read as
+  `BREAKING`, and the fixture-count test is now 11.
+- **Which boundary `[+]` means:** the add dialog's title now names the clock time and the row the jingle lands
+  before. Real output: `title: ADD A JINGLE after this track · ~16:44, before #77 Artist 77 (1:01:17)`.
+- **`state/replaced/` stamp:** the folder name now uses local time (`20261218-155127.666`), the same clock as LOG and
+  the UI.
+- **Hermetic writer-tab test:** tests point `~` at the temp home (a test-only thread-local in `config.rs`; the
+  product still uses `$HOME`). The test makes `src/sansara` and `src/sansara-2` there and expects
+  `2 git clones ✓`. The real home is no longer read.
+- **Fake writer titles:** `demo/fake-bin/radio-writer` titles its jingles after the request:
+  `ROUTINE·time check time check`, `RETRO·this week this week in review`. These were `intro` / `day summary` before.
+- **"When written" (your request: relative if under 4 hours):** this was already done and is unchanged. Rows show
+  `✎ just now / 12 min ago / 3 h 59 min ago`, then a clock time, then a date once the jingle is older than a day.
+- All green after the merge: `cargo fmt --check`, `cargo clippy --all-targets` clean, `make test` 166 passed,
+  `make demo-p3d-headless` exit 0 (`9 files checked, 0 errors`).
 
 ## Merge with master (PFX)
 
