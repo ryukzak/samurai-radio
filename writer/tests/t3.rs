@@ -1,4 +1,4 @@
-//! T3: jingle kinds. Every routine, weather from a recorded Open-Meteo reply, retro day/week on a
+//! T3: jingle kinds. Every routine (the repo weather is in t3b.rs), retro day/week on a
 //! throwaway repo with fixed dates. Offline: never calls claude or the network. Outputs stay in
 //! target/test-t3 and are checked with contracts/validate.py (here when jsonschema is installed,
 //! always by `make test`).
@@ -149,65 +149,6 @@ fn closing_says_good_night_only_in_the_evening() {
     };
     let (s, _) = routine::closing_at(&en, now, DayPart::Evening);
     assert!(s.text.is_ascii(), "{}", s.text);
-}
-
-#[test]
-fn weather_needs_coordinates_and_reads_open_meteo() {
-    let out = dir("weather");
-    let home = dir("weather-home");
-    let o = out.to_str().unwrap();
-    let fx =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/weather/open-meteo-barcelona.json");
-    let args = [
-        "routine",
-        "weather",
-        "--out-dir",
-        o,
-        "--offline",
-        "--now",
-        "2026-12-18T14:30:00Z",
-        "--weather-json",
-        fx.to_str().unwrap(),
-    ];
-    // Not configured: exit 3, a clear message, nothing written.
-    let r = run(&home, &args);
-    assert_eq!(r.status.code(), Some(3));
-    assert!(String::from_utf8_lossy(&r.stderr).contains("weather is not configured"));
-    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
-    // Half configured is still not configured.
-    std::fs::create_dir_all(home.join("config")).unwrap();
-    std::fs::write(
-        home.join("config/writer.toml"),
-        "weather_lat = \"41.39\"\nweather_lon = \"\"\n",
-    )
-    .unwrap();
-    assert_eq!(run(&home, &args).status.code(), Some(3));
-    // Configured: the recorded reply (13.1 C, code 2, high 13.3, low 10.3) becomes the report.
-    std::fs::write(
-        home.join("config/writer.toml"),
-        "weather_city = \"Barcelona\"\nweather_lat = \"41.39\"\nweather_lon = 2.17\n",
-    )
-    .unwrap();
-    let v = written(&run(&home, &args));
-    assert_eq!(
-        (&v["kind"], &v["routine"]),
-        (&"routine".into(), &"weather".into())
-    );
-    assert_eq!(v["id"], "routine-weather-20261218-14");
-    let t = v["text"].as_str().unwrap();
-    for want in [
-        "in Barcelona",
-        "a few clouds",
-        "13 degrees Celsius",
-        "a high of 13 degrees",
-        "a low of 10 degrees",
-    ] {
-        assert!(t.contains(want), "{want:?} in {t:?}");
-    }
-    let w = routine::parse_open_meteo(&std::fs::read_to_string(&fx).unwrap()).unwrap();
-    assert_eq!((w.temp, w.code), (13.1, 2));
-    assert!(routine::parse_open_meteo("{\"current\":{}}").is_err());
-    validate(&out);
 }
 
 // ---------------------------------------------------------------- retro on a fixed-date repo
@@ -398,11 +339,25 @@ fn retro_day_and_week_on_a_fixed_repo() {
     assert_eq!(day["target_seconds"], 30.0);
     assert_eq!(day["covers"]["from"], "2026-12-18T00:00:00Z");
     assert_eq!(day["covers"]["to"], now);
-    assert_eq!(day["covers"]["label"], "today");
+    // The fixed day is Friday 18 December 2026: "today" on that date, "on Friday" afterwards.
+    let today = chrono::Utc::now().date_naive();
+    let fixed = chrono::NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
+    let (label, spoken) = if today == fixed {
+        ("today", "today")
+    } else {
+        ("on Friday", "Friday")
+    };
+    assert_eq!(day["covers"]["label"], label);
     assert!(day.get("routine").is_none());
+    assert!(
+        !day["sources"][0]["title"].as_str().unwrap().ends_with(": "),
+        "{day}"
+    );
     let t = day["text"].as_str().unwrap();
     assert!(
-        t.starts_with("And now, a look back at today on Samurai Radio!"),
+        t.starts_with(&format!(
+            "And now, a look back at {spoken} on Samurai Radio!"
+        )),
         "{t}"
     );
     // Carol's two, Alice's one; the bot and Dave's 18:00 commit are left out.
@@ -432,9 +387,17 @@ fn retro_day_and_week_on_a_fixed_repo() {
     let week = written(&run(&home, &base("week")));
     assert_eq!(week["id"], "retro-week-2026-w51");
     assert_eq!(week["covers"]["from"], "2026-12-14T00:00:00Z");
-    assert_eq!(week["covers"]["label"], "this week");
+    let wl = match (today - chrono::NaiveDate::from_ymd_opt(2026, 12, 14).unwrap()).num_days() {
+        0..=6 => "this week".to_string(),
+        7..=13 => "last week".to_string(),
+        _ => "the week of December 14".to_string(),
+    };
+    assert_eq!(week["covers"]["label"], wl.as_str());
     let t = week["text"].as_str().unwrap();
-    assert!(t.starts_with("And now, a look back at this week"), "{t}");
+    assert!(
+        t.starts_with(&format!("And now, a look back at {wl}")),
+        "{t}"
+    );
     assert!(
         t.contains("two merges into the main line, one release, six commits"),
         "{t}"

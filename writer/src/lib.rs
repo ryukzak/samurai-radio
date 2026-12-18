@@ -12,6 +12,7 @@
 //! -> [`filter::Filters`] (never-announce rules) -> [`score::score`] -> SQLite store.
 
 pub mod blog;
+pub mod cfgfile;
 pub mod collect;
 pub mod config;
 pub mod event;
@@ -35,3 +36,4 @@ pub mod status;
 pub mod store;
 pub mod util;
 pub mod watch;
+pub mod weather;

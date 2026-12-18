@@ -37,7 +37,9 @@ enum Cmd {
         words: WordsFlags,
     },
     /// Write a routine jingle (kind routine): intro, closing, station-id, time-check or weather.
-    /// Weather needs the weather_lat / weather_lon settings (exit 3 when they are empty).
+    /// Weather = the weather in the repos of config.toml [[writer.repos]] (CI via `gh`, pull
+    /// requests, commits) over the last weather_window_hours; no repos = the current git repo
+    /// (exit 3 when there is none).
     Routine {
         #[arg(value_enum)]
         which: radio_writer::routine::Routine,
@@ -49,9 +51,13 @@ enum Cmd {
         /// Pretend it is this time (RFC 3339); the greetings and the time check follow the local time.
         #[arg(long)]
         now: Option<String>,
-        /// Read the Open-Meteo reply from this file instead of the network (tests).
+        /// Weather: read CI runs / pull requests from <dir>/<owner>__<name>.{runs,prs}.json
+        /// instead of `gh` (tests).
         #[arg(long, hide = true)]
-        weather_json: Option<PathBuf>,
+        weather_fixtures: Option<PathBuf>,
+        /// Weather: look back this many hours (default: the weather_window_hours setting).
+        #[arg(long)]
+        window_hours: Option<u32>,
         #[command(flatten)]
         words: WordsFlags,
     },
@@ -92,10 +98,11 @@ enum Cmd {
         words: WordsFlags,
     },
     /// Long-running git news worker: scans the repos every interval and writes scripts for new
-    /// events to $RADIO_HOME/scripts (settings: $RADIO_HOME/config/writer.toml, reloaded on change).
+    /// events to $RADIO_HOME/scripts (settings: $RADIO_HOME/config.toml [writer], re-read within
+    /// a second of a change).
     Watch {
         /// Repo to watch (repeatable). Default: the repo the worker was started in.
-        /// The `repos` setting in config/writer.toml wins when set.
+        /// The paths of config.toml [[writer.repos]] win when set.
         #[arg(long = "repo")]
         repos: Vec<PathBuf>,
         /// Seconds between scans (default 60; the `interval_seconds` setting wins when set).
@@ -107,6 +114,9 @@ enum Cmd {
     },
     /// Print the watch worker's status line from $RADIO_HOME/status/writer.status.json.
     Status,
+    /// Show $RADIO_HOME/config.toml as the writer reads it: problems, warnings, and each repo with
+    /// its clones and the news it gives. Creates the file (from the old settings) when missing.
+    Config,
     /// Settings for the TUI: `settings --schema` prints the settings v1 descriptor.
     Settings {
         #[arg(long)]
@@ -114,7 +124,8 @@ enum Cmd {
     },
     /// Print the spoken text of script files.
     Show { files: Vec<PathBuf> },
-    /// Six-step wizard that writes $RADIO_HOME/writer.toml (interactive, or --yes with flags).
+    /// Six-step wizard that writes [writer.sources] and [[writer.repos]] of $RADIO_HOME/config.toml
+    /// (interactive, or --yes with flags); offers the local clones under ~/src of the chosen repos.
     Setup(SetupFlags),
     /// Fetch new events into $RADIO_HOME/writer.db (dedupe by id).
     Collect {
@@ -254,6 +265,12 @@ struct SetupFlags {
     no_preview: bool,
     #[arg(long)]
     show_dropped: bool,
+    /// Where to look for local clones of the chosen repos (default ~/src).
+    #[arg(long)]
+    src_dir: Option<PathBuf>,
+    /// Do not look for local clones.
+    #[arg(long)]
+    no_local: bool,
 }
 
 fn main() {
@@ -282,29 +299,49 @@ fn run() -> Result<()> {
             out_dir,
             offline,
             now,
-            weather_json,
+            weather_fixtures,
+            window_hours,
             words,
         } => {
             use radio_writer::routine::{self, Routine};
+            use radio_writer::weather;
             let now = parse_now(now.as_deref())?;
             let g = words.words_gen(&home, offline);
             let (s, origin) = if which == Routine::Weather {
-                let st = radio_writer::settings::load(&home);
-                let (Some(lat), Some(lon)) = (st.weather_lat, st.weather_lon) else {
-                    eprintln!(
-                        "weather is not configured: set weather_lat and weather_lon (and weather_city) \
-                         in the writer settings ({}); nothing written",
-                        radio_writer::settings::config_path(&home).display()
-                    );
-                    std::process::exit(3);
+                let wc = radio_writer::cfgfile::load_or_exit(&home)?;
+                let mut entries = wc.repos.clone();
+                if entries.is_empty() {
+                    let cwd = std::env::current_dir()?;
+                    match gitlog::Repo::open(&cwd) {
+                        Ok(r) => entries.push(weather::entry_for_dir(&r.path)),
+                        Err(_) => {
+                            eprintln!(
+                                "no repos for the weather: add [[writer.repos]] to {} (or run in a git repo); nothing written",
+                                radio_writer::cfgfile::path(&home).display()
+                            );
+                            std::process::exit(3);
+                        }
+                    }
+                }
+                let hours = window_hours
+                    .unwrap_or(wc.settings.weather_window_hours)
+                    .max(1);
+                let from = now - Duration::hours(hours as i64);
+                let fx = weather_fixtures.map(weather::FixtureCi);
+                let ci: Option<&dyn weather::CiSource> = match &fx {
+                    Some(f) => Some(f),
+                    None if weather::gh_available() => Some(&weather::GhCi),
+                    None => None,
                 };
-                let json = match &weather_json {
-                    Some(f) => std::fs::read_to_string(f)
-                        .with_context(|| format!("read {}", f.display()))?,
-                    None => routine::fetch_open_meteo(lat, lon)?,
-                };
-                let w = routine::parse_open_meteo(&json)?;
-                routine::weather(&g, now, &w, &st.weather_city)
+                let ws = weather::gather(&entries, ci, from, now);
+                eprintln!("the weather in the repos, last {hours} h:");
+                for w in &ws {
+                    eprintln!("  {:<18} {}", w.name, w.facts());
+                    for n in &w.notes {
+                        eprintln!("  {:<18}   ({n})", "");
+                    }
+                }
+                weather::script(&g, &ws, hours, from, now)
             } else {
                 routine::routine(&g, which, now)
             };
@@ -331,7 +368,10 @@ fn run() -> Result<()> {
             let c = s.covers.as_ref().map(|c| (c.from.as_str(), c.to.as_str()));
             eprintln!(
                 "retro {} ({} .. {}) from {}: {}; people: {}",
-                period.label(),
+                s.covers
+                    .as_ref()
+                    .map(|c| c.label.as_str())
+                    .unwrap_or(period.label()),
                 c.map(|c| c.0).unwrap_or("?"),
                 c.map(|c| c.1).unwrap_or("?"),
                 repo.display(),
@@ -435,6 +475,60 @@ fn run() -> Result<()> {
                 v["message"].as_str().unwrap_or("")
             );
         }
+        Cmd::Config => {
+            let p = radio_writer::cfgfile::path(&home);
+            match radio_writer::cfgfile::load(&home) {
+                Ok(l) => {
+                    if let Some(m) = &l.migrated {
+                        println!("{m}");
+                    }
+                    println!("{}: ok", p.display());
+                    for w in &l.warnings {
+                        println!("  warning: {w}");
+                    }
+                    let c = &l.cfg;
+                    println!("repos ({}):", c.repos.len());
+                    for r in &c.repos {
+                        println!(
+                            "  {:<28} {}",
+                            r.github
+                                .clone()
+                                .unwrap_or_else(|| format!("({})", r.name())),
+                            r.gives()
+                        );
+                        for raw in &r.paths {
+                            println!("    paths: {raw}");
+                        }
+                        for lp in r.local_paths() {
+                            let git = gitlog::Repo::open(&lp).is_ok();
+                            let origin = radio_writer::cfgfile::origin_of(&lp)
+                                .map(|o| format!(", origin {o}"))
+                                .unwrap_or_default();
+                            println!(
+                                "      {} {}{origin}",
+                                if git { "git" } else { "NOT A GIT REPO" },
+                                radio_writer::cfgfile::tilde(&lp)
+                            );
+                        }
+                    }
+                    let gh = c.collectors();
+                    println!(
+                        "sources: orgs [{}], blog {}",
+                        gh.github.orgs.join(", "),
+                        if gh.blog.enabled { "on" } else { "off" }
+                    );
+                    println!(
+                        "weather window {} h, languages {}",
+                        c.settings.weather_window_hours,
+                        radio_writer::lang::codes(&c.settings.languages)
+                    );
+                }
+                Err(e) => {
+                    println!("{e}");
+                    std::process::exit(2);
+                }
+            }
+        }
         Cmd::Settings { schema } => {
             if !schema {
                 anyhow::bail!("use: radio-writer settings --schema");
@@ -478,11 +572,19 @@ fn run() -> Result<()> {
                 preview_days: f.preview_days,
                 no_preview: f.no_preview,
                 show_dropped: f.show_dropped,
+                src_dir: if f.no_local {
+                    None
+                } else {
+                    Some(
+                        f.src_dir
+                            .unwrap_or_else(|| radio_writer::settings::expand_home("~/src")),
+                    )
+                },
             };
             setup::run(&home, &args)?;
         }
         Cmd::Collect { once, days } => {
-            let cfg = Config::load(&paths::config_path(&home))?;
+            let cfg = collectors(&home)?;
             let store = Store::open(&paths::db_path(&home))?;
             loop {
                 collect_once(&cfg, &store, days)?;
@@ -511,7 +613,7 @@ fn run() -> Result<()> {
                 let ev = evaluate(got.events, &fx.cfg, now)?;
                 (fx.cfg, now, ev, got.warnings)
             } else {
-                let cfg = Config::load(&paths::config_path(&home))?;
+                let cfg = collectors(&home)?;
                 let now = Utc::now();
                 if from_db {
                     let store = Store::open(&paths::db_path(&home))?;
@@ -553,7 +655,7 @@ fn run() -> Result<()> {
             per_page,
             blog_items,
         } => {
-            let mut cfg = Config::load_or_default(&paths::config_path(&home))?;
+            let mut cfg = radio_writer::cfgfile::load_or_exit(&home)?.collectors();
             if !repos.is_empty() {
                 cfg.github.repos = repos;
             }
@@ -586,6 +688,18 @@ fn run() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The GitHub / blog collectors' config from config.toml ([writer.sources] + [[writer.repos]]).
+fn collectors(home: &std::path::Path) -> Result<Config> {
+    let c = radio_writer::cfgfile::load_or_exit(home)?.collectors();
+    if c.github.repos.is_empty() && c.github.orgs.is_empty() {
+        anyhow::bail!(
+            "no GitHub repos or orgs in {}: run `radio-writer setup` first",
+            radio_writer::cfgfile::path(home).display()
+        );
+    }
+    Ok(c)
 }
 
 fn parse_now(s: Option<&str>) -> Result<chrono::DateTime<Utc>> {

@@ -1,0 +1,38 @@
+[
+ {
+  "workflowName": "CI",
+  "headBranch": "main",
+  "headSha": "c1",
+  "conclusion": "failure",
+  "status": "completed",
+  "attempt": 1,
+  "createdAt": "2026-12-18T12:10:00Z"
+ },
+ {
+  "workflowName": "CI",
+  "headBranch": "main",
+  "headSha": "c2",
+  "conclusion": "failure",
+  "status": "completed",
+  "attempt": 1,
+  "createdAt": "2026-12-18T14:30:00Z"
+ },
+ {
+  "workflowName": "Lint",
+  "headBranch": "main",
+  "headSha": "c2",
+  "conclusion": "success",
+  "status": "completed",
+  "attempt": 1,
+  "createdAt": "2026-12-18T14:31:00Z"
+ },
+ {
+  "workflowName": "CI",
+  "headBranch": "main",
+  "headSha": "c0",
+  "conclusion": "cancelled",
+  "status": "completed",
+  "attempt": 1,
+  "createdAt": "2026-12-18T11:10:00Z"
+ }
+]

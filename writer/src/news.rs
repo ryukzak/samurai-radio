@@ -185,6 +185,27 @@ fn with_recent(prompt: &str, recent: &[String]) -> String {
     p
 }
 
+/// Routine and retro copy must not open like a bulletin: a leading "Flash!" (or "Flash:",
+/// "Flash ...") is dropped and the next word capitalised.
+pub fn no_flash(text: String) -> String {
+    let t = text.trim_start();
+    let Some(rest) = t
+        .get(..5)
+        .filter(|p| p.eq_ignore_ascii_case("flash"))
+        .map(|_| &t[5..])
+    else {
+        return text;
+    };
+    if rest.starts_with(|c: char| c.is_alphanumeric()) {
+        return text; // "Flashing lights ..." is not the bulletin opener
+    }
+    let rest = rest.trim_start_matches(|c: char| "!:.,-—".contains(c) || c.is_whitespace());
+    if rest.is_empty() {
+        return text;
+    }
+    speak::capital(rest)
+}
+
 pub(crate) fn ts(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
@@ -214,9 +235,10 @@ pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Origin) 
             "Write the opening station ident that starts a Samurai Radio news programme, about {} words \
              (6 to 10 seconds read aloud). Greet the listeners (\"{}\" or similar), say \"this is \
              Samurai Radio\", and promise the latest news from the Samurai workshop, where the station \
-             itself is being built. End on a short hook like \"Stay tuned!\".",
+             itself is being built. End on a short hook like \"Stay tuned!\". {}",
             words_for(target),
-            part.english()
+            part.english(),
+            crate::routine::NO_FLASH
         )
     } else {
         let names: Vec<&str> = g.languages.iter().map(|l| l.name()).collect();
@@ -226,7 +248,7 @@ pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Origin) 
              speakers with exactly these words, copied verbatim and in this order, nothing else in \
              those languages: {}. Then go on in English: say \"this is Samurai Radio\", and promise \
              the latest news from the Samurai workshop, where the station itself is being built. \
-             End on a short hook like \"Stay tuned!\".",
+             End on a short hook like \"Stay tuned!\". {}",
             words_for(target),
             target,
             part.english(),
@@ -236,6 +258,7 @@ pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Origin) 
                 .map(|g| format!("\"{g}\""))
                 .collect::<Vec<_>>()
                 .join(" "),
+            crate::routine::NO_FLASH,
         )
     };
     let (text, origin) = g.text(
@@ -245,6 +268,7 @@ pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Origin) 
         None,
         &greetings,
     );
+    let text = no_flash(text);
     let s = Script {
         v: 1,
         id: "station-intro".into(),
@@ -444,4 +468,26 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Ori
         covers: None,
     };
     (s, origin)
+}
+
+#[cfg(test)]
+mod no_flash_tests {
+    use super::no_flash;
+
+    #[test]
+    fn routine_copy_never_opens_with_flash() {
+        assert_eq!(
+            no_flash("Flash! ... and a good evening to you.".into()),
+            "And a good evening to you."
+        );
+        assert_eq!(
+            no_flash("FLASH: It's three o'clock.".into()),
+            "It's three o'clock."
+        );
+        assert_eq!(
+            no_flash("Flashing lights at the workshop.".into()),
+            "Flashing lights at the workshop."
+        );
+        assert_eq!(no_flash("Good evening!".into()), "Good evening!");
+    }
 }
