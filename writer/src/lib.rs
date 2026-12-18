@@ -6,12 +6,16 @@
 //! T2b: [`watch`] worker (seen state, rate limit, roundups), [`settings`] descriptor and
 //! `config/writer.toml` reload, [`status`] file.
 //!
+//! CAL: [`calendar`] reminders (EventKit behind a trait, `[writer.calendar]`) and the
+//! [`reminder`] jingle.
+//!
 //! T1: setup wizard + GitHub/blog collectors (kept, not used by T2a).
 //!
 //! Pipeline: collectors (GitHub via the `gh` CLI, blog RSS/Atom) -> [`event::Event`]
 //! -> [`filter::Filters`] (never-announce rules) -> [`score::score`] -> SQLite store.
 
 pub mod blog;
+pub mod calendar;
 pub mod cfgfile;
 pub mod collect;
 pub mod config;
@@ -28,6 +32,7 @@ pub mod news;
 pub mod paths;
 pub mod polish;
 pub mod preview;
+pub mod reminder;
 pub mod retro;
 pub mod routine;
 pub mod score;

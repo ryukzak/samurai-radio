@@ -128,6 +128,14 @@ enum Cmd {
         #[arg(long)]
         offline: bool,
     },
+    /// CAL: the coming meetings of the work calendar ([writer.calendar] match) and their
+    /// reminders. Asks macOS for calendar access once. No permission or calendar off: exit 3;
+    /// no matching calendar: exit 2.
+    Calendar(radio_writer::calendar::cli::CalendarArgs),
+    /// CAL: write a calendar reminder script (kind routine, routine reminder) for one meeting
+    /// now: --uid U (its next occurrence) or --next. Never written twice for the same meeting
+    /// and start time (--force rewrites).
+    Reminder(radio_writer::calendar::cli::ReminderArgs),
     /// Print the watch worker's status line from $RADIO_HOME/status/writer.status.json.
     Status,
     /// Show $RADIO_HOME/config.toml as the writer reads it: problems, warnings, and each repo with
@@ -573,6 +581,8 @@ fn run() -> Result<()> {
                 stop,
             )?;
         }
+        Cmd::Calendar(a) => radio_writer::calendar::cli::calendar_cmd(&home, a)?,
+        Cmd::Reminder(a) => radio_writer::calendar::cli::reminder_cmd(&home, a)?,
         Cmd::Status => {
             let p = radio_writer::status::status_path(&home);
             let v: serde_json::Value = serde_json::from_str(

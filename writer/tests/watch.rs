@@ -144,6 +144,8 @@ impl Worker {
         }
         // Never reach a real claude, even if --offline regressed.
         cmd.env("RADIO_WRITER_CLAUDE", "/nonexistent/claude");
+        // Never the real calendar (CAL); tests/cal.rs covers the calendar part.
+        cmd.env("RADIO_WRITER_FAKE_CALENDAR", "off");
         for (k, v) in env {
             cmd.env(k, v);
         }

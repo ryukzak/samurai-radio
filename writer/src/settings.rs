@@ -78,6 +78,16 @@ pub fn config_path(home: &Path) -> PathBuf {
 
 /// The settings v1 descriptor for the writer track.
 pub fn descriptor() -> Value {
+    let mut v = flat_descriptor();
+    // CAL: `[writer.calendar]` keys (`calendar.<name>`).
+    if let Some(a) = v["settings"].as_array_mut() {
+        a.extend(crate::calendar::config::descriptor_entries());
+    }
+    v
+}
+
+/// The flat `[writer]` keys of the descriptor.
+fn flat_descriptor() -> Value {
     let d = WatchSettings::default();
     json!({
         "v": 1,
@@ -166,7 +176,7 @@ const KEYS: &[(&str, KeyKind)] = &[
 ];
 
 /// Keys of the `[writer]` table that are sub-tables, not settings.
-pub const SUBTABLES: [&str; 2] = ["repos", "sources"];
+pub const SUBTABLES: [&str; 3] = ["repos", "sources", "calendar"];
 
 fn type_name(v: &toml::Value) -> &'static str {
     v.type_str()
@@ -498,7 +508,7 @@ mod tests {
             assert!(keys.contains(&k), "{k} missing");
         }
         // Every descriptor key is one the parser knows, and its default passes the check.
-        for s in d["settings"].as_array().unwrap() {
+        for s in flat_descriptor()["settings"].as_array().unwrap() {
             let k = s["key"].as_str().unwrap();
             let (_, kind) = KEYS.iter().find(|(n, _)| *n == k).expect(k);
             let v: toml::Value = toml::Value::try_from(s["default"].clone()).unwrap();

@@ -32,5 +32,17 @@ glob = "0.3"
 ureq = "2"
 unicode-width = "0.1"
 
+[features]
+# CAL: calendar reminders from the macOS Calendar (EventKit, read-only). On by default; compiled
+# out on other systems (the deps below are macOS-only), and with --no-default-features.
+default = ["calendar"]
+calendar = ["dep:objc2", "dep:block2", "dep:objc2-foundation", "dep:objc2-event-kit"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6.5", optional = true }
+block2 = { version = "0.6.2", optional = true }
+objc2-foundation = { version = "0.3.2", optional = true, default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSDate", "NSError", "NSString", "NSURL", "NSObject", "NSPredicate"] }
+objc2-event-kit = { version = "0.3.2", optional = true, default-features = false, features = ["std", "block2", "EKCalendar", "EKCalendarItem", "EKEvent", "EKEventStore", "EKObject", "EKParticipant", "EKSource", "EKTypes"] }
+
 [dev-dependencies]
 tempfile = "3"

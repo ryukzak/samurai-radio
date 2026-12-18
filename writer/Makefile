@@ -14,6 +14,8 @@ NEWS_OUT  ?= target/demo-news-text
 .PHONY: build test demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline demo-t1-offline-all fixtures clean
 build:
 	cargo build --release --quiet
+	@# CAL: bind the embedded Info.plist (calendar usage text) to an ad-hoc signature (macOS).
+	@if [ "$$(uname)" = Darwin ]; then codesign -s - -f $(BIN) 2>/dev/null || true; fi
 
 # Offline: replays tests/data and builds throwaway git repos; never calls gh, claude or the network.
 # Then an offline intro + git-news run on this repo, checked by contracts/validate.py.
