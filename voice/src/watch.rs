@@ -2,10 +2,11 @@
 //!
 //! Polls `$RADIO_HOME/scripts/` every couple of seconds and renders the highest-priority script
 //! that has no segment and no aired file yet and has not expired. The model stays loaded between
-//! renders; `config/voice.toml` is re-read before every render. A failed script is logged and
+//! renders; `config.toml` is checked every second (a change applies from the next render, a bad
+//! edit is logged and shown in the worker status while the last good values stay). A failed script is logged and
 //! skipped until its file changes.
 
-use crate::config::{self, Watched};
+use crate::cfgfile::{self, Watched};
 use crate::render::{self, Engine};
 use crate::script;
 use crate::signals;
@@ -14,6 +15,7 @@ use anyhow::Result;
 use chrono::{Local, Utc};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 pub struct Opts {
@@ -94,13 +96,22 @@ pub fn run(home: &Path, opts: Opts) -> Result<()> {
             return Err(e);
         }
     };
-    let mut cfg = Watched::new(config::config_path(home));
-    crate::log(&format!("config: {:?}", cfg.config));
+    let cfg = Arc::new(Mutex::new(Watched::open(home)));
+    {
+        let w = cfg.lock().unwrap_or_else(|e| e.into_inner());
+        crate::log(&format!("config ({}): {:?}", w.path().display(), w.config));
+        let note = w.note.clone();
+        status.update(|s| s.config_note = note);
+    }
+    let st = status.clone();
+    cfgfile::spawn_refresher(cfg.clone(), cfgfile::RELOAD_EVERY, move |w| {
+        let note = w.note.clone();
+        st.update(|s| s.config_note = note);
+    });
 
     let mut failed: HashMap<String, Option<SystemTime>> = HashMap::new();
     let mut reported: HashSet<String> = HashSet::new();
     loop {
-        cfg.refresh();
         let plan = script::plan(home, Utc::now());
         for (path, err) in &plan.invalid {
             let key = format!("invalid:{}:{:?}", path.display(), mtime(path));
@@ -135,7 +146,7 @@ pub fn run(home: &Path, opts: Opts) -> Result<()> {
             s.queue = waiting;
             s.current = Some((next.id.clone(), Instant::now()));
         });
-        let c = cfg.config.clone();
+        let c = cfg.lock().unwrap_or_else(|e| e.into_inner()).config.clone();
         crate::log(&format!(
             "render {} (kind {}, sting {}, priority {}, voice {}, {} queued after it)",
             next.id,

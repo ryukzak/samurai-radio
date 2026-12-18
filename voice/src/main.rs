@@ -2,6 +2,7 @@
 //! and run it through the 1930s AM radio chain.
 
 mod audio;
+mod cfgfile;
 mod config;
 mod lang;
 mod radio;
@@ -69,7 +70,7 @@ enum Cmd {
         device: String,
     },
     /// Render one script v1 into DIR/<id>.segment.json + DIR/<id>.wav (station voice, stings,
-    /// settings from $RADIO_HOME/config/voice.toml). Expired scripts are skipped.
+    /// settings from the [voice] table of $RADIO_HOME/config.toml). Expired scripts are skipped.
     Render {
         script: PathBuf,
         #[arg(long)]
@@ -252,7 +253,7 @@ fn main() -> Result<()> {
             poll_ms,
             device,
         } => watch::run(
-            &config::radio_home(),
+            &cfgfile::radio_home(),
             watch::Opts {
                 exit_when_idle,
                 poll: std::time::Duration::from_millis(poll_ms),
@@ -266,9 +267,13 @@ fn main() -> Result<()> {
                     serde_json::to_string_pretty(&config::Config::descriptor())?
                 );
             } else {
-                let path = config::config_path(&config::radio_home());
-                let w = config::Watched::new(path.clone());
-                println!("# effective settings ({})\n{:#?}", path.display(), w.config);
+                let w = cfgfile::Watched::open(&cfgfile::radio_home());
+                println!(
+                    "# effective [voice] settings ({}: {})\n{:#?}",
+                    w.path().display(),
+                    w.note.as_deref().unwrap_or("absent, all defaults"),
+                    w.config
+                );
             }
             Ok(())
         }
@@ -323,7 +328,7 @@ fn cmd_render(path: &Path, out_dir: &Path, device: &str) -> Result<()> {
         ));
         return Ok(());
     }
-    let cfg = config::Watched::new(config::config_path(&config::radio_home())).config;
+    let cfg = cfgfile::Watched::open(&cfgfile::radio_home()).config;
     guard_one_shot(out_dir, &s.id);
     let mut engine = render::Engine::load(device)?;
     let t = Instant::now();
@@ -341,8 +346,8 @@ fn cmd_render(path: &Path, out_dir: &Path, device: &str) -> Result<()> {
 
 /// The preview always bakes the am_1930s chain, so it sounds like air whatever `bake_effect` says.
 fn cmd_preview(text: &str, device: &str) -> Result<()> {
-    let home = config::radio_home();
-    let cfg = preview_config(config::Watched::new(config::config_path(&home)).config);
+    let home = cfgfile::radio_home();
+    let cfg = preview_config(cfgfile::Watched::open(&home).config);
     let dir = home.join("cache").join("voice").join("preview");
     let s = script::Script {
         v: 1,

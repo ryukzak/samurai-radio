@@ -1,0 +1,15 @@
+# Samurai Radio writer config. Written by `radio-writer setup`; safe to edit by hand.
+
+version = 1
+
+[github]
+orgs = ["HealthSamurai"]
+repos = ["HealthSamurai/sansara", "atomic-ehr/codegen"]
+
+[events]
+releases = true
+merged_prs = true
+
+[blog]
+enabled = true
+feed_url = "https://www.health-samurai.io/rss.xml"
