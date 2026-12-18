@@ -258,7 +258,10 @@ pub fn prompt(
         when = clock.rule(),
         note = note
             .filter(|n| !n.trim().is_empty())
-            .map(|n| format!("The editor asks (follow it): {}\n", n.trim()))
+            .map(|n| format!(
+                "The editor asks (follow it; it wins over anything above, length included): {}\n",
+                n.trim()
+            ))
             .unwrap_or_default(),
         flash = if kind == news::KIND_BREAKING {
             " (\"Flash!\", \"This just in\")"
@@ -511,7 +514,10 @@ pub fn regen_prompt(
         when = clock.rule(),
         note = note
             .filter(|n| !n.trim().is_empty())
-            .map(|n| format!("The editor asks (follow it): {}\n", n.trim()))
+            .map(|n| format!(
+                "The editor asks (follow it; it wins over anything above, length included): {}\n",
+                n.trim()
+            ))
             .unwrap_or_default(),
         text = old["text"].as_str().unwrap_or(""),
     )

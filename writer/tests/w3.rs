@@ -647,6 +647,10 @@ fn ci_fold_red_streak_green_again_and_flaky() {
         ]
     );
     assert_eq!(items[0].folded, ["ci:o/r:run:3"]);
+    // The streak is over: scored down and no longer breaking.
+    assert_eq!(items[0].score_parts["fixed"], -25);
+    assert_eq!(items[0].kind_hint.as_deref(), Some("news"));
+    assert_eq!(items[1].kind_hint.as_deref(), Some("news"));
     // The streak's id is its first commit's: the same before the second red commit came in.
     let early = ci::items_from(
         "o/r",
@@ -658,4 +662,6 @@ fn ci_fold_red_streak_green_again_and_flaky() {
     assert_eq!(early.len(), 1);
     assert_eq!(early[0].id, "ci:o/r:run:2");
     assert!(early[0].title.starts_with("main red: CI failed"));
+    assert_eq!(early[0].kind_hint.as_deref(), Some("breaking"));
+    assert!(!early[0].score_parts.contains_key("fixed"));
 }

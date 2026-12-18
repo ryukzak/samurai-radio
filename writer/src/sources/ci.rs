@@ -8,7 +8,8 @@
 //!   red: N commits in a row"), keyed by the streak's first commit so its id never changes while
 //!   the streak grows (the later red commits' ids go to `folded`); the first green commit after
 //!   it is "main green again"; a green commit whose run passed only on a retry (attempt > 1) is
-//!   "flaky". Plain green commits are not news.
+//!   "flaky". Plain green commits are not news. A streak that is over gets `fixed: -25` in its
+//!   score parts (and suggests news, not breaking).
 //! - Item id: `ci:<repo>:run:<lowest run id of the commit>` (runs only get added later with
 //!   higher ids, so the id is stable across scans).
 
@@ -203,7 +204,13 @@ fn fold(repo: &str, branch: &str, cs: &[Commit]) -> Vec<Item> {
                 }
             },
             Status::Green => {
-                if let Some((_, n)) = streak.take() {
+                if let Some((i, n)) = streak.take() {
+                    // The red story is over: it drops behind the news that it is fixed.
+                    let red = &mut out[i];
+                    red.score_parts.insert("fixed".into(), -25);
+                    red.facts
+                        .push(format!("green again since commit {}", short(&c.sha)));
+                    red.kind_hint = Some("news".into());
                     let mut it = item(repo, c, branch);
                     it.title = format!(
                         "{branch} green again after {n} red commit{}",
