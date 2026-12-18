@@ -63,7 +63,7 @@ jobs:
           make install PREFIX="$RUNNER_TEMP/prefix"
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/prefix/bin/samurai-radio" --version | grep -F "samurai-radio ${GITHUB_REF_NAME#v}"
-          "$RUNNER_TEMP/prefix/libexec/samurai-radio/radio-voice" settings --schema | grep -q '"track": "voice"'
+          "$RUNNER_TEMP/prefix/libexec/samurai-radio/radio-voice" settings --schema | grep -F '"track": "voice"' >/dev/null
           "$RUNNER_TEMP/prefix/bin/samurai-radio" doctor
           "$RUNNER_TEMP/prefix/bin/samurai-radio" jingle
 
@@ -73,6 +73,8 @@ jobs:
         run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes --verify-tag
 
       - name: Bump the Homebrew formula
+        # bash with pipefail: a failed download must fail the step, not hash empty input.
+        shell: bash
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
@@ -80,6 +82,10 @@ jobs:
           url="https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$GITHUB_REF_NAME.tar.gz"
           sha=$(curl -sfL --retry 3 "$url" | shasum -a 256 | cut -d' ' -f1)
           echo "source tarball: $url"
+          # e3b0c442... is the sha256 of empty input: never publish it.
+          if [ "$sha" = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" ]; then
+            echo "::error::Empty download of $url"; exit 1
+          fi
           echo "sha256: $sha"
           if [ -z "$TAP_TOKEN" ]; then
             echo "::warning::No HOMEBREW_TAP_TOKEN secret; update ryukzak/homebrew-tap by hand:"

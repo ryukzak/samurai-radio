@@ -31,9 +31,9 @@ make_stings() {
 # join_wavs OUT IN...: concatenate mono WAVs at 44.1 kHz (paths may contain spaces).
 join_wavs() {
   _jo=$1; shift; _jn=$#; _jf=""; _k=0
-  while [ "$_k" -lt "$_jn" ]; do _jf="$_jf[$_k]aresample=44100,pan=mono|c0=c0[s$_k];"; _k=$((_k + 1)); done
+  while [ "$_k" -lt "$_jn" ]; do _jf="${_jf}[$_k]aresample=44100,pan=mono|c0=c0[s$_k];"; _k=$((_k + 1)); done
   _k=0
-  while [ "$_k" -lt "$_jn" ]; do _jf="$_jf[s$_k]"; _k=$((_k + 1)); done
+  while [ "$_k" -lt "$_jn" ]; do _jf="${_jf}[s$_k]"; _k=$((_k + 1)); done
   for _ji in "$@"; do set -- "$@" -i "$_ji"; shift; done
   ff "$@" -filter_complex "${_jf}concat=n=$_jn:v=0:a=1" "$_jo"
 }
