@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "id": "d-1218-1433-codegen-red",
+  "created_at": "2026-12-18T14:33:05Z",
+  "updated_at": "2026-12-18T14:41:12Z",
+  "kind": "breaking",
+  "title": "codegen main is red",
+  "langs": ["en"],
+  "phrase_chance": 0.3,
+  "target_seconds": 15,
+  "priority": 90,
+  "expires": "1d",
+  "sources": [
+    {
+      "type": "ci",
+      "id": "ci:HealthSamurai/codegen:run:8812",
+      "repo": "HealthSamurai/codegen",
+      "title": "main red: test-r5 failed (3 of 412)",
+      "url": "https://github.com/HealthSamurai/codegen/actions/runs/8812"
+    }
+  ],
+  "current": 2,
+  "auto": false
+}
