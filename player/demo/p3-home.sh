@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds a throwaway $RADIO_HOME for the P3 demos and prints its path.
-#   demo/p3-home.sh [min_gap_minutes]
+#   demo/p3-home.sh [min_gap_minutes]   (with it: air_mode = "auto" too)
 # segments/: the contract fixtures, with fx-001 (breaking) and fx-002
 # (roundup) marked "effect": "am_1930s" so the player adds the radio sound
 # live; fx-004 has expired and must never air. The feed cache and resume
@@ -24,7 +24,8 @@ for id in fx-001-breaking fx-002-roundup fx-003-station-id fx-004-expired; do
   mv "$home/segments/$id.segment.json.tmp" "$home/segments/$id.segment.json"
 done
 if [ -n "${1:-}" ]; then
-  printf 'min_gap_minutes = %s\n' "$1" > "$home/config/player.toml"
+  # P3 shows automatic airing: since P3b the default is manual.
+  printf 'air_mode = "auto"\nmin_gap_minutes = %s\n' "$1" > "$home/config/player.toml"
 fi
 for f in cache/mfp.json state/player.json; do
   if [ -f "$HOME/.samurai-radio/$f" ]; then

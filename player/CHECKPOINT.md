@@ -1,172 +1,240 @@
-# Player — checkpoint P3 "Settings, live radio sound, airing, fades"
+# Player: checkpoint P3b, "Jingle studio" (manual first)
 
-Branch `track/player`, crate `player/` (binary `radio-player`). P1/P2 behaviour is unchanged except for the
-two P2 follow-ups below. Built in your priority order: settings first.
+Branch `track/player`, crate `player/` (binary `radio-player`). Master was merged first; it was already up to date.
+Your direction is built in: **manual first**. Nothing airs unless you play it (enter) or schedule it (t).
 
 ## Try it
 
 ```
-cd player                 # or from the repo root: make demo-p3 / make demo-p3-headless
-make demo-p3              # TUI, audible: jingles air over the music; press s for Settings
-make demo-p3-headless     # silent, no network: JSON lines proving all of P3, then validate.py
-make test                 # unit + silent integration tests
+cd player                 # or from the repo root: make demo-p3b / make demo-p3b-headless
+make demo-p3b             # the station TUI out loud; use a 170 x 60 terminal (AO=null for silence)
+make demo-p3b-headless    # silent and offline: JSON lines prove the studio flow, then validate.py
+make test                 # unit tests + silent integration tests
 ```
-`demo-p3` builds a throwaway `RADIO_HOME` (`demo/p3-home.sh`). Its `segments/` holds the fixtures:
-fx-001 and fx-002 are marked `"effect": "am_1930s"`, fx-004 has expired. The min gap is set to 1 min, and your feed cache and
-resume point are copied in. A demo-only stand-in `radio-voice` script answers `settings --schema` with the voice
-fixture and `preview` with a fixture clip. fx-001 airs right away; press `s` while it plays and move the Radio
-sound sliders. On quit, the demo prints the folder, aired/ and config/ (the folder is kept; it prints the `rm -rf` line).
+`demo-p3b` builds a throwaway `RADIO_HOME` with `demo/p3b-home.sh`:
+- `segments/library/` holds the jingle library, made from the contract fixtures: `news-flash` and `roundup` are
+  `am_1930s` dry speech, and `station-id` plays as is.
+- `fx-002-roundup` sits in `segments/` like a freshly voiced segment. It is listed and never airs on its own.
+- Your feed cache and resume point are copied in.
+- The real `radio-writer` / `radio-voice` are used when they are built (PATH or `<repo>/<track>/target/release`).
+  Otherwise the demo says so and uses the stand-ins in `demo/fake-bin`, which produce fixture text and fixture audio. From the
+  main checkout, the writer is already built, so `g` and `i` call the real writer (Claude CLI). The voice has no `render`
+  on master yet, so `v` shows "voice: render not available" until voice V2 is merged. Use `AO=null` for a silent run.
+
+Keys: `j` studio · `↑/↓` choose · `enter` air now · `t` schedule · `g` git news · `i` intro · `w` write (tab = kind,
+ctrl+s = save) · `e` edit · `v` voice · `x` delete (or unschedule a schedule row; press it twice to delete) · `p` playlist ·
+`s` settings · `tab` focus · `esc` back · `q` quit.
 
 ## What was built
 
-1. **Settings screen (`s`)** (`form.rs` model, `settings_view.rs` drawing). It has one tab per track: **Player** (built
-   in), **Writer** and **Voice**. The Writer and Voice tabs come from `<binary> settings --schema`. The binary is found through
-   `$RADIO_WRITER_BIN` / `$RADIO_VOICE_BIN`, then `radio-writer` / `radio-voice` on PATH, with a 5 s timeout. The descriptor is checked
-   against the v1 rules. A missing binary, or one that prints junk, shows the tab as "not installed" with the reason. The player looks again
-   each time Settings opens. The form is generic and grouped by `group`:
-   - number: a slider. ←/→ move it by `step` on the min..max grid. The value and unit show next to it.
-   - bool: a toggle. choice: cycles. text: edited in place (enter saves, esc cancels).
-   - `r` resets to the default. `v` runs the descriptor's `preview` argv on a thread and plays the printed audio path over ducked
-     music. On the Player tab, `v` replays the newest `am_1930s` segment through the live effect, so you can tune by ear.
-   - The selected row shows its help, its default, and "heard at once" or "from the next jingle". Changed values are bold; `live` ones are marked.
-   - Every change is saved at once to `$RADIO_HOME/config/<track>.toml` (tmp + rename). Defaults apply when a key is absent, unknown
-     keys are kept, and dotted keys become TOML tables. A broken TOML file is never overwritten: the form shows "not saved: …".
-     The music keeps playing, and space, +/-, n/p and q still work. `radio-player settings --schema` prints the player's descriptor.
-   - The player also re-reads `config/player.toml` within 1 s when someone else changes it.
-2. **Live radio effect** (`effect.rs`). The Player's "Radio sound" group has hiss, crackle, hum (0–1), band low cut (200–500 Hz),
-   band high cut (2500–5000 Hz), saturation, echo and wow/flutter (0–1), all `live: true`. A segment with
-   `"effect":"am_1930s"` plays through an mpv lavfi graph adapted from the research chain:
-   - voice: 2×highpass, 2×lowpass, a +5 dB horn EQ at 1.5 kHz, a 6:1 compressor, drive → atan softclip → trim, acrusher grit and vibrato;
-   - a small room made of two short delays (23 and 37 ms);
-   - pink-noise hiss, random-impulse crackle and 60 Hz hum, generated inside the graph;
-   - all mixed by one `amix`, then a limiter.
-
-   `loudnorm` is dropped because it needs look-ahead and cannot run live. Every slider except wow maps to a named filter with runtime options, so a move is an
-   `af-command` (for example `amix@mix weights`, `highpass@lc1 f`), and mpv's reply ("success") is read back. vibrato has no
-   runtime options, so a wow move replaces the graph (`af set`). mpv keeps the position when it does this. Segments without an effect play as they are.
-3. **Airing** (`segments.rs` spool, `station.rs` brain, `deck.rs` with two mpvs). `segments/` is read every second.
-   - Ready means the JSON parses and the audio file exists. Not yet aired means there is no `aired/<id>.aired.json`.
-   - Expired segments are never aired and are reported once (fx-004).
-   - Order: highest priority first, then the soonest expiry.
-   - Air policy (Player "On air" group): min gap between jingles (counted from the end of the last airing in `aired/`), max per
-     hour (counted from `aired/` over the last 60 min), and the music level under a jingle (default 15 %).
-   - Sequence: the music ramps down → the segment plays on the second mpv → `aired/<id>.aired.json` is written atomically
-     (`completed`, `played_seconds`) → the music ramps back.
-   - Quitting mid-jingle records `completed:false`. A segment that cannot be played at all is not recorded and not retried.
-   - The TUI shows ` ON AIR  breaking · fx-001-breaking · 1930s radio effect · music at 15 %`, or when the next jingle can air.
-4. **Play/pause fade**. Space ramps the music to 0 over the fade time (setting, default 0.7 s), then pauses. Space again unpauses at
-   volume 0 and ramps back up. Space during the fade-out cancels it. A fade of 0 pauses at once. Ducking uses the same ramp
-   code and the same fade time (at least 0.2 s). Volumes step every 30 ms while a ramp runs.
-5. **P2 follow-ups**
-   - The header is now `NOW PLAYING · music for programming   #78 · 3rd newest of 80` (`#80 · newest of 80` for the first). The
-     list title is `EPISODES · newest first · playing #78 · 3rd newest of 80`.
-   - An episode that fails to load is skipped to the next one, with a note like `#78 failed (…), skipped`. After 3 failures in a row
-     the player stops with `ERROR: … (3 failed in a row, stopped)`. n/p/enter/space, or an episode that plays, reset the count.
-6. **Headless** now runs on the same Station and the same two mpvs. `--air-test` scripts the P3 check: it sets the min gap to 0
-   through the form, airs what is ready, moves sliders 1 s and 2 s into an effect segment, then presses space twice.
+1. **Manual first.** A new player setting `air_mode` (choice `manual|auto`, default `manual`, in the "On air" group).
+   - In manual mode, segments in `segments/` are listed in the studio and never aired automatically.
+   - Auto mode is the P3 behaviour: min gap and hourly cap.
+   - Scheduled airings and air-now ignore the gap and the cap, because you chose them.
+   - The header shows `MANUAL` and the next scheduled item, e.g. `next: station-id after this track`.
+2. **Wide screen for 170 × 60** (`studio_view.rs`):
+   - **Header** (full width): station name, now playing, progress bar, ON AIR lamp, MANUAL, the next scheduled item,
+     and the clock.
+   - **Left column, 82 columns:**
+     - **NOW:** state, episode, progress, `next jingle in N min · title · HH:MM`, and the ON AIR / note line.
+     - **TIMELINE:** one chronological programme (`timeline.rs`, pure and unit tested):
+       - Past rows are dimmed: episodes played (`played 0:00–1:00`), jingles aired with their time, `paused 3 min`.
+       - The current row is highlighted (PLAYING / PAUSED / BETWEEN TRACKS).
+       - The plan follows, computed from durations. Each scheduled jingle appears at its time with its kind, title,
+         when, voice state (`voiced 0:11` / `voicing N s` / `text only - press v`) and its first line of text.
+       - A timed jingle is followed by `#80 continues from 33:41, 30:25 left`. "After this track" jingles sit
+         between the episodes, and the next 3 episodes follow with their start times.
+       - A pause or a seek re-plans everything below, because the plan is computed from now and the position.
+   - **Right column:**
+     - **JINGLE STUDIO:** always visible. It shows SCHEDULE rows, the JINGLES list, the selected item's full text
+       (wrapped), running jobs with a spinner, and key hints.
+     - **STATION:** writer and voice lines from `status/<track>.status.json` (or `<track>.json`), else
+       `ready (on demand)`. Older than 90 s shows as stale. Running jobs show as `working: git-news 4 s`. The player
+       line shows the state, the mode, how many are scheduled, and the hold.
+     - **LOG:** recent events with times.
+   - **Bottom:** the key bar.
+   - **Focus and dialogs:** `tab` moves focus between the timeline and the studio, and `j` focuses the studio. Settings
+     (`s`), write/edit (`w`/`e`), schedule (`t`) and the playlist (`p`) open as centered dialogs.
+   - **Below 120 columns:** the P3 compact screen, with `MANUAL` and the next item in its title line. `j` opens the
+     studio as an overlay.
+   - **Unicode:** widths are display widths (`unicode-width`). Cyrillic, accents and `¡ ¿` render and wrap. A test
+     checks that every row of the 170 × 60 screen and of the write dialog is exactly 170 columns wide.
+3. **The studio** (`studio.rs` model and actions, `jingles.rs` files, `jobs.rs` child processes, `schedule.rs`):
+   - **Jingles:**
+     - (a) `segments/library/*.segment.json` items, marked `(library)`. They cannot be deleted.
+     - (b) Scripts in `scripts/`: "text only" until a segment in `segments/` has their `script_id`, then "voiced" with
+       its duration. While the player renders one, it shows spinner + elapsed.
+     - (c) Segments without a script.
+     - Order: newest scripts first, then loose segments, then the library.
+   - **`g`** runs `radio-writer git-news --repo <repo> --max 1 --out-dir $RADIO_HOME/scripts`. The repo is the new
+     setting `news_repo`, or by default the git top level of the folder the TUI was started in.
+   - **`i`** runs `radio-writer intro --out-dir …`.
+   - **`v`** runs `radio-voice render <script> --out-dir $RADIO_HOME/segments`.
+   - **How jobs run:**
+     - Child processes on threads; the UI never waits.
+     - stdout and stderr go to `logs/<tool>.log`, and a one-line result or error (the last stderr line) goes to the
+       log and notes.
+     - Binaries are found through `$RADIO_*_BIN`, then PATH, then `<git top>/<track>/target/release/radio-<track>`.
+     - A `$RADIO_*_BIN` that is set but missing is named:
+       `RADIO_WRITER_BIN is set to /x, which does not exist`. The settings tabs say the same.
+     - Before its first render, the voice is probed with `render --help`. If that fails, the studio shows
+       **`voice: render not available`** and everything else keeps working.
+   - **`w`** opens a multi-line editor (enter = new line, tab = kind `breaking|roundup|aside|station_id`, ctrl+s or
+     enter on the kind = save). The player writes a **script v1** itself, tmp + rename, with these fields:
+     - id `hand-YYYYMMDD-HHMMSS`
+     - priority by kind
+     - `target_seconds` from the word count
+     - `expires_at` = +7 days
+     - `sources: [{type:"station", title:"written by hand"}]`
+   - **`e`** rewrites the selected script's text. If it was voiced, its old segment (JSON + audio) moves to
+     `state/replaced/<stamp>/`, so it is text only again.
+   - **`x`** deletes the script and its segment (JSON + audio) and unschedules it. Library items refuse. On a
+     schedule row, `x` unschedules.
+   - **`enter`** airs it now over the ducked music through the P3 path. `"effect":"am_1930s"` gets the live radio
+     chain; anything else plays as is. `aired/<id>.aired.json` is written.
+   - **`t`** schedules `after this track` | `in N minutes` | `at HH:MM` (today, or tomorrow if that time has passed).
+     - **In N min / at HH:MM:** airs at its time over the ducked music (duck, air, resume).
+     - **After this track:** airs between episodes. The next episode's Play is held until the jingles have aired,
+       with no ducking because the music has ended.
+     - **Removal:** an entry is removed when it goes on air, so it airs once.
+     - **Not voiced yet at its time:** a timed entry waits and airs once it is voiced. An after-track entry waits
+       for the next track end.
+     - **Persistence:** the schedule is kept in `state/player-schedule.json` (player-private, tmp + rename) and
+       survives a restart. A broken file is kept as `.broken`.
+4. **P3 verifier notes**
+   - `tests/p2.rs` `resumes_the_saved_episode_a_little_early_and_saves_on_exit` is hardened:
+     - The saved position must lie between 0.6 s before and 3 s after the last printed position, and after 6 s.
+     - The second run's start is compared with the saved file exactly (±0.01), not with timing.
+     - The first position may be 5.5–7.5 s.
+     - It passed 3 of 3 times with 4 CPU-burning `yes` processes running.
+   - `filter_readback` in `demo-p3-headless` is now printed only after the wow **rebuild**, and labelled
+     `"after":"rebuild (af set)"`. Reason: mpv's `af` property shows the graph as last *set*, so after runtime
+     af-commands alone it showed stale values. The commands' own `"mpv":"success"` verdicts remain their proof.
+   - A set-but-missing `RADIO_WRITER_BIN` / `RADIO_VOICE_BIN` now says so (see 3).
+   - `--air-test` and `demo/p3-home.sh` switch `air_mode` to `auto`, so `demo-p3` and `demo-p3-headless` behave as before.
+5. **Headless `--studio-test`** (used by `demo-p3b-headless` and the tests) runs the whole studio on the real mpvs.
+   It uses a generated 60 s tone as the "track" (`cache/studio-test-tone.wav`) and prints `jingles` / `timeline`
+   snapshots and a checklist.
 
 ## Test output (real)
 
-`make test`, run 3 times in a row with no flakes, all silent:
+`make test`, run twice in a row with no failures, all silent and offline:
 ```
-unittests src/lib.rs   test result: ok. 71 passed   (settings, form, view, effect, segments, station, app, tui...)
+unittests src/lib.rs   test result: ok. 81 passed   (+ jingles, schedule, timeline, station manual/timed/between, 170x60 screen, compact overlay, RU/ES dialog)
 tests/p2.rs            test result: ok. 6 passed
-tests/p3.rs            test result: ok. 4 passed    (descriptor; airing + live effect + fades; failure skips; graph levels)
-tests/p3_tabs.rs       test result: ok. 1 passed    (Voice tab from $RADIO_VOICE_BIN with the fixture, Writer not installed)
+tests/p3.rs            test result: ok. 4 passed
+tests/p3_tabs.rs       test result: ok. 1 passed
+tests/p3b.rs           test result: ok. 5 passed    (studio end to end; written script is valid script v1 (validate.py: 0 errors);
+                                                     voice without render; set-but-missing binary named; saved schedule airs after a restart + manual leaves segments/ alone)
 tests/play_fixture.rs  test result: ok. 4 passed
 ```
-Graph levels rendered through mpv (`--ao=pcm`) on fx-002: dry −19.6 dB RMS; default effect −18.9 dB, peak 0.89; all sliders at
-the extremes −18.6 dB, peak 0.89 (the limiter holds).
 
-`make demo-p3-headless` (exit 0, 36 s; key lines; `$H` is the temp home):
+`make demo-p3b-headless` (exit 0, 15 s; key lines; `$H` is the temp home):
 ```
-{"event":"settings_saved","key":"min_gap_minutes","from":5.0,"value":0.0,"saves":5,"file":"$H/config/player.toml",...}
-{"event":"settings_file","toml":"hiss = 0.4\nmin_gap_minutes = 0\n",...}
-{"event":"skipped","id":"fx-004-expired","reason":"expired","t":0.003}
-{"event":"duck","id":"fx-001-breaking","from_volume":100.0,"to_volume":53.13,"level_percent":15.0,"seconds":0.7,"t":0.004}
-{"event":"filter","op":"set","mpv":"success","t":0.726}
-{"event":"on_air","id":"fx-001-breaking","kind":"breaking","priority":90,"effect":"am_1930s","t":0.726}
-{"event":"settings_saved","key":"low_cut","from":300.0,"value":400.0,"saves":10,"t":1.761,...}
-{"event":"filter","op":"command","target":"highpass@lc1","command":"f","argument":"400","mpv":"success","t":1.761}
-{"event":"filter","op":"command","target":"volume@drive","command":"volume","argument":"3.1","mpv":"success","t":1.761}
-{"event":"filter","op":"command","target":"amix@mix","command":"weights","argument":"1 0.25 0.15 0.0168 0.5 0.012","mpv":"success",...}
-{"event":"settings_saved","key":"wow","from":0.3,"value":0.0,"saves":6,"t":2.759,...}
-{"event":"filter","op":"rebuild","mpv":"success","t":2.761}
-{"event":"aired","id":"fx-001-breaking","file":"$H/aired/fx-001-breaking.aired.json","played_seconds":10.7,"completed":true,"t":10.988}
-{"event":"music_back","volume":100.0,"t":11.708}
-{"event":"on_air","id":"fx-002-roundup","priority":50,"effect":"am_1930s","t":12.458}   ... aired at 27.514
-{"event":"filter","op":"clear","mpv":"success","t":28.981}
-{"event":"on_air","id":"fx-003-station-id","priority":10,"effect":"none","t":28.981}     ... aired at 31.59
-{"event":"key","key":"space","t":33.871}
-{"event":"fade","direction":"out","from":1.0,"seconds":0.7,"t":33.871}
-   volume 86.55 → 73.18 → 59.85 → 46.51 → 32.82 → 19.33 → 5.98 → 0.0
-{"event":"fade","direction":"out","done":true,"volume":0.0,"t":34.593}   then {"event":"paused","paused":true}
-{"event":"key","key":"space","t":35.125}   {"event":"fade","direction":"in","from":0.0,"seconds":0.7}
-   volume 13.32 → 26.44 → ... → 94.0 → {"event":"volume","music":100.0,"fade_in_done":true,"t":35.85}
-{"event":"summary","air_test":{"ok":true,"settings_written":true,"filter_changes":10,"filter_verdicts_all_success":true,
-  "live_change_on_effect_segment":true,"aired":["fx-001-breaking","fx-002-roundup","fx-003-station-id"],
-  "expired_skipped":["fx-004-expired"],"fade_out_then_paused":true,"fade_in_to_full":true},"stopped_by":"air-test",...}
---- python3 contracts/validate.py aired/ descriptor/
-4 files checked, 0 errors
-air test exit 0, validate exit 0
+{"event":"jingles","list":[{"key":"seg:fx-002-roundup","state":"voiced 0:15"},{"key":"lib:lib-news-flash-F","state":"voiced 0:10 (library)"},...]}
+{"action":{"do":"git-news"},"event":"studio","message":"git-news: reading <repo>...","ok":true,"t":0.016}
+{"event":"job_done","job":"git-news","message":"git-news: wrote git-news-132909-73615 (0 s)","ok":true,"t":0.359,"tool":"writer"}
+{"event":"job_done","job":"render git-news-132909-73615","message":"render git-news-132909-73615: voiced (1 s)","ok":true,"t":0.956}
+{"action":{"do":"write","kind":"aside","text":"¡Buenas noches, señoras y señores! ¿Listos para la música?\nДобрый вечер, дамы и господа."},"message":"wrote hand-20261218-122910 (text only: press v to voice it)","ok":true}
+{"action":{"do":"edit",...},"message":"edited hand-20261218-122910","ok":true}
+{"action":{"do":"edit",...},"message":"edited hand-20261218-122910 (old voice moved aside: text only again)","ok":true}
+{"event":"air_now","id":"lib-station-id-F","jingle":"lib:lib-station-id-F","library":true,"t":1.555}
+{"event":"on_air","id":"lib-station-id-F","scheduled":false,"between_tracks":false,"effect":"none","music_volume":53.51,"t":2.28}
+{"event":"aired","id":"lib-station-id-F","file":"$H/aired/lib-station-id-F.aired.json","played_seconds":2.95,"completed":true,"t":4.85}
+{"action":{"do":"schedule","jingle":"script:git-news-132909-73615","when":"in 1 s (test)"},"ok":true,"t":5.614}
+{"action":{"do":"schedule","jingle":"lib:lib-station-id-F","when":"after this track"},"ok":true,"t":5.615}
+{"event":"timeline","rows":["13:29:12 ♪ aired station_id · station-id · 0:02","13:29:15 …tone.wav · PLAYING 0:05 / 1:00",
+   "13:29:16 ♪ breaking · Merge track/player into master · in 1 s (test) · voiced 0:02 “Hold the phone, folks! …”", …]}
+{"event":"on_air","id":"git-news-132909-73615","scheduled":true,"between_tracks":false,"effect":"am_1930s","t":7.349}
+{"event":"aired","id":"git-news-132909-73615","file":"$H/aired/git-news-132909-73615.aired.json","played_seconds":2.9,"t":9.923}
+{"event":"key","key":"seek to the end","to":58.0}
+{"event":"between_tracks","jingles":1,"t":12.297}
+{"event":"on_air","id":"lib-station-id-F","scheduled":true,"between_tracks":true,"music_volume":100.0,"t":12.344}
+{"event":"aired","id":"lib-station-id-F","played_seconds":2.95,"completed":true,"t":14.934}
+{"event":"music_resumes","t":14.938}
+{"action":{"do":"delete","jingle":"script:hand-20261218-122910"},"message":"deleted written by hand (1 files)","ok":true}
+{"action":{"do":"delete","jingle":"lib:lib-station-id-F"},"message":"station-id is in the library and cannot be deleted","ok":false}
+{"event":"summary","stopped_by":"studio-test","studio_test":{"ok":true,"steps_done":7,"checks":{"manual_mode":true,"segments_listed":true,
+  "library_listed":true,"git_news_text_only":true,"news_voiced":true,"written_text_only":true,"edited":true,"hand_voiced":true,
+  "edit_of_voiced_is_text_only_again":true,"air_now_wrote_aired":true,"scheduled_and_saved":true,"in_n_min_aired_once":true,
+  "in_n_min_wrote_aired":true,"in_n_min_left_the_schedule":true,"after_track_aired_once":true,"schedule_empty":true,"deleted":true,
+  "library_not_deletable":true,"manual_never_auto_aired":true,...}}}
+--- state/player-schedule.json   {"v": 1, "entries": []}
+--- logs/writer.log / logs/voice.log: one "--- <time> <binary> <args>" header per run, then the tool's stderr/stdout
+--- python3 contracts/validate.py scripts/ segments/ aired/
+8 files checked, 0 errors
+studio test exit 0, validate exit 0
 ```
+`make demo-p3-headless` still exits 0: `settings_saved air_mode manual→auto`, three segments aired, fx-004 skipped,
+and `filter_readback` printed once, after the rebuild: `highpass@lc1=f=400`, `vibrato=f=0.6:d=0`.
 
-TUI, driven in a detached tmux (100×34, `--ao null`, the demo home, the real feed):
+TUI driven in a detached tmux at **170 × 60** (`--ao null`, the demo home, the real feed, fake tools). Keys pressed: `j g v`,
+`w` + "¡Hola! Добрый вечер." + tab → ctrl+s, then `t` in 5 min and `t` after this track on fx-002. Column widths below
+are shortened; the real capture is 170 wide:
 ```
-║  NOW PLAYING · music for programming   #80 · newest of 80                                        ║
-║  Episode 80: Nicolas Tilly                                                                       ║
-║  ███████████                             7:20 / 1:04:06                                          ║
-║  state: PLAYING   vol 100                                                                        ║
-║   ON AIR  breaking · fx-001-breaking · 1930s radio effect                                        ║
-║   EPISODES · newest first · playing #80 · newest of 80 ──────────────────────────────────────    ║
-```
-`s`, then → → on Hiss (the jingle and the music kept playing):
-```
-║                                     SAMURAI RADIO · SETTINGS                                     ║
-║  ▶ Episode 80: Nicolas Tilly   7:25 / 1:04:06   state: PLAYING   vol 100    ON AIR fx-001-break  ║
-║   Player    Writer (not installed)    Voice                                                      ║
-║  Radio sound                                                                                     ║
-║  ▸ Hiss                       ━━━━━━━━━━━━●──────── 0.60       live                              ║
-║    Crackle                    ━━━━━━━━━━●────────── 0.50       live                              ║
-║    Band low cut               ━━━━━━━●───────────── 300 Hz     live                              ║
-║    ...                                                                                           ║
-║  On air                                                                                          ║
-║    Min gap between jingles    ●──────────────────── 1 min                                        ║
-║    Music under a jingle       ━━━━━●─────────────── 15 %       live                              ║
-║  Playback                                                                                        ║
-║    Fade time                  ━━━━━●─────────────── 0.7 s                                        ║
-║  Hiss: Pink tube-radio hiss under the voice (400 Hz to 5 kHz).  default 0.50 · heard at once     ║
-║  Hiss = 0.60                                                                                     ║
-║  ↑/↓ choose  ←/→ change  enter toggle/edit  r default  v hear the radio sound  tab next track    ║
+║ SAMURAI RADIO   ▶ Episode 80: Nicolas Tilly    off air    MANUAL   next: fx-002-roundup after this track     13:24:58 ║
+║ ████████████████████                                                        7:36 / 1:04:06                              ║
+╭ NOW ─────────────────────────────────────────────╮┏ JINGLE STUDIO ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+│ PLAYING   vol 100   #80 · newest of 80           │┃ SCHEDULE (2)                                                    ┃
+│ Episode 80: Nicolas Tilly                        │┃ ▸ at 13:29:56 (in 5 min) · roundup · fx-002-roundup · voiced 0:15┃
+│ next jingle in 5 min · fx-002-roundup · 13:29    │┃   after this track · roundup · fx-002-roundup · voiced 0:15     ┃
+╭ TIMELINE ────────────────────────────────────────╮┃ JINGLES (6)  newest first · library last                        ┃
+│13:24 ▶ #80 Nicolas Tilly · PLAYING 7:36 / 1:04:06│┃   station_id written by hand             text only - press v    ┃
+│13:29   ♪ roundup · fx-002-roundup · in 5 min · voiced 0:15         breaking   Merge track/player into master  voiced 0:02
+│         “Good afternoon, ladies and gentlemen, and welcome back…”  roundup    fx-002-roundup                  voiced 0:15
+│13:30   #80 continues from 12:49, 51:17 left      │┃   breaking   news-flash (library)        voiced 0:10            ┃
+│14:21   ♪ roundup · fx-002-roundup · after this track · voiced 0:15 station_id station-id (library)       voiced 0:02
+│14:21   #79 Corticyte (4:00:00)                   │┃ ...
+│18:21   #78 Datassette (1:30:00)                  │ STATION: writer ready (on demand) · voice ready (on demand) · player playing · manual · 2 scheduled
+                                                    LOG: 13:24:52 git-news: wrote git-news-132452-34764 (0 s) · 13:24:54 render …: voiced (1 s) · …
+space play/pause  ←/→ -30s/+30s  n/b next/prev episode  +/- volume  p playlist  j studio  tab focus  ↑/↓ scroll/choose  s settings  q quit
 ```
 Also seen in that session:
-- Tab showed "Writer is not installed. … set RADIO_WRITER_BIN". On Voice, enter on "Intro and outro stings" wrote
-  `stings = false` to config/voice.toml.
-- `v` showed "rendering a voice preview...", then `ON AIR voice-preview`.
-- `v` on Player replayed fx-002 through the effect, and → on Band low cut moved it live.
-- esc returned to the player. Space showed PAUSED after the fade, and space again showed PLAYING.
-- On quit: `aired/fx-001-breaking.aired.json` (validate: 1 file, 0 errors) and `state/player.json` were written, and no mpv was left running.
+- `p` opened the playlist dialog, and `s` opened Settings as a centered dialog. Settings has the new rows:
+  "Air mode ‹ manual ›" and Studio > "News repo".
+- At 100 × 34 the compact screen showed `SAMURAI RADIO  MANUAL  next: fx-002-roundup after this track`, and `j`
+  opened the studio overlay.
+- `enter` on station-id lit `ON AIR · station-id` in the header and wrote `aired/lib-station-id-F.aired.json`.
+- After quitting, `state/player-schedule.json` still held both entries, and no mpv of ours was left running.
+
+`make demo-p3b AO=null` (in tmux) printed `writer: not built, using the stand-in …` and `voice: not built, …`, because
+this worktree has no built tools. It drew the screen, and on `q` printed the home and its folders.
 
 ## Known limitations
 
-- Moving wow rebuilds the graph, which may make a tiny click. The other sliders do not.
-- The preview from the Voice tab plays as is, without the radio effect, because the preview argv cannot say whether its audio is dry.
-- Durations in aired/ are mpv's eof time for a completed jingle (the contract's `duration_seconds`), or the last
-  position for an interrupted one.
-- The TUI's `vol 100` is the listener's volume; the ducked level is shown on the ON AIR line.
-- Headless `--air-test` with a generated tone prints a `duration` line every 5 s, because the tone's length keeps growing.
-- `demo-p3` streams the real feed (needs network); `demo-p3-headless` does not.
+- The text editor appends at the end and has no cursor movement. Backspace deletes the last character. It is enough
+  for jingles, not for prose.
+- Without `--url`, `--studio-test` plays a generated tone. With a single URL, nothing follows the between-tracks
+  jingle, so the music does not continue.
+- The STATION panel's `player` line is computed live. The player does not write `status/player.status.json`.
+- `state/replaced/` (old voices of edited scripts) is never cleaned.
+- The timeline keeps this run's history only. It starts empty after a restart.
+- Fixture durations show as `voiced 0:02` for 2.95 s, because the clock floors seconds.
 
 ## Decisions needed
 
-1. **Ducking depth.** "Music under a jingle 15 %" is 15 % of loudness (mpv's volume is cubic: volume factor ∛0.15 ≈ 0.53,
-   about −16 dB). Is 15 % right, or do you want the music quieter or louder under the voice?
-2. **Breaking news and the min gap.** All segments obey the min gap and the hourly cap. Should `kind: breaking` (or priority ≥ 90)
-   skip the gap?
-3. **Voice previews and the effect.** If the voice will send dry `am_1930s` segments, should its preview also go through
-   the live effect? Option: a `"preview_effect": "am_1930s"` field in settings v1. That is a contract change, so it is only proposed here.
-4. **Defaults by ear.** The defaults are hiss 0.5, crackle 0.5, hum 0.2, band 300–3400 Hz, saturation 0.5, echo 0.5, wow 0.3 and
-   fade 0.7 s. They match the research chain, but please tune them in `make demo-p3` and tell me the values you settle on.
-5. **Contract note (proposal only).** The README says "only the TUI writes config/". The player itself reads `config/player.toml`
-   and reloads it within 1 s on change, as specified. No contract changes were made.
-6. The P2 questions about wrapping after #1 and `--fresh` keeping the volume still stand.
+1. **Ownership (contract proposal, not done).**
+   - The table says the player reads `segments/` and writes `aired/`. By your P3b direction, the studio also does these:
+     - writes `scripts/` (hand-written scripts with `sources.type = "station"`);
+     - deletes scripts and segments;
+     - moves an edited script's old segment to `state/replaced/`.
+   - Should `contracts/README.md` say so? It would read: "the TUI may write and delete scripts/ and segments/ on the
+     user's request".
+2. **aired/ for library airings.** Air-now and scheduled library jingles write `aired/lib-*.aired.json`, which is
+   overwritten on each airing. Should the library leave `aired/` alone instead, given that the writer reads it?
+3. **The gap and the cap.** Scheduled and air-now jingles ignore the min gap and the max per hour, because you chose
+   them. Keep that?
+4. **Text-only items at their time.**
+   - A timed entry that is not voiced waits, and airs when it is.
+   - An after-track entry that is not voiced waits for the next track end.
+   - The alternative is to drop it with a log line. Which do you want?
+5. **Key changes.**
+   - `p` is now the playlist dialog, and the previous episode moved to `b`.
+   - `esc` no longer quits (it means back).
+   - The `j/k/g/G` list aliases are gone because `j`/`g` are studio keys.
+   - OK?
+6. **Status file name.** `contracts/README.md` says `status/<track>.status.json`; the status schema's description says
+   `status/<track>.json`. The player reads both. Please settle one name in the contract.
+7. **Pausing and timed jingles.** A timed jingle that comes due while you are paused airs as soon as you resume.
+   Is that what you want, or should it be skipped?
+8. Decisions 1–6 of P3 (ducking depth, breaking vs. the gap, voice previews and the effect, defaults by ear) still stand.
