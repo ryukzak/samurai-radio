@@ -72,6 +72,19 @@ impl Lang {
         }
     }
 
+    /// The fixed farewell for the closing jingle: good night in the evening, a good evening or
+    /// a good day earlier.
+    pub fn farewell(self, part: DayPart) -> &'static str {
+        match (self, part) {
+            (Lang::Ru, DayPart::Morning) => "Хорошего дня, друзья!",
+            (Lang::Ru, DayPart::Afternoon) => "Хорошего вечера, друзья!",
+            (Lang::Ru, DayPart::Evening) => "Спокойной ночи, друзья!",
+            (Lang::Es, DayPart::Morning) => "¡Que tengan un buen día!",
+            (Lang::Es, DayPart::Afternoon) => "¡Buenas tardes, amigos!",
+            (Lang::Es, DayPart::Evening) => "¡Buenas noches, amigos!",
+        }
+    }
+
     fn letter_ok(self, c: char) -> bool {
         match self {
             Lang::Ru => matches!(c, 'а'..='я' | 'А'..='Я' | 'ё' | 'Ё'),
@@ -124,6 +137,15 @@ impl DayPart {
             DayPart::Morning => "Good morning, ladies and gentlemen!",
             DayPart::Afternoon => "Good afternoon, ladies and gentlemen!",
             DayPart::Evening => "Good evening, ladies and gentlemen!",
+        }
+    }
+
+    /// English sign-off for the closing jingle.
+    pub fn english_farewell(self) -> &'static str {
+        match self {
+            DayPart::Morning => "Good day, ladies and gentlemen!",
+            DayPart::Afternoon => "Good evening to you, ladies and gentlemen!",
+            DayPart::Evening => "Good night, ladies and gentlemen!",
         }
     }
 }
@@ -264,6 +286,7 @@ mod tests {
             }
             for part in [DayPart::Morning, DayPart::Afternoon, DayPart::Evening] {
                 assert!(clean_phrase(l, l.greeting(part)).is_some());
+                assert!(clean_phrase(l, l.farewell(part)).is_some());
             }
         }
     }

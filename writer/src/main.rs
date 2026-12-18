@@ -26,8 +26,45 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Write the opening station ident ("Good evening, ladies and gentlemen! Добрый вечер, друзья! ...").
+    /// Write the opening station ident, kind routine/intro (same as `routine intro`): ("Good evening, ladies and gentlemen! Добрый вечер, друзья! ...").
     Intro {
+        #[arg(long)]
+        out_dir: PathBuf,
+        /// Use the built-in template instead of the Claude CLI.
+        #[arg(long)]
+        offline: bool,
+        #[command(flatten)]
+        words: WordsFlags,
+    },
+    /// Write a routine jingle (kind routine): intro, closing, station-id, time-check or weather.
+    /// Weather needs the weather_lat / weather_lon settings (exit 3 when they are empty).
+    Routine {
+        #[arg(value_enum)]
+        which: radio_writer::routine::Routine,
+        #[arg(long)]
+        out_dir: PathBuf,
+        /// Use the built-in template instead of the Claude CLI.
+        #[arg(long)]
+        offline: bool,
+        /// Pretend it is this time (RFC 3339); the greetings and the time check follow the local time.
+        #[arg(long)]
+        now: Option<String>,
+        /// Read the Open-Meteo reply from this file instead of the network (tests).
+        #[arg(long, hide = true)]
+        weather_json: Option<PathBuf>,
+        #[command(flatten)]
+        words: WordsFlags,
+    },
+    /// Look back at today or this week in a local git repo: one script of kind retro (~30 s).
+    Retro {
+        #[arg(long, value_enum, default_value = "day")]
+        period: radio_writer::retro::Period,
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        /// End of the period (RFC 3339; default now). The period starts at local midnight
+        /// (day) or Monday midnight (week).
+        #[arg(long)]
+        now: Option<String>,
         #[arg(long)]
         out_dir: PathBuf,
         /// Use the built-in template instead of the Claude CLI.
@@ -238,6 +275,82 @@ fn run() -> Result<()> {
             let (s, origin) = news::intro(&words.words_gen(&home, offline), Utc::now());
             let p = news::write_script(&out_dir, &s)?;
             eprintln!("intro written ({})", origin_str(origin));
+            println!("{}", p.display());
+        }
+        Cmd::Routine {
+            which,
+            out_dir,
+            offline,
+            now,
+            weather_json,
+            words,
+        } => {
+            use radio_writer::routine::{self, Routine};
+            let now = parse_now(now.as_deref())?;
+            let g = words.words_gen(&home, offline);
+            let (s, origin) = if which == Routine::Weather {
+                let st = radio_writer::settings::load(&home);
+                let (Some(lat), Some(lon)) = (st.weather_lat, st.weather_lon) else {
+                    eprintln!(
+                        "weather is not configured: set weather_lat and weather_lon (and weather_city) \
+                         in the writer settings ({}); nothing written",
+                        radio_writer::settings::config_path(&home).display()
+                    );
+                    std::process::exit(3);
+                };
+                let json = match &weather_json {
+                    Some(f) => std::fs::read_to_string(f)
+                        .with_context(|| format!("read {}", f.display()))?,
+                    None => routine::fetch_open_meteo(lat, lon)?,
+                };
+                let w = routine::parse_open_meteo(&json)?;
+                routine::weather(&g, now, &w, &st.weather_city)
+            } else {
+                routine::routine(&g, which, now)
+            };
+            let p = news::write_script(&out_dir, &s)?;
+            eprintln!(
+                "routine {} written ({})",
+                s.routine.as_deref().unwrap_or("?"),
+                origin_str(origin)
+            );
+            println!("{}", p.display());
+        }
+        Cmd::Retro {
+            period,
+            repo,
+            now,
+            out_dir,
+            offline,
+            words,
+        } => {
+            let now = parse_now(now.as_deref())?;
+            let g = words.words_gen(&home, offline);
+            let (s, origin, sum) = radio_writer::retro::retro(&g, &repo, period, now)?;
+            let p = news::write_script(&out_dir, &s)?;
+            let c = s.covers.as_ref().map(|c| (c.from.as_str(), c.to.as_str()));
+            eprintln!(
+                "retro {} ({} .. {}) from {}: {}; people: {}",
+                period.label(),
+                c.map(|c| c.0).unwrap_or("?"),
+                c.map(|c| c.1).unwrap_or("?"),
+                repo.display(),
+                if sum.is_quiet() {
+                    "a quiet period".into()
+                } else {
+                    sum.counts_phrase()
+                },
+                if sum.people.is_empty() {
+                    "none".into()
+                } else {
+                    sum.people.join(", ")
+                }
+            );
+            let phrase = match g.phrase_for(&s.id) {
+                Some(pk) => format!(", {} phrase", pk.lang.code()),
+                None => ", no phrase".into(),
+            };
+            eprintln!("written ({}{phrase}): {}", origin_str(origin), p.display());
             println!("{}", p.display());
         }
         Cmd::GitNews {
@@ -473,6 +586,15 @@ fn run() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn parse_now(s: Option<&str>) -> Result<chrono::DateTime<Utc>> {
+    match s {
+        None => Ok(Utc::now()),
+        Some(t) => Ok(chrono::DateTime::parse_from_rfc3339(t)
+            .with_context(|| format!("--now {t}: want RFC 3339, e.g. 2026-12-18T17:30:00Z"))?
+            .with_timezone(&Utc)),
+    }
 }
 
 fn origin_str(o: news::Origin) -> &'static str {

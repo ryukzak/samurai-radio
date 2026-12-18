@@ -25,6 +25,8 @@ pub mod llm;
 pub mod news;
 pub mod paths;
 pub mod preview;
+pub mod retro;
+pub mod routine;
 pub mod score;
 pub mod settings;
 pub mod setup;
