@@ -3,7 +3,7 @@
 //!
 //! A voiced segment whose segment or script says `"air_asap": true`, that
 //! has no `aired/` record, goes on the timeline when the player first sees
-//! it: at that moment + `asap_delay_seconds` (Player settings, default 3),
+//! it: at that moment + `asap_delay_seconds` (Player settings, default 5),
 //! as a normal timed schedule row said "news from the update" (the user
 //! can move or remove it like any row). Several at once air one after the
 //! other, best priority first, [`GAP_SECONDS`] apart. Each segment is

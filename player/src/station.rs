@@ -2085,7 +2085,7 @@ mod tests {
     }
 
     #[test]
-    fn manual_mode_airs_merge_news_3_s_after_it_appears_and_nothing_else() {
+    fn manual_mode_airs_merge_news_5_s_after_it_appears_and_nothing_else() {
         let Rig { mut s, t0, dir } = manual_rig("asap");
         let now = at(NOW);
         assert!(
@@ -2100,7 +2100,7 @@ mod tests {
         assert_eq!(
             e.when,
             crate::schedule::When::At {
-                at: now + chrono::TimeDelta::seconds(3)
+                at: now + chrono::TimeDelta::seconds(5)
             }
         );
         assert!(
@@ -2111,7 +2111,7 @@ mod tests {
         );
         let later = now + chrono::TimeDelta::seconds(2);
         assert!(logs(&s.tick(ms(t0, 2200), later)).is_empty(), "not yet");
-        let due = now + chrono::TimeDelta::seconds(3);
+        let due = now + chrono::TimeDelta::seconds(5);
         assert_eq!(logs(&s.tick(ms(t0, 3300), due)), ["duck"]);
         let out = s.tick(ms(t0, 4100), due);
         assert_eq!(logs(&out), ["on_air"]);

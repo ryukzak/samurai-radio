@@ -168,7 +168,7 @@ pub fn descriptor() -> Descriptor {
             "asap_delay_seconds",
             "Merge news delay",
             ON_AIR,
-            3.,
+            5.,
             (0., 60., 1.),
             Some("s"),
             true,
@@ -461,7 +461,7 @@ mod tests {
         assert_eq!(s.duck_level, 0.15);
         assert_eq!(s.max_per_hour, 8);
         assert_eq!(
-            s.asap_delay_seconds, 3.,
+            s.asap_delay_seconds, 5.,
             "merge news 3 s after it is voiced"
         );
         assert_eq!(s.air_mode, AirMode::Manual, "manual first");
