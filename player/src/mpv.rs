@@ -258,6 +258,24 @@ impl Player {
         Ok(verdict(&reply))
     }
 
+    /// [`Player::set_filter`] without waiting for mpv's verdict: never
+    /// blocks, even while mpv is still starting (an error shows in mpv's
+    /// log).
+    pub fn set_filter_nowait(&self, graph: &str) -> Result<()> {
+        self.command(json!(["af", "set", af_value(graph)]))
+    }
+
+    /// [`Player::filter_command`] without waiting for mpv's verdict.
+    pub fn filter_command_nowait(&self, c: &FilterCommand) -> Result<()> {
+        self.command(json!([
+            "af-command",
+            FILTER_LABEL,
+            c.command,
+            c.argument,
+            c.target
+        ]))
+    }
+
     /// A property's value, read from mpv (waits for the reply).
     pub fn get_property(&self, name: &str) -> Result<Value> {
         let reply = self.request(json!(["get_property", name]))?;

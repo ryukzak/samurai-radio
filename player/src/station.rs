@@ -432,7 +432,6 @@ impl Station {
             && self.sweep.done(now)
             && self.sweep.end() == 0.;
         if self.noise_on && quiet && matches!(self.air, Air::Idle) && !self.between_pending {
-            self.static_out(now, true, out);
             self.noise_on = false;
             out.push(Out::StaticStop);
             out.push(Out::Log(json!({"event": "static", "on": false})));

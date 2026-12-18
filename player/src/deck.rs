@@ -27,7 +27,7 @@ pub struct Deck {
 }
 
 /// When the static mpv starts on its own.
-pub const NOISE_WARMUP: Duration = Duration::from_secs(3);
+pub const NOISE_WARMUP: Duration = Duration::from_secs(1);
 
 /// Starts an mpv for the static. Its events are not needed (the static
 /// has no end and the station drives it by volume alone), but they must
@@ -157,15 +157,14 @@ impl Deck {
             }
             Out::SegmentPause(p) => self.segment.set_paused(*p)?,
             Out::SegmentVolume(v) => self.segment.set_volume_f(*v)?,
-            Out::StaticStart => {
-                let verdict = self.with_noise(|n| {
-                    n.set_volume_f(0.)?;
-                    let verdict = n.set_filter(Some(&transition::sweep_filter()))?;
-                    n.play(&static_url())?;
-                    Ok(verdict)
-                })?;
-                logs.push(json!({"event": "static", "on": true, "mpv": verdict}));
-            }
+            // The static's commands never wait for mpv's reply, so the
+            // loop never stalls (not even on an mpv still starting); mpv
+            // runs them in order. `af` reads back the graph it took.
+            Out::StaticStart => self.with_noise(|n| {
+                n.set_volume_f(0.)?;
+                n.set_filter_nowait(&transition::sweep_filter())?;
+                n.play(&static_url())
+            })?,
             Out::StaticVolume(v) => self.with_noise(|n| n.set_volume_f(*v))?,
             Out::StaticSweep(v) => {
                 let c = FilterCommand {
@@ -173,10 +172,7 @@ impl Deck {
                     command: "volume".into(),
                     argument: format!("{v:.3}"),
                 };
-                let verdict = self.with_noise(|n| n.filter_command(&c))?;
-                if verdict != "success" {
-                    logs.push(json!({"event": "static", "sweep": v, "mpv": verdict}));
-                }
+                self.with_noise(|n| n.filter_command_nowait(&c))?;
             }
             Out::StaticStop => self.with_noise(Player::stop)?,
             Out::Log(_) => {}

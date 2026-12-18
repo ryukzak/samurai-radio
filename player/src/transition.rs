@@ -78,13 +78,14 @@ pub fn factor(loudness: f64) -> f64 {
 
 /// The static bed, a lavfi *source* graph (`av://lavfi:` for mpv, `-f
 /// lavfi -i` for ffmpeg): pink hiss band-passed like the live effect's,
-/// plus crackle. Full scale is about -20 dBFS RMS: loud enough to cover
+/// plus crackle. Full scale is about -13 dBFS RMS, so the default peak (0.5,
+/// -6 dB) sits near a jingle's level: loud enough to cover
 /// the music at its peak.
 pub fn static_source() -> String {
     format!(
         "anoisesrc=color=pink:amplitude=1:sample_rate={RATE}:seed=11,highpass=f=400,lowpass=f=5000[h];\
          aevalsrc=exprs='if(lt(random(0),0.0012),(random(1)-0.5)*0.9,0)':s={RATE},highpass=f=800,lowpass=f=6000[c];\
-         [h][c]amix=inputs=2:normalize=0:weights=1 1,aformat=sample_fmts=fltp:channel_layouts=mono[out0]"
+         [h][c]amix=inputs=2:normalize=0:weights=2.2 1.5,aformat=sample_fmts=fltp:channel_layouts=mono[out0]"
     )
 }
 

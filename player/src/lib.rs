@@ -13,6 +13,7 @@ pub mod mouse;
 pub mod mpv;
 pub mod player_settings;
 pub mod playlist;
+pub mod render;
 pub mod schedule;
 pub mod segments;
 pub mod settings;
