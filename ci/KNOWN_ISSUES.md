@@ -1,15 +1,15 @@
-# Known CI failures (as of master e262f4e, 2026-12-18)
+# Known CI failures (updated at master 5cf20a1, 2026-12-18)
 
 The CI track does not edit product code. Each failure below is left failing on purpose, so it stays
 visible in CI and `make ci` until the owning track fixes it. None of them is `continue-on-error`.
 
 | Check | player | writer | voice |
 |---|---|---|---|
-| `cargo fmt --check` | pass | **FAIL** (284 hunks, 25 files) | **FAIL** (98 hunks, 13 files) |
-| `cargo clippy --all-targets -- -D warnings` | pass | pass | **FAIL** (2 errors) |
+| `cargo fmt --check` | pass | pass (fixed in 5cf20a1) | pass (fixed in 5cf20a1) |
+| `cargo clippy --all-targets -- -D warnings` | pass | pass | pass (fixed in 5cf20a1) |
 | build (release) | pass | pass | pass |
 | test | pass (86, mpv silent) | pass (38 + offline runs validated) | pass (43, 1 ignored: needs weights) |
-| `cargo deny` licenses/bans/sources | not run locally | **expected FAIL** (see 3) | not run locally |
+| `cargo deny` licenses/bans/sources | not run locally | not run locally (`publish = false` added in 5cf20a1) | not run locally |
 | `cargo deny` advisories | not run locally | not run locally | not run locally |
 
 "Not run locally": the cargo-deny, shellcheck, actionlint and gitleaks binaries were not available
