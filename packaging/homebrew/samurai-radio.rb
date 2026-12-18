@@ -4,7 +4,7 @@ class SamuraiRadio < Formula
   url "https://github.com/ryukzak/samurai-radio/archive/refs/tags/v0.1.0.tar.gz"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
   head "https://github.com/ryukzak/samurai-radio.git", branch: "master"
-  # No `license` yet: the repository has not chosen one (see ci/PUBLISHING.md in samurai-radio).
+  license "BSD-3-Clause"
 
   # The voice renders on Metal (Candle); built and tested only on Apple Silicon.
   depends_on "rust" => :build
