@@ -49,6 +49,7 @@ skip() { # name reason
   SKIPPED=$((SKIPPED + 1))
 }
 
+# shellcheck disable=SC2329 # invoked indirectly, through run()
 crate_test() {
   case $1 in
     # writer's make test also runs the binary offline and validates its output with contracts/validate.py.
@@ -83,6 +84,7 @@ contracts() {
 
 shell_scripts() { git ls-files '*.sh'; }
 
+# shellcheck disable=SC2329 # invoked indirectly, through run()
 shell_syntax() {
   rc=0
   for f in $(shell_scripts); do
@@ -91,7 +93,7 @@ shell_syntax() {
       *) sh -n "$f" || rc=1 ;;
     esac
   done
-  return $rc
+  return "$rc"
 }
 
 shell() {

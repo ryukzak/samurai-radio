@@ -1,91 +1,47 @@
-# Known CI failures (updated at master 5cf20a1, 2026-12-18)
+# Known CI issues (updated at C2, track/ci on master 76f904b, 2026-12-18)
 
-The CI track does not edit product code. Each failure below is left failing on purpose, so it stays
-visible in CI and `make ci` until the owning track fixes it. None of them is `continue-on-error`.
+**Nothing is failing.** `make ci` locally: `failed: 0, skipped: 0` (22 checks, all tools installed:
+shellcheck 0.12.0, cargo-deny 0.22.3, actionlint, gitleaks). Nothing is `continue-on-error`.
 
 | Check | player | writer | voice |
 |---|---|---|---|
-| `cargo fmt --check` | pass | pass (fixed in 5cf20a1) | pass (fixed in 5cf20a1) |
-| `cargo clippy --all-targets -- -D warnings` | pass | pass | pass (fixed in 5cf20a1) |
+| `cargo fmt --check` | pass | pass | pass |
+| `cargo clippy --all-targets -- -D warnings` | pass | pass | pass |
 | build (release) | pass | pass | pass |
-| test | pass (86, mpv silent) | pass (38 + offline runs validated) | pass (43, 1 ignored: needs weights) |
-| `cargo deny` licenses/bans/sources | not run locally | not run locally (`publish = false` added in 5cf20a1) | not run locally |
-| `cargo deny` advisories | not run locally | not run locally | not run locally |
+| test | pass (106, mpv silent) | pass (64 + offline runs validated) | pass (57; 2 real-model tests ignored without weights) |
+| `cargo deny` advisories | pass | pass | pass (with documented ignores) |
+| `cargo deny` bans/licenses/sources | pass | pass | pass |
+| shellcheck (27 tracked `*.sh`), actionlint, hygiene, gitleaks, contracts | pass | | |
 
-"Not run locally": the cargo-deny, shellcheck, actionlint and gitleaks binaries were not available
-on the dev machine (installing them was not approved in this session); the first GitHub Actions
-run will give the real result.
+## Documented advisory ignores (`deny.toml` `[advisories] ignore`)
 
-Local toolchain: rustc/cargo 1.100.1 (Homebrew). CI uses the current stable, so a newer clippy
-can add lints that fail later without any code change (see CHECKPOINT decisions).
+Each entry has the RUSTSEC id and a reason in `deny.toml`. Re-check them whenever a dependency moves.
 
-## 1. rustfmt: writer and voice are not formatted
+| RUSTSEC id | Crate | Where | Why ignored | Drop when |
+|---|---|---|---|---|
+| RUSTSEC-2026-0543 | chrono 0.4.46 | direct dep of player, writer, voice (and feed-rs in writer) | "unmaintained" notice, not a vulnerability; "no safe upgrade". Tracked for replacement (e.g. `jiff` or `time`): product code, so the tracks' decision. | chrono is replaced in all three crates, or the notice is withdrawn |
+| RUSTSEC-2026-0367, -0368, -0369, -0429, -0545, -0546, -0547, -0548 | zip 7.4.0 | voice only, via candle-core 0.9.2 (`zip = "^7.2.0"`; 7.4.0 is already the newest compatible, `cargo update -p zip` changes nothing) | All are in zip extraction/decoding of archives. candle uses zip only to read `.npz`/`.pth` (pickle) files; voice/ and qwen3-tts-rs load safetensors only (grep: no npz/pickle/pth use) and never open or unzip untrusted archives. | candle-core requires a fixed zip (candle 0.11.x exists; moving voice to it is a voice-track change) |
 
-Both crates use the default rustfmt style (no `rustfmt.toml`); the code was written with longer
-lines. No single `max_width` fixes it: 120 would fix most of voice but break player (143 hunks).
+cargo-deny prints `advisory-not-detected` warnings for player and writer: the config is shared and
+the zip ids only occur in voice. Harmless (warnings).
 
-Fix (owning track, one commit, no behaviour change):
+Fixed rather than ignored: RUSTSEC-2026-0459 (CVE-2026-119375, SQLite < 3.54.0 page-cache read
+via a crafted `-wal` file) in writer: rusqlite 0.32 -> 0.44 (libsqlite3-sys 0.41.0, bundled
+SQLite 3.55.0); no code change needed, `make test` passes.
 
-```sh
-cd writer && cargo fmt && make test     # track/writer
-cd voice  && cargo fmt && make test     # track/voice
-```
+## Not failing, but watch
 
-Files that differ (hunks per file), from `cargo fmt --check` on master e262f4e:
-
-writer (284 hunks): `src/blog.rs` 12, `src/collect.rs` 3, `src/config.rs` 5, `src/filter.rs` 5,
-`src/fixtures.rs` 1, `src/gh.rs` 7, `src/github.rs` 28, `src/gitlog.rs` 23, `src/lib.rs` 1,
-`src/llm.rs` 4, `src/main.rs` 12, `src/news.rs` 10, `src/paths.rs` 1, `src/preview.rs` 6,
-`src/score.rs` 4, `src/settings.rs` 8, `src/setup.rs` 26, `src/speak.rs` 17, `src/status.rs` 1,
-`src/store.rs` 3, `src/util.rs` 1, `src/watch.rs` 31, `tests/git_news.rs` 12, `tests/offline.rs` 33,
-`tests/watch.rs` 30.
-
-voice (98 hunks): `build.rs` 1, `src/audio.rs` 4, `src/config.rs` 10, `src/main.rs` 13,
-`src/radio.rs` 4, `src/render.rs` 16, `src/script.rs` 17, `src/status.rs` 1, `src/stings.rs` 6,
-`src/text.rs` 8, `src/tts.rs` 6, `src/watch.rs` 6, `tests/render_fixture.rs` 6.
-
-## 2. clippy -D warnings: voice (2 errors, new in V2)
-
-```
-error: called `Iterator::last` on a `DoubleEndedIterator`; this will needlessly iterate the entire iterator
-  --> src/render.rs:95:5   (stderr.lines().filter_map(..).last())
-  = note: `-D clippy::double-ended-iterator-last` implied by `-D warnings`
-  help: replace `.last()` with `.next_back()`
-
-error: match expression looks like `matches!` macro
-  --> src/watch.rs:104:30  (.filter(|(p, s)| match failed.get(&s.id) { Some(t) if *t == mtime(p) => false, _ => true }))
-  = note: `-D clippy::match-like-matches-macro` implied by `-D warnings`
-  help: .filter(|(p, s)| !matches!(failed.get(&s.id), Some(t) if *t == mtime(p)))
-```
-
-Fix (track/voice): apply both suggestions (`cargo clippy --fix` does it), then `make test`.
-
-## 3. cargo-deny licenses: writer has no license metadata
-
-`writer/Cargo.toml` has neither `license = "..."` nor `publish = false`. cargo-deny ignores our
-own crates only when they are unpublished (`[licenses.private] ignore = true`), so `radio-writer`
-is reported as unlicensed. player and voice have `license = "MIT"` and `publish = false`.
-
-Fix (track/writer): add `publish = false`, and `license = "<the repo license>"` once the
-maintainer picks one (ci/PUBLISHING.md, item 1). This is a prediction: every package's license
-expression in `cargo tree --target all` was evaluated against `deny.toml`'s allow list, and every
-other package in all three crates passes.
-
-## 4. Not failing, but watch
-
-- Unmaintained transitive crates: `paste` 1.0.15 (voice, via candle's gemm) and `fxhash` 0.2.1
-  (writer, via inquire) have RustSec "unmaintained" notices. `deny.toml` sets
-  `unmaintained = "workspace"`, so only direct dependencies fail; these two are reported, not
-  fatal. If the advisories job flags them anyway, add them to `[advisories] ignore` with a reason.
-- Duplicate versions (yoke 0.7/0.8, webpki-roots 0.26/1.0, ...): `multiple-versions = "warn"`.
-- shellcheck has never run on the tracked scripts (`integration/*.sh`, `voice/scripts/*.sh`,
-  `player/demo/*.sh`, `writer/*.sh`, `ci/*.sh`); the first CI run may flag warnings (owners:
-  orchestrator for `integration/`, the tracks for theirs). `sh -n` / `bash -n` pass for all.
-- writer's tests read this repo's own git history (`git-news --repo ..`) and run `radio-writer
-  watch` as a child process with signals; CI checks out with `fetch-depth: 0`. A CI checkout has
-  no other local branches or worktrees, so it sees fewer events than a dev machine. These tests
-  have only run on macOS so far; the CI job runs them on Ubuntu.
-- voice: `tests/render_fixture.rs` runs the real model when weights exist in `voice/models/`;
-  `build.rs` marks it `#[ignore]` otherwise (always the case in CI and in this worktree). The
-  render unit test needs `ffmpeg` (installed by the CI job). GitHub's macOS runners have no usable
-  Metal GPU; nothing in the non-ignored tests touches it.
+- **voice real-model test is stale** (voice track, outside CI scope): with weights present
+  (`RADIO_VOICE_MODELS` set or `voice/models/`), `tests/render_fixture.rs:47`
+  `renders_station_id_fixture_with_the_real_model` fails: `assert_eq!(seg["effect"], "am_1930s")`
+  gets `Null`. Since eee248c the default is a baked radio sound, so the segment no longer carries an
+  `effect` for the player to apply. The test should expect the baked default (or set
+  `bake_effect = false`). CI and `make ci` without weights mark it `#[ignore]`, so it does not show.
+- rusqlite 0.44's default features add `sqlite-wasm-rs` / `rsqlite-vfs` to writer's lockfile; they
+  build only for wasm targets (not compiled on macOS/Linux). `default-features = false,
+  features = ["bundled"]` would drop them if writer does not need the statement cache.
+- Unmaintained transitive crates (`paste` via candle, `fxhash` via inquire): `unmaintained =
+  "workspace"` reports only direct deps, so they do not fail.
+- Duplicate versions: `multiple-versions = "warn"`.
+- CI uses floating `stable`: a new clippy can add lints with no code change.
+- voice: GitHub's macOS runners have no usable Metal GPU; the non-ignored tests do not touch it.

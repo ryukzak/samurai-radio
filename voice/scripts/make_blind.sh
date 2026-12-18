@@ -36,7 +36,7 @@ pad() {
 for take in spike/takes/*.wav; do echo "$(rnd) $take"; done | sort -n | cut -d' ' -f2- > "$WORK/order"
 i=0
 while IFS= read -r take; do
-  i=$((i + 1)); L=$(echo $letters | cut -d' ' -f$i)
+  i=$((i + 1)); L=$(echo "$letters" | cut -d' ' -f$i)
   lead=$(lead_ms)
   pad "$take" "$WORK/padded.wav" "$lead"
   "$BIN" radio "$WORK/padded.wav" "$OUT/take_$L.wav"
@@ -47,7 +47,7 @@ if [ -z "$raw_src" ]; then
   n=$(wc -l < "$WORK/order" | tr -d ' ')
   raw_src=$(sed -n "$(( $(rnd) % n + 1 ))p" "$WORK/order")
 fi
-i=$((i + 1)); L=$(echo $letters | cut -d' ' -f$i)
+i=$((i + 1)); L=$(echo "$letters" | cut -d' ' -f$i)
 lead=$(lead_ms)
 pad "$raw_src" "$OUT/take_${L}_unprocessed.wav.tmp" "$lead" -ar 44100 -ac 1
 mv "$OUT/take_${L}_unprocessed.wav.tmp" "$OUT/take_${L}_unprocessed.wav"

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Render each predefined jingle into $RADIO_HOME/segments/library/<name>.segment.json + .wav (segment v1).
 set -eu
+# shellcheck source=integration/lib_audio.sh
 . "$(cd "$(dirname "$0")" && pwd)/lib_audio.sh"
 LIB=$RADIO_HOME/segments/library; mkdir -p "$LIB"
 for f in "$ROOT"/integration/jingles/*.txt; do
