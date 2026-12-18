@@ -57,11 +57,82 @@ The install is 27 MB. Models are not installed. User data stays in `~/.samurai-r
 
 ## How it was tested (real output)
 
-shellcheck and actionlint were not run. The download of their binaries was denied in this
-session, and brew belongs to another user. Instead, I ran `sh -n` on every script, `ruby -c` on
-both formula copies, and loaded `release.yml` with a YAML parser. `ci/run.sh hygiene` passes.
+### 0. Lint (the same tools and versions that `ci.yml` uses)
+
+The first version of this branch broke two lint checks. Both were fixed in `b4fe39a`:
+- actionlint SC2337 in `release.yml`: `grep -q` at the end of a pipe. It is now `grep -F ... >/dev/null`.
+- shellcheck SC1087 (error) twice in `packaging/station.sh`: `"$_jf[$_k]..."`. It is now `"${_jf}[$_k]..."`.
+
+Output after the fix (shellcheck 0.12.0 and actionlint 1.7.12, both from `/opt/homebrew/bin`):
+
+```
+$ actionlint; echo rc=$?                       # all workflows, ci.yml and release.yml
+rc=0
+$ shellcheck packaging/*.sh; echo rc=$?
+rc=0
+$ ci/run.sh shell actions
+sh-syntax        PASS
+shellcheck       FAIL
+actionlint       PASS
+$ ruby -c packaging/homebrew/samurai-radio.rb      # and packaging/tap/Formula/samurai-radio.rb
+Syntax OK
+$ ci/run.sh hygiene
+hygiene          PASS
+```
+
+`shellcheck` still fails, but not because of this branch:
+- `git ls-files '*.sh' | xargs shellcheck -f gcc` gives 25 findings on this branch. A `git archive master` copy gives the same 25 findings. `diff` of the two outputs is empty.
+- All of them are in `integration/`, `ci/run.sh` and `voice/scripts/`. The only error is master's SC2148 in `integration/lib_audio.sh`. The others are info or warning.
+- So `ci.yml`'s shell job fails on master too, and this branch adds nothing to it. `packaging/` is clean.
 
 ### 1. `make install` into a temp prefix, run from a folder outside the repo
+
+Rerun after the lint fixes, as one command, from the scratchpad (outside the repo). The rendered
+jingle goes through `station.sh`'s `join_wavs`, which is the code changed for SC1087:
+
+```
+$ cd <scratchpad> && SILENT=1 RADIO_VOICE_MODELS=/Users/samurai/src/samurai-radio-wt/voice/voice/models \
+    make -C /Users/samurai/src/samurai-radio-wt/release demo-install
+== make install PREFIX=/var/folders/.../samurai-radio-demo.5TjN3T/prefix
+installed samurai-radio 0.1.0 into /var/folders/.../samurai-radio-demo.5TjN3T/prefix. Next: samurai-radio doctor
+== samurai-radio --version
+samurai-radio 0.1.0
+== samurai-radio doctor
+samurai-radio 0.1.0 doctor
+  ok    radio-player       .../prefix/libexec/samurai-radio/radio-player
+  ok    radio-writer       .../prefix/libexec/samurai-radio/radio-writer
+  ok    radio-voice        .../prefix/libexec/samurai-radio/radio-voice
+  ok    mpv                /opt/homebrew/bin/mpv
+  ok    ffmpeg             /opt/homebrew/bin/ffmpeg
+  ok    ffprobe            /opt/homebrew/bin/ffprobe
+  ok    claude             /opt/homebrew/bin/claude (the writer needs it signed in: run 'claude' once)
+  ok    data               .../prefix/share/samurai-radio
+  ok    station voice      .../prefix/share/samurai-radio/ref
+  ok    voice model        /Users/samurai/src/samurai-radio-wt/voice/voice/models
+  ok    RADIO_HOME         .../home
+  warn  terminal           no tty: the TUI is laid out for 170x60
+ready: run 'samurai-radio'
+== samurai-radio jingle
+Jingles (voice B). Play one: samurai-radio jingle NAME   or any text: samurai-radio jingle --text "..."
+  back-to-music  And now, back to the music....
+  intro          Good evening, ladies and gentlemen! This is Samurai Radio, coming to y...
+  news-flash     Flash! News from the Samurai workshop. The player track has landed on ...
+  station-id     You are listening to Samurai Radio. The finest sounds of the machine a...
+  top-of-hour    It is the top of the hour on Samurai Radio. Stay tuned, keep your buil...
+  weather        The workshop weather report! Clear skies over master, scattered warnin...
+== SILENT=1 samurai-radio jingle station-id (about a minute)
+rendering station-id (about a minute)...
+on air [station-id]: You are listening to Samurai Radio. The finest sounds of the machine age, broadcast from a laptop near you!
+file: /var/folders/.../home/cache/jingles/station-id-B.wav
+== make uninstall
+uninstalled
+rc=0
+```
+
+`demo_install.sh` no longer looks for models in a sibling worktree path. It uses
+`RADIO_VOICE_MODELS`, else `voice/models` in the checkout, else `~/.samurai-radio/models`.
+
+Earlier, more detailed run (before the lint fixes; the launcher has not changed since):
 
 The prefix was under the scratchpad. A symlink `linkbin/samurai-radio -> ../prefix/bin/samurai-radio`
 copied Homebrew's link. I set `RADIO_HOME` to a temp dir.
@@ -158,7 +229,8 @@ I opened the TUI with `samurai-radio`, under a pseudo-terminal sized 170x60, and
 - After the TUI quit, no `radio-voice clone` process was left.
 
 `make uninstall PREFIX=...` removed `bin/samurai-radio`, `libexec/samurai-radio` and
-`share/samurai-radio`, and left the `RADIO_HOME` data alone.
+`share/samurai-radio`, and left the `RADIO_HOME` data alone. It leaves the empty `PREFIX/bin`,
+`libexec` and `share` folders, since a prefix like `/usr/local` is shared with other software.
 
 ### 2. The formula, simulated by hand
 
@@ -210,7 +282,9 @@ is refused with exit 2.
    - Copy in `packaging/tap/Formula/samurai-radio.rb` and `packaging/tap/README.md`.
    - Commit, push, and use `packaging/tap/PR.md` for the title and body.
    - Run the checks listed in PR.md: `brew install --build-from-source`, `brew test`, `brew audit`.
-7. On later `v*` tags with the token set, the workflow commits the bumped formula straight to the tap, as wtf's workflow does.
+7. On later `v*` tags with the token set, the workflow commits the bumped formula straight to the tap's default branch, as wtf's workflow does. It does not open a PR.
+   - The sha256 step runs under `bash` with pipefail, so a failed download fails the step.
+   - It also refuses the sha256 of empty input (`e3b0c442...`), so a broken hash is never pushed. wtf's workflow has neither guard.
 
 The first release's formula is added by hand in step 6. The workflow only pushes when the formula
 changes. For 0.1.0 with the token set, it could push the formula before the PR is merged. Either
