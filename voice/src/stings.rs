@@ -1,5 +1,5 @@
 //! Original station stings, synthesised sample by sample (a port of integration/lib_audio.sh):
-//! - chime: an ascending D-major vibraphone arpeggio (D4 F#4 A4 D5, 180 ms apart, 2.0 s);
+//! - chime: an ascending D-major vibraphone arpeggio (D4 F#4 A4 D5, 180 ms apart, 1.74 s);
 //! - flash: a 1 kHz telegraph "flash" (three dots, a pause, then dots again, 1.6 s);
 //! - a 0.35 s gap between a sting and the voice.
 
@@ -38,10 +38,11 @@ pub fn silence(s: f64, rate: u32) -> Vec<f32> {
     vec![0.0; secs(s.max(0.0), rate)]
 }
 
-/// Four decaying sines (exp(-3.2 t), 1.2 s each) at 0/180/360/540 ms, summed, x0.5, 2.0 s long.
+/// Four decaying sines (exp(-3.2 t), 1.2 s each) at 0/180/360/540 ms, summed, x0.5; it ends
+/// with the last note at 1.74 s (the original's `atrim=0:2.0` never extended it).
 pub fn chime(rate: u32) -> Vec<f32> {
     const NOTES: [(f64, f64); 4] = [(293.66, 0.0), (369.99, 0.18), (440.0, 0.36), (587.33, 0.54)];
-    let n = secs(2.0, rate);
+    let n = secs(1.74, rate);
     (0..n)
         .map(|i| {
             let t = i as f64 / rate as f64;
@@ -112,7 +113,7 @@ mod tests {
     #[test]
     fn chime_shape() {
         let c = chime(24_000);
-        assert_eq!(c.len(), 48_000);
+        assert_eq!(c.len(), 41_760);
         assert_eq!(c[0], 0.0);
         let peak = c.iter().fold(0.0f32, |m, x| m.max(x.abs()));
         assert!(peak > 0.03 && peak < 0.125, "{peak}");
@@ -135,15 +136,33 @@ mod tests {
         assert!(f.iter().all(|x| x.abs() <= 0.35 * 0.125 + 1e-6));
     }
 
+    fn db(x: f64) -> f64 {
+        20.0 * x.log10()
+    }
+
+    /// Peak and RMS match the ffmpeg originals from integration/lib_audio.sh, measured with
+    /// `ffmpeg -af astats` at 44.1 kHz: chime -18.36 / -31.24 dB, flash -27.18 / -34.77 dB.
+    /// ffmpeg evaluates `volume=exp(-3.2*t)` once per audio frame (a stepped decay), which makes
+    /// its chime about 0.3 dB louder in RMS than this smooth decay; 0.5 dB tolerance.
+    #[test]
+    fn levels_match_the_ffmpeg_originals() {
+        for (s, peak_db, rms_db) in [(chime(44_100), -18.36, -31.24), (flash(44_100), -27.18, -34.77)] {
+            let peak = s.iter().fold(0.0f64, |m, x| m.max(x.abs() as f64));
+            let rms = (s.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / s.len() as f64).sqrt();
+            assert!((db(peak) - peak_db).abs() < 0.5, "peak {} vs {peak_db}", db(peak));
+            assert!((db(rms) - rms_db).abs() < 0.5, "rms {} vs {rms_db}", db(rms));
+        }
+    }
+
     #[test]
     fn assemble_lengths() {
         let r = 1000;
         let v = vec![0.5; 3000];
         let gap = secs(GAP_S, r);
         let a = assemble(&v, r, Kind::Breaking, true, 0.4, 0.6);
-        assert_eq!(a.len(), 400 + 1600 + gap + 3000 + gap + 2000 + 600);
+        assert_eq!(a.len(), 400 + 1600 + gap + 3000 + gap + 1740 + 600);
         assert_eq!(a[400 + 1600 + gap], 0.5);
-        assert_eq!(assemble(&v, r, Kind::StationId, true, 0.0, 0.0).len(), 2000 + gap + 3000);
+        assert_eq!(assemble(&v, r, Kind::StationId, true, 0.0, 0.0).len(), 1740 + gap + 3000);
         assert_eq!(assemble(&v, r, Kind::Aside, true, 0.0, 0.0), v);
         assert_eq!(assemble(&v, r, Kind::Breaking, false, 0.1, 0.2).len(), 100 + 3000 + 200);
     }

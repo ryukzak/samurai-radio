@@ -228,8 +228,8 @@ mod tests {
         assert_eq!(seg.kind, Kind::Breaking);
         assert_eq!(seg.effect.as_deref(), Some("am_1930s"));
         assert_eq!(seg.audio, "fx-003-station-id.wav");
-        // 0.4 + flash 1.6 + gap 0.35 + 3 + gap 0.35 + chime 2.0 + 0.6, tempo keeps silences at their set length
-        let expect = 0.4 + (1.6 + 0.35 + 3.0 + 0.35 + 2.0) / 1.05 + 0.6;
+        // 0.4 + flash 1.6 + gap 0.35 + 3 + gap 0.35 + chime 1.74 + 0.6, tempo keeps silences at their set length
+        let expect = 0.4 + (1.6 + 0.35 + 3.0 + 0.35 + 1.74) / 1.05 + 0.6;
         assert!((seg.duration_seconds - expect).abs() < 0.1, "{} vs {expect}", seg.duration_seconds);
         assert!((seg.loudness_lufs + 16.0).abs() < 1.5, "{}", seg.loudness_lufs);
         let r = hound::WavReader::open(dir.join(&seg.audio)).unwrap();

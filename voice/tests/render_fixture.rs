@@ -35,7 +35,7 @@ fn renders_station_id_fixture_with_the_real_model() {
     assert_eq!(seg["effect"], "am_1930s");
     assert_eq!(seg["transcript"], "You're listening to Samurai Radio! ... Stay tuned!");
     let dur = seg["duration_seconds"].as_f64().unwrap();
-    // intro 0.4 + chime 2.0 + gap 0.35 + ~2-4 s of speech + outro 0.6
+    // intro 0.4 + chime 1.74 + gap 0.35 + ~2-4 s of speech + outro 0.6
     assert!((4.0..12.0).contains(&dur), "duration {dur}");
     let lufs = seg["loudness_lufs"].as_f64().unwrap();
     assert!((lufs + 16.0).abs() < 1.5, "loudness {lufs}");
