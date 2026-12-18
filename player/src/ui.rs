@@ -735,8 +735,8 @@ mod tests {
                 "station-id (library)",
                 Target::StudioRow(Sel::Jingle("lib:lib-station-id-B".into())),
             ),
-            ("playlist", Target::Pane(Pane::Header)),
-            ("quit", Target::Pane(Pane::Header)),
+            ("p playlist", Target::Key(KeyCode::Char('p'))),
+            ("q quit", Target::Key(KeyCode::Char('q'))),
         ];
         for (text, want) in checks {
             let (x, y) = r.locate(text);
@@ -748,12 +748,6 @@ mod tests {
                         entry.is_some()
                             && jingle.as_deref().is_some_and(|k| k.starts_with("script:"))
                     );
-                }
-                (Target::Pane(Pane::Header), _) if text == "playlist" || text == "quit" => {
-                    // The key bar: the label just before the word.
-                    let key = r.ui.hits.at(x - 2, y).cloned();
-                    let code = if text == "quit" { 'q' } else { 'p' };
-                    assert_eq!(key, Some(Target::Key(KeyCode::Char(code))), "{text}");
                 }
                 _ => assert_eq!(got.as_ref(), Some(&want), "{text}"),
             }
