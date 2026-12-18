@@ -12,8 +12,9 @@ ff() { ffmpeg -hide_banner -loglevel error -y "$@"; }
 # station_ref: sets REF and REFTXT for voice $V, or fails with a hint.
 station_ref() {
   REF=$RADIO_VOICE_REF/station-$V.wav
-  [ -f "$REF" ] && [ -f "$RADIO_VOICE_REF/station-$V.txt" ] || {
-    echo "no station voice '$V' in $RADIO_VOICE_REF (VOICE=B or D)" >&2; return 1; }
+  if [ ! -f "$REF" ] || [ ! -f "$RADIO_VOICE_REF/station-$V.txt" ]; then
+    echo "no station voice '$V' in $RADIO_VOICE_REF (VOICE=B or D)" >&2; return 1
+  fi
   REFTXT=$(cat "$RADIO_VOICE_REF/station-$V.txt")
 }
 

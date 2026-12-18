@@ -53,7 +53,7 @@ models_present() {
 load_station() {
   [ -f "$SHARE/lib/station.sh" ] || die "data folder not found: $SHARE (set SAMURAI_RADIO_SHARE)"
   [ -n "$VOICE_BIN" ] || die "radio-voice not found (reinstall: make install)"
-  # shellcheck source=packaging/station.sh
+  # shellcheck source=/dev/null
   . "$SHARE/lib/station.sh"
 }
 
@@ -171,7 +171,7 @@ cmd_doctor() {
   else
     warn "terminal" "no tty: the TUI is laid out for 170x60"
   fi
-  [ "$bad" = 0 ] && echo "ready: run 'samurai-radio'" || echo "not ready: fix the FAIL lines above"
+  if [ "$bad" = 0 ]; then echo "ready: run 'samurai-radio'"; else echo "not ready: fix the FAIL lines above"; fi
   return "$bad"
 }
 
