@@ -1,15 +1,14 @@
 //! T3: routine jingles, the station furniture (kind `routine`, contracts/README.md "Jingle kinds"):
-//! intro, closing, station id, time check and weather. Words by claude with a template fallback,
-//! like the news; fixed facts (greetings, the time, the city) must survive verbatim.
+//! intro, closing, station id and time check (the weather in the repos is [`crate::weather`]).
+//! Words by claude with a template fallback, like the news; fixed facts (greetings, the time) must
+//! survive verbatim, and none of them opens with "Flash" (that is for the news).
 
 use crate::lang::DayPart;
 use crate::news::{
     self, Gen, KIND_ROUTINE, Origin, PRIORITY_ROUTINE, Script, Source, ts, words_for,
 };
 use crate::speak;
-use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Duration, Local, Timelike, Utc};
-use serde_json::Value;
 
 /// Which piece of station furniture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -34,6 +33,9 @@ impl Routine {
     }
 }
 
+/// Routine and retro copy is station furniture, not a bulletin.
+pub const NO_FLASH: &str = "Do not open with \"Flash\" or \"This just in\": this is not news.";
+
 fn local_part(now: DateTime<Utc>) -> DayPart {
     DayPart::of_hour(now.with_timezone(&Local).hour())
 }
@@ -47,6 +49,7 @@ fn routine_script(
     text: String,
     title: &str,
 ) -> Script {
+    let text = news::no_flash(text);
     Script {
         v: 1,
         id,
@@ -91,7 +94,7 @@ pub fn closing_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Origin
         "Write the closing sign-off that ends Samurai Radio's broadcast day, about {} words ({} \
          seconds read aloud). Thank the listeners and say the Samurai workshop is closing its \
          doors for the day; open or close with \"{}\" or similar; say \"this is Samurai Radio, \
-         signing off\".",
+         signing off\". {NO_FLASH}",
         words_for(target),
         target,
         part.english_farewell(),
@@ -139,7 +142,7 @@ pub fn station_id(g: &Gen, now: DateTime<Utc>) -> (Script, Origin) {
     let prompt = format!(
         "Write a short station identification for Samurai Radio, at most {} words (about {} \
          seconds read aloud): say \"Samurai Radio\" and that it broadcasts from the Health Samurai \
-         workshop. One or two sentences, no news.",
+         workshop. One or two sentences, no news. {NO_FLASH}",
         words_for(target),
         target
     );
@@ -206,7 +209,7 @@ pub fn time_check_at(g: &Gen, now: DateTime<Utc>, h: u32, m: u32) -> (Script, Or
     let prompt = format!(
         "Write a time check for Samurai Radio, at most {} words (about {} seconds read aloud), in \
          the style of \"It's {t} at Health Samurai\". Say the time exactly as \"{t}\", mention \
-         Health Samurai, and hand back to the music.",
+         Health Samurai, and hand back to the music. {NO_FLASH}",
         words_for(target),
         target
     );
@@ -230,150 +233,14 @@ pub fn time_check_at(g: &Gen, now: DateTime<Utc>, h: u32, m: u32) -> (Script, Or
     (s, origin)
 }
 
-// ---------------------------------------------------------------- weather (Open-Meteo)
-
-/// Today's weather from an Open-Meteo forecast response.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Weather {
-    pub temp: f64,
-    pub code: u32,
-    pub wind_kmh: f64,
-    pub max: Option<f64>,
-    pub min: Option<f64>,
-}
-
-/// Open-Meteo forecast URL (free, no key): current conditions and today's high and low.
-pub fn open_meteo_url(lat: f64, lon: f64) -> String {
-    format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={lat:.4}&longitude={lon:.4}\
-         &current=temperature_2m,weather_code,wind_speed_10m\
-         &daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1"
-    )
-}
-
-/// Fetch the forecast JSON (one GET, 15 s timeout).
-pub fn fetch_open_meteo(lat: f64, lon: f64) -> Result<String> {
-    let url = open_meteo_url(lat, lon);
-    ureq::get(&url)
-        .timeout(std::time::Duration::from_secs(15))
-        .call()
-        .with_context(|| format!("GET {url}"))?
-        .into_string()
-        .context("read the Open-Meteo reply")
-}
-
-pub fn parse_open_meteo(json: &str) -> Result<Weather> {
-    let v: Value = serde_json::from_str(json).context("Open-Meteo reply is not JSON")?;
-    let cur = &v["current"];
-    let Some(temp) = cur["temperature_2m"].as_f64() else {
-        bail!("Open-Meteo reply has no current.temperature_2m");
-    };
-    let first = |k: &str| v["daily"][k].get(0).and_then(Value::as_f64);
-    Ok(Weather {
-        temp,
-        code: cur["weather_code"].as_u64().unwrap_or(0) as u32,
-        wind_kmh: cur["wind_speed_10m"].as_f64().unwrap_or(0.0),
-        max: first("temperature_2m_max"),
-        min: first("temperature_2m_min"),
-    })
-}
-
-/// WMO weather code -> plain words.
-pub fn describe(code: u32) -> &'static str {
-    match code {
-        0 => "clear skies",
-        1 => "mainly clear skies",
-        2 => "a few clouds",
-        3 => "overcast skies",
-        45 | 48 => "fog",
-        51..=57 => "a light drizzle",
-        61 | 80 => "light rain",
-        63 | 81 => "rain",
-        65 | 82 => "heavy rain",
-        66 | 67 => "freezing rain",
-        71 | 85 => "light snow",
-        73 => "snow",
-        75 | 86 => "heavy snow",
-        77 => "snow grains",
-        95 => "thunderstorms",
-        96 | 99 => "thunderstorms with hail",
-        _ => "changeable weather",
-    }
-}
-
-/// "12 degrees", "minus 3 degrees", "1 degree" (Celsius, rounded).
-pub fn degrees(t: f64) -> String {
-    let n = t.round() as i64;
-    let unit = if n.abs() == 1 { "degree" } else { "degrees" };
-    if n < 0 {
-        format!("minus {} {unit}", -n)
-    } else {
-        format!("{n} {unit}")
-    }
-}
-
-/// The facts the announcer reads, in one plain sentence.
-pub fn weather_facts(w: &Weather, city: &str) -> String {
-    let place = if city.is_empty() {
-        "here at the workshop".to_string()
-    } else {
-        format!("in {city}")
-    };
-    let mut s = format!("{place}: {}, {} Celsius", describe(w.code), degrees(w.temp));
-    if let (Some(hi), Some(lo)) = (w.max, w.min) {
-        s.push_str(&format!(
-            ", with a high of {} and a low of {} today",
-            degrees(hi),
-            degrees(lo)
-        ));
-    }
-    if w.wind_kmh >= 30.0 {
-        s.push_str(", and a stiff wind");
-    }
-    s
-}
-
-pub fn weather(g: &Gen, now: DateTime<Utc>, w: &Weather, city: &str) -> (Script, Origin) {
-    let target = 12.0;
-    let facts = weather_facts(w, city);
-    let prompt = format!(
-        "Write a short weather report for Samurai Radio, at most {} words (about {} seconds read \
-         aloud), like a 1930s announcer. The weather {facts}. Keep every number and the city \
-         exactly as given, add nothing that is not in these facts, and hand back to the music.",
-        words_for(target),
-        target
-    );
-    let required: Vec<&str> = if city.is_empty() { vec![] } else { vec![city] };
-    let (text, origin) = g.text(
-        &prompt,
-        target,
-        format!(
-            "And now, the weather {facts}. ... That's the weather on Samurai Radio. Back to the \
-             music!"
-        ),
-        None,
-        &required,
-    );
-    let s = routine_script(
-        routine_id(Routine::Weather, now),
-        Routine::Weather,
-        now,
-        Duration::hours(6),
-        target,
-        text,
-        "Open-Meteo weather",
-    );
-    (s, origin)
-}
-
-/// One routine jingle (weather needs its forecast first: see [`weather`]).
+/// One routine jingle (the weather needs the repos first: see [`crate::weather`]).
 pub fn routine(g: &Gen, r: Routine, now: DateTime<Utc>) -> (Script, Origin) {
     match r {
         Routine::Intro => news::intro(g, now),
         Routine::Closing => closing(g, now),
         Routine::StationId => station_id(g, now),
         Routine::TimeCheck => time_check(g, now),
-        Routine::Weather => unreachable!("weather needs a forecast: call routine::weather"),
+        Routine::Weather => unreachable!("the repo weather needs its repos: call weather::script"),
     }
 }
 
@@ -395,16 +262,5 @@ mod tests {
         assert_eq!(spoken_time(23, 59), "midnight");
         assert_eq!(spoken_time(0, 10), "ten past twelve");
         assert_eq!(spoken_time(23, 50), "ten to twelve");
-    }
-
-    #[test]
-    fn degrees_and_codes() {
-        assert_eq!(degrees(11.6), "12 degrees");
-        assert_eq!(degrees(-2.7), "minus 3 degrees");
-        assert_eq!(degrees(0.6), "1 degree");
-        assert_eq!(describe(0), "clear skies");
-        assert_eq!(describe(63), "rain");
-        assert_eq!(describe(1234), "changeable weather");
-        assert!(open_meteo_url(41.39, 2.17).contains("latitude=41.3900&longitude=2.1700"));
     }
 }

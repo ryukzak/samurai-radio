@@ -25,6 +25,31 @@ impl Period {
     }
 }
 
+/// The period's name: `covers.label` ("today", "on Tuesday", "this week", "last week",
+/// "the week of December 7") and how the announcer says it after "a look back at" ("today",
+/// "Tuesday", "this week", "last week", "the week of December 7").
+pub fn labels(period: Period, from: DateTime<Utc>, today: chrono::NaiveDate) -> (String, String) {
+    let day = from.with_timezone(&Local).date_naive();
+    match period {
+        Period::Day if day == today => ("today".into(), "today".into()),
+        Period::Day => {
+            let wd = day.format("%A").to_string();
+            (format!("on {wd}"), wd)
+        }
+        Period::Week => {
+            let this_monday = today - Duration::days(today.weekday().num_days_from_monday() as i64);
+            let l = if day >= this_monday {
+                "this week".to_string()
+            } else if day >= this_monday - Duration::days(7) {
+                "last week".to_string()
+            } else {
+                format!("the week of {}", day.format("%B %-d"))
+            };
+            (l.clone(), l)
+        }
+    }
+}
+
 /// Start of the local day (or of the local week, Monday) that holds `now`; the period ends at `now`.
 pub fn bounds(period: Period, now: DateTime<Utc>) -> (DateTime<Utc>, DateTime<Utc>) {
     let l = now.with_timezone(&Local);
@@ -138,8 +163,7 @@ pub fn retro_id(period: Period, from: DateTime<Utc>) -> String {
     }
 }
 
-pub fn template(period: Period, s: &Summary) -> String {
-    let label = period.label();
+pub fn template(period: Period, s: &Summary, label: &str) -> String {
     let span = match period {
         Period::Day => "day",
         Period::Week => "week",
@@ -171,8 +195,7 @@ pub fn template(period: Period, s: &Summary) -> String {
     capital(&t)
 }
 
-pub fn prompt(period: Period, s: &Summary, target: f64) -> String {
-    let label = period.label();
+pub fn prompt(s: &Summary, target: f64, label: &str) -> String {
     let mut facts = format!("- In numbers: {}.", s.counts_phrase());
     if !s.highlights.is_empty() {
         facts.push_str(&format!("\n- Headlines: {}.", s.highlights.join("; ")));
@@ -193,8 +216,9 @@ pub fn prompt(period: Period, s: &Summary, target: f64) -> String {
          Facts for {label}:\n{facts}\n\
          Open like a 1930s newsreader (\"And now, a look back at {label}\"), give the numbers in \
          one brisk sentence, tell one or two headlines in plain words a listener understands, \
-         thank the people by name, and close by handing back to the music.",
+         thank the people by name, and close by handing back to the music. {no_flash}",
         words = words_for(target),
+        no_flash = crate::routine::NO_FLASH,
     )
 }
 
@@ -209,16 +233,23 @@ pub fn retro_script(
 ) -> (Script, Origin) {
     let target = g.target_seconds.unwrap_or(30.0);
     let id = retro_id(period, from);
+    let (covers_label, spoken) = labels(period, from, Local::now().date_naive());
     let (text, origin) = g.text(
-        &prompt(period, s, target),
+        &prompt(s, target, &spoken),
         target,
-        template(period, s),
+        template(period, s, &spoken),
         g.phrase_for(&id),
         &[],
     );
+    let text = crate::news::no_flash(text);
+    let summary = if s.is_quiet() {
+        "a quiet period, no commits".to_string()
+    } else {
+        s.counts_phrase()
+    };
     let mut sources = vec![Source {
         kind: "git".into(),
-        title: format!("{} summary: {}", period.label(), s.counts_phrase()),
+        title: format!("{covers_label} summary: {summary}"),
     }];
     sources.extend(s.titles.iter().map(|t| Source {
         kind: "git".into(),
@@ -242,7 +273,7 @@ pub fn retro_script(
         covers: Some(Covers {
             from: ts(from),
             to: ts(to),
-            label: period.label().into(),
+            label: covers_label,
         }),
     };
     (script, origin)
@@ -282,7 +313,40 @@ mod tests {
         );
         let q = Summary::default();
         assert!(q.is_quiet());
-        assert!(template(Period::Week, &q).contains("A quiet week"));
+        assert!(template(Period::Week, &q, "this week").contains("A quiet week"));
+    }
+
+    #[test]
+    fn past_periods_are_named_by_their_day() {
+        let at = |s: &str| {
+            Local
+                .from_local_datetime(
+                    &chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap(),
+                )
+                .unwrap()
+                .with_timezone(&Utc)
+        };
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 18).unwrap(); // a Friday
+        assert_eq!(
+            labels(Period::Day, at("2026-12-18 00:00"), today),
+            ("today".into(), "today".into())
+        );
+        assert_eq!(
+            labels(Period::Day, at("2026-12-15 00:00"), today),
+            ("on Tuesday".into(), "Tuesday".into())
+        );
+        assert_eq!(
+            labels(Period::Week, at("2026-12-14 00:00"), today).0,
+            "this week"
+        );
+        assert_eq!(
+            labels(Period::Week, at("2026-12-07 00:00"), today).0,
+            "last week"
+        );
+        assert_eq!(
+            labels(Period::Week, at("2026-11-30 00:00"), today).0,
+            "the week of November 30"
+        );
     }
 
     #[test]

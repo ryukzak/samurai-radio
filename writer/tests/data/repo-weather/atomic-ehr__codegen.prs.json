@@ -1,0 +1,38 @@
+[
+ {
+  "number": 100,
+  "state": "OPEN",
+  "createdAt": "2026-12-10T09:00:00Z",
+  "mergedAt": null
+ },
+ {
+  "number": 101,
+  "state": "OPEN",
+  "createdAt": "2026-12-11T09:00:00Z",
+  "mergedAt": null
+ },
+ {
+  "number": 102,
+  "state": "OPEN",
+  "createdAt": "2026-12-12T09:00:00Z",
+  "mergedAt": null
+ },
+ {
+  "number": 103,
+  "state": "OPEN",
+  "createdAt": "2026-12-13T09:00:00Z",
+  "mergedAt": null
+ },
+ {
+  "number": 104,
+  "state": "OPEN",
+  "createdAt": "2026-12-14T09:00:00Z",
+  "mergedAt": null
+ },
+ {
+  "number": 105,
+  "state": "OPEN",
+  "createdAt": "2026-12-15T09:00:00Z",
+  "mergedAt": null
+ }
+]

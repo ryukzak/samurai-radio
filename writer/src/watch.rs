@@ -12,9 +12,10 @@
 //! and announces only later events. During a claude call the status file keeps ticking.
 //! It reports to `status/writer.status.json` and stops cleanly on SIGTERM/SIGINT.
 
+use crate::cfgfile::{ConfigWatch, RepoEntry};
 use crate::gitlog::{self, GitEvent, GitKind, Repo};
 use crate::news::{self, Gen, Origin, Script};
-use crate::settings::{self, ConfigWatch, WatchSettings};
+use crate::settings::WatchSettings;
 use crate::speak;
 use crate::status::{self, State};
 use crate::util::write_atomic;
@@ -356,6 +357,10 @@ struct Worker {
     start_repo: Option<PathBuf>,
     stop: Arc<AtomicBool>,
     cfg: WatchSettings,
+    /// `[[writer.repos]]`: their local paths are scanned (globs re-expanded every scan).
+    entries: Vec<RepoEntry>,
+    /// config.toml is bad: the last good settings stay in force and the status says so.
+    config_error: Option<String>,
     seen: Seen,
     started: DateTime<Utc>,
     scans: u64,
@@ -385,9 +390,15 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
     if let Some(i) = args.interval {
         base.interval_seconds = i.max(1);
     }
-    let mut cw = ConfigWatch::new(settings::config_path(&args.home), base);
-    let (cfg, note) = cw.poll().expect("first poll always yields");
+    match crate::cfgfile::ensure(&args.home) {
+        Ok(Some(n)) => log(&n),
+        Ok(None) => {}
+        Err(e) => log(&format!("config.toml migration failed: {e:#}")),
+    }
+    let mut cw = ConfigWatch::new(&args.home, base);
+    let (wcfg, note) = cw.poll().expect("first poll always yields");
     log(&note);
+    let cfg = wcfg.settings.clone();
     let first_start = !Seen::exists(&args.home);
     let mut w = Worker {
         quiet_pending: first_start,
@@ -396,6 +407,8 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
         start_repo: args.start_repo,
         stop: stop.clone(),
         cfg,
+        entries: wcfg.repos,
+        config_error: cw.error.clone(),
         seen: Seen::load(&args.home)?,
         started: Utc::now(),
         scans: 0,
@@ -441,8 +454,11 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
 
     let mut next_scan = Utc::now();
     while !stop.load(Ordering::SeqCst) {
-        if let Some((cfg, note)) = cw.poll() {
+        if let Some((wcfg, note)) = cw.poll() {
             log(&note);
+            w.config_error = cw.error.clone();
+            w.entries = wcfg.repos;
+            let cfg = wcfg.settings;
             if cfg.interval_seconds != w.cfg.interval_seconds {
                 log(&format!("interval now {} s", cfg.interval_seconds));
                 next_scan = w.last_scan.unwrap_or_else(Utc::now)
@@ -474,12 +490,22 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
 }
 
 impl Worker {
+    /// Local clones to scan: every `[[writer.repos]]` path (several clones of one repo give
+    /// the same commits, collapsed by event id), else the old `repos` / `--repo`, else the repo
+    /// the worker was started in.
     fn repos(&self) -> Vec<PathBuf> {
-        if self.cfg.repos.is_empty() {
-            self.start_repo.clone().into_iter().collect()
-        } else {
-            self.cfg.repos.clone()
+        let mut seen = BTreeSet::new();
+        let mut v: Vec<PathBuf> = self
+            .entries
+            .iter()
+            .flat_map(|e| e.local_paths())
+            .chain(self.cfg.repos.iter().cloned())
+            .filter(|p| seen.insert(std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())))
+            .collect();
+        if v.is_empty() {
+            v = self.start_repo.clone().into_iter().collect();
         }
+        v
     }
 
     fn repo_phrase(&self) -> String {
@@ -618,7 +644,15 @@ impl Worker {
             self.set(State::Error, msg, None);
             return;
         }
-        let mut m = format!("{}, {} events today", self.repo_phrase(), self.events_today);
+        let mut m = match &self.config_error {
+            Some(e) => format!("config.toml: {e} (keeping the last good settings); "),
+            None => String::new(),
+        };
+        m.push_str(&format!(
+            "{}, {} events today",
+            self.repo_phrase(),
+            self.events_today
+        ));
         let hour = self.seen.written_last_hour(Utc::now());
         m.push_str(&format!(
             ", {hour}/{} scripts this hour",
@@ -671,7 +705,7 @@ impl Worker {
         let mut all = Vec::new();
         let mut errors = Vec::new();
         if repos.is_empty() {
-            errors.push("no repo to watch: set repos in the writer settings".to_string());
+            errors.push("no repo to watch: add [[writer.repos]] paths in config.toml".to_string());
         }
         for r in &repos {
             match Repo::open(r).and_then(|repo| repo.events(since, now)) {
