@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "samurai-radio/restart.v1",
+  "title": "Restart request v1 (station supervisor -> player)",
+  "description": "$RADIO_HOME/control/restart.json, written (tmp + rename) by the `make station` supervisor (integration/station.sh) after a new build is ready. The player checks for it every second, saves its state, fades out, deletes the file and exits with code 75. Readers must treat an unreadable or partial file as a request too (the supervisor asked).",
+  "type": "object",
+  "required": [
+    "v",
+    "reason",
+    "commit",
+    "requested_at"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Why the restart is asked for; today always 'merge' (master moved and the new build is ready). Readers must accept any other value."
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{7,64}$",
+      "description": "The master commit the new build was made from."
+    },
+    "requested_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}
