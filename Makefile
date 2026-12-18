@@ -6,6 +6,9 @@ validate:
 radio:  ## THE station: one TUI; starts background workers, stops them on quit (VOICE=B|D)
 	@integration/radio.sh
 
+compare-voice:  ## A/B: V1 pipeline vs V2 with your TUI voice settings (LINE="..." SILENT=1)
+	@integration/compare_voice.sh
+
 jingle:  ## list jingles; NAME=<name>|all plays one; TEXT="..." speaks any text (VOICE=B|D SILENT=1 FRESH=1)
 	@if [ -n "$(TEXT)" ]; then integration/jingle.sh --text "$(TEXT)" --sting $${STING:-chime}; else integration/jingle.sh $(NAME); fi
 
