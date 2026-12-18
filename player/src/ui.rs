@@ -242,6 +242,39 @@ impl Ui {
         }
     }
 
+    /// The timeline is focused (wide screen): its keys act on the ▸ row.
+    fn timeline_focused(&self) -> bool {
+        self.wide() && self.studio.focus == Focus::Timeline
+    }
+
+    /// Makes the studio selection the ▸ row's jingle, so the keys that act
+    /// on "the selected jingle" ([ ] { } x R v o e t) act on the row the
+    /// timeline shows as picked, even after another action (adding a
+    /// jingle at a slot) moved the selection. A picked music row selects
+    /// nothing; a picked entry that is gone leaves the selection alone.
+    fn sync_pick(&mut self) {
+        if self.studio.timeline_pick.is_none() || !self.timeline_focused() {
+            return;
+        }
+        let plan = self.plan();
+        let Some(i) = self.picked_index(&plan) else {
+            return;
+        };
+        let row = &plan.rows[i];
+        let sel = match (row.entry, &row.jingle) {
+            (Some(n), _) => Some(Sel::Entry(n)),
+            (None, Some(k)) => Some(Sel::Jingle(k.clone())),
+            _ => None,
+        };
+        if sel != self.studio.selected {
+            let aired = self.studio.aired_view.take();
+            self.studio.selected = sel;
+            if row.entry.is_none() {
+                self.studio.aired_view = row.aired.clone().or(aired);
+            }
+        }
+    }
+
     /// Opens "add a jingle here" for the picked row's place (else after
     /// this track).
     fn add_here(&mut self, index: Option<usize>) {
@@ -446,6 +479,7 @@ impl Ui {
                 }
             }
             Some(Dialog::Overlay) | None => {
+                self.sync_pick();
                 if code == KeyCode::Char('s') {
                     self.form.rediscover_missing();
                     self.studio.dialog = Some(Dialog::Settings);
@@ -809,6 +843,11 @@ impl Ui {
             }) => {
                 self.focus(Focus::Timeline);
                 self.studio.timeline_pick = Some(Pick { index, entry });
+                // The menu's keys act on this row.
+                match entry {
+                    Some(n) => self.studio.select(Sel::Entry(n)),
+                    None => self.studio.select(Sel::Jingle(k.clone())),
+                }
                 (entry, k)
             }
             Some(Target::StudioRow(sel)) => {
@@ -1784,6 +1823,76 @@ mod tests {
             "{:?}",
             r.ui.studio.dialog
         );
+    }
+
+    #[test]
+    fn timeline_keys_act_on_the_picked_row_after_generating_at_a_slot() {
+        println!("▸ row A, generate at another slot, then ] and x act on A:");
+        let mut r = with_fakes("pick-sync");
+        r.ui.studio.focus = Focus::Timeline;
+        let a = r.entry_of("script:hand-");
+        let crate::schedule::When::At { at: t0 } = a.when else {
+            panic!()
+        };
+        let plan = r.ui.plan();
+        let ia = plan
+            .rows
+            .iter()
+            .position(|row| row.entry == Some(a.n))
+            .unwrap();
+        r.ui.pick_row(&plan, ia);
+        println!("  ▸ {}", plan.rows[ia].plain());
+        // [+] on another row (the mouse), not A's.
+        r.draw();
+        let (rect, t) = r.find(|t| matches!(t, Target::AddAt(i) if *i != ia));
+        println!("  [+] {t:?}");
+        r.click(rect.x + 1, rect.y);
+        r.menu_pick("routine: time check");
+        r.settle();
+        let b = r.entry_of("script:time-check-");
+        let b_when = b.when.clone();
+        assert_eq!(
+            r.ui.studio.selected,
+            Some(Sel::Entry(b.n)),
+            "the new jingle is selected in the studio"
+        );
+        assert_eq!(r.ui.studio.timeline_pick.as_ref().unwrap().entry, Some(a.n));
+        // ] moves A (the ▸ row), not the new jingle.
+        r.press(KeyCode::Char(']'));
+        let crate::schedule::When::At { at } = r.entry_of("script:hand-").when else {
+            panic!("A is still timed")
+        };
+        let d = (at - t0).num_seconds();
+        assert!((59..=61).contains(&d), "A moved {d} s");
+        assert_eq!(r.entry_of("script:time-check-").when, b_when, "B stays");
+        println!("  ]: {}", r.row_of(a.n).plain());
+        // x removes A, not the new jingle.
+        r.press(KeyCode::Char('x'));
+        let left: Vec<u64> = r.ui.station.schedule.entries.iter().map(|e| e.n).collect();
+        assert!(!left.contains(&a.n), "A is unscheduled: {left:?}");
+        assert!(left.contains(&b.n), "B stays: {left:?}");
+        assert!(
+            log_has(&r.ui, "unscheduled written by hand"),
+            "{:?}",
+            r.ui.station.log_lines
+        );
+        println!("  x: unscheduled written by hand; the time check stays");
+        // ▸ on a music row: x and ] touch no jingle.
+        let plan = r.ui.plan();
+        let m = plan
+            .rows
+            .iter()
+            .position(|row| row.tone == crate::timeline::Tone::Music && row.slot.is_some())
+            .unwrap();
+        r.ui.pick_row(&plan, m);
+        let before = r.ui.station.schedule.entries.clone();
+        r.press(KeyCode::Char(']'));
+        r.press(KeyCode::Char('x'));
+        assert_eq!(
+            r.ui.station.schedule.entries, before,
+            "a music row moves nothing"
+        );
+        println!("  ▸ on a music row: ] and x leave the schedule alone");
     }
 
     #[test]
