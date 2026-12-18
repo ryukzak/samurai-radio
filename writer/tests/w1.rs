@@ -539,6 +539,8 @@ fn a_fresh_merge_outranks_a_bigger_older_one() {
         ts: now - age,
         score: 0,
         commits: vec![],
+        people: vec![],
+        pr: None,
     };
     let today = score(&ev(1, Duration::hours(3), GitKind::Merge), now);
     let old_big = score(&ev(20, Duration::days(5), GitKind::Merge), now);

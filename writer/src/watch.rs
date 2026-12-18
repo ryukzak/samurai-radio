@@ -589,6 +589,7 @@ impl Worker {
             phrase_chance: self.cfg.phrase_chance,
             breaking_score: self.cfg.breaking_score,
             relative_hours: self.cfg.relative_hours,
+            people: crate::people::Namer::new(self.cfg.people.clone(), !self.offline),
             offline_reason: Some(if self.offline {
                 "offline".into()
             } else {
@@ -894,6 +895,8 @@ mod tests {
             ts: Utc::now(),
             score,
             commits: vec![],
+            people: vec![],
+            pr: None,
         }
     }
 
@@ -969,6 +972,7 @@ mod tests {
         let text = speak::template_roundup(
             &p.roundup,
             &crate::when::Clock::local(Utc::now(), crate::when::DEFAULT_RELATIVE_HOURS),
+            &[],
         );
         assert_eq!(
             text.matches("On the t").count() + text.matches("on the t").count(),

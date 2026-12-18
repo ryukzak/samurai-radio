@@ -3,11 +3,14 @@
 //! Only committed history and refs are read (log, for-each-ref, reflog, worktree list); the
 //! working tree and the index are never looked at.
 
+use crate::people::{self, Person};
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Duration, Utc};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum GitKind {
@@ -61,10 +64,21 @@ pub struct GitEvent {
     /// (sha, subject) of every commit in a [`GitKind::Commits`] batch, newest first (empty for
     /// other kinds). The watch worker uses it to never re-announce a commit.
     pub commits: Vec<(String, String)>,
+    /// T3d: who did it (authors, co-authors, the merger or tagger), most commits first; bots
+    /// and AI co-authors left out, `.mailmap` and the best name per email applied. Spoken names
+    /// come from [`crate::people::Namer`].
+    pub people: Vec<Person>,
+    /// T3d: a merged GitHub pull request: (owner/name from the `origin` remote, number); its
+    /// author is asked of `gh` when online.
+    pub pr: Option<(String, u32)>,
 }
 
 pub struct Repo {
     pub path: PathBuf,
+    /// Email (lower case) -> the best name any commit gives it (mailmap applied), built once.
+    names: OnceLock<HashMap<String, String>>,
+    /// The `origin` remote as owner/name, read once.
+    github: OnceLock<Option<String>>,
 }
 
 /// `7d`, `24h`, `2w`, `30m` or an RFC 3339 / `YYYY-MM-DD` date.
@@ -108,20 +122,135 @@ fn hash_id(kind: GitKind, key: &str) -> String {
 
 const FS: char = '\u{1f}';
 
-/// (sha, parent shas, author date, subject).
-type Commit = (String, Vec<String>, DateTime<Utc>, String);
+const RS: char = '\u{1e}';
+
+/// One commit as read by [`Repo::log`].
+#[derive(Debug, Clone)]
+struct Commit {
+    sha: String,
+    parents: Vec<String>,
+    /// Author date.
+    ts: DateTime<Utc>,
+    subject: String,
+    /// (name, email), mailmap applied.
+    author: (String, String),
+    /// `Co-authored-by` trailers as (name, email), mailmap applied.
+    co: Vec<(String, String)>,
+}
+
+/// Raw (name, email, commits) of the commits' authors and co-authors, plus `extra` with 0.
+fn contributions(
+    commits: &[Commit],
+    extra: Option<&(String, String)>,
+) -> Vec<(String, String, usize)> {
+    let mut v: Vec<(String, String, usize)> = Vec::new();
+    for c in commits {
+        for (n, e) in std::iter::once(&c.author).chain(c.co.iter()) {
+            v.push((n.clone(), e.clone(), 1));
+        }
+    }
+    if let Some((n, e)) = extra {
+        v.push((n.clone(), e.clone(), 0));
+    }
+    v
+}
+
+/// The PR number of a GitHub merge subject ("Merge pull request #12 from ...").
+pub fn pr_number(subject: &str) -> Option<u32> {
+    let rest = subject.trim().strip_prefix("Merge pull request #")?;
+    rest.split_whitespace().next()?.parse().ok()
+}
 
 impl Repo {
     pub fn open(path: &Path) -> Result<Self> {
-        let r = Repo {
-            path: path.to_path_buf(),
-        };
+        let r = Repo::at(path.to_path_buf());
         let top = r
             .git(&["rev-parse", "--show-toplevel"])
             .with_context(|| format!("{} is not a git repository", path.display()))?;
-        Ok(Repo {
-            path: PathBuf::from(top.trim()),
+        Ok(Repo::at(PathBuf::from(top.trim())))
+    }
+
+    fn at(path: PathBuf) -> Self {
+        Repo {
+            path,
+            names: OnceLock::new(),
+            github: OnceLock::new(),
+        }
+    }
+
+    /// Email -> best name over the whole history (all refs, `.mailmap` applied): a real name
+    /// beats a handle or an address, then the most used.
+    fn names(&self) -> &HashMap<String, String> {
+        self.names.get_or_init(|| {
+            let out = self
+                .git(&["log", "--all", "--format=%aN%x1f%aE"])
+                .unwrap_or_default();
+            let mut counts: HashMap<(String, String), usize> = HashMap::new();
+            for l in out.lines() {
+                if let Some((n, e)) = l.split_once(FS) {
+                    *counts
+                        .entry((e.trim().to_lowercase(), n.trim().to_string()))
+                        .or_default() += 1;
+                }
+            }
+            let mut best: HashMap<String, (String, usize)> = HashMap::new();
+            let mut all: Vec<_> = counts.into_iter().collect();
+            all.sort();
+            for ((e, n), c) in all {
+                if e.is_empty() {
+                    continue;
+                }
+                match best.get_mut(&e) {
+                    Some(b) => {
+                        let real = (people::looks_real(&n), c);
+                        if real > (people::looks_real(&b.0), b.1) {
+                            *b = (n, c);
+                        }
+                    }
+                    None => {
+                        best.insert(e, (n, c));
+                    }
+                }
+            }
+            best.into_iter().map(|(e, (n, _))| (e, n)).collect()
         })
+    }
+
+    /// People from raw contributions, with this repo's best names.
+    fn people(&self, raw: &[(String, String, usize)]) -> Vec<Person> {
+        people::gather(raw, self.names())
+    }
+
+    fn github(&self) -> Option<String> {
+        self.github
+            .get_or_init(|| crate::cfgfile::origin_of(&self.path))
+            .clone()
+    }
+
+    /// `.mailmap` for "Name <email>" contacts (co-authors; `%aN`/`%aE` already do authors).
+    fn mailmap(
+        &self,
+        contacts: &[(String, String)],
+    ) -> HashMap<(String, String), (String, String)> {
+        let mut m = HashMap::new();
+        let args: Vec<String> = contacts
+            .iter()
+            .filter(|(_, e)| !e.is_empty())
+            .map(|(n, e)| format!("{n} <{e}>"))
+            .collect();
+        if args.is_empty() {
+            return m;
+        }
+        let mut a = vec!["check-mailmap"];
+        a.extend(args.iter().map(String::as_str));
+        let Ok(out) = self.git(&a) else { return m };
+        let src: Vec<&(String, String)> = contacts.iter().filter(|(_, e)| !e.is_empty()).collect();
+        for (c, l) in src.into_iter().zip(out.lines()) {
+            if let Some(mapped) = people::parse_contact(l) {
+                m.insert(c.clone(), mapped);
+            }
+        }
+        m
     }
 
     fn git(&self, args: &[&str]) -> Result<String> {
@@ -176,26 +305,42 @@ impl Repo {
             .collect())
     }
 
-    /// (sha, parents, author date, subject) for `git log <args>`.
+    /// The commits of `git log <args>` with authors and co-authors (mailmap applied).
     fn log(&self, args: &[&str]) -> Result<Vec<Commit>> {
-        let mut a = vec!["log", "--format=%H%x1f%P%x1f%aI%x1f%s"];
+        let mut a = vec![
+            "log",
+            "--format=%H%x1f%P%x1f%aI%x1f%aN%x1f%aE%x1f%(trailers:key=Co-authored-by,valueonly,separator=%x1e)%x1f%s",
+        ];
         a.extend_from_slice(args);
         let out = self.git(&a)?;
         let mut v = Vec::new();
         for l in out.lines() {
-            let f: Vec<&str> = l.splitn(4, FS).collect();
-            if f.len() < 4 {
+            let f: Vec<&str> = l.splitn(7, FS).collect();
+            if f.len() < 7 {
                 continue;
             }
             let Ok(ts) = DateTime::parse_from_rfc3339(f[2]) else {
                 continue;
             };
-            v.push((
-                f[0].to_string(),
-                f[1].split_whitespace().map(String::from).collect(),
-                ts.with_timezone(&Utc),
-                f[3].to_string(),
-            ));
+            v.push(Commit {
+                sha: f[0].to_string(),
+                parents: f[1].split_whitespace().map(String::from).collect(),
+                ts: ts.with_timezone(&Utc),
+                subject: f[6].to_string(),
+                author: (f[3].trim().to_string(), f[4].trim().to_string()),
+                co: f[5].split(RS).filter_map(people::parse_contact).collect(),
+            });
+        }
+        let co: Vec<(String, String)> = v.iter().flat_map(|c| c.co.iter().cloned()).collect();
+        if !co.is_empty() {
+            let m = self.mailmap(&co);
+            for c in &mut v {
+                for x in &mut c.co {
+                    if let Some(y) = m.get(x) {
+                        *x = y.clone();
+                    }
+                }
+            }
         }
         Ok(v)
     }
@@ -216,7 +361,7 @@ impl Repo {
         self.log(&["--reverse", "--no-merges", &range])
             .ok()?
             .first()
-            .map(|c| c.2)
+            .map(|c| c.ts)
     }
 
     /// All newsworthy events since `since`, best first.
@@ -255,7 +400,7 @@ impl Repo {
             &until_arg,
         ])?;
         if !direct.is_empty() {
-            ev.push(batch(&default, &direct));
+            ev.push(self.batch(&default, &direct));
         }
 
         // 3. Other branches: newly created ones, plus their own commits batched.
@@ -274,15 +419,17 @@ impl Repo {
                     kind: GitKind::NewBranch,
                     title: format!("New branch {b}"),
                     subject: b.clone(),
-                    details: own.iter().take(3).map(|c| c.3.clone()).collect(),
+                    details: own.iter().take(3).map(|c| c.subject.clone()).collect(),
                     count: own.len(),
                     ts: created,
                     score: 0,
                     commits: vec![],
+                    people: self.people(&contributions(&own, None)),
+                    pr: None,
                 });
             }
             if !own.is_empty() {
-                ev.push(batch(b, &own));
+                ev.push(self.batch(b, &own));
             }
         }
 
@@ -372,15 +519,16 @@ impl Repo {
 
     /// A first-parent merge commit as a [`GitKind::Merge`] event (`None` for a non-merge).
     fn merge_event(&self, default: &str, c: Commit) -> Option<GitEvent> {
-        let (sha, parents, ts, subj) = c;
-        if parents.len() < 2 {
+        if c.parents.len() < 2 {
             return None;
         }
+        let (sha, parents, ts, subj) = (&c.sha, &c.parents, c.ts, &c.subject);
         let range = format!("{}..{}", parents[0], parents[1]);
         let merged = self.log(&["--no-merges", &range]).unwrap_or_default();
-        let branch = merged_branch_name(&subj).unwrap_or_else(|| "a side branch".into());
+        let branch = merged_branch_name(subj).unwrap_or_else(|| "a side branch".into());
+        let pr = pr_number(subj).and_then(|n| Some((self.github()?, n)));
         Some(GitEvent {
-            id: hash_id(GitKind::Merge, &sha),
+            id: hash_id(GitKind::Merge, sha),
             kind: GitKind::Merge,
             title: format!(
                 "Merge {branch} into {default} ({} commits): {subj}",
@@ -392,12 +540,18 @@ impl Repo {
                 .split_once(": ")
                 .map(|(_, tail)| tail.to_string())
                 .into_iter()
-                .chain(merged.iter().take(8).map(|c| c.3.clone()))
+                .chain(merged.iter().take(8).map(|c| c.subject.clone()))
                 .collect(),
             count: merged.len(),
             ts,
             score: 0,
             commits: vec![],
+            // The merger is credited only when nobody else is (all bots, or an empty merge).
+            people: match self.people(&contributions(&merged, None)) {
+                p if p.is_empty() => self.people(&contributions(&[], Some(&c.author))),
+                p => p,
+            },
+            pr,
         })
     }
 
@@ -405,66 +559,73 @@ impl Repo {
     fn tag_events(&self, filter: &[&str]) -> Result<Vec<GitEvent>> {
         let mut args = vec![
             "for-each-ref",
-            "--format=%(refname:short)%1f%(creatordate:iso-strict)%1f%(objectname)%1f%(contents:subject)",
+            "--format=%(refname:short)%1f%(creatordate:iso-strict)%1f%(objectname)%1f%(taggername)%1f%(taggeremail)%1f%(authorname)%1f%(authoremail)%1f%(contents:subject)",
         ];
         args.extend_from_slice(filter);
         args.push("refs/tags");
         let mut v = Vec::new();
         for l in self.git(&args)?.lines() {
-            let f: Vec<&str> = l.splitn(4, FS).collect();
-            if f.len() < 4 {
+            let f: Vec<&str> = l.splitn(8, FS).collect();
+            if f.len() < 8 {
                 continue;
             }
             let Ok(ts) = DateTime::parse_from_rfc3339(f[1]) else {
                 continue;
             };
+            // Annotated: the tagger; light: the commit's author.
+            let (n, e) = if f[3].is_empty() {
+                (f[5], f[6])
+            } else {
+                (f[3], f[4])
+            };
+            let who = (
+                n.trim().to_string(),
+                e.trim().trim_matches(['<', '>']).to_string(),
+            );
+            let who = self
+                .mailmap(std::slice::from_ref(&who))
+                .remove(&who)
+                .unwrap_or(who);
             v.push(GitEvent {
                 id: hash_id(GitKind::Tag, &format!("{}\0{}", f[0], f[2])),
                 kind: GitKind::Tag,
                 title: format!("Tag {}", f[0]),
                 subject: f[0].to_string(),
-                details: if f[3].is_empty() {
+                details: if f[7].is_empty() {
                     vec![]
                 } else {
-                    vec![f[3].to_string()]
+                    vec![f[7].to_string()]
                 },
                 count: 0,
                 ts: ts.with_timezone(&Utc),
                 score: 0,
                 commits: vec![],
+                people: self.people(&[(who.0, who.1, 0)]),
+                pr: None,
             });
         }
         Ok(v)
     }
 
-    /// Who committed in the window (all branches, no merges, bots left out): (name, commits),
-    /// most commits first.
+    /// Who committed in the window (all branches, no merges; co-authors count, bots and AI
+    /// co-authors left out), most commits first.
+    /// Also the number of commits (bots' left out).
     pub fn authors(
         &self,
         since: DateTime<Utc>,
         until: DateTime<Utc>,
-    ) -> Result<Vec<(String, usize)>> {
-        let out = self.git(&[
-            "log",
+    ) -> Result<(Vec<Person>, usize)> {
+        let commits = self.log(&[
             "--all",
             "--no-merges",
-            "--format=%aN",
             &format!("--since={}", since.to_rfc3339()),
             &format!("--until={}", until.to_rfc3339()),
         ])?;
-        let mut counts: Vec<(String, usize)> = Vec::new();
-        for name in out.lines().map(str::trim).filter(|n| !n.is_empty()) {
-            let l = name.to_ascii_lowercase();
-            if l.contains("[bot]") || l.ends_with("-bot") || l == "dependabot" {
-                continue;
-            }
-            match counts.iter_mut().find(|(n, _)| n == name) {
-                Some(c) => c.1 += 1,
-                None => counts.push((name.to_string(), 1)),
-            }
-        }
-        counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        Ok(counts)
+        let human = commits
+            .iter()
+            .filter(|c| !people::is_bot(&c.author.0, &c.author.1))
+            .count();
+        Ok((self.people(&contributions(&commits, None)), human))
     }
 
     fn worktrees(&self, since: DateTime<Utc>) -> Result<Vec<GitEvent>> {
@@ -513,6 +674,8 @@ impl Repo {
                 ts,
                 score: 0,
                 commits: vec![],
+                people: vec![],
+                pr: None,
             });
         }
         Ok(v)
@@ -574,18 +737,25 @@ pub fn batch_of(e: &GitEvent, keep: Vec<(String, String)>, now: DateTime<Utc>) -
     Some(b)
 }
 
-fn batch(branch: &str, commits: &[Commit]) -> GitEvent {
-    let tip = &commits[0].0;
-    GitEvent {
-        id: hash_id(GitKind::Commits, &format!("{branch}\0{tip}")),
-        kind: GitKind::Commits,
-        title: format!("{} new commit(s) on {branch}", commits.len()),
-        subject: branch.to_string(),
-        details: commits.iter().take(8).map(|c| c.3.clone()).collect(),
-        count: commits.len(),
-        ts: commits[0].2,
-        score: 0,
-        commits: commits.iter().map(|c| (c.0.clone(), c.3.clone())).collect(),
+impl Repo {
+    fn batch(&self, branch: &str, commits: &[Commit]) -> GitEvent {
+        let tip = &commits[0].sha;
+        GitEvent {
+            id: hash_id(GitKind::Commits, &format!("{branch}\0{tip}")),
+            kind: GitKind::Commits,
+            title: format!("{} new commit(s) on {branch}", commits.len()),
+            subject: branch.to_string(),
+            details: commits.iter().take(8).map(|c| c.subject.clone()).collect(),
+            count: commits.len(),
+            ts: commits[0].ts,
+            score: 0,
+            commits: commits
+                .iter()
+                .map(|c| (c.sha.clone(), c.subject.clone()))
+                .collect(),
+            people: self.people(&contributions(commits, None)),
+            pr: None,
+        }
     }
 }
 
@@ -634,6 +804,15 @@ mod tests {
             Some("feature/seek")
         );
         assert_eq!(merged_branch_name("Add thing"), None);
+    }
+
+    #[test]
+    fn pr_numbers() {
+        assert_eq!(
+            pr_number("Merge pull request #12 from me/feature/seek"),
+            Some(12)
+        );
+        assert_eq!(pr_number("Merge track/voice: x"), None);
     }
 
     #[test]

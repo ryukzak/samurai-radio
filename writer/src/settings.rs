@@ -41,6 +41,8 @@ pub struct WatchSettings {
     pub retro_daily_at: String,
     /// T3: weekday of the weekly retro (mon..sun); used by later automation only.
     pub retro_weekly_day: String,
+    /// T3d: `[writer.people]`: spoken-name aliases and people never named on air.
+    pub people: crate::people::PeopleCfg,
 }
 
 pub const WEEKDAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
@@ -67,6 +69,7 @@ impl Default for WatchSettings {
             relative_hours: crate::when::DEFAULT_RELATIVE_HOURS,
             retro_daily_at: "17:30".into(),
             retro_weekly_day: "fri".into(),
+            people: Default::default(),
         }
     }
 }
@@ -166,10 +169,51 @@ const KEYS: &[(&str, KeyKind)] = &[
 ];
 
 /// Keys of the `[writer]` table that are sub-tables, not settings.
-pub const SUBTABLES: [&str; 2] = ["repos", "sources"];
+pub const SUBTABLES: [&str; 3] = ["repos", "sources", "people"];
 
 fn type_name(v: &toml::Value) -> &'static str {
     v.type_str()
+}
+
+/// `[writer.people]`: `aliases = { someone = "Sam" }` (or a sub-table) and
+/// `never_name = ["someone@example.com"]`. Names come only from here and the data.
+fn people_of(
+    v: &toml::Value,
+    warnings: &mut Vec<String>,
+) -> Result<crate::people::PeopleCfg, String> {
+    let t = v
+        .as_table()
+        .ok_or("writer.people: want a table ([writer.people])")?;
+    let mut p = crate::people::PeopleCfg::default();
+    for (k, v) in t {
+        match k.as_str() {
+            "aliases" => {
+                let a = v
+                    .as_table()
+                    .ok_or("writer.people.aliases: want a table like { someone = \"Sam\" }")?;
+                for (who, name) in a {
+                    let name = name
+                        .as_str()
+                        .ok_or_else(|| format!("writer.people.aliases.{who}: want a string"))?;
+                    p.aliases.push((who.clone(), name.to_string()));
+                }
+            }
+            "never_name" => {
+                let a = v
+                    .as_array()
+                    .filter(|a| a.iter().all(toml::Value::is_str))
+                    .ok_or("writer.people.never_name: want a list of strings")?;
+                p.never_name = a
+                    .iter()
+                    .filter_map(|x| x.as_str())
+                    .map(|x| x.trim().to_string())
+                    .filter(|x| !x.is_empty())
+                    .collect();
+            }
+            _ => warnings.push(format!("writer.people.{k}: unknown key, ignored")),
+        }
+    }
+    Ok(p)
 }
 
 /// Check one key: `Err` for a wrong type or an out-of-range value.
@@ -260,6 +304,9 @@ pub fn from_table(
         }
     }
     let mut s = base.clone();
+    if let Some(p) = t.get("people") {
+        s.people = people_of(p, &mut warnings)?;
+    }
     if let Some(v) = t.get("repos").filter(|v| {
         v.is_str()
             || v.as_array()
@@ -504,5 +551,28 @@ mod tests {
             let v: toml::Value = toml::Value::try_from(s["default"].clone()).unwrap();
             check(k, *kind, &v).unwrap();
         }
+    }
+
+    #[test]
+    fn people_table() {
+        let b = WatchSettings::default();
+        let t: toml::Table =
+            "[people]\naliases = { kenji_s = \"Ken\" }\nnever_name = [\"x@y.z\"]\nfoo = 1\n"
+                .parse()
+                .unwrap();
+        let (s, w) = from_table(&t, &b).unwrap();
+        assert_eq!(
+            s.people.aliases,
+            vec![("kenji_s".to_string(), "Ken".to_string())]
+        );
+        assert_eq!(s.people.never_name, vec!["x@y.z".to_string()]);
+        assert_eq!(
+            w,
+            vec!["writer.people.foo: unknown key, ignored".to_string()]
+        );
+        let bad: toml::Table = "[people]\nnever_name = \"x\"\n".parse().unwrap();
+        assert!(from_table(&bad, &b).is_err());
+        let bad: toml::Table = "[people]\naliases = { a = 1 }\n".parse().unwrap();
+        assert!(from_table(&bad, &b).is_err());
     }
 }

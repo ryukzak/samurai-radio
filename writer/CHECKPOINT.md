@@ -1,3 +1,192 @@
+# Writer track: checkpoint T3d "Names in the news"
+
+Branch `track/writer` (W1 below it, still unmerged). The user's words: "use name from the
+commits. Maybe first names is ok. ... if you writer like email names -- use them instead. Don't
+pin the user name, use it as usually as possible."
+
+## Try it
+
+    cd ~/src/samurai-radio-wt/writer/writer && make demo-t3d            # offline, ~5 s
+    cd ~/src/samurai-radio-wt/writer/writer && ONLINE=1 make demo-t3d   # + one real claude run
+
+## What was built
+
+- `src/people.rs` (new). Every name comes from the data. No person is named in the code or the
+  prompts.
+  - Sources: commit authors, `Co-authored-by` trailers (with `.mailmap` through
+    `git check-mailmap`), the tagger, and the PR author of a GitHub `Merge pull request #N`
+    merge (`gh api repos/O/R/pulls/N`, then `users/<login>` for the profile name). `gh` runs only
+    when online, with an 8 s cap per call and one call per PR per run. The merger is credited only
+    when nobody else is.
+  - Left out: bots (`[bot]`, one-word names ending in "bot", github-actions, renovate,
+    `noreply@github.com`) and AI co-authors (Claude, Copilot, ChatGPT, Codex, Gemini, Cursor,
+    Devin, when the address is a noreply or vendor one, or missing). "Claude Dupont
+    <claude@dupont...>" is still a person.
+  - Speakable names: "Ivan Petrov" -> Ivan, "Petrov, Ivan" -> Ivan, "J. Robert Smith" -> Robert.
+    Handles and addresses: "giga.bidze@..." -> Giga, "ivan_p" -> Ivan, "ivanPetrov" -> Ivan,
+    "ryukzak" -> Ryukzak, "123+login@users.noreply.github.com" -> the login.
+  - Same email, best name: a handle or address name takes the real name another commit gives the
+    same address (counted over all refs, `.mailmap` applied). A real name is never replaced, so a
+    shared address such as team@ never merges two people into one.
+  - `[writer.people]` in config.toml: `aliases = { kenji_s = "Ken" }` and `never_name = [...]`.
+    Both match a git name, a first name, an email, its local part or a login, ignoring case. Bad
+    types are errors, unknown keys are warnings. Live reload works as for the other settings.
+  - Emails never get out. `Person`'s Debug leaves them out, they never reach a prompt, and
+    nothing logs them.
+- Each `GitEvent` now carries `people` and `pr`, filled by `gitlog` for merges, commit batches,
+  new branches and tags.
+- `Gen.people` is a `Namer` that applies the config. The one-shot commands and the watch worker
+  set it. `gh` is used only when not `--offline`.
+- Prompts:
+  - Single news (`git-news`, watch, merge news): "Who did it: Olga and Kenji. Credit them by
+    these first names, naturally and once or twice ..., not in every sentence; never invent
+    other names."
+  - Roundups: `[by: ...]` on each item, plus "The main contributors: A, B, C (and others) ...
+    at most 3 names, then "and friends"".
+  - Retro: thanks first names, at most three and friends.
+- Templates (the fallback names people too):
+  - Single stories get one credit sentence. Its wording is picked by the script id from five
+    variants ("Hats off to ...", "Our thanks to ... for that one", "Credit where it is due: ...",
+    ...).
+  - Roundups end with the crew: three names, then "and friends".
+  - The retro says "At the workbench: Carol, Alice and Bob".
+- New `radio-writer people [--repo R] [--since 7d | --since-commit SHA] [--offline]` prints who
+  each story would credit. It never prints an email.
+- Kept as before: W1 `--json-progress`/exit codes, T3c when-words, ids, kinds, priorities.
+- `t3d_fixture.sh` builds the fixture repo. Both the demo and the tests use it.
+
+## How it was tested
+
+- `make test`: green (exit 0); `cargo fmt`; `cargo clippy --all-targets -- -D warnings`: clean.
+  `validate.py` reports 0 errors on every output dir, the new `target/test-t3d/*` included.
+- Unit tests (people.rs, gitlog.rs, settings.rs):
+  - first names and Cyrillic names;
+  - email and handle derivation;
+  - bots and AI co-authors, including "Claude Dupont" and "John Talbot", who are kept;
+  - same-email best name, and a shared address that does not merge people;
+  - aliases and never_name;
+  - crew and credit wording;
+  - the PR author through a stub `gh`: asked once, and never when offline;
+  - `[writer.people]` parsing errors and warnings;
+  - PR numbers.
+- `tests/t3d.rs` on the fixture repo:
+  - every author shape gets its expected name;
+  - the config (aliases and never_name) reaches `people` and the templates;
+  - templates name each story's people exactly once, and the roundup says "Ivan, Anna, Maria and
+    friends";
+  - the prompt holds the names (stub claude records the arguments);
+  - no "@", Claude, dependabot, surname or raw handle anywhere.
+- Existing tests updated for first names. The retro on the T3 week repo now says
+  "Carol and Alice" and "Alice, Carol and Bob" instead of full names. Bot commits are still not
+  counted in the retro numbers.
+
+### Real output: `ONLINE=1 make demo-t3d` (`$T` is the temp dir; fixture addresses are example.invalid)
+
+```
+== 1. a station repo at $T/repo: who wrote what (git log, author names as git has them)
+   a5084ba Ivan Petrov                  Merge track/writer: names in the news
+   3dc76d4 old-handle                   writer: when-words for every story
+   0c8d1fb dependabot[bot]              Bump serde from 1.0.1 to 1.0.2
+   6fce8bc kenji_s                      writer: names in the news
+   58a208b Ivan Petrov                  Merge track/voice: the announcer on Metal
+   edf9127 maria.lopez@example.invalid  voice: a warmer microphone
+   05d755b giga.bidze@example.invalid   voice: the announcer renders on Metal
+   22755b2 Ivan Petrov                  Merge track/player: seek and a playlist
+   1d9d543 Ivan Petrov                  player: a playlist panel
+   847d793 Ivan Petrov                  player: seek with the arrow keys
+   11eb7c6 Ivan Petrov                  Station on air
+   .mailmap: Olga Ivanova <...> <...>
+   trailers on 'player: a playlist panel':
+     Anna Smith <...>
+     Claude <...>
+
+$ radio-writer people --repo REPO --since-commit 11eb7c663 --offline
+   merge of the player track                    Ivan, Anna
+   merge of the voice track                     Maria, Giga
+   merge of the writer track                    Olga, Kenji
+   new milestone version 0 point 4 point 0      Ivan
+   roundup crew: Ivan, Anna, Maria and friends
+
+== 2a. three single stories (git-news --since 1d --max 3, template words)
+--- git-merge-3435892e0660a42c (breaking, ~18.0 s) ---
+Flash! From the Samurai workshop ... The writer track was merged into the main line forty minutes ago, three commits in all. ... Among the changes: names in the news and when-words for every story. ... Credit where it is due: Olga and Kenji. ... More news as it breaks. Now, back to the music!
+
+--- git-merge-affbd93e5392af2f (breaking, ~18.0 s) ---
+Flash! From the Samurai workshop ... The voice track was merged into the main line about two hours ago, two commits in all. ... Among the changes: the announcer on Metal and a warmer microphone. ... Our thanks to Maria and Giga for that one. ... More news as it breaks. Now, back to the music!
+
+--- git-merge-fc381b844d491041 (breaking, ~18.0 s) ---
+Flash! From the Samurai workshop ... The player track was merged into the main line about three hours ago, two commits in all. ... Among the changes: seek and a playlist and a playlist panel. ... Our thanks to Ivan and Anna for that one. ... More news as it breaks. Now, back to the music!
+
+3 files checked, 0 errors
+
+== 2b. the restart roundup (git-news --since-commit BASE --air-asap, template words)
+--- git-merges-d93f96f1a8418ab2 (news, ~18.0 s) ---
+Welcome back, ladies and gentlemen ... Samurai Radio returns on a fresh build, with four pieces of news from the workshop ... Merge of the player track about three hours ago, with seek and a playlist, merge of the voice track about two hours ago, with the announcer on Metal, merge of the writer track forty minutes ago, with names in the news, and new milestone version 0 point 4 point 0 half an hour ago, with names on air. ... Credit where it is due: Ivan, Anna, Maria and friends. ... That is the news. Now, back to the music!
+
+1 files checked, 0 errors
+
+== 3. [writer.people] in config.toml
+   [writer]
+
+   [writer.people]
+   aliases = { kenji_s = "Ken" }
+   never_name = ["maria.lopez@example.invalid"]
+   merge of the player track                    Ivan, Anna
+   merge of the voice track                     Giga
+   merge of the writer track                    Olga, Ken
+   new milestone version 0 point 4 point 0      Ivan
+   roundup crew: Ivan, Anna, Giga and friends
+--- git-merge-3435892e0660a42c (breaking, ~18.0 s) ---
+Flash! ... Credit where it is due: Olga and Ken. ... More news as it breaks. Now, back to the music!
+--- git-merge-affbd93e5392af2f (breaking, ~18.0 s) ---
+Flash! ... Our thanks to Giga for that one. ... More news as it breaks. Now, back to the music!
+2 files checked, 0 errors
+
+== 4. what claude is told (a stub claude records the prompt; its reply is canned)
+   single story:
+     Event: the writer track was merged into the main line (3 commits).
+     Who did it: Olga and Kenji. Credit them by these first names, naturally and once or twice ("thanks to ...", "... has done it again"), not in every sentence; never invent other names.
+   roundup:
+     - Merge of the player track (changes: seek and a playlist; a playlist panel) [by: Ivan and Anna] [when: about three hours ago]
+     - Merge of the voice track (changes: the announcer on Metal; a warmer microphone) [by: Maria and Giga] [when: about two hours ago]
+     - Merge of the writer track (changes: names in the news; when-words for every story) [by: Olga and Kenji] [when: forty minutes ago]
+     - New milestone version 0 point 4 point 0 (changes: names on air) [by: Ivan] [when: half an hour ago]
+     The main contributors: Ivan, Anna, Maria (and others). Name them once, naturally (at most 3 names, then "and friends"), and you may credit an item's person in its sentence; not every sentence; never invent other names.
+
+== 5. ONLINE: the real claude on this repo's own last merge
+   5d963e2 Merge track/voice: V-a copy-through of desk fields + created_at/voiced_at (verified)
+$ radio-writer people --repo NEWS_REPO --since-commit 5d963e230^1
+   merge of the voice track                     Aleksandr
+   roundup crew: Aleksandr
+$ radio-writer git-news --repo NEWS_REPO --since-commit 5d963e230^1 --out-dir $T/online
+merge news since 5d963e230188da669ee3b8aa2037ed595b84d6f7^1 in /Users/samurai/src/samurai-radio: 1 item(s), 1 new, 0 already announced
+  merge  Merge track/voice into master (2 commits): Merge track/voice: V-a copy-through of desk fields + created_at/voiced_at (verified)
+written (words by claude): $T/online/git-merge-9ce22d2479903c0b.script.json
+--- git-merge-9ce22d2479903c0b (news, ~18.0 s) ---
+Flash! Samurai Radio is back with something new! Half an hour ago the voice track joined the main line... now every bulletin keeps its title and writing time on the way to your announcer. Aleksandr has done it again! Back to the music!
+
+1 files checked, 0 errors
+```
+
+In section 3, the middle of the two template texts is cut ("...") to save space. They match 2a
+except for the names.
+
+## Decisions needed
+
+1. The real claude copied the prompt's example "has done it again" word for word. Should I
+   remove the examples from the prompt, or keep them as a nudge? The W1 recent-airs rule already
+   keeps it from being repeated on air.
+2. A merge says "three commits in all" even when one of the three is a bot's commit. This was
+   already so before T3d, and the bot is never named. Should bot commits also stop counting?
+3. When a watch-worker commit batch is cut down to its unannounced commits (`batch_of`), it keeps
+   the people of the whole batch. Is that fine, or should it be exact per commit?
+4. Contract: `[writer.people]` is a writer-owned sub-table of config.toml, like `[[writer.repos]]`.
+   No contract change is proposed, but the settings descriptor does not list it, because it is a
+   table and not a flat setting. Should the player's settings screen show it, or is editing it by
+   hand enough?
+
+---
+
 # Writer track: checkpoint W1 "Ground fixes for the Writer desk"
 
 Branch `track/writer`. Master is merged in (T3c, Step 0 contracts, V-a voice). Only `writer/` changed.

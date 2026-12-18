@@ -245,8 +245,8 @@ fn priority(air_asap: bool) -> u32 {
     }
 }
 
-/// The prompt for one merge or tag.
-pub fn single_prompt(e: &GitEvent, target: f64, clock: &Clock) -> String {
+/// The prompt for one merge or tag; `who`: the people's spoken names (T3d).
+pub fn single_prompt(e: &GitEvent, target: f64, clock: &Clock, who: &[String]) -> String {
     format!(
         "Write a radio news bulletin of at most {words} words ({target} seconds read aloud). \
          {BACK_ON_AIR}:\n{facts}\n{line}\n{rule}\n\
@@ -254,14 +254,19 @@ pub fn single_prompt(e: &GitEvent, target: f64, clock: &Clock) -> String {
          turn one or two of the changes into plain words a listener understands, and close by \
          handing back to the music.",
         words = words_for(target),
-        facts = news::event_facts(e),
+        facts = news::with_people(&news::event_facts(e), who),
         line = clock.line(e.ts),
         rule = clock.rule(),
     )
 }
 
-/// The prompt for a roundup of several merges and tags.
-pub fn roundup_prompt(events: &[GitEvent], target: f64, clock: &Clock) -> String {
+/// The prompt for a roundup of several merges and tags, with who did each (T3d).
+pub fn roundup_prompt(
+    events: &[GitEvent],
+    target: f64,
+    clock: &Clock,
+    namer: &crate::people::Namer,
+) -> String {
     let mut facts = String::new();
     for e in events {
         let hl = speak::highlights(e, 2);
@@ -269,11 +274,16 @@ pub fn roundup_prompt(events: &[GitEvent], target: f64, clock: &Clock) -> String
         if !hl.is_empty() {
             facts.push_str(&format!(" (changes: {})", hl.join("; ")));
         }
+        let who = namer.names(e);
+        if !who.is_empty() {
+            facts.push_str(&format!(" [by: {}]", crate::people::crew_phrase(&who)));
+        }
         facts.push_str(&format!(" [when: {}]", clock.say(e.ts)));
     }
+    let crew_rule = crate::people::crew_rule(&namer.crew(events));
     format!(
         "Write a short radio news roundup of at most {words} words ({target} seconds read aloud). \
-         {BACK_ON_AIR}, {n} items:{facts}\n{rule}\n\
+         {BACK_ON_AIR}, {n} items:{facts}\n{crew_rule}\n{rule}\n\
          Open like a 1930s newsreader announcing that the station is back with a bundle of news, \
          give each item one brisk sentence in plain words a listener understands, and close by \
          handing back to the music.",
@@ -287,8 +297,8 @@ fn capital_headline(e: &GitEvent) -> String {
     speak::capital(&speak::headline(e))
 }
 
-fn template_single(e: &GitEvent, clock: &Clock) -> String {
-    let body = speak::template_news(e, &clock.say(e.ts));
+fn template_single(e: &GitEvent, clock: &Clock, who: &[String]) -> String {
+    let body = speak::template_news(e, &clock.say(e.ts), who);
     let body = body.strip_prefix("Flash! ").unwrap_or(&body).to_string();
     format!(
         "Welcome back, ladies and gentlemen ... Samurai Radio returns on a fresh build! ... {}",
@@ -296,7 +306,7 @@ fn template_single(e: &GitEvent, clock: &Clock) -> String {
     )
 }
 
-fn template_roundup(events: &[GitEvent], clock: &Clock) -> String {
+fn template_roundup(events: &[GitEvent], clock: &Clock, crew: &[String]) -> String {
     let items: Vec<String> = events
         .iter()
         .map(|e| match speak::highlights(e, 1).first() {
@@ -304,9 +314,20 @@ fn template_roundup(events: &[GitEvent], clock: &Clock) -> String {
             None => format!("{} {}", speak::headline(e), clock.say(e.ts)),
         })
         .collect();
+    let thanks = if crew.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " ... {}",
+            crate::people::credit(
+                crew,
+                &events.iter().map(|e| e.id.as_str()).collect::<String>()
+            )
+        )
+    };
     format!(
         "Welcome back, ladies and gentlemen ... Samurai Radio returns on a fresh build, with {} \
-         pieces of news from the workshop ... {}. ... That is the news. Now, back to the music!",
+         pieces of news from the workshop ... {}.{thanks} ... That is the news. Now, back to the music!",
         speak::number(events.len()),
         speak::capital(&speak::join_and(&items))
     )
@@ -323,10 +344,11 @@ fn source(e: &GitEvent) -> Source {
 pub fn single(g: &Gen, e: &GitEvent, air_asap: bool, now: DateTime<Utc>) -> (Script, Origin) {
     let target = g.target_seconds.unwrap_or(18.0);
     let clock = g.clock(now);
+    let who = g.people.names(e);
     let (text, origin) = g.text(
-        &single_prompt(e, target, &clock),
+        &single_prompt(e, target, &clock, &who),
         target,
-        template_single(e, &clock),
+        template_single(e, &clock, &who),
         g.phrase_for(&e.id),
         &[],
     );
@@ -373,10 +395,11 @@ pub fn roundup(
         .target_seconds
         .unwrap_or((12.0 + 5.0 * events.len() as f64).min(45.0));
     let clock = g.clock(now);
+    let crew = g.people.crew(events);
     let (text, origin) = g.text(
-        &roundup_prompt(events, target, &clock),
+        &roundup_prompt(events, target, &clock, &g.people),
         target,
-        template_roundup(events, &clock),
+        template_roundup(events, &clock, &crew),
         g.phrase_for(&id),
         &[],
     );
