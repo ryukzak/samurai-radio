@@ -447,7 +447,7 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
             let g = w.words_gen();
             let (s, origin) = w.with_heartbeat(|| news::intro(&g, Utc::now()));
             if !stop.load(Ordering::SeqCst) {
-                w.emit(&s, origin)?;
+                w.emit(&s, origin, g.take_fallback())?;
             }
         }
     }
@@ -556,6 +556,12 @@ impl Worker {
             phrase_chance: self.cfg.phrase_chance,
             breaking_score: self.cfg.breaking_score,
             relative_hours: self.cfg.relative_hours,
+            offline_reason: Some(if self.offline {
+                "offline".into()
+            } else {
+                "use_claude = false".into()
+            }),
+            ..Default::default()
         }
     }
 
@@ -676,15 +682,18 @@ impl Worker {
     }
 
     /// Write one script; remember it for the rate limit.
-    fn emit(&mut self, s: &Script, origin: Origin) -> Result<PathBuf> {
+    fn emit(&mut self, s: &Script, origin: Origin, fallback: Option<String>) -> Result<PathBuf> {
+        let mut s = s.clone();
+        news::label(&mut s, origin, fallback.as_deref());
+        let s = &s;
         let p = news::write_script(&self.home.join("scripts"), s)?;
         if origin == Origin::Template && !self.offline && self.cfg.use_claude {
             self.claude_fallbacks += 1;
         }
-        let words = if origin == Origin::Claude {
-            "words by claude"
-        } else {
-            "template words"
+        let words = match (origin, &fallback) {
+            (Origin::Claude, _) => "words by claude".to_string(),
+            (_, Some(r)) => format!("template words: {r}"),
+            _ => "template words".to_string(),
         };
         log(&format!("wrote {} ({}, {words})", s.id, s.kind));
         println!("{}", p.display());
@@ -798,7 +807,7 @@ impl Worker {
             if self.stop.load(Ordering::SeqCst) {
                 break;
             }
-            match self.emit(&s, origin) {
+            match self.emit(&s, origin, g.take_fallback()) {
                 Ok(_) => self.seen.mark(e, Utc::now()),
                 Err(err) => log(&format!("write {} failed: {err:#}", s.id)),
             }
@@ -816,7 +825,7 @@ impl Worker {
             let (s, origin) = self.with_heartbeat(|| news::roundup(&g, &p.roundup, Utc::now()));
             self.current = Some(s.id.clone());
             if !self.stop.load(Ordering::SeqCst) {
-                match self.emit(&s, origin) {
+                match self.emit(&s, origin, g.take_fallback()) {
                     Ok(_) => {
                         for e in &p.roundup {
                             self.seen.mark(e, Utc::now());

@@ -191,25 +191,34 @@ pub fn write(
         .cloned()
         .partition(|e| done.contains(&e.id));
     let mut written = Vec::new();
-    let scripts: Vec<(Script, Origin, Vec<String>)> = if fresh.is_empty() {
+    type Made = (Script, Origin, Option<String>, Vec<String>);
+    let scripts: Vec<Made> = if fresh.is_empty() {
         vec![]
     } else if fresh.len() <= SINGLES_MAX {
-        fresh
-            .iter()
-            .map(|e| {
-                let (s, o) = single(g, e, air_asap, now);
-                (s, o, vec![e.id.clone()])
-            })
-            .collect()
+        let mut v = vec![];
+        for e in &fresh {
+            let (s, o) = single(g, e, air_asap, now);
+            v.push((s, o, g.take_fallback(), vec![e.id.clone()]));
+        }
+        v
     } else {
         let (s, o) = roundup(g, &fresh, air_asap, now);
-        vec![(s, o, fresh.iter().map(|e| e.id.clone()).collect())]
+        vec![(
+            s,
+            o,
+            g.take_fallback(),
+            fresh.iter().map(|e| e.id.clone()).collect(),
+        )]
     };
-    for (s, origin, members) in scripts {
+    // A cancel (SIGTERM) during claude: write nothing, record nothing.
+    crate::progress::check_cancel();
+    for (mut s, origin, why, members) in scripts {
         if done.contains(&s.id) {
             continue;
         }
-        written.push((news::write_script(out_dir, &s)?, origin));
+        crate::progress::stage("write", &s.id);
+        news::label(&mut s, origin, why.as_deref());
+        written.push((news::write_script(out_dir, &s)?, origin, why));
         let mut l = load_ledger(home);
         l.v = 1;
         for m in members {

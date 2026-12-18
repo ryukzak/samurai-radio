@@ -4,7 +4,7 @@
 #      a base commit (the script says when each happened); `git-news
 #      --since-commit <base> --air-asap` writes ONE roundup (more than 3 items) with air_asap;
 #   2. the same run again writes nothing (already announced); one more merge = one new script;
-#      an unknown commit exits 2;
+#      an unknown commit exits 3 (W1: 2 = cancelled);
 #   3. `polish`: a rough draft rewritten by claude in the announcer's style, with an instruction;
 #      then an existing script (--json-in). OFFLINE=1: a stub claude that shows the call shape
 #      (and exit 4 with no claude at all).

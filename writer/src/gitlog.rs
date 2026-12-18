@@ -541,14 +541,23 @@ fn find_admin_dir(admin: &Path, wt: &Path, name: &str) -> Option<PathBuf> {
         .find(|d| points_here(d))
 }
 
-/// Newsworthiness 0..=100: fresher and bigger is better; recency never outweighs the kind.
+/// Points an event loses per hour of age: 4 a day ([`score`]).
+pub const AGE_PENALTY_HOURS: u32 = 6;
+/// Most points age takes off (reached after 5 days).
+pub const AGE_PENALTY_MAX: u32 = 30;
+
+/// Newsworthiness 0..=100: the kind first, then freshness, then size. W1 retune: size adds at
+/// most 5 (a commit per 4, capped at 20 commits) and age takes 1 point per 6 hours (4 a day, at
+/// most 30), so a merge from today outranks a bigger one from a few days ago; a day-old
+/// merge still beats a fresh new branch.
 pub fn score(e: &GitEvent, now: DateTime<Utc>) -> u32 {
     let hours = (now - e.ts).num_hours().clamp(0, 24 * 30) as u32;
     let size = match e.kind {
         GitKind::Merge | GitKind::Commits => (e.count as u32).min(20),
         _ => 0,
     };
-    e.kind.base_score() + size / 2 - (hours / 24).min(9)
+    (e.kind.base_score() + size / 4)
+        .saturating_sub((hours / AGE_PENALTY_HOURS).min(AGE_PENALTY_MAX))
 }
 
 /// A commit batch reduced to the given commits (newest first), or `None` if none are left.
