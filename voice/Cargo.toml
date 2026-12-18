@@ -19,6 +19,8 @@ candle-core = "0.9"
 anyhow = "1"
 clap = { version = "4.5", features = ["derive"] }
 hound = "3.5"
+# Signal handling in `radio` (stop ffmpeg and remove the .tmp on Ctrl-C).
+libc = "0.2"
 
 [profile.release]
 # Thin LTO keeps build time and target/ size down; inference is GPU-bound anyway.

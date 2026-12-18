@@ -1540,6 +1540,7 @@ dependencies = [
  "candle-core",
  "clap",
  "hound",
+ "libc",
  "qwen3-tts",
 ]
 

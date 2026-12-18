@@ -6,7 +6,7 @@ mod radio;
 mod text;
 mod tts;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -122,14 +122,19 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
         Cmd::Design { desc, common } => {
+            let text = checked_text(&common)?;
             let dir = common.model_dir.clone().unwrap_or_else(|| tts::default_models_dir().join(tts::DESIGN_MODEL));
             let t = Instant::now();
             let model = tts::load_model(&dir, &common.device)?;
             let mut stats = tts::Stats { model: dir_name(&dir), mode: "design", load_s: secs(t), ..Default::default() };
             let voice = tts::Voice::Design { description: &desc };
-            synth_and_save(&model, &voice, &common, &mut stats)
+            synth_and_save(&model, &voice, &text, &common, &mut stats)
         }
         Cmd::Clone { ref_wav, ref_text, common } => {
+            let text = checked_text(&common)?;
+            if !ref_wav.exists() {
+                bail!("reference not found: {}", ref_wav.display());
+            }
             let dir = common.model_dir.clone().unwrap_or_else(|| tts::default_models_dir().join(tts::CLONE_MODEL));
             let t = Instant::now();
             let model = tts::load_model(&dir, &common.device)?;
@@ -139,7 +144,7 @@ fn main() -> Result<()> {
             let mode = if ref_text.is_some() { "clone-icl" } else { "clone-xvec" };
             let mut stats = tts::Stats { model: dir_name(&dir), mode, load_s, prompt_s: secs(t), ..Default::default() };
             let voice = tts::Voice::Clone { prompt };
-            synth_and_save(&model, &voice, &common, &mut stats)
+            synth_and_save(&model, &voice, &text, &common, &mut stats)
         }
         Cmd::Radio { input, output, tempo } => radio::apply(&input, &output, tempo),
         Cmd::Similarity { ref_wav, wavs, model_dir, device } => {
@@ -161,9 +166,24 @@ fn main() -> Result<()> {
     }
 }
 
-fn synth_and_save(model: &qwen3_tts::Qwen3TTS, voice: &tts::Voice, c: &Common, stats: &mut tts::Stats) -> Result<()> {
+/// Read the text and reject an empty one before the (slow) model load and Metal init.
+fn checked_text(c: &Common) -> Result<String> {
+    let text = c.text.get()?;
+    if text::chunks(&text, c.split).is_empty() {
+        bail!("nothing to say: text is empty");
+    }
+    Ok(text)
+}
+
+fn synth_and_save(
+    model: &qwen3_tts::Qwen3TTS,
+    voice: &tts::Voice,
+    text: &str,
+    c: &Common,
+    stats: &mut tts::Stats,
+) -> Result<()> {
     let knobs = tts::Knobs { seed: c.seed, temperature: c.temperature, top_p: c.top_p };
-    let (samples, rate) = tts::render(model, voice, &c.text.get()?, c.split, &knobs, stats)?;
+    let (samples, rate) = tts::render(model, voice, text, c.split, &knobs, stats)?;
     audio::write_wav(&c.out, &samples, rate)?;
     let json = stats.to_json();
     eprintln!("wrote {} | {json}", c.out.display());
