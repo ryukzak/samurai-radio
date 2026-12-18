@@ -111,12 +111,31 @@ pub fn headline(item: &OnAir) -> String {
     let segment_title = item.ready.as_ref().and_then(|r| r.segment.title.as_deref());
     let own = Some(item.title.as_str()).filter(|t| *t != item.id);
     for t in [segment_title, own].into_iter().flatten() {
-        let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        let t = tidy_title(&t.split_whitespace().collect::<Vec<_>>().join(" "));
         if !t.is_empty() {
             return t;
         }
     }
     first_words(&item.transcript, 60)
+}
+
+/// Drops git's repeated merge wording from a title: "Merge track/writer into
+/// master (7 commits): Merge track/writer: T3c merge news" -> "writer: T3c
+/// merge news".
+pub fn tidy_title(t: &str) -> String {
+    let mut t = t.trim();
+    // "Merge track/x into master (N commits): " / "Merge branch 'x' into y: "
+    if let Some((head, tail)) = t.strip_prefix("Merge ").and_then(|r| r.split_once(": "))
+        && head.contains(" into ")
+    {
+        t = tail.trim();
+    }
+    // "Merge track/writer: T3c ..." -> "writer: T3c ..."
+    if let Some(rest) = t.strip_prefix("Merge ") {
+        let rest = rest.strip_prefix("track/").unwrap_or(rest);
+        return rest.trim().to_string();
+    }
+    t.to_string()
 }
 
 /// The first whole words of `text` that fit in `max` characters ("…"
@@ -2373,6 +2392,28 @@ mod tests {
         // Past the end: to the end (mpv ends it: a skip).
         assert_eq!(s.segment_seek(99.), vec![Out::SegmentSeek(9.5)]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn merge_titles_lose_the_repeated_merge_wording() {
+        assert_eq!(
+            tidy_title(
+                "Merge track/writer into master (7 commits): Merge track/writer: T3c merge news (verified)"
+            ),
+            "writer: T3c merge news (verified)"
+        );
+        assert_eq!(
+            tidy_title("Merge track/voice: V2d stings"),
+            "voice: V2d stings"
+        );
+        assert_eq!(
+            tidy_title("Writer desk learns to rank"),
+            "Writer desk learns to rank"
+        );
+        assert_eq!(
+            tidy_title("Merge pull request #12: fix"),
+            "pull request #12: fix"
+        );
     }
 
     #[test]
