@@ -12,16 +12,17 @@ hiss = 0.55
 languages = "ru,es"
 
 # The repos the news comes from, one entry each. github = GitHub news (merged PRs, releases, first
-# contributions); path = local git news (worktrees, branches, commits, merges). Either or both.
+# contributions); paths = local clones (list, globs ok) for local git news (worktrees, branches, commits, merges). Either or both.
 [[writer.repos]]
 github = "HealthSamurai/sansara"
-path = "~/src/sansara"
+paths = ["~/src/sansara", "~/src/sansara-*"]   # every local clone; globs allowed
 
 [[writer.repos]]
 github = "atomic-ehr/codegen"
 
 [[writer.repos]]
-path = "~/src/samurai-radio"
+github = "ryukzak/samurai-radio"
+paths = ["~/src/samurai-radio", "~/src/samurai-radio-wt/*"]
 
 # GitHub / blog collectors: the tables of the old top-level writer.toml, moved under [writer.sources].
 [writer.sources.github]
