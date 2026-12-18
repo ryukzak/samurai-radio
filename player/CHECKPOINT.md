@@ -1,4 +1,52 @@
 # Player: checkpoint ROLL, "the one position line, and the jingle's rolling headline"
+# Player HOTFIX: a jingle still being voiced never stops the music
+
+Branch `track/player-hotfix`, from master `7a8f7fe`. Only `player/` changed (`src/station.rs`, `src/studio.rs`,
+`Makefile`).
+
+```
+cd /Users/samurai/src/samurai-radio-wt/player-hotfix/player && make demo-hotfix   # silent, ~11 s, fake voice
+```
+
+**Cause.** Two problems on master when a jingle at the current position had no audio yet:
+- Enter / double click ("air now") on a jingle that was still being written or voiced was **refused** ("text only:
+  press v to voice it first"). Nothing aired once the voice finished, so the user had to keep trying.
+- A due timed row that waits for its voice set "waiting for X to be voiced", but the next tick (the segment scan,
+  or manual mode) cleared it at once, so the screen showed nothing about the wait.
+
+The music itself is never held for a jingle without audio: the timed path, the "after this track" path (the next
+track starts at once; the jingle waits for the next track end) and merge news only start the static/duck once the
+segment and its audio exist. The tests below pin that down.
+
+**Fix.** Air now on a jingle without audio puts it on the timeline at the current moment (row "now (when voiced)",
+added once) and says "waiting for <title> to be voiced (v)". The music is untouched; the normal break-in airs it as
+soon as the audio appears. The waiting note is kept until the row airs or is removed. Voiced jingles air now as
+before.
+
+**Tests** (`station.rs`, all silent): `hotfix_a_timed_jingle_still_voicing_...` (timed row due now, 10 s of ticks:
+no static, no duck, volume 80, note shown, then airs), `hotfix_after_this_track_still_voicing_...` (next track starts
+at once; voiced later, it airs at the next track end), `hotfix_air_now_on_a_jingle_still_voicing_...`,
+`hotfix_auto_mode_airs_a_waiting_timed_jingle_once_when_voiced`, and
+`hotfix_air_now_while_the_fake_voice_renders_for_10_s` (real time: studio, the fake `radio-voice` sleeping 10 s,
+Enter right after the render starts). Real output of `make demo-hotfix`:
+
+```
+test station::tests::hotfix_a_timed_jingle_still_voicing_keeps_the_music_then_airs_when_voiced ... ok
+test station::tests::hotfix_after_this_track_still_voicing_starts_the_next_track_then_airs_at_the_next_end ... ok
+test station::tests::hotfix_air_now_on_a_jingle_still_voicing_keeps_the_music ... ok
+test station::tests::hotfix_air_now_while_the_fake_voice_renders_for_10_s ... break-in 11.1 s after Enter (the fake voice takes 10 s)
+test station::tests::hotfix_auto_mode_airs_a_waiting_timed_jingle_once_when_voiced ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 126 filtered out; finished in 11.22s
+```
+
+`make test` (all suites), `cargo fmt`, `cargo clippy --all-targets -- -D warnings`: green.
+
+**Decision for you:** none needed. "Air now" on a text-only jingle with no voice worker running also waits (press
+`v` to voice it; the note says so); `x` on the timeline row cancels it.
+
+---
+
+# Player: checkpoint E2E, "a merge becomes news on the air" (G3 restart + air_asap)
 
 Branch `track/player-roll` (its own worktree), from master `70ffae1`. Changed: `player/` only (new `src/nowline.rs`;
 `station.rs`, `segments.rs`, `deck.rs`, `studio_view.rs`, `tui.rs`, `ui.rs`, `main.rs` help text, `Makefile`,

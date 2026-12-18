@@ -496,9 +496,19 @@ impl Studio {
             Action::AirNow { key } => match self.find(key).cloned() {
                 None => (false, "that jingle is gone".to_string()),
                 Some(j) => {
-                    outs = station.air_now(&j, now);
+                    outs = station.air_now(&j, now, utc);
                     let refused = outs.iter().any(|o| matches!(o, Out::Log(v) if v.get("refused").is_some()));
-                    if refused {
+                    let waiting = outs.iter().any(|o| matches!(o, Out::Log(v) if v.get("waiting").is_some()));
+                    if waiting {
+                        // Still being written or voiced: it airs once voiced.
+                        already_said = true;
+                        let why = station
+                            .log_lines
+                            .back()
+                            .map(|(_, t)| t.clone())
+                            .unwrap_or_else(|| "waiting to be voiced".into());
+                        (true, why)
+                    } else if refused {
                         already_said = true;
                         let why = station
                             .log_lines
