@@ -312,6 +312,39 @@ pub fn recent_aired(home: &Path, n: usize) -> Vec<String> {
     v.into_iter().take(n).map(|(_, t)| t).collect()
 }
 
+/// W1: the last `n` aired transcripts, topped up with the newest scripts written to `out_dir`
+/// (by `created_at`) when fewer aired: the one-shot commands then do not repeat their own last
+/// words either (the worker does the same with its own scripts).
+pub fn recent_words(home: &Path, out_dir: Option<&Path>, n: usize) -> Vec<String> {
+    let mut v = recent_aired(home, n);
+    let Some(dir) = out_dir else { return v };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return v;
+    };
+    let mut own: Vec<(i64, String)> = rd
+        .flatten()
+        .filter(|f| f.file_name().to_string_lossy().ends_with(".script.json"))
+        .filter_map(|f| {
+            let j: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(f.path()).ok()?).ok()?;
+            let at = DateTime::parse_from_rfc3339(j["created_at"].as_str()?)
+                .ok()?
+                .timestamp();
+            Some((at, j["text"].as_str()?.to_string()))
+        })
+        .collect();
+    own.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    for (_, t) in own {
+        if v.len() >= n {
+            break;
+        }
+        if !v.contains(&t) {
+            v.push(t);
+        }
+    }
+    v
+}
+
 /// The intro is already queued, rendered or aired.
 pub fn intro_present(home: &Path) -> bool {
     if home
@@ -447,7 +480,7 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
             let g = w.words_gen();
             let (s, origin) = w.with_heartbeat(|| news::intro(&g, Utc::now()));
             if !stop.load(Ordering::SeqCst) {
-                w.emit(&s, origin)?;
+                w.emit(&s, origin, g.take_fallback())?;
             }
         }
     }
@@ -556,6 +589,12 @@ impl Worker {
             phrase_chance: self.cfg.phrase_chance,
             breaking_score: self.cfg.breaking_score,
             relative_hours: self.cfg.relative_hours,
+            offline_reason: Some(if self.offline {
+                "offline".into()
+            } else {
+                "use_claude = false".into()
+            }),
+            ..Default::default()
         }
     }
 
@@ -676,15 +715,18 @@ impl Worker {
     }
 
     /// Write one script; remember it for the rate limit.
-    fn emit(&mut self, s: &Script, origin: Origin) -> Result<PathBuf> {
+    fn emit(&mut self, s: &Script, origin: Origin, fallback: Option<String>) -> Result<PathBuf> {
+        let mut s = s.clone();
+        news::label(&mut s, origin, fallback.as_deref());
+        let s = &s;
         let p = news::write_script(&self.home.join("scripts"), s)?;
         if origin == Origin::Template && !self.offline && self.cfg.use_claude {
             self.claude_fallbacks += 1;
         }
-        let words = if origin == Origin::Claude {
-            "words by claude"
-        } else {
-            "template words"
+        let words = match (origin, &fallback) {
+            (Origin::Claude, _) => "words by claude".to_string(),
+            (_, Some(r)) => format!("template words: {r}"),
+            _ => "template words".to_string(),
         };
         log(&format!("wrote {} ({}, {words})", s.id, s.kind));
         println!("{}", p.display());
@@ -798,7 +840,7 @@ impl Worker {
             if self.stop.load(Ordering::SeqCst) {
                 break;
             }
-            match self.emit(&s, origin) {
+            match self.emit(&s, origin, g.take_fallback()) {
                 Ok(_) => self.seen.mark(e, Utc::now()),
                 Err(err) => log(&format!("write {} failed: {err:#}", s.id)),
             }
@@ -816,7 +858,7 @@ impl Worker {
             let (s, origin) = self.with_heartbeat(|| news::roundup(&g, &p.roundup, Utc::now()));
             self.current = Some(s.id.clone());
             if !self.stop.load(Ordering::SeqCst) {
-                match self.emit(&s, origin) {
+                match self.emit(&s, origin, g.take_fallback()) {
                     Ok(_) => {
                         for e in &p.roundup {
                             self.seen.mark(e, Utc::now());

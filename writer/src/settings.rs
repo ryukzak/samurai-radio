@@ -72,7 +72,7 @@ impl Default for WatchSettings {
 }
 
 /// The old `$RADIO_HOME/config/writer.toml` (before config.toml; read by the migration only).
-pub fn config_path(home: &Path) -> PathBuf {
+pub fn old_config_path(home: &Path) -> PathBuf {
     home.join("config").join("writer.toml")
 }
 

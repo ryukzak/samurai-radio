@@ -185,7 +185,9 @@ fn more_than_three_make_one_roundup_and_a_rerun_writes_nothing() {
     assert_eq!(s.len(), 1);
     let x = &s[0];
     assert!(x["id"].as_str().unwrap().starts_with("git-merges-"));
-    assert_eq!(x["sources"].as_array().unwrap().len(), 4);
+    // The four merges, then the W1 words note.
+    assert_eq!(x["sources"].as_array().unwrap().len(), 5);
+    assert_eq!(x["sources"][4]["title"], "words: template (offline)");
     assert!(x["covers"]["label"].as_str().unwrap().contains('4'));
     assert_eq!(x["air_asap"], true);
     let text = x["text"].as_str().unwrap();
@@ -250,7 +252,7 @@ fn already_aired_or_voiced_items_are_skipped() {
 }
 
 #[test]
-fn unknown_commit_exits_2_with_a_clear_message() {
+fn unknown_commit_exits_3_not_found_with_a_clear_message() {
     let t = dir("unknown");
     let (r, _) = repo(&t);
     let o = news(
@@ -260,7 +262,8 @@ fn unknown_commit_exits_2_with_a_clear_message() {
         &t.join("out"),
         true,
     );
-    assert_eq!(o.status.code(), Some(2));
+    // W1: 3 = not found (2 is now "cancelled").
+    assert_eq!(o.status.code(), Some(3));
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(err.contains("unknown commit"), "{err}");
     assert_eq!(err.trim().lines().count(), 1, "{err}");

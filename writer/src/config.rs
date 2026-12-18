@@ -6,7 +6,8 @@ use std::path::Path;
 
 pub const DEFAULT_BLOG_SITE: &str = "https://www.health-samurai.io";
 
-/// `$RADIO_HOME/writer.toml`.
+/// The GitHub / blog collectors: `[writer.sources]` of `$RADIO_HOME/config.toml` (the shape of
+/// the old top-level `writer.toml`, which only the migration and fixture dumps still read).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {

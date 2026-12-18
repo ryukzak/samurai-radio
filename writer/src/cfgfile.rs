@@ -647,11 +647,11 @@ fn read_table(p: &Path) -> Option<toml::Table> {
 }
 
 fn old_writer_flat(home: &Path) -> PathBuf {
-    settings::config_path(home)
+    settings::old_config_path(home)
 }
 
 fn old_writer_sources(home: &Path) -> PathBuf {
-    crate::paths::config_path(home)
+    crate::paths::old_writer_toml(home)
 }
 
 /// The writer's section of a migrated file, from the old files (if any). Returns the text and

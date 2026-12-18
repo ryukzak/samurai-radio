@@ -4,7 +4,11 @@
 //! Claude CLI ([`llm`]) or deterministic templates ([`speak`]).
 //!
 //! T2b: [`watch`] worker (seen state, rate limit, roundups), [`settings`] descriptor and
-//! `config/writer.toml` reload, [`status`] file.
+//! live reload of `$RADIO_HOME/config.toml` (T3b: the one writer config; the old `writer.toml`
+//! and `config/writer.toml` are read only by its one-shot migration), [`status`] file.
+//!
+//! W1: [`progress`] (JSON-lines protocol, exit codes, SIGTERM cancel) and [`desk`] (`kinds`,
+//! `measure`) for the player's Writer desk.
 //!
 //! T1: setup wizard + GitHub/blog collectors (kept, not used by T2a).
 //!
@@ -15,6 +19,7 @@ pub mod blog;
 pub mod cfgfile;
 pub mod collect;
 pub mod config;
+pub mod desk;
 pub mod event;
 pub mod filter;
 pub mod fixtures;
@@ -28,6 +33,7 @@ pub mod news;
 pub mod paths;
 pub mod polish;
 pub mod preview;
+pub mod progress;
 pub mod retro;
 pub mod routine;
 pub mod score;

@@ -645,6 +645,7 @@ pub fn script(
         routine: Some("weather".into()),
         covers: None,
         air_asap: false,
+        origin: None,
     };
     (s, origin)
 }

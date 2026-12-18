@@ -276,6 +276,7 @@ pub fn retro_script(
             label: covers_label,
         }),
         air_asap: false,
+        origin: None,
     };
     (script, origin)
 }
