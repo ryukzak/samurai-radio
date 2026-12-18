@@ -1,14 +1,22 @@
-# Known CI issues (updated at C2, track/ci on master 76f904b, 2026-12-18)
+# Known CI issues (updated at the stabilization pass, track/stable, 2026-12-18)
 
-**Nothing is failing.** `make ci` locally: `failed: 0, skipped: 0` (22 checks, all tools installed:
-shellcheck 0.12.0, cargo-deny 0.22.3, actionlint, gitleaks). Nothing is `continue-on-error`.
+**Nothing is failing locally.** `make ci` on track/stable: `failed: 0, skipped: 0` (22 checks;
+player 159 tests, writer 145, voice 72 + 2 ignored without weights). GitHub CI on master was red
+from 14:18 to 7a8f7fe: shellcheck findings in three demo scripts (CI-2), BSD-only `date -v` in
+writer/t3d_fixture.sh on ubuntu (CI-3, fixed by 7a8f7fe) and `cargo fmt` in writer/src/people.rs
+(CI-4). All three are fixed on track/stable. Nothing is `continue-on-error`.
+
+**Parity gap (CI-7):** GitHub runs the writer's tests on `ubuntu-latest`; `ci/run.sh` runs them
+on the host (macOS). A shell fixture that uses BSD-only or GNU-only flags (`date -v`, `date -d`,
+`sed -i ''`, `stat -f`) passes locally and fails on GitHub. Write fixtures that work with both
+(see `ago()` in writer/t3d_fixture.sh), or try them on Linux before merging.
 
 | Check | player | writer | voice |
 |---|---|---|---|
 | `cargo fmt --check` | pass | pass | pass |
 | `cargo clippy --all-targets -- -D warnings` | pass | pass | pass |
 | build (release) | pass | pass | pass |
-| test | pass (106, mpv silent) | pass (64 + offline runs validated) | pass (57; 2 real-model tests ignored without weights) |
+| test | pass (159, mpv silent) | pass (145 + offline runs validated) | pass (72; 2 real-model tests ignored without weights) |
 | `cargo deny` advisories | pass | pass | pass (with documented ignores) |
 | `cargo deny` bans/licenses/sources | pass | pass | pass |
 | shellcheck (27 tracked `*.sh`), actionlint, hygiene, gitleaks, contracts | pass | | |
@@ -45,3 +53,6 @@ SQLite 3.55.0); no code change needed, `make test` passes.
 - Duplicate versions: `multiple-versions = "warn"`.
 - CI uses floating `stable`: a new clippy can add lints with no code change.
 - voice: GitHub's macOS runners have no usable Metal GPU; the non-ignored tests do not touch it.
+- player p3 `airs_by_priority_with_the_live_effect_and_fades` (CI-5) and p2
+  `resumes_the_saved_episode_a_little_early_and_saves_on_exit` (CI-6) failed once each under load;
+  both are made robust on track/stable (search for the volume line; a 6 s budget). Watch them.
