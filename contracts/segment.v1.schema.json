@@ -49,6 +49,16 @@
       "type": "string",
       "format": "date-time"
     },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Optional (additive, v1). When the jingle text was generated: the script's created_at, copied by the voice. The player shows it next to the jingle (relative, e.g. '25 min ago', when under 4 hours; the clock time otherwise)."
+    },
+    "voiced_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Optional (additive, v1). When the voice finished rendering the audio."
+    },
     "audio": {
       "type": "string",
       "pattern": "^[A-Za-z0-9._-]+\\.(m4a|wav|mp3)$",
