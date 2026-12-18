@@ -490,7 +490,7 @@ $ radio-writer people --repo REPO --since-commit 11eb7c663 --offline
            title: Olga and Kenji ship the writer track: Names in the news
            text:  Flash! From the Samurai workshop ... The writer track was me
        git-merge-c51e9be9d1996a92
-           title: Maria and Giga ship the voice track: The announcer on Metal
+           title: Maria and Nino ship the voice track: The announcer on Metal
            text:  Flash! From the Samurai workshop ... The voice track was mer
        git-merge-166190f2fab7b02e
            title: Ivan and Anna ship the player track: Seek and a playlist
