@@ -11,7 +11,7 @@ FIXTURE_REPOS := HealthSamurai/hyper-fhir-studio,HealthSamurai/aidbox-docs,Healt
 NEWS_REPO ?= $(abspath $(shell git rev-parse --path-format=absolute --git-common-dir)/..)
 NEWS_OUT  ?= target/demo-news-text
 
-.PHONY: build test demo-t3 demo-t3-offline demo-t2c demo-t2b demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline demo-t1-offline-all fixtures clean
+.PHONY: build test demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline demo-t1-offline-all fixtures clean
 build:
 	cargo build --release --quiet
 
@@ -24,17 +24,27 @@ test: build
 	$(BIN) --home target/test-home git-news --repo .. --since 30d --max 3 --out-dir target/test-news --offline >/dev/null
 	python3 ../contracts/validate.py target/test-news
 	python3 ../contracts/validate.py target/test-watch
-	python3 ../contracts/validate.py target/test-t3/routine target/test-t3/weather target/test-t3/retro
+	python3 ../contracts/validate.py target/test-t3/routine target/test-t3/retro target/test-t3b/weather-out
 	$(BIN) --home target/test-home retro --period week --repo .. --out-dir target/test-news --offline >/dev/null
 	python3 ../contracts/validate.py target/test-news
 
+# T3b: one config.toml, live. Migrates an old-style throwaway home (writer.toml + config/*.toml)
+# into a self-documented config.toml, shows the worker reloading it within a second (in-place
+# edit, a bad edit kept out, fixed again), then the weather in the repos it lists: CI and pull
+# requests via gh, commits from the main repo, words by claude (OFFLINE=1: template words).
+# Never touches ~/.samurai-radio or the repo.
+OFFLINE ?= 0
+WINDOW ?= 6
+demo-t3b: build
+	./demo_t3b.sh $(abspath $(BIN)) $(NEWS_REPO) $(OFFLINE) $(WINDOW)
+
 # T3: one jingle of every kind (routine x5, news/breaking, retro day + week) from the main repo,
-# words by the real claude CLI; weather from Open-Meteo (free, no key; Barcelona unless
-# WEATHER_CITY/WEATHER_LAT/WEATHER_LON). Throwaway home; never touches the repo or the spool.
+# words by the real claude CLI; the weather is the main repo's repo weather (T3b: CI via gh,
+# commits). Throwaway home; never touches the repo or the spool.
 demo-t3: build
 	./demo_t3.sh $(abspath $(BIN)) $(NEWS_REPO)
 
-# Same with template words: no claude (weather still asks Open-Meteo).
+# Same with template words: no claude (the weather still asks gh for CI runs).
 demo-t3-offline: build
 	./demo_t3.sh $(abspath $(BIN)) $(NEWS_REPO) 1
 
