@@ -266,6 +266,7 @@ impl WordsFlags {
         home: &std::path::Path,
         offline: bool,
         news: bool,
+        out_dir: &std::path::Path,
     ) -> (news::Gen, radio_writer::settings::WatchSettings) {
         let s = radio_writer::settings::load(home);
         let languages = match &self.languages {
@@ -286,7 +287,7 @@ impl WordsFlags {
             None
         };
         let recent = if offline_reason.is_none() {
-            watch::recent_aired(home, watch::RECENT_AIRED)
+            watch::recent_words(home, Some(out_dir), watch::RECENT_AIRED)
         } else {
             vec![]
         };
@@ -547,7 +548,7 @@ fn run(cli: Cli) -> Result<()> {
             words,
         } => {
             progress::stage("collect", "intro: no sources");
-            let (g, _) = words.words_gen(&home, offline, false);
+            let (g, _) = words.words_gen(&home, offline, false, &out_dir);
             let (s, origin) = news::intro(&g, Utc::now());
             let m = news::write_fresh(&out_dir, &home, s, origin, g.take_fallback())?;
             report(&[m], serde_json::json!({}));
@@ -564,7 +565,7 @@ fn run(cli: Cli) -> Result<()> {
             use radio_writer::routine::{self, Routine};
             use radio_writer::weather;
             let now = parse_now(now.as_deref())?;
-            let (g, settings) = words.words_gen(&home, offline, false);
+            let (g, settings) = words.words_gen(&home, offline, false, &out_dir);
             let (s, origin) = if which == Routine::Weather {
                 progress::stage(
                     "collect",
@@ -620,7 +621,7 @@ fn run(cli: Cli) -> Result<()> {
             words,
         } => {
             let now = parse_now(now.as_deref())?;
-            let (g, _) = words.words_gen(&home, offline, false);
+            let (g, _) = words.words_gen(&home, offline, false, &out_dir);
             progress::stage("collect", &format!("git history of {}", repo.display()));
             let (s, origin, sum) = radio_writer::retro::retro(&g, &repo, period, now)?;
             let c = s.covers.as_ref().map(|c| (c.from.as_str(), c.to.as_str()));
@@ -662,7 +663,7 @@ fn run(cli: Cli) -> Result<()> {
             ..
         } => {
             let now = Utc::now();
-            let (g, _) = words.words_gen(&home, offline, true);
+            let (g, _) = words.words_gen(&home, offline, true, &out_dir);
             progress::stage("collect", &format!("merges and tags since {sha}"));
             // The repos of config.toml (their local paths), then --repo.
             let mut candidates: Vec<PathBuf> = match radio_writer::cfgfile::load(&home) {
@@ -720,7 +721,7 @@ fn run(cli: Cli) -> Result<()> {
             ..
         } => {
             let now = Utc::now();
-            let (g, settings) = words.words_gen(&home, offline, true);
+            let (g, settings) = words.words_gen(&home, offline, true, &out_dir);
             let since = since.unwrap_or_else(|| format!("{}d", settings.since_days));
             let min_score = min_score.unwrap_or(settings.min_score);
             let since_ts = gitlog::parse_since(&since, now)?;

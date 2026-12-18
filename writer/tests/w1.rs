@@ -77,7 +77,8 @@ fn rfc(t: chrono::DateTime<Utc>) -> String {
     t.to_rfc3339()
 }
 
-/// master with a 5-day-old merge of 12 commits and a 2-hour-old merge of 2.
+/// master with a 5-day-old merge of 20 commits and a 2-hour-old merge of 2 (before W1 the old
+/// one won: 90 + 10 - 5 = 95 against 91).
 fn workshop(root: &Path) -> PathBuf {
     let repo = root.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -90,7 +91,7 @@ fn workshop(root: &Path) -> PathBuf {
         &["commit", "-q", "-m", "Initial skeleton"],
         Some(&rfc(now - Duration::days(6))),
     );
-    merge(&repo, "voice", 12, &rfc(now - Duration::days(5)));
+    merge(&repo, "voice", 20, &rfc(now - Duration::days(5)));
     merge(&repo, "player", 2, &rfc(now - Duration::hours(2)));
     repo
 }
@@ -203,6 +204,8 @@ fn git_news_twice_gives_two_files_newest_story_first() {
         "git-news",
         "--repo",
         repo.to_str().unwrap(),
+        "--since",
+        "7d",
         "--out-dir",
         out.to_str().unwrap(),
         "--offline",
@@ -227,6 +230,7 @@ fn git_news_twice_gives_two_files_newest_story_first() {
             .contains("player"),
         "{s}"
     );
+    assert!(a["events"].as_u64().unwrap() >= 4, "{a}"); // both merges are in the window
     assert_eq!(a["origin"], "template");
     assert_eq!(a["fallback_reason"], "offline");
     assert_eq!(words_note(&s), "words: template (offline)");

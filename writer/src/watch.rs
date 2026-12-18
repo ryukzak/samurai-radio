@@ -312,6 +312,39 @@ pub fn recent_aired(home: &Path, n: usize) -> Vec<String> {
     v.into_iter().take(n).map(|(_, t)| t).collect()
 }
 
+/// W1: the last `n` aired transcripts, topped up with the newest scripts written to `out_dir`
+/// (by `created_at`) when fewer aired: the one-shot commands then do not repeat their own last
+/// words either (the worker does the same with its own scripts).
+pub fn recent_words(home: &Path, out_dir: Option<&Path>, n: usize) -> Vec<String> {
+    let mut v = recent_aired(home, n);
+    let Some(dir) = out_dir else { return v };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return v;
+    };
+    let mut own: Vec<(i64, String)> = rd
+        .flatten()
+        .filter(|f| f.file_name().to_string_lossy().ends_with(".script.json"))
+        .filter_map(|f| {
+            let j: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(f.path()).ok()?).ok()?;
+            let at = DateTime::parse_from_rfc3339(j["created_at"].as_str()?)
+                .ok()?
+                .timestamp();
+            Some((at, j["text"].as_str()?.to_string()))
+        })
+        .collect();
+    own.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    for (_, t) in own {
+        if v.len() >= n {
+            break;
+        }
+        if !v.contains(&t) {
+            v.push(t);
+        }
+    }
+    v
+}
+
 /// The intro is already queued, rendered or aired.
 pub fn intro_present(home: &Path) -> bool {
     if home
