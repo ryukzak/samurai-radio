@@ -7,11 +7,23 @@
 # FAKE_WRITER_ONLY="git-news intro" answers like an older writer (clap's
 # "unrecognized subcommand", exit 2) for any other command.
 # FAKE_WRITER_FAIL=1 fails every command (exit 1).
+# `settings --schema` prints a small descriptor (Team languages, News items).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 fx="$here/../../../contracts/fixtures/scripts"
 cmd=${1:-}
 [ $# -gt 0 ] && shift
+if [ "$cmd" = settings ]; then
+  # A small settings descriptor (v1): the Writer tab and its repos list.
+  cat <<'JSON'
+{ "v": 1, "track": "writer", "title": "Writer",
+  "settings": [
+    { "key": "languages", "label": "Team languages", "group": "Team", "type": "text", "default": "ru,es", "live": false, "help": "Comma separated; the intro greets each." },
+    { "key": "max_news", "label": "News items per bulletin", "group": "News", "type": "number", "default": 3, "min": 1, "max": 8, "step": 1, "live": false, "help": "How many changes one news jingle covers." }
+  ] }
+JSON
+  exit 0
+fi
 if [ -n "${FAKE_WRITER_ONLY:-}" ]; then
   case " $FAKE_WRITER_ONLY " in
     *" $cmd "*) ;;
