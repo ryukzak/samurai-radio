@@ -14,7 +14,8 @@ mkdir -p "$tap/Formula"
 sed -e "s|/archive/refs/tags/v[0-9.]*\.tar\.gz\"|/archive/refs/tags/v$version.tar.gz\"|" \
     -e "s|^  sha256 \"[0-9a-f]*\"|  sha256 \"$sha\"|" \
     "$src" >"$tap/Formula/samurai-radio.rb.tmp"
-grep -q "v$version.tar.gz" "$tap/Formula/samurai-radio.rb.tmp" && grep -q "\"$sha\"" "$tap/Formula/samurai-radio.rb.tmp" \
-  || { echo "bump failed: url or sha256 line not found in $src" >&2; rm -f "$tap/Formula/samurai-radio.rb.tmp"; exit 1; }
+if ! grep -q "v$version.tar.gz" "$tap/Formula/samurai-radio.rb.tmp" || ! grep -q "\"$sha\"" "$tap/Formula/samurai-radio.rb.tmp"; then
+  echo "bump failed: url or sha256 line not found in $src" >&2; rm -f "$tap/Formula/samurai-radio.rb.tmp"; exit 1
+fi
 mv "$tap/Formula/samurai-radio.rb.tmp" "$tap/Formula/samurai-radio.rb"
 echo "Formula/samurai-radio.rb -> $version ($sha)"
