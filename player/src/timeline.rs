@@ -578,6 +578,26 @@ pub fn relative(at: DateTime<Local>, now: DateTime<Local>) -> String {
     }
 }
 
+/// When a jingle was written (generated): relative while it is fresh
+/// (under 4 hours: "just now", "12 min ago", "2 h 05 min ago"), then the
+/// clock time ("09:12"), with the date when it was another day
+/// ("Dec 17 09:12").
+pub fn written(created: DateTime<chrono::Utc>, now: DateTime<Local>) -> String {
+    let at = created.with_timezone(&Local);
+    let secs = (now - at).num_seconds().max(0);
+    if secs < 60 {
+        "just now".into()
+    } else if secs < 3600 {
+        format!("{} min ago", secs / 60)
+    } else if secs < 4 * 3600 {
+        format!("{} h {:02} min ago", secs / 3600, secs % 3600 / 60)
+    } else if at.date_naive() == now.date_naive() {
+        at.format("%H:%M").to_string()
+    } else {
+        at.format("%b %-d %H:%M").to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -585,6 +605,26 @@ mod tests {
     use crate::mpv::Event;
     use crate::schedule::in_minutes;
     use chrono::Utc;
+
+    #[test]
+    fn written_is_relative_under_four_hours() {
+        use chrono::TimeZone;
+        let now = Local.with_ymd_and_hms(2026, 12, 18, 15, 0, 0).unwrap();
+        let ago = |s: i64| written((now - TimeDelta::seconds(s)).with_timezone(&Utc), now);
+        println!("jingle written (now 15:00):");
+        for (s, want) in [
+            (-20, "just now"),
+            (40, "just now"),
+            (12 * 60 + 30, "12 min ago"),
+            (3600 + 5 * 60, "1 h 05 min ago"),
+            (4 * 3600 - 60, "3 h 59 min ago"),
+            (4 * 3600, "11:00"),
+            (16 * 3600, "Dec 17 23:00"),
+        ] {
+            println!("  {s:>6} s before: {}", ago(s));
+            assert_eq!(ago(s), want);
+        }
+    }
 
     fn texts(p: &Plan) -> Vec<String> {
         p.rows

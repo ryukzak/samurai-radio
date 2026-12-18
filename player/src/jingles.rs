@@ -249,7 +249,11 @@ pub fn list(dirs: &Dirs) -> Vec<Jingle> {
             hand: false,
             sources: vec![],
             text: v["transcript"].as_str().unwrap_or_default().to_string(),
-            created: None,
+            // Segments carry no created_at: when their file was written.
+            created: std::fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .ok()
+                .map(DateTime::<Utc>::from),
             script: None,
             ready: segments::read_segment(&path).ok().flatten(),
             segment_json: Some(path),

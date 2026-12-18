@@ -1167,10 +1167,15 @@ pub fn draw_studio(
             Span::raw(" "),
             Span::styled(fit(&title, title_w), sel_style(on)),
             Span::raw(" "),
-            Span::styled(
-                fit(&studio.aired_mark(j), mark_w),
-                Style::default().fg(Color::Green),
-            ),
+            // Aired: when (✓). Not yet: when it was written (✎, relative
+            // while under 4 hours).
+            match (studio.aired_mark(j), j.created) {
+                (m, Some(c)) if m.is_empty() => Span::styled(
+                    fit(&format!("✎ {}", timeline::written(c, local_now)), mark_w),
+                    dim(),
+                ),
+                (m, _) => Span::styled(fit(&m, mark_w), Style::default().fg(Color::Green)),
+            },
             Span::raw(" "),
             Span::styled(fit(&state, state_w), state_style),
         ]));
@@ -1197,6 +1202,12 @@ pub fn draw_studio(
                     Style::default().add_modifier(BOLD),
                 ),
                 Span::styled(format!("· {} ", j.id), dim()),
+                Span::styled(
+                    j.created
+                        .map(|c| format!("· written {} ", timeline::written(c, local_now)))
+                        .unwrap_or_default(),
+                    dim(),
+                ),
                 Span::styled(studio.aired_mark(j), Style::default().fg(Color::Green)),
             ])];
             if let Some(ev) = &j.info.event {
@@ -1582,6 +1593,9 @@ pub(crate) mod tests {
             "JINGLE STUDIO",
             "SCHEDULE (2)",
             "station-id (library)",
+            // When a not-yet-aired jingle was written (relative under 4 h).
+            "✎ just now",
+            "· written just now",
             "text only - press v",
             "Добрый вечер, дамы и господа.",
             "STATION",
@@ -1591,6 +1605,12 @@ pub(crate) mod tests {
             "p playlist",
         ] {
             assert!(s.contains(part), "missing {part:?} in\n{s}");
+        }
+        for l in s
+            .lines()
+            .filter(|l| l.contains('✎') || l.contains("· written"))
+        {
+            println!("{}", l.split('┃').nth(1).unwrap_or(l).trim_end());
         }
         // Every row is exactly 170 columns wide (wide characters counted).
         for line in s.lines() {
