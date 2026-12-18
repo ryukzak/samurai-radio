@@ -739,9 +739,20 @@ impl Station {
                 json!({"event": "fade", "direction": "in", "seconds": seconds, "from": 0.0}),
             );
         } else {
-            if let Air::Ducking { .. } = self.air {
-                // Not yet on: it airs later. The static goes too.
-                self.air = Air::Idle;
+            if matches!(self.air, Air::Ducking { .. }) {
+                let Air::Ducking { item, .. } = std::mem::replace(&mut self.air, Air::Idle) else {
+                    unreachable!()
+                };
+                // Not yet on: a scheduled row airs later; an "air now" one
+                // is dropped, and the LOG says so (AIR-7). The static goes too.
+                if item.entry.is_none() {
+                    let text = format!("cancelled: {} (paused before it went on air)", item.title);
+                    self.log(
+                        &mut out,
+                        text,
+                        json!({"event": "cancelled", "id": item.id, "reason": "paused"}),
+                    );
+                }
                 self.duck = Ramp::new(self.duck.at(now), 1., now, MIN_DUCK).into();
                 self.noise = Ramp::new(self.noise.at(now), 0., now, MIN_DUCK).into();
                 self.sweep = Curve::hold(0., now);
