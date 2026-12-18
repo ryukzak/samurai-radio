@@ -214,7 +214,8 @@ fn resumes_the_saved_episode_a_little_early_and_saves_on_exit() {
     let home = home("resume");
     fake_feed(&home);
     write_state(&home, 2, 9., 40);
-    let run = headless(&home, &["--resume", "--seconds", "3"]);
+    // 6 s: mpv may take 2 s to start under load, and the verdict needs the position to move.
+    let run = headless(&home, &["--resume", "--seconds", "6"]);
     assert!(run.ok, "{}", run.dump());
     let started = run.first("started");
     assert_eq!(started["episode"], 2, "{started}");
