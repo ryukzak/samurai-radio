@@ -11,7 +11,7 @@ FIXTURE_REPOS := HealthSamurai/hyper-fhir-studio,HealthSamurai/aidbox-docs,Healt
 NEWS_REPO ?= $(abspath $(shell git rev-parse --path-format=absolute --git-common-dir)/..)
 NEWS_OUT  ?= target/demo-news-text
 
-.PHONY: build test demo-t2c demo-t2b demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline fixtures clean
+.PHONY: build test demo-t2c demo-t2b demo-news-text demo-t1 demo-t1-auto demo-t1-collect demo-t1-offline demo-t1-offline-all fixtures clean
 build:
 	cargo build --release --quiet
 
@@ -64,9 +64,13 @@ demo-t1-collect: build
 	$(RW) collect --once --days 7
 	$(RW) preview --days 7 --from-db
 
-# Same preview, fully offline, from the committed real sample.
+# Same preview, fully offline, from the committed real sample: summary, top 5 per kind.
 demo-t1-offline: build
-	$(BIN) preview --fixtures tests/data --days 30 --show-dropped
+	$(BIN) preview --fixtures tests/data --days 30
+
+# Everything: every item, every dropped item with its rule, scores and links.
+demo-t1-offline-all: build
+	$(BIN) preview --fixtures tests/data --days 30 --all --show-dropped --verbose
 
 # Re-record the sanitized real sample (public repos only; needs `gh auth login`).
 fixtures: build
