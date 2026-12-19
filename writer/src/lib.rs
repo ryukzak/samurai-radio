@@ -50,6 +50,7 @@ pub mod people;
 pub mod polish;
 pub mod preview;
 pub mod progress;
+pub mod progwords;
 pub mod prompts;
 pub mod reminder;
 pub mod retro;

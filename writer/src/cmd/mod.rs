@@ -7,6 +7,7 @@
 //! - [`info`]: `people`, `status`, `config`, `settings`, `show`. [`watch`]: `watch`.
 //! - [`collectors`]: the T1 GitHub/blog commands (`setup`, `collect`, `preview`, `dump-fixtures`).
 //! - [`llm`]: `eval`, `llm-serve`.
+//! - [`program`]: `program list|show|start|stop|rundown` (docs/rundown-design.md Part A).
 
 use anyhow::{Context, Result};
 use chrono::Utc;
@@ -18,6 +19,7 @@ pub mod info;
 pub mod llm;
 pub mod plan;
 pub mod polish;
+pub mod program;
 pub mod retro;
 pub mod routine;
 pub mod watch;

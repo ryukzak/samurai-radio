@@ -1340,7 +1340,10 @@ pub fn documented_toml(p: &Program) -> String {
     kv.extend([
         ("sign_on", p.sign_on.to_string()),
         ("sign_off", p.sign_off.to_string()),
-        ("news_at", toml_value(&news_at)),
+        match [0, 15, 30, 60].iter().find(|n| news_minutes(**n) == b.news_minutes) {
+            Some(n) => ("news_every", n.to_string()),
+            None => ("news_at", toml_value(&news_at)),
+        },
         ("news_style", toml_value(&b.news_style)),
         ("top_of_hour", b.top_of_hour.to_string()),
     ]);
@@ -1406,8 +1409,14 @@ pub fn documented_toml(p: &Program) -> String {
         }
         let s = &d.s;
         if s.news_minutes != b.news_minutes {
-            let a: Vec<String> = s.news_minutes.iter().map(|m| format!("{m:02}")).collect();
-            o.push_str(&format!("news_at = {}\n", toml_value(&a)));
+            match [0, 15, 30, 60].iter().find(|n| news_minutes(**n) == s.news_minutes) {
+                Some(n) => o.push_str(&format!("news_every = {n}\n")),
+                None => {
+                    let a: Vec<String> =
+                        s.news_minutes.iter().map(|m| format!("{m:02}")).collect();
+                    o.push_str(&format!("news_at = {}\n", toml_value(&a)));
+                }
+            }
         }
         if s.news_style != b.news_style {
             o.push_str(&format!("news_style = {}\n", toml_value(&s.news_style)));

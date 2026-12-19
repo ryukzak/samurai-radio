@@ -61,6 +61,15 @@ enum Cmd {
     /// it changed), the end-of-day retro. Scripts go to $RADIO_HOME/scripts/slot-<id>.script.json
     /// for the voice. Never touches a locked slot. Exit 3: another plan is running.
     Plan(cmd::plan::PlanFlags),
+    /// Programs (the RUNDOWN): named plans for a stretch of the day (presets "2h focus",
+    /// "4h half day", "6h", "Workday", or config.toml [[program]]): list them, show one (as a
+    /// commented [[program]] table with --toml), start one now or --at HH:MM (meetings from the
+    /// calendar become planned silences with a reminder 5 min before and a welcome back after),
+    /// stop it, print the day's rundown.
+    Program {
+        #[command(subcommand)]
+        cmd: cmd::program::ProgramCmd,
+    },
     /// Long-running git news worker: scans the repos every interval and writes scripts for new
     /// events to $RADIO_HOME/scripts (settings: $RADIO_HOME/config.toml [writer], re-read within
     /// a second of a change).
@@ -233,6 +242,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         Cmd::Measure(f) => cmd::desk::measure(f),
         Cmd::Plan(f) => cmd::plan::plan_cmd(home, f),
+        Cmd::Program { cmd: c } => cmd::program::program_cmd(home, c),
         Cmd::Watch(f) => cmd::watch::watch(home, f),
         Cmd::Calendar(a) => radio_writer::calendar::cli::calendar_cmd(home, a),
         Cmd::Reminder(a) => radio_writer::calendar::cli::reminder_cmd(home, a),
