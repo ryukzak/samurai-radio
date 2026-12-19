@@ -87,6 +87,71 @@ to `rejected/` and the next seed is rendered instead.
 The blind set is `$RADIO_HOME/vf-blind-2/` (letters A..H), with round 1's E and F copied in as
 `prev_E.wav` / `prev_F.wav` (not part of the blind letters).
 
+## Round 3: more emotional and live (f8..f11)
+
+Round 2 verdict, blind: F4 seed 1, F5 seed 1 and F6 seed 2 "ok"; F7 seed 2 "like in airport" (a flat
+announcement-booth read: avoid); F6 seed 3, F7 seed 1, F4 seed 2 and F5 seed 2 "no". The ask: keep the
+ok directions, and make the voice more emotional and live. Round 3 evolves the three ok descriptions
+toward generic traits only: expressive and emotionally alive, warm big-hearted humor with a ready
+chuckle, a rich husky-warm alto with natural grain, animated pitch movement (not monotone, not
+sing-song), conversational and spontaneous like talking to friends, a lively storyteller. Still a
+mature woman of 40 to 50, median pitch aimed at about 165 to 230 Hz with a wider pitch range than
+round 2, the 1930s mid-Atlantic radio cadence, not theatrical or booming, not announcement-flat.
+F7's direction ("measured", "settled", "clear firm tone") is dropped.
+
+| # | From | Pitch | Pace | Texture |
+|---|---|---|---|---|
+| F8 | F4 | rich husky-warm alto, rises and falls with the meaning | conversational, spontaneous | big-hearted humor, ready chuckle, crisp consonants |
+| F9 | F5 | low warm husky alto deep in the chest, warms on good news, drops for an aside | unhurried, animated | a smile and a low laugh under the words, telling friends a story |
+| F10 | F6 | smoky husky-warm alto, from low confidences to bright lifts | relaxed, natural breathing | lively storyteller, soft chuckle, intimate |
+| F11 | F6 | husky smoky alto, leans in, rises with surprise, settles warmly | unforced, animated phrasing | a twinkle and a low throaty chuckle, talks to a dear friend |
+
+### F8: expressive news-reader with a ready chuckle (`texts/f8.desc`)
+
+> Mature woman reading the news on 1930s radio, about 44, rich husky-warm alto with a natural grain,
+> expressive and emotionally alive, animated pitch that rises and falls with the meaning of each
+> phrase, a ready warm chuckle in her voice, big-hearted good humor, conversational and spontaneous
+> as if talking to friends in the room, crisp mid-Atlantic accent with soft non-rhotic vowels, clear
+> consonants, lively but never theatrical or booming, close to the microphone.
+
+### F9: evening announcer, low and warm, telling friends a good story (`texts/f9.desc`)
+
+> Grown woman in her mid-forties, the evening news announcer of a 1930s radio station, low warm
+> husky alto that sits deep in the chest, rich natural grain, animated and full of feeling, her
+> voice warming with delight on good news and dropping lower still for a confiding aside, a smile
+> and a ready low laugh under the words, polished mid-Atlantic diction with clipped consonants,
+> unhurried, spontaneous and conversational like telling friends a good story, warm and genuine,
+> not sing-song and not performed.
+
+### F10: late-evening storyteller, smoky and amused (`texts/f10.desc`)
+
+> Mature woman hosting a late-evening 1930s radio program, about 48, smoky husky-warm alto with a
+> natural grain, expressive and alive, a lively storyteller who relishes every line, pitch moving
+> freely from low warm confidences to bright amused lifts, big-hearted humor with a soft chuckle in
+> the voice, relaxed natural breathing, refined mid-Atlantic accent with long polished vowels,
+> intimate and spontaneous like chatting with old friends, close to the microphone.
+
+### F11: late-night storyteller with a twinkle (`texts/f11.desc`)
+
+> Woman about 46, the warm late-night storyteller of a 1930s radio hour, husky smoky alto with a
+> natural textured grain, emotionally expressive and spontaneous, a twinkle and a low throaty
+> chuckle in her voice, generous warm humor, animated phrasing that leans in, rises with surprise
+> and settles warmly at the end of a line, never flat or monotone, refined mid-Atlantic accent with
+> rounded vowels, talking to the listener like a dear friend, unforced and natural, close to the
+> microphone.
+
+F9's first draft ("lively", "brisk animated delivery", "voice lifting with delight") ran high: 8 of
+9 seeds had a median pitch of 265 to 317 Hz. It was rewritten as above (a low husky alto that sits
+deep in the chest, unhurried, dropping lower for an aside); the draft's seeds are logged in
+`.rejected.csv` as "f9 draft 1". F10 and F11 say "alto", not "contralto": in round 2 a "deep contralto" seed came out at 105 Hz.
+
+Round 3 is `make spike-female-3`: two takes per description. A take is re-rendered with the next
+seed when its median pitch is outside 140 to 260 Hz, its pitch range (p90 - p10) is under 70 Hz
+(monotone), it clips or it runs away. Every `radio_<L>.wav` is loudness-matched to station-B on air
+(`ref_station-B_radio.wav`, within 0.5 LU) and every raw take to -18 LUFS, so loudness does not sway
+the pick. The blind set is `$RADIO_HOME/vf-blind-3/` (letters A..H), with round 2's A, D and E
+copied in (same loudness treatment) as `prev_A` / `prev_D` / `prev_E`.
+
 ## What each take reads
 
 Each take reads `texts/vf_take.txt`: the male round's ident (`texts/s1_ident.txt`), so the voices

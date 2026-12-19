@@ -4,7 +4,8 @@
 #     (default 2, seeds 1, 2, ...), read texts/vf_take.txt (the male round's ident,
 #     texts/s1_ident.txt, plus one short news line) -> $TAKES/F<N>_seed<S>.wav (1.7B VoiceDesign,
 #     24 kHz dry). With VF_MAX_PITCH set (Hz), a take whose median pitch is above it (or under
-#     VF_MIN_PITCH, default 0: a take so low it reads as a man's voice), that clips
+#     VF_MIN_PITCH, default 0: a take so low it reads as a man's voice), whose pitch range
+#     (p90 - p10) is under VF_MIN_RANGE Hz (default 0: a monotone take), that clips
 #     (a run of samples flat at the peak) or that runs away (over VF_MAX_TAKE_S, default 22 s) is
 #     moved to $TAKES/rejected/ and the next seed is tried, up to seed VF_MAX_SEED (default 9);
 #     each rejection is a row of $TAKES/logs/rejected.csv and of $OUT/.rejected.csv.
@@ -21,7 +22,11 @@
 #     gaps), README.md, .key.csv (the mapping; open only after picking) and .metrics.csv (duration,
 #     ebur128 loudness, pitch per letter, measured on the unpadded files). VF_PREV="DIR:L L"
 #     copies letters of an earlier round as prev_<L>.wav / prev_radio_<L>.wav for comparison.
+#  5. loudness (VF_NORM=1): every radio_* / prev_radio_* is gained to station-B's on-air
+#     loudness (ref_station-B_radio.wav, measured, within 0.5 LU), every take_* / prev_* to
+#     VF_TAKE_LUFS (default -18), with a -1 dBFS limiter only if the gain would clip.
 # Round 1: `make spike-female`. Round 2: `make spike-female-2` (f4..f7, pitch gate 250 Hz).
+# Round 3: `make spike-female-3` (f8..f11, pitch gate 140..260 Hz, range >= 70 Hz, loudness matched).
 # Takes already rendered are kept; delete $TAKES to redo them.
 set -eu
 cd "$(dirname "$0")/.."
@@ -36,6 +41,9 @@ VOICES=${VF_VOICES:-1 2 3}
 PER_VOICE=${VF_PER_VOICE:-2}
 MAX_PITCH=${VF_MAX_PITCH:-}
 MIN_PITCH=${VF_MIN_PITCH:-0}
+MIN_RANGE=${VF_MIN_RANGE:-0}
+NORM=${VF_NORM:-0}
+TAKE_LUFS=${VF_TAKE_LUFS:--18}
 MAX_SEED=${VF_MAX_SEED:-9}
 MAX_TAKE_S=${VF_MAX_TAKE_S:-22}
 ROUND=${VF_ROUND:-VF}
@@ -51,10 +59,12 @@ flat() { ffmpeg -hide_banner -nostdin -i "$1" -af astats=measure_overall=Flat_fa
 # reject TAKE WHY: why a take fails the gate, or nothing when it passes.
 reject() {
   [ -n "$MAX_PITCH" ] || return 0
-  d=$(dur "$1"); p=$(pitch "$1" | cut -d, -f1); ff=$(flat "$1")
-  awk -v p="$p" -v m="$MAX_PITCH" -v lo="$MIN_PITCH" -v ff="$ff" -v d="$d" -v md="$MAX_TAKE_S" 'BEGIN {
+  d=$(dur "$1"); pp=$(pitch "$1"); ff=$(flat "$1")
+  p=$(echo "$pp" | cut -d, -f1); rg=$(echo "$pp" | awk -F, '{ print $3 - $2 }')
+  awk -v p="$p" -v m="$MAX_PITCH" -v lo="$MIN_PITCH" -v rg="$rg" -v mr="$MIN_RANGE" -v ff="$ff" -v d="$d" -v md="$MAX_TAKE_S" 'BEGIN {
     if (p > m) printf "median pitch %d Hz > %d", p, m
     else if (p < lo) printf "median pitch %d Hz < %d", p, lo
+    else if (rg < mr) printf "monotone: pitch range %d Hz < %d", rg, mr
     else if (ff > 0) printf "clips (flat factor %s)", ff
     else if (d > md) printf "runaway %.1f s > %d s", d, md }'
 }
@@ -146,13 +156,35 @@ pad() {
     -af "adelay=$3:all=1,apad=whole_dur=$4,atrim=end=$4" -ar 44100 -ac 1 -c:a pcm_s16le -f wav "$2"
 }
 lufs() { ffmpeg -hide_banner -nostdin -i "$1" -af ebur128 -f null - 2>&1 | awk '/^ *I:/ { i = $2 } /^ *LRA:/ { l = $2 } END { print i "," l }'; }
+# norm WAV TARGET_LUFS: gain WAV in place to TARGET (within 0.5 LU, up to 3 passes); a -1 dBFS
+# limiter only when the gained peak would pass it.
+norm() {
+  [ "$NORM" = 1 ] || return 0
+  for _ in 1 2 3; do
+    li=$(lufs "$1" | cut -d, -f1)
+    g=$(awk -v i="$li" -v t="$2" 'BEGIN { printf "%.2f", t - i }')
+    awk -v g="$g" 'BEGIN { exit !(g <= 0.5 && g >= -0.5) }' && return 0
+    pk=$(ffmpeg -hide_banner -nostdin -i "$1" -af volumedetect -f null - 2>&1 | awk '/max_volume/ { print $5 }')
+    lim=""; awk -v p="$pk" -v g="$g" 'BEGIN { exit !(p + g > -1) }' && lim=",alimiter=limit=0.891:level=0"
+    ffmpeg -hide_banner -loglevel error -nostdin -y -i "$1" -af "volume=${g}dB$lim" -c:a pcm_s16le "$WORK/norm.wav"
+    mv "$WORK/norm.wav" "$1"
+  done
+  li=$(lufs "$1" | cut -d, -f1)
+  awk -v i="$li" -v t="$2" 'BEGIN { d = t - i; exit !(d <= 0.5 && d >= -0.5) }' ||
+    { echo "norm: $1 at $li LUFS, target $2" >&2; exit 1; }
+}
+RADIO_LUFS=$(lufs "$TAKES/station-B_radio.wav" | cut -d, -f1)
 # shellcheck disable=SC2046
 TT=$(longest $(cat "$WORK/takes"))
 # shellcheck disable=SC2046
 TR=$(longest $(sed 's/\.wav$/_radio.wav/' "$WORK/takes"))
 echo "letter,source_take,description,seed,ref,take_lead_ms" > "$OUT/.key.csv"
-echo "file,duration_s,integrated_lufs,lra_lu,pitch_median_hz,pitch_p10_hz,pitch_p90_hz,voiced_pct" > "$OUT/.metrics.csv"
-metrics() { echo "$1,$(dur "$2" | awk '{ printf "%.1f", $1 }'),$(lufs "$2"),$(pitch "$2")" >> "$OUT/.metrics.csv"; }
+echo "file,duration_s,integrated_lufs,lra_lu,pitch_median_hz,pitch_p10_hz,pitch_p90_hz,voiced_pct,pitch_range_hz,out_lufs" > "$OUT/.metrics.csv"
+# metrics NAME SOURCE [OUT]: measured on the unpadded source; out_lufs on the file as delivered.
+metrics() {
+  pp=$(pitch "$2"); o=$(lufs "${3:-$2}" | cut -d, -f1)
+  echo "$1,$(dur "$2" | awk '{ printf "%.1f", $1 }'),$(lufs "$2"),$pp,$(echo "$pp" | awk -F, '{ print $3 - $2 }'),$o" >> "$OUT/.metrics.csv"
+}
 while IFS= read -r take; do echo "$(rnd) $take"; done < "$WORK/takes" | sort -n | cut -d' ' -f2- > "$WORK/order"
 N=$(wc -l < "$WORK/takes" | tr -d ' ')
 LETTERS=$(echo ABCDEFGHIJKLMNOPQRSTUVWXYZ | cut -c1-"$N" | sed 's/./& /g; s/ $//')
@@ -162,17 +194,17 @@ while IFS= read -r take; do
   i=$((i + 1)); L=$(echo "$LETTERS" | cut -d' ' -f$i)
   name=$(basename "$take" .wav)
   lead=$(( 200 + $(rnd) % 801 ))
-  pad "$take" "$OUT/take_$L.wav" "$lead" "$TT"
-  pad "$TAKES/${name}_radio.wav" "$OUT/radio_$L.wav" 0 "$TR"
+  pad "$take" "$OUT/take_$L.wav" "$lead" "$TT"; norm "$OUT/take_$L.wav" "$TAKE_LUFS"
+  pad "$TAKES/${name}_radio.wav" "$OUT/radio_$L.wav" 0 "$TR"; norm "$OUT/radio_$L.wav" "$RADIO_LUFS"
   v=$(echo "$name" | sed 's/^F\([0-9]*\)_.*/\1/'); s=$(echo "$name" | sed 's/.*seed//')
   if cmp -s "$TAKES/${name}_ref.txt" texts/vf_take.txt; then r=whole; else r="cut $(dur "$TAKES/${name}_ref.wav" | awk '{ printf "%.1f s", $1 }')"; fi
   echo "$L,$name.wav,texts/f$v.desc,$s,$r,$lead" >> "$OUT/.key.csv"
-  metrics "take_$L" "$take"
-  metrics "radio_$L" "$TAKES/${name}_radio.wav"
+  metrics "take_$L" "$take" "$OUT/take_$L.wav"
+  metrics "radio_$L" "$TAKES/${name}_radio.wav" "$OUT/radio_$L.wav"
 done < "$WORK/order"
 metrics station-B ref/station-B.wav
-metrics station-B_radio "$TAKES/station-B_radio.wav"
 cp "$TAKES/station-B_radio.wav" "$OUT/ref_station-B_radio.wav"
+metrics station-B_radio "$TAKES/station-B_radio.wav" "$OUT/ref_station-B_radio.wav"
 # all.wav / all_radio.wav: every letter in order, 1 s of silence between.
 for kind in take radio; do
   args=""; filt=""; n=0
@@ -192,6 +224,8 @@ if [ -n "${VF_PREV:-}" ]; then
   pdir=${VF_PREV%%:*}
   for L in ${VF_PREV#*:}; do
     cp "$pdir/take_$L.wav" "$OUT/prev_$L.wav"; cp "$pdir/radio_$L.wav" "$OUT/prev_radio_$L.wav"
+    norm "$OUT/prev_$L.wav" "$TAKE_LUFS"; norm "$OUT/prev_radio_$L.wav" "$RADIO_LUFS"
+    metrics "prev_$L" "$OUT/prev_$L.wav"; metrics "prev_radio_$L" "$OUT/prev_radio_$L.wav"
   done
   PREV_NOTE="
 The previous round's letters $(echo "${VF_PREV#*:}" | sed 's/ /, /g') (from $pdir) are here for comparison, not
@@ -202,7 +236,7 @@ NV=$(echo "$VOICES" | wc -w | tr -d ' ')
 RANGE="A..$LAST"; LIST=$(echo "$LETTERS" | sed 's/ /, /g')
 GATE=""
 [ -n "$MAX_PITCH" ] && GATE="
-Takes were kept only with a median pitch from $MIN_PITCH to $MAX_PITCH Hz, no clipping and no runaway;
+Takes were kept only with a median pitch from $MIN_PITCH to $MAX_PITCH Hz$([ "$MIN_RANGE" -gt 0 ] && echo ", a pitch range (p90 - p10) of at least $MIN_RANGE Hz (not monotone)"), no clipping and no runaway;
 the seeds that failed were re-rendered with the next seed (listed in .rejected.csv)."
 cat > "$OUT/README.md" <<EOT
 # Female station voice, blind round ($ROUND)
@@ -225,10 +259,10 @@ $PREV_NOTE
   take as its reference, reading the standard news jingle with the default settings (chime,
   speed 1.05, baked 1930s AM sound, -16 LUFS), padded to $TR s. Text:
   > $(sed -n 's/.*"text": "\(.*\)",$/\1/p' "$JINGLE")
-- all.wav / all_radio.wav: $LIST with 1 s of silence between.
+- all.wav / all_radio.wav: $LIST with 1 s of silence between.$([ "$NORM" = 1 ] && printf '\n- loudness: every radio_* and prev_radio_* plays at the loudness of station-B on air\n  (ref_station-B_radio.wav, %s LUFS, within 0.5 LU); every take_* and prev_* at %s LUFS.' "$RADIO_LUFS" "$TAKE_LUFS")
 - .key.csv (which description and seed each letter is), .metrics.csv and .rejected.csv: open only
   after you pick.
 
-Pick one or two letters (one could join B as the second station voice).
+Pick one or two letters (one could join station-B as the second station voice).
 EOT
 ls -la "$OUT"
