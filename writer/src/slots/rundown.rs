@@ -478,6 +478,30 @@ fn meeting_blocks<Tz: TimeZone>(day: &mut DayFile, r: &Running, ctx: &Ctx<Tz>, d
             },
         );
     }
+    // The same occurrence (uid and start) under another id (made by the player, or an older
+    // key): the existing block stands for it.
+    let same = |b: &Block, w: &Block| b.event_uid == w.event_uid && b.starts_at == w.starts_at;
+    let alias: BTreeMap<String, String> = day
+        .blocks
+        .iter()
+        .filter(|b| b.kind == "meeting" && b.state != "cancelled" && !want.contains_key(&b.id))
+        .filter_map(|b| {
+            want.values()
+                .find(|w| same(b, w))
+                .map(|w| (w.id.clone(), b.id.clone()))
+        })
+        .collect();
+    for (wid, bid) in &alias {
+        if let Some(w) = want.remove(wid) {
+            want.insert(
+                bid.clone(),
+                Block {
+                    id: bid.clone(),
+                    ..w
+                },
+            );
+        }
+    }
     for b in day.blocks.iter_mut().filter(|b| b.kind == "meeting") {
         if b.locked || b.start().is_none_or(|s| s <= now) {
             continue;
@@ -670,6 +694,7 @@ fn meeting_slots<Tz: TimeZone>(
         .filter_map(|b| b.event_uid.clone())
         .collect();
     let stopped = r.stopped_at.is_some_and(|s| s <= now);
+    let blocks = day.blocks.clone();
     let mut remove = vec![];
     for s in day.slots.iter_mut() {
         if s.origin != "reminder" || s.locked || DONE.contains(&s.state.as_str()) {
@@ -713,6 +738,13 @@ fn meeting_slots<Tz: TimeZone>(
                     s.block_id = None;
                     s.program = None;
                     s.daypart = None;
+                }
+                // The player owns its block now (active, done, locked): its slots stay.
+                _ if s
+                    .block_id
+                    .as_deref()
+                    .and_then(|b| blocks.iter().find(|x| x.id == b))
+                    .is_some_and(|b| b.locked || matches!(b.state.as_str(), "active" | "done")) => {
                 }
                 Some("meeting_before" | "meeting_after") if s.at_utc().is_some_and(|a| a > now) => {
                     s.state = day::SKIPPED.into();

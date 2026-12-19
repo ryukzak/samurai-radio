@@ -452,6 +452,24 @@ fn quiet_holds_lunch_and_a_user_quiet_span() {
         ("skipped".into(), Some("quiet".into()))
     );
     assert_eq!(state(&d, "20261214-1630-news").0, "empty");
+    // A merge news at 12:40 waits for the end of Lunch.
+    let mut d = d;
+    d.slots
+        .push(merge("20261214-1240-merge-x", "2026-12-14T11:40:00Z", 20.0));
+    d.sort();
+    let sched = Schedule::default();
+    let ctx = Ctx {
+        sched: &sched,
+        programs: &ps,
+        tz: &cet(),
+        now: at("2026-12-14T11:40:30Z"),
+        events: Some(&[]),
+    };
+    refresh(&mut d, &ctx);
+    let m = d.slot("20261214-1240-merge-x").unwrap();
+    assert_eq!(m.block_id.as_deref(), Some("20261214-1230-quiet-lunch"));
+    assert_eq!(m.note.as_deref(), Some("held: quiet until 13:30"));
+    assert_eq!(m.state, "voicing");
 }
 
 fn merge(id: &str, t: &str, secs: f64) -> Slot {
@@ -689,4 +707,92 @@ fn auto_start_once() {
     d2.program = Some(r.day_program("auto"));
     d2.program.as_mut().unwrap().stopped_at = Some("2026-12-14T09:00:00Z".into());
     assert!(auto_start(&d2, &ps, at("2026-12-14T10:00:00Z"), &cet()).is_none());
+}
+
+#[test]
+fn the_contract_fixture_day_round_trips_with_unknown_fields() {
+    let p = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../contracts/fixtures/state/slots-2027-01-08.json"
+    );
+    let raw = std::fs::read_to_string(p).unwrap();
+    let want: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let d: DayFile = serde_json::from_str(&raw).unwrap();
+    let got: serde_json::Value = serde_json::from_str(&d.to_json()).unwrap();
+    assert_eq!(got, want, "a field of the fixture is lost on rewrite");
+    // A field from a newer contract survives too, at every level.
+    let mut v = want.clone();
+    v["future"] = serde_json::json!({"x": 1});
+    v["program"]["future"] = serde_json::json!(2);
+    v["blocks"][0]["future"] = serde_json::json!(3);
+    v["slots"][0]["future"] = serde_json::json!(4);
+    let d: DayFile = serde_json::from_value(v.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&d).unwrap(), v);
+}
+
+#[test]
+fn the_fixture_day_at_14_12_keeps_the_active_meeting_and_the_past() {
+    // The fixture's Friday at 14:12 inside the Sprint review: a plan pass may add what its
+    // excerpt left out, but never touches the active block, its held merge, or the past.
+    let p = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../contracts/fixtures/state/slots-2027-01-08.json"
+    );
+    let mut d: DayFile = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+    let before = d.clone();
+    let ps = presets();
+    let sched = Schedule::default();
+    let evs = [
+        ev(
+            "fixture-sprint-review",
+            "Sprint review",
+            "2027-01-08T13:00:00Z",
+            "2027-01-08T13:45:00Z",
+        ),
+        ev(
+            "fixture-private-1630",
+            "",
+            "2027-01-08T15:30:00Z",
+            "2027-01-08T15:50:00Z",
+        ),
+    ];
+    let now = at("2027-01-08T13:12:00Z");
+    let ctx = Ctx {
+        sched: &sched,
+        programs: &ps,
+        tz: &cet(),
+        now,
+        events: Some(&evs),
+    };
+    refresh(&mut d, &ctx);
+    for b in &before.blocks {
+        if b.state != "upcoming" {
+            assert_eq!(d.block(&b.id), Some(b), "{}", b.id);
+        }
+    }
+    for s in &before.slots {
+        if s.at_utc().unwrap() < now {
+            assert_eq!(d.slot(&s.id), Some(s), "{}", s.id);
+        } else if s.origin != "clock" {
+            let n = d.slot(&s.id).unwrap_or_else(|| panic!("{} gone", s.id));
+            assert_eq!(
+                (&n.state, &n.block_id, &n.script_id),
+                (&s.state, &s.block_id, &s.script_id),
+                "{}",
+                s.id
+            );
+        }
+    }
+    // No second block for the same occurrence (the fixture's keys are not this writer's).
+    assert_eq!(
+        d.blocks
+            .iter()
+            .filter(|b| b.kind == "meeting" && b.state != "cancelled")
+            .count(),
+        2
+    );
+    assert_eq!(
+        state(&d, "20270108-1630-news"),
+        ("skipped".into(), Some("meeting".into()))
+    );
 }
