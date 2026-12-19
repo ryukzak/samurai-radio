@@ -2,15 +2,18 @@
 
 pub mod app;
 pub mod asap;
+pub mod compact_view;
 pub mod config;
 pub mod deck;
 pub mod effect;
+pub mod event_loop;
 pub mod feed;
 pub mod form;
 pub mod headless;
 pub mod home;
 pub mod jingles;
 pub mod jobs;
+pub mod keys;
 pub mod kind;
 pub mod lock;
 pub mod mouse;

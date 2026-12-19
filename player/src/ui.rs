@@ -1,6 +1,6 @@
 //! The terminal UI's state and input, without a terminal or an mpv: the
 //! station, the studio and the settings form, the keys, and the mouse.
-//! [`crate::tui::run`] draws it on the real terminal and runs the outs on
+//! [`crate::event_loop::run`] draws it on the real terminal and runs the outs on
 //! mpv; tests draw it on a test buffer and inject keys and mouse events.
 
 use std::path::Path;
@@ -12,8 +12,11 @@ use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 use crate::app::{Key, View};
+use crate::compact_view::draw;
 use crate::deck::{PreviewResult, spawn_preview};
 use crate::form::{Form, FormKey, FormOut};
+use crate::home::news_repo;
+use crate::keys::{form_key_of, key_of};
 use crate::mouse::{self, Hits, Pane, Target, Wheel, fraction};
 use crate::player_settings::{self, PlayerSettings};
 use crate::schedule::When;
@@ -24,7 +27,6 @@ use crate::studio::{
 };
 use crate::studio_view::{View as WideView, WIDE_FROM, draw_dialogs, draw_wide, plan_at};
 use crate::timeline::Plan;
-use crate::tui::{draw, form_key_of, key_of, news_repo};
 
 /// Two clicks on the same thing within this long are a double-click.
 pub const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -165,7 +167,7 @@ impl Ui {
             return vec![];
         }
         let outs = self.station.set_settings(new, Instant::now());
-        self.studio.repo = news_repo(&self.station.settings);
+        self.studio.repo = news_repo(&self.station.settings.news_repo);
         self.station
             .say("config.toml: reloaded, player settings applied");
         outs
@@ -184,7 +186,7 @@ impl Ui {
                 {
                     let new = PlayerSettings::from_config(&player_settings::descriptor(), config);
                     let outs = self.station.set_settings(new, Instant::now());
-                    self.studio.repo = news_repo(&self.station.settings);
+                    self.studio.repo = news_repo(&self.station.settings.news_repo);
                     self.own_write = true;
                     return outs;
                 }
@@ -623,7 +625,7 @@ impl Ui {
             && matches!(key, Key::Up | Key::Down | Key::Home | Key::End | Key::Enter)
             && self.station.app.view == View::NowPlaying
             && !self.station.app.single_url
-            && self.size.1 < crate::tui::list_fits_from()
+            && self.size.1 < crate::compact_view::list_fits_from()
         {
             self.station.app.view = View::List;
             return vec![];

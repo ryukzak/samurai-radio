@@ -296,7 +296,7 @@ pub fn run_until(
         .back_after
         .clone()
         .map(|b| station.back_after_update(b, Instant::now(), crate::restart::FADE_IN));
-    let mut studio = Studio::default_dirs(crate::tui::news_repo(&station.settings));
+    let mut studio = Studio::default_dirs(crate::home::news_repo(&station.settings.news_repo));
     let mut st = StudioTest {
         on: plan.studio_test,
         ..StudioTest::default()
@@ -429,7 +429,7 @@ pub fn run_until(
             }
         }
         if let Some(path) = &plan.state_path
-            && last_save.elapsed() >= crate::tui::SAVE_EVERY
+            && last_save.elapsed() >= crate::state::SAVE_EVERY
         {
             save(&station.app, &deck, path);
             last_save = Instant::now();

@@ -87,7 +87,10 @@ pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, n
         .alignment(Alignment::Center),
         header,
     );
-    frame.render_widget(Paragraph::new(crate::tui::now_line(station, now)), playing);
+    frame.render_widget(
+        Paragraph::new(crate::compact_view::now_line(station, now)),
+        playing,
+    );
     draw_tabs(frame, form, tabs);
 
     let tab = form.current_tab();
@@ -477,7 +480,7 @@ mod tests {
     }
 
     fn station() -> Station {
-        crate::tui::tests::station_of(crate::tui::tests::app())
+        crate::compact_view::tests::station_of(crate::compact_view::tests::app())
     }
 
     #[test]

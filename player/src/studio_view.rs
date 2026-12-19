@@ -2,7 +2,7 @@
 //! header (no position bar: that is NOW's, [`crate::nowline`]), NOW and the TIMELINE on the left, the JINGLE STUDIO, STATION
 //! and LOG on the right, a key bar at the bottom. Settings, write,
 //! schedule and the playlist open as centered dialogs. Below 120 columns
-//! the compact screen ([`crate::tui::draw`]) is used, with the studio as
+//! the compact screen ([`crate::compact_view::draw`]) is used, with the studio as
 //! an overlay on `j`.
 //!
 //! Widths are display widths (`unicode-width`), so Cyrillic, accents and
@@ -267,7 +267,7 @@ pub fn draw_dialogs(
             );
             let inner = block.inner(r);
             frame.render_widget(block, r);
-            return crate::tui::draw_list(frame, &mut station.app, inner);
+            return crate::compact_view::draw_list(frame, &mut station.app, inner);
         }
         Some(Dialog::Write(ed)) => {
             let r = centered(area, 96, 22);
@@ -761,7 +761,10 @@ fn draw_now(frame: &mut Frame, station: &Station, plan: &Plan, view: &View, area
         None => Line::from(""),
     };
     frame.render_widget(Paragraph::new(episode_line), episode);
-    frame.render_widget(Paragraph::new(crate::tui::air_line(station, view.now)), air);
+    frame.render_widget(
+        Paragraph::new(crate::compact_view::air_line(station, view.now)),
+        air,
+    );
 }
 
 fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
@@ -1600,7 +1603,7 @@ pub(crate) mod tests {
                 if w >= WIDE_FROM {
                     draw_wide(f, station, studio, &view);
                 } else {
-                    crate::tui::draw(f, station, Instant::now());
+                    crate::compact_view::draw(f, station, Instant::now());
                     draw_dialogs(f, station, studio, &view);
                 }
             })
@@ -1632,7 +1635,7 @@ pub(crate) mod tests {
             Utc::now(),
         )
         .unwrap();
-        let mut station = crate::tui::tests::station_of(crate::tui::tests::app());
+        let mut station = crate::compact_view::tests::station_of(crate::compact_view::tests::app());
         station.dirs = dirs.clone();
         station.schedule = Schedule::default();
         let now = Utc::now();

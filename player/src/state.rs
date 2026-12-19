@@ -17,6 +17,9 @@ use crate::feed::Episode;
 /// listener hears the last moments again.
 pub const REWIND: f64 = 3.;
 
+/// How often the resume point is saved while playing.
+pub const SAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Saved {
     pub v: u32,
