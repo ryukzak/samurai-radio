@@ -27,6 +27,17 @@ use crate::slots::migrate::{self, jingle_for, segment_ref, slot_for_jingle};
 use crate::slots::rules::{self, News};
 use crate::slots::{AnchorKind, Desk, Hardness, Origin, Reason, Slot, SlotState};
 
+/// How long before a soft slot's window closes it stops waiting for a
+/// track end and airs over the music: room for the break-in to start
+/// (the next due check, the duck) before the slot could go missed.
+pub const BREAK_IN_LEAD: TimeDelta = TimeDelta::seconds(30);
+
+/// When a soft slot stops waiting for a track end: `BREAK_IN_LEAD` before
+/// its window closes (never before its time).
+fn fallback_at(s: &Slot) -> DateTime<Utc> {
+    (s.deadline() - BREAK_IN_LEAD).max(s.at)
+}
+
 /// What the driver says about one slot, for the LOG and headless.
 struct Note {
     id: String,
@@ -67,12 +78,26 @@ impl Station {
     }
 
     /// When the episode on now ends, if it plays and its length is known.
+    /// None when no track end will come by itself: paused, between
+    /// tracks, ENDED (the end of the playlist or a single file), failed,
+    /// loading.
     pub fn episode_end(&self, utc: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        if self.user_paused() || self.between.is_some() {
+        if self.user_paused()
+            || self.between.is_some()
+            || !self.app.loaded()
+            || !matches!(self.app.state, State::Playing | State::Buffering)
+        {
             return None;
         }
         let left = self.app.duration? - self.app.position;
         (left >= 0.).then(|| utc + TimeDelta::milliseconds((left * 1000.) as i64))
+    }
+
+    /// The music stopped for good (ENDED at the end of the playlist or a
+    /// single file, or failed) and no break between tracks runs: no track
+    /// end will come.
+    fn stopped(&self) -> bool {
+        self.between.is_none() && matches!(self.app.state, State::Ended | State::Error(_))
     }
 
     /// Once a second: read the day file, keep it true, arm what may air.
@@ -305,7 +330,11 @@ impl Station {
                     When::At { at } if s.hard() && at != s.at => {
                         desk.set_at(&s.id, Some(at), 0, utc);
                     }
-                    When::AfterTrack if s.anchor.is_none() && s.deadline() <= utc => {
+                    // Before the window closes (and before the slot could
+                    // go missed), or when no track end can come (ENDED).
+                    When::AfterTrack
+                        if s.anchor.is_none() && (fallback_at(&s) <= utc || self.stopped()) =>
+                    {
                         self.schedule
                             .set_when(n, When::At { at: utc }, "slot: over the music");
                     }
@@ -376,7 +405,7 @@ impl Station {
                     &desk.config,
                 ) {
                     News::Go => Some(match self.episode_end(utc) {
-                        Some(end) if end > utc && end <= s.deadline() => When::AfterTrack,
+                        Some(end) if end > utc && end <= fallback_at(&s) => When::AfterTrack,
                         _ => When::At { at: utc },
                     }),
                     News::Wait(_) => None,

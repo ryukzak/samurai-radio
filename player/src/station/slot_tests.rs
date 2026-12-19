@@ -519,3 +519,117 @@ fn a_row_taken_off_or_moved_in_the_studio_changes_its_slot() {
     assert_eq!(users(&r)[0].state, SlotState::Aired);
     std::fs::remove_dir_all(r.dir).unwrap();
 }
+
+/// The 14:15 news (window to 14:30), news aired at 14:10: the gap holds
+/// it until 14:20.
+fn gap_rig(name: &str) -> Rig {
+    rig(name, AirMode::Auto, |d| {
+        ready(d, NEWS_1415);
+        let mut aired = crate::slots::Slot::new(
+            "20261218-1410-user-1".into(),
+            t(14, 10),
+            "news",
+            Hardness::Hard,
+            Origin::User,
+        );
+        aired.state = SlotState::Aired;
+        aired.aired_at = Some(t(14, 10));
+        aired.segment_id = Some("x".into());
+        d.slots.push(aired);
+    })
+}
+
+fn secs(h: u32, m: u32, s: i64) -> DateTime<Utc> {
+    t(h, m) + chrono::TimeDelta::seconds(s)
+}
+
+#[test]
+fn a_soft_slot_armed_for_a_track_end_that_never_comes_airs_over_the_music_in_its_window() {
+    println!("14:15 news held by the gap until 14:20, armed for a 14:25 track end:");
+    let mut r = gap_rig("soft-fallback");
+    r.music_at(3600. - 5. * 60.); // 5 min left at every tick: the end keeps moving
+    r.tick(t(14, 15));
+    assert!(r.s.schedule.entries.is_empty(), "the gap holds it");
+    r.tick(t(14, 20));
+    assert_eq!(r.s.schedule.entries[0].when, When::AfterTrack);
+    // The track end does not come (a seek back, a longer track): it still
+    // waits while the window has room.
+    r.music_at(60.);
+    for m in [21, 25, 29] {
+        let ev = r.tick(t(14, m));
+        assert!(!ev.contains(&"duck".to_string()), "{ev:?}");
+        assert_eq!(r.s.schedule.entries[0].when, When::AfterTrack);
+    }
+    // 30 s before the window closes: over the music, never missed.
+    let ev = r.tick(secs(14, 29, 30));
+    assert!(
+        matches!(r.s.schedule.entries[0].when, When::At { .. }),
+        "falls back to a break-in: {ev:?}"
+    );
+    assert_eq!(r.state(NEWS_1415).0, SlotState::Ready);
+    assert!(r.until_on_air(secs(14, 29, 31)), "airs inside its window");
+    // The window closes while it is on air: it is not missed.
+    r.tick(secs(14, 30, 5));
+    assert_eq!(r.state(NEWS_1415).0, SlotState::Ready);
+    assert_eq!(r.jingle_ends(), ["aired", "unduck"]);
+    assert_eq!(r.state(NEWS_1415), (SlotState::Aired, None));
+    std::fs::remove_dir_all(r.dir).unwrap();
+}
+
+#[test]
+fn a_track_end_close_to_the_window_end_is_not_waited_for() {
+    // The mix ends at 14:29:45: past the fallback point (14:29:30), so the
+    // slot breaks in at once rather than racing its window.
+    let mut r = rig("soft-late-end", AirMode::Auto, |d| ready(d, NEWS_1415));
+    r.music_at(3600. - (14. * 60. + 45.));
+    r.tick(t(14, 11));
+    r.tick(t(14, 15));
+    assert!(
+        matches!(r.s.schedule.entries[0].when, When::At { .. }),
+        "{:?}",
+        r.s.schedule.entries
+    );
+    std::fs::remove_dir_all(r.dir).unwrap();
+}
+
+#[test]
+fn an_ended_player_never_waits_for_a_track_end() {
+    println!("the playlist ended (ENDED, no break between tracks):");
+    let mut r = rig("ended", AirMode::Auto, |d| ready(d, NEWS_1415));
+    // The last position mpv sent was just short of the end.
+    r.music_at(3599.5);
+    r.s.app.state = State::Ended;
+    assert_eq!(r.s.episode_end(t(14, 15)), None, "no end will come");
+    r.tick(t(14, 11));
+    r.tick(t(14, 15));
+    assert!(
+        matches!(r.s.schedule.entries[0].when, When::At { .. }),
+        "armed at once, not for a track end: {:?}",
+        r.s.schedule.entries
+    );
+    assert!(r.until_on_air(t(14, 15)), "airs over the silence at once");
+    r.jingle_ends();
+    assert_eq!(r.state(NEWS_1415).0, SlotState::Aired);
+    std::fs::remove_dir_all(r.dir).unwrap();
+}
+
+#[test]
+fn a_slot_armed_for_the_track_end_airs_at_once_when_the_player_ends_without_a_break() {
+    let mut r = gap_rig("ended-after-arm");
+    r.music_at(3600. - 5. * 60.);
+    r.tick(t(14, 20));
+    assert_eq!(r.s.schedule.entries[0].when, When::AfterTrack);
+    // The player stops for good (a single file ended, or failed) with no
+    // break between tracks: the row falls back now, not at 14:29:30.
+    r.s.app.state = State::Ended;
+    r.tick(secs(14, 21, 0));
+    assert!(
+        matches!(r.s.schedule.entries[0].when, When::At { .. }),
+        "{:?}",
+        r.s.schedule.entries
+    );
+    assert!(r.until_on_air(secs(14, 21, 1)));
+    r.jingle_ends();
+    assert_eq!(r.state(NEWS_1415).0, SlotState::Aired);
+    std::fs::remove_dir_all(r.dir).unwrap();
+}
