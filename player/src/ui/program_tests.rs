@@ -92,6 +92,7 @@ fn in_the_meeting(r: &mut Rig) {
         ends_at: t(14, 45),
         music_held: true,
         paused_at: r.ui.station.app.position,
+        paused: true,
         welcome: None,
     });
     r.ui.station.app.paused = true;
@@ -143,7 +144,11 @@ fn golden(name: &str, screen: &str) {
     }
     let want = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("{}: {e} (UPDATE_SNAPSHOTS=1 writes it)", path.display()));
-    assert!(screen == want, "{name} differs from {}:\n{screen}", path.display());
+    assert!(
+        screen == want,
+        "{name} differs from {}:\n{screen}",
+        path.display()
+    );
 }
 
 #[test]
@@ -185,7 +190,10 @@ fn the_rundown_shows_the_program_its_dayparts_blocks_and_held_rows() {
         assert!(s.contains(part), "missing `{part}`");
     }
     // The ribbon: meetings █, lunch ░, now ▲.
-    let ribbon = s.lines().find(|l| l.contains(" 09 ") && l.contains('▲')).unwrap();
+    let ribbon = s
+        .lines()
+        .find(|l| l.contains(" 09 ") && l.contains('▲'))
+        .unwrap();
     assert!(ribbon.contains('█') && ribbon.contains('░'), "{ribbon}");
     std::fs::remove_dir_all(r.home).unwrap();
 }
@@ -212,7 +220,10 @@ fn the_picker_starts_switches_schedules_and_stops() {
     // ↑ to 6h, Enter: asks first (Workday is on air), Enter again switches.
     r.key(KeyCode::Up);
     r.key(KeyCode::Enter);
-    assert!(r.screen(170, 60).contains("Enter again: stop Workday and start 6h"));
+    assert!(
+        r.screen(170, 60)
+            .contains("Enter again: stop Workday and start 6h")
+    );
     assert_eq!(r.day().program.unwrap().name, "Workday");
     r.key(KeyCode::Enter);
     assert!(r.ui.programs.is_none(), "closed");
@@ -237,7 +248,10 @@ fn the_picker_starts_switches_schedules_and_stops() {
     let c = Catalog::from_text(&text);
     let w = c.user.iter().find(|p| p.name() == "Workday").unwrap();
     assert!(w.auto() && w.preset.as_deref() == Some("workday"));
-    assert!(r.screen(170, 60).contains("Workday starts by itself at 09:00"));
+    assert!(
+        r.screen(170, 60)
+            .contains("Workday starts by itself at 09:00")
+    );
     // S on a "now" preset says why not.
     r.key(KeyCode::Home);
     r.ui.programs.as_mut().unwrap().pick = 0;
@@ -261,10 +275,16 @@ fn meeting_keys_on_the_rundown() {
     let b = d.block("20270108-1400-meeting-5e1f0a2b").unwrap();
     assert_eq!(b.ends_at, t(14, 50));
     assert!(b.locked);
-    assert_eq!(d.get("20270108-1445-reminder-5e1f0a2b-after").unwrap().at, t(14, 50));
+    assert_eq!(
+        d.get("20270108-1445-reminder-5e1f0a2b-after").unwrap().at,
+        t(14, 50)
+    );
     r.key(KeyCode::Char('E'));
     let d = r.day();
-    assert_eq!(d.block("20270108-1400-meeting-5e1f0a2b").unwrap().ends_at, t(14, 12));
+    assert_eq!(
+        d.block("20270108-1400-meeting-5e1f0a2b").unwrap().ends_at,
+        t(14, 12)
+    );
     // C on the next meeting (picked by its reminder row).
     r.ui.studio.slot_pick = Some("20270108-1625-reminder-9c3d7e10".into());
     r.ui.station.pin_silence(Silence {
@@ -274,6 +294,7 @@ fn meeting_keys_on_the_rundown() {
         ends_at: t(0, 0),
         music_held: false,
         paused_at: 0.,
+        paused: false,
         welcome: None,
     });
     let mut r2 = rig("meeting-keys-c", t(14, 50), |_| {});

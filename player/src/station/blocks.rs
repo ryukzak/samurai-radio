@@ -34,6 +34,8 @@ pub struct Silence {
     pub music_held: bool,
     /// Where the music paused (seconds into the mix), for NOW.
     pub paused_at: f64,
+    /// The music is paused (the fade is over) and the LOG said where.
+    pub paused: bool,
     /// The meeting is over (since when): the welcome back airs, then the
     /// music comes back.
     pub welcome: Option<DateTime<Utc>>,
@@ -114,6 +116,7 @@ impl Station {
             ends_at: b.ends_at,
             music_held: playing,
             paused_at: self.app.position,
+            paused: false,
             welcome: None,
         };
         if playing {
@@ -146,7 +149,7 @@ impl Station {
         self.log(
             out,
             text,
-            json!({"event": "meeting_silence", "block": b.id, "fade_seconds": if restart { 0 } else { fade }, "music_held": playing, "until": crate::slots::utc_secs::text(&b.ends_at)}),
+            json!({"event": "meeting_silence", "block": b.id, "fade_seconds": if restart { 0 } else { fade }, "music_held": playing, "position": self.app.position, "until": crate::slots::utc_secs::text(&b.ends_at)}),
         );
         self.silence = Some(sil);
     }
@@ -247,6 +250,23 @@ impl Station {
                     }
                     self.unarm_held(desk, utc);
                 }
+            }
+            Some(sil) if sil.music_held && !sil.paused && self.app.paused => {
+                // The fade is over: where the music stopped.
+                let at = self.app.position;
+                if let Some(s) = self.silence.as_mut() {
+                    s.paused = true;
+                    s.paused_at = at;
+                }
+                self.log(
+                    out,
+                    format!(
+                        "MEETING {}: the music is paused at {}",
+                        sil.title,
+                        crate::timefmt::clock(at)
+                    ),
+                    json!({"event": "meeting_paused", "block": sil.block, "position": at}),
+                );
             }
             Some(sil) => match day.block(&sil.block) {
                 Some(b) if b.live() => {

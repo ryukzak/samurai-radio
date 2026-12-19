@@ -459,8 +459,8 @@ impl Ui {
 }
 
 #[cfg(test)]
-mod slot_tests;
-#[cfg(test)]
 mod program_tests;
+#[cfg(test)]
+mod slot_tests;
 #[cfg(test)]
 mod tests;

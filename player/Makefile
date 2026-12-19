@@ -1,7 +1,7 @@
 # Samurai Radio, track 1: the player.
 CARGO ?= cargo
 
-.PHONY: demo-slots-player demo-slots-tui build test demo-r6demo-r7 demo-r8 demo-r9 demo-roll demo-pfx demo-pfx-headless demo-p2-headless demo-p3-headless demo-p3b-headless demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
+.PHONY: demo-programs-player demo-programs-tui demo-slots-player demo-slots-tui build test demo-r6demo-r7 demo-r8 demo-r9 demo-roll demo-pfx demo-pfx-headless demo-p2-headless demo-p3-headless demo-p3b-headless demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
 
 build:
 	$(CARGO) build --release
@@ -324,3 +324,42 @@ demo-slots-tui:
 	RADIO_HOME=$$H RADIO_WRITER_BIN=$$PWD/target/release/examples/fake_slot_writer RADIO_VOICE_BIN=$$PWD/demo/fake-bin/radio-voice \
 	  ./target/release/radio-player --url $$H/music.wav $(if $(AO),--ao $(AO)); \
 	kill $$W 2>/dev/null; echo "RADIO_HOME was $$H (a throwaway folder: delete it when done)"; ls $$H/state
+
+# P3/P4 programs in the player (docs/rundown-design.md Part A): the RUNDOWN
+# (was SCHEDULE), the Programs picker, meeting blocks (planned silence with a
+# reminder before and a welcome back after), quiet blocks, the talk cap at
+# airing time. Runs the programs unit tests (presets, expansion, start /
+# switch / stop, meeting edits), the station on a fake clock (silence in
+# MANUAL and AUTO, restart inside a meeting, E / > / C, quiet, talk cap, auto
+# start), the screens (the contract fixture's Workday at 14:12 inside a
+# meeting, 170x60 and 80x30 golden files, the picker's keys), prints the
+# 170x60 screen, then the real player headless and silent (mpv --ao=null) on
+# a live clock through a one-minute meeting. Silent, offline (~4 min).
+demo-programs-player:
+	@$(CARGO) build --release --quiet --bin radio-player --examples
+	@echo "=== programs: presets, [[program]], expansion, start / switch / stop, meeting edits, talk"
+	@$(CARGO) test --quiet --lib -- --test-threads=1 slots::program 2>&1 | grep -E '^test |test result'
+	@echo "=== the station on a fake clock: a meeting in MANUAL (each step)"
+	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture station::block_tests::a_meeting_is_planned_silence_with_a_reminder_and_a_welcome_back_in_manual 2>&1 | grep -vE '^$$|^running|^test result'
+	@echo "=== the station on a fake clock: silence, restart, E / > / C, quiet, talk cap, programs"
+	@$(CARGO) test --quiet --lib -- --test-threads=1 station::block_tests 2>&1 | grep -E '^test |test result'
+	@echo "=== the screens: RUNDOWN, header, NOW in a meeting, the picker, the meeting keys"
+	@$(CARGO) test --quiet --lib -- --test-threads=1 ui::program_tests ui::slot_tests 2>&1 | grep -E '^test |test result'
+	@echo "=== tests/snapshots/ui-program-170x60.txt (Fri 8 Jan 2027 14:12, Workday, inside the Sprint review)"
+	@cat tests/snapshots/ui-program-170x60.txt
+	@echo "=== the real player, headless and silent, on a live clock"
+	@caffeinate -i sh demo/programs-headless.sh
+
+# The TUI with a program on air, in a throwaway RADIO_HOME
+# (demo/programs-home.sh 150 120): "Demo focus" starts by itself, a
+# two-minute meeting starts in 3-4 minutes (the music fades out, a merge news
+# waits, the welcome back airs, the music resumes). Tab to the RUNDOWN; P
+# opens the Programs picker (Enter start now, S auto start, x stop); during
+# the meeting E ends it, > extends it, C cancels the silence. AO=null is
+# silent.
+demo-programs-tui:
+	@$(CARGO) build --release --quiet --bin radio-player --examples
+	@H=$$(sh demo/programs-home.sh 150 120); \
+	RADIO_HOME=$$H RADIO_WRITER_BIN=$$PWD/target/release/examples/fake_slot_writer RADIO_VOICE_BIN=$$PWD/demo/fake-bin/radio-voice \
+	  ./target/release/radio-player --url $$H/music.wav $(if $(AO),--ao $(AO)); \
+	echo "RADIO_HOME was $$H (a throwaway folder: delete it when done)"

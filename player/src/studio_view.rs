@@ -276,18 +276,16 @@ fn draw_header(
         left.push((lamp, None));
         left.push((Span::raw("   "), None));
     }
-    left.extend([
-        (
-            Span::styled(
-                mode,
-                Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Cyan)
-                    .add_modifier(BOLD),
-            ),
-            Some(Target::AirMode),
+    left.extend([(
+        Span::styled(
+            mode,
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Cyan)
+                .add_modifier(BOLD),
         ),
-    ]);
+        Some(Target::AirMode),
+    )]);
     left.extend(crate::schedule_view::header_parts(
         station,
         view.local.with_timezone(&Utc),
