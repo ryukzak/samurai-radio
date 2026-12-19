@@ -364,7 +364,7 @@ NOW, RUNDOWN (heavy border: focused), STATION, LOG. Right (98): JINGLE STUDIO wi
 ┃  ▲ 13 earlier (09:00 sign-on … 12:15 news)            [h] hide past  ┃│   [End now]  [+5 min]  [+15 min]  [Cancel silence]  [Regenerate welcome back]                  │
 ┃ ── Lunch 12:30–13:30 · quiet, music only ─────────────────────────── ┃│                                                                                                │
 ┃ 12:30 ░ QUIET  Lunch · music only                          done      ┃│ THIS HOUR · 14:00–15:00 · talk 0:28 of 4:00                                                    │
-┃ 13:00 – ROUTINE·time_check  held: quiet (lunch)                      ┃│   ▮▮▮▯▯▯▯▯▯▯▯▯▯▯▯▯▯▯▯▯▯▯▯▯  merge 18 s · welcome back 10 s (both still to air)               │
+┃ 13:00 – ROUTINE·time_check  held: quiet (lunch)                      ┃│   ▮▮▮▯▯▯▯▯▯▯▯▯▯▯▯▯▯▯▯▯▯▯▯▯  merge 18 s · welcome back 10 s (both still to air)                 │
 ┃ ── Afternoon 13:30–17:00 · news :30 · weather 15:00 ──────────────── ┃│   dropped first when over: tease < weather < time check < news                                 │
 ┃ 13:30 ✓ NEWS   two PRs merged in samurai-radio        aired 13:31    ┃│                                                                                                │
 ┃ 13:55 ✓ ROUTINE·meeting_before HARD  Sprint review at 14:00  aired   ┃│ TODAY · Workday                                                                                │
