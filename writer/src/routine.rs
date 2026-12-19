@@ -5,7 +5,7 @@
 
 use crate::lang::DayPart;
 use crate::news::{
-    self, Gen, KIND_ROUTINE, Origin, PRIORITY_ROUTINE, Script, Source, ts, words_for,
+    self, Byline, Gen, KIND_ROUTINE, PRIORITY_ROUTINE, Script, Source, Words, ts, words_for,
 };
 use crate::speak;
 use chrono::{DateTime, Duration, Local, Timelike, Utc};
@@ -42,17 +42,16 @@ fn local_part(now: DateTime<Utc>) -> DayPart {
 
 #[allow(clippy::too_many_arguments)]
 fn routine_script(
-    g: &Gen,
+    w: &Words,
     id: String,
     r: Routine,
     now: DateTime<Utc>,
     expires: Duration,
     target: f64,
-    text: String,
     title: &str,
     headline: &str,
 ) -> Script {
-    let text = news::no_flash(text);
+    let text = news::no_flash(w.text.clone());
     Script {
         v: 1,
         id,
@@ -70,7 +69,7 @@ fn routine_script(
         covers: None,
         air_asap: false,
         origin: None,
-        title: g.headline(headline),
+        title: w.headline(headline),
     }
 }
 
@@ -87,13 +86,13 @@ fn routine_id(r: Routine, now: DateTime<Utc>) -> String {
 
 // ---------------------------------------------------------------- closing
 
-pub fn closing(g: &Gen, now: DateTime<Utc>) -> (Script, Origin) {
+pub fn closing(g: &Gen, now: DateTime<Utc>) -> (Script, Byline) {
     closing_at(g, now, local_part(now))
 }
 
 /// End-of-day sign-off; the farewells follow the part of the day ("Спокойной ночи, друзья!",
 /// "¡Buenas noches, amigos!" in the evening).
-pub fn closing_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Origin) {
+pub fn closing_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Byline) {
     let target = 10.0 + 2.0 * g.languages.len() as f64;
     let farewells: Vec<&str> = g.languages.iter().map(|l| l.farewell(part)).collect();
     let mut prompt = format!(
@@ -128,24 +127,23 @@ pub fn closing_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Origin
         fallback.push_str(f);
     }
     fallback.push_str(" ... This is Samurai Radio, signing off.");
-    let (text, origin) = g.text(&prompt, target, fallback, None, &farewells);
+    let w = g.text(&prompt, target, fallback, None, &farewells);
     let s = routine_script(
-        g,
+        &w,
         routine_id(Routine::Closing, now),
         Routine::Closing,
         now,
         Duration::hours(12),
         target,
-        text,
         "Closing",
         "Samurai Radio signs off for the day",
     );
-    (s, origin)
+    (s, w.byline())
 }
 
 // ---------------------------------------------------------------- station id
 
-pub fn station_id(g: &Gen, now: DateTime<Utc>) -> (Script, Origin) {
+pub fn station_id(g: &Gen, now: DateTime<Utc>) -> (Script, Byline) {
     let target = 6.0;
     let prompt = format!(
         "Write a short station identification for Samurai Radio, at most {} words (about {} \
@@ -154,7 +152,7 @@ pub fn station_id(g: &Gen, now: DateTime<Utc>) -> (Script, Origin) {
         words_for(target),
         target
     );
-    let (text, origin) = g.text(
+    let w = g.text(
         &prompt,
         target,
         "You are listening to Samurai Radio ... broadcasting from the Health Samurai workshop."
@@ -163,17 +161,16 @@ pub fn station_id(g: &Gen, now: DateTime<Utc>) -> (Script, Origin) {
         &["Samurai Radio"],
     );
     let s = routine_script(
-        g,
+        &w,
         routine_id(Routine::StationId, now),
         Routine::StationId,
         now,
         Duration::days(7),
         target,
-        text,
         "Station ident",
         "You are tuned to Samurai Radio",
     );
-    (s, origin)
+    (s, w.byline())
 }
 
 // ---------------------------------------------------------------- time check
@@ -207,13 +204,13 @@ pub fn spoken_time(h: u32, m: u32) -> String {
     }
 }
 
-pub fn time_check(g: &Gen, now: DateTime<Utc>) -> (Script, Origin) {
+pub fn time_check(g: &Gen, now: DateTime<Utc>) -> (Script, Byline) {
     let l = now.with_timezone(&Local);
     time_check_at(g, now, l.hour(), l.minute())
 }
 
 /// "It's three o'clock at Health Samurai ..." for the given local time.
-pub fn time_check_at(g: &Gen, now: DateTime<Utc>, h: u32, m: u32) -> (Script, Origin) {
+pub fn time_check_at(g: &Gen, now: DateTime<Utc>, h: u32, m: u32) -> (Script, Byline) {
     let target = 6.0;
     let t = spoken_time(h, m);
     let prompt = format!(
@@ -223,7 +220,7 @@ pub fn time_check_at(g: &Gen, now: DateTime<Utc>, h: u32, m: u32) -> (Script, Or
         words_for(target),
         target
     );
-    let (text, origin) = g.text(
+    let w = g.text(
         &prompt,
         target,
         format!("It's {t} at Health Samurai ... and you are listening to Samurai Radio."),
@@ -231,22 +228,21 @@ pub fn time_check_at(g: &Gen, now: DateTime<Utc>, h: u32, m: u32) -> (Script, Or
         &[t.as_str()],
     );
     let s = routine_script(
-        g,
+        &w,
         routine_id(Routine::TimeCheck, now),
         Routine::TimeCheck,
         now,
         // A time check is only true for a few minutes.
         Duration::minutes(20),
         target,
-        text,
         "Time check",
         &format!("Time check: {t} at Health Samurai"),
     );
-    (s, origin)
+    (s, w.byline())
 }
 
 /// One routine jingle (the weather needs the repos first: see [`crate::weather`]).
-pub fn routine(g: &Gen, r: Routine, now: DateTime<Utc>) -> (Script, Origin) {
+pub fn routine(g: &Gen, r: Routine, now: DateTime<Utc>) -> (Script, Byline) {
     match r {
         Routine::Intro => news::intro(g, now),
         Routine::Closing => closing(g, now),

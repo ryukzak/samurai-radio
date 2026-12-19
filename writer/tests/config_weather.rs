@@ -125,15 +125,12 @@ fn migration_from_the_old_files_is_self_documented() {
     let lines: Vec<&str> = text.lines().collect();
     for s in d["settings"].as_array().unwrap() {
         let k = s["key"].as_str().unwrap();
-        // CAL: `calendar.<name>` keys are listed in their [writer.calendar] table.
-        let (from, k) = match k.rsplit_once('.') {
-            Some((_, n)) => (
-                lines
-                    .iter()
-                    .position(|l| *l == "[writer.calendar]")
-                    .expect("[writer.calendar]"),
-                n,
-            ),
+        // CAL, R3: `calendar.<name>` and `llm.<name>` keys are listed in their [writer.<table>].
+        let (from, k) = match k.split_once('.') {
+            Some((table, n)) => {
+                let head = format!("[writer.{table}]");
+                (lines.iter().position(|l| *l == head).expect(&head), n)
+            }
             None => (0, k),
         };
         let i = from

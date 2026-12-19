@@ -43,6 +43,26 @@ pub struct WatchSettings {
     pub retro_weekly_day: String,
     /// T3d: `[writer.people]`: spoken-name aliases and people never named on air.
     pub people: crate::people::PeopleCfg,
+    /// R3: `[writer.llm]`: who writes the words (see [`WatchSettings::backend`]).
+    pub llm: crate::llm::LlmCfg,
+}
+
+impl WatchSettings {
+    /// Who writes the words: `[writer.llm] backend`, else templates under the old
+    /// `use_claude = false`, else claude.
+    pub fn backend(&self) -> crate::llm::Backend {
+        self.llm.effective(self.use_claude)
+    }
+
+    /// Why the words are templates by configuration (`None`: a model writes them).
+    pub fn template_reason(&self) -> Option<String> {
+        self.llm.template_reason(self.use_claude)
+    }
+
+    /// The models to ask, in order (empty: templates).
+    pub fn llms(&self) -> crate::llm::Chain {
+        crate::llm::chain(self.backend(), &self.llm)
+    }
 }
 
 pub const WEEKDAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
@@ -70,6 +90,7 @@ impl Default for WatchSettings {
             retro_daily_at: "17:30".into(),
             retro_weekly_day: "fri".into(),
             people: Default::default(),
+            llm: Default::default(),
         }
     }
 }
@@ -82,8 +103,9 @@ pub fn old_config_path(home: &Path) -> PathBuf {
 /// The settings v1 descriptor for the writer track.
 pub fn descriptor() -> Value {
     let mut v = flat_descriptor();
-    // CAL: `[writer.calendar]` keys (`calendar.<name>`).
+    // CAL: `[writer.calendar]` keys (`calendar.<name>`); R3: `[writer.llm]` (`llm.<name>`).
     if let Some(a) = v["settings"].as_array_mut() {
+        a.extend(crate::llm::config::descriptor_entries());
         a.extend(crate::calendar::config::descriptor_entries());
     }
     v
@@ -110,7 +132,7 @@ fn flat_descriptor() -> Value {
             { "key": "target_seconds", "label": "News length", "group": "Programme", "type": "number", "default": d.target_seconds,
               "min": 8, "max": 40, "step": 1, "unit": "s", "live": false, "help": "Length of one news item read aloud; a roundup adds 5 s per extra item." },
             { "key": "use_claude", "label": "Words by Claude", "group": "Words", "type": "bool", "default": d.use_claude,
-              "live": false, "help": "Write the words with the signed-in Claude Code CLI. Off = built-in templates (no network)." },
+              "live": false, "help": "Write the words with the signed-in Claude Code CLI. Off = built-in templates (no network). The old switch: [writer.llm] backend, when set, wins over it." },
             { "key": "languages", "label": "Team languages", "group": "Words", "type": "text", "default": lang::codes(&d.languages),
               "live": false, "help": "Comma separated: ru, es. The intro greets each language once; news now and then ends with a few friendly words in one of them. Empty = English only." },
             { "key": "phrase_chance", "label": "Phrase chance", "group": "Words", "type": "number", "default": d.phrase_chance,
@@ -179,7 +201,7 @@ const KEYS: &[(&str, KeyKind)] = &[
 ];
 
 /// Keys of the `[writer]` table that are sub-tables, not settings.
-pub const SUBTABLES: [&str; 4] = ["repos", "sources", "people", "calendar"];
+pub const SUBTABLES: [&str; 5] = ["repos", "sources", "people", "calendar", "llm"];
 
 fn type_name(v: &toml::Value) -> &'static str {
     v.type_str()
@@ -316,6 +338,9 @@ pub fn from_table(
     let mut s = base.clone();
     if let Some(p) = t.get("people") {
         s.people = people_of(p, &mut warnings)?;
+    }
+    if let Some(l) = t.get("llm").filter(|v| v.is_table()) {
+        s.llm = crate::llm::config::from_value(l, &mut warnings)?;
     }
     if let Some(v) = t.get("repos").filter(|v| {
         v.is_str()

@@ -595,7 +595,7 @@ pub fn render_writer(live: &toml::Table, repos: &[RepoEntry], sources: Option<&C
     for d in desc["settings"].as_array().into_iter().flatten() {
         let k = d["key"].as_str().unwrap_or("");
         if k.contains('.') {
-            continue; // a sub-table's key (calendar.*): rendered with its table below
+            continue; // a sub-table's key (llm.*, calendar.*): rendered with its table below
         }
         s.push_str(&key_comment(d));
         s.push('\n');
@@ -629,6 +629,8 @@ pub fn render_writer(live: &toml::Table, repos: &[RepoEntry], sources: Option<&C
             "# [writer.sources.*]: GitHub orgs watched for new repos, event types, filters, blog feed;\n# written by `radio-writer setup`.\n",
         ),
     }
+    s.push('\n');
+    s.push_str(&crate::llm::config::section_text());
     s.push('\n');
     s.push_str(&crate::calendar::config::section_text());
     s

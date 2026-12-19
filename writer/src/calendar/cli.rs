@@ -362,14 +362,16 @@ pub fn reminder_cmd(home: &Path, a: ReminderArgs) -> Result<()> {
         return Ok(());
     }
     let s = wc.settings;
+    let offline = a.offline || s.template_reason().is_some();
     let g = Gen {
-        offline: a.offline || !s.use_claude,
+        offline,
+        llms: if offline { vec![] } else { s.llms() },
         recent: crate::watch::recent_aired(home, crate::watch::RECENT_AIRED),
         languages: s.languages.clone(),
         relative_hours: s.relative_hours,
         ..Default::default()
     };
-    let (rs, origin) = crate::reminder::script(&g, u, now, plan::system_local);
+    let (rs, b) = crate::reminder::script(&g, u, now, plan::system_local);
     let path = crate::reminder::write(&out_dir, &rs)?;
     if to_spool {
         let mut st = CalState::load(home);
@@ -383,9 +385,9 @@ pub fn reminder_cmd(home: &Path, a: ReminderArgs) -> Result<()> {
         u.event.calendar,
         hm(u.remind_at),
         hm(u.event.starts_at),
-        match origin {
-            Origin::Claude => "words by claude",
-            Origin::Template => "template words",
+        match b.origin {
+            Origin::Template => "template words".to_string(),
+            o => format!("words by {}", o.as_str()),
         }
     );
     println!("{}", path.display());

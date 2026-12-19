@@ -35,10 +35,18 @@ unicode-width = "0.1"
 [features]
 # CAL: calendar reminders from the macOS Calendar (EventKit, read-only). On by default; compiled
 # out on other systems (the deps below are macOS-only), and with --no-default-features.
-default = ["calendar"]
+default = ["calendar", "local-llm"]
+# L1: the local writer model in-process (mistral.rs, GGUF on Metal), macOS only; without it the
+# `local` backend errors "not built" and the next backend (or the template) writes the words.
+local-llm = ["dep:mistralrs", "dep:tokio", "dep:toktrie_hf_tokenizers"]
 calendar = ["dep:objc2", "dep:block2", "dep:objc2-foundation", "dep:objc2-event-kit"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
+mistralrs = { version = "=0.8.1", optional = true, default-features = false, features = ["metal"] }
+# Not used directly: pins mistralrs-core's llguidance tokenizer bridge to the release built on
+# tokenizers 0.21 (1.10+ moved to 0.23, and mistralrs 0.8.1 then fails to compile).
+toktrie_hf_tokenizers = { version = "=1.9.1", optional = true }
+tokio = { version = "1", optional = true, features = ["rt-multi-thread", "time", "macros"] }
 objc2 = { version = "0.6.5", optional = true }
 block2 = { version = "0.6.2", optional = true }
 objc2-foundation = { version = "0.3.2", optional = true, default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSDate", "NSError", "NSString", "NSURL", "NSObject", "NSPredicate"] }

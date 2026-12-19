@@ -1,14 +1,250 @@
-//! Text generation through the signed-in Claude Code CLI (`claude -p ... --output-format json`).
-//! Minimal overhead: custom system prompt, no tools, no MCP, no settings, one turn, no session.
+//! The writer's language models behind one seam, [`Llm`]: who writes the words.
+//!
+//! - [`ClaudeCli`]: the signed-in Claude Code CLI (`claude -p ... --output-format json`), with
+//!   minimal overhead: custom system prompt, no tools, no MCP, no settings, one turn, no session.
+//! - [`Local`]: an in-process local model (L1: mistral.rs, GGUF on Metal, feature `local-llm`).
+//! - [`Fake`]: canned replies, for tests.
+//!
+//! The template is not an [`Llm`]: it is the no-LLM path ([`crate::news::Gen`] with no backends).
+//! `[writer.llm]` in config.toml picks the backend and its fallbacks ([`config`]).
+
+pub mod config;
+pub mod local;
+
+pub use config::{Backend, LlmCfg};
+pub use local::Local;
 
 use anyhow::{Context, Result, bail};
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// The default time a backend gets for one reply (`[writer.llm] timeout_secs`).
 pub const TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Where a script's words came from (script v1 `origin`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Claude,
+    /// A local model (L1).
+    Local,
+    Template,
+}
+
+impl Origin {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Origin::Claude => "claude",
+            Origin::Local => "local",
+            Origin::Template => "template",
+        }
+    }
+}
+
+/// A language model that writes the station's words: one system prompt and one user prompt in,
+/// the model's reply text out (for the Claude CLI: the `.result` of its JSON envelope).
+pub trait Llm: Send + Sync {
+    /// Short name for logs and progress ("claude", "local", "fake").
+    fn name(&self) -> &str;
+    /// The `origin` its words get.
+    fn origin(&self) -> Origin;
+    /// How long one reply may take.
+    fn timeout(&self) -> Duration;
+    /// One reply. Any failure (cannot start, timeout, cancel, an error reply, a malformed
+    /// envelope) is an error; callers fall back to the next backend, then a template. A model
+    /// that answered with an error is a [`ClaudeReported`]; an unreadable envelope a [`BadReply`].
+    fn complete(&self, system: &str, prompt: &str, cancel: Option<&AtomicBool>) -> Result<String>;
+    /// One reply of this JSON shape. Backends that can constrain their output (the local model)
+    /// use it; the rest ask in the prompt alone (the default: [`Llm::complete`]).
+    fn complete_as(
+        &self,
+        shape: Reply,
+        system: &str,
+        prompt: &str,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<String> {
+        let _ = shape;
+        self.complete(system, prompt, cancel)
+    }
+}
+
+/// The JSON object a prompt asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reply {
+    /// `{"text", "title"}`: a jingle's words and headline ([`SYSTEM_PROMPT`]).
+    Words,
+    /// `{"text", "title", "notes"}`: a polished draft ([`crate::polish`]).
+    Polish,
+}
+
+impl Reply {
+    /// Its JSON schema (for constrained generation).
+    pub fn schema(self) -> serde_json::Value {
+        let mut props = serde_json::json!({
+            "text": {"type": "string", "minLength": 1},
+            "title": {"type": "string", "minLength": 1, "maxLength": 60}
+        });
+        let mut required = vec!["text", "title"];
+        if self == Reply::Polish {
+            props["notes"] = serde_json::json!({"type": "string"});
+            required.push("notes");
+        }
+        serde_json::json!({
+            "type": "object",
+            "properties": props,
+            "required": required,
+            "additionalProperties": false
+        })
+    }
+}
+
+/// The backends in the order they are tried.
+pub type Chain = Vec<Arc<dyn Llm>>;
+
+/// The Claude Code CLI at `bin`.
+#[derive(Debug, Clone)]
+pub struct ClaudeCli {
+    pub bin: String,
+    pub timeout: Duration,
+}
+
+impl ClaudeCli {
+    pub fn new(bin: impl Into<String>, timeout: Duration) -> Self {
+        ClaudeCli {
+            bin: bin.into(),
+            timeout,
+        }
+    }
+
+    /// `$RADIO_WRITER_CLAUDE` (default `claude` on PATH).
+    pub fn from_env(timeout: Duration) -> Self {
+        let bin = std::env::var("RADIO_WRITER_CLAUDE").unwrap_or_else(|_| "claude".into());
+        Self::new(bin, timeout)
+    }
+}
+
+impl Llm for ClaudeCli {
+    fn name(&self) -> &str {
+        "claude"
+    }
+    fn origin(&self) -> Origin {
+        Origin::Claude
+    }
+    fn timeout(&self) -> Duration {
+        self.timeout
+    }
+    /// The CLI runs in its own process group, and on cancel or timeout the whole group is
+    /// killed, so no grandchild (node, MCP helpers) outlives the call or keeps its pipes open.
+    fn complete(&self, system: &str, prompt: &str, cancel: Option<&AtomicBool>) -> Result<String> {
+        let out = run_claude(&self.bin, system, prompt, self.timeout, cancel)?;
+        parse_result(&out)
+    }
+}
+
+/// [`ClaudeCli`] at `bin` with the station's system prompt: one reply's `.result`.
+pub fn ask_claude_with(
+    bin: &str,
+    prompt: &str,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<String> {
+    ClaudeCli::new(bin, timeout).complete(SYSTEM_PROMPT, prompt, cancel)
+}
+
+/// One prompt a [`Fake`] was asked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Asked {
+    pub system: String,
+    pub prompt: String,
+}
+
+/// Canned replies for tests, in order (the last one repeats); records every prompt.
+pub struct Fake {
+    pub name: String,
+    pub origin: Origin,
+    replies: Mutex<Vec<Result<String, String>>>,
+    pub asked: Mutex<Vec<Asked>>,
+}
+
+impl Fake {
+    /// Answers each call with the next of `replies` (`Err`: the call fails with that message).
+    pub fn new(replies: Vec<Result<String, String>>) -> Self {
+        Fake {
+            name: "claude".into(),
+            origin: Origin::Claude,
+            replies: Mutex::new(replies),
+            asked: Mutex::new(vec![]),
+        }
+    }
+
+    /// Always this reply.
+    pub fn always(reply: &str) -> Self {
+        Self::new(vec![Ok(reply.into())])
+    }
+
+    pub fn named(mut self, name: &str, origin: Origin) -> Self {
+        self.name = name.into();
+        self.origin = origin;
+        self
+    }
+
+    /// The prompts asked so far.
+    pub fn prompts(&self) -> Vec<Asked> {
+        self.asked.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+impl Llm for Fake {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn origin(&self) -> Origin {
+        self.origin
+    }
+    fn timeout(&self) -> Duration {
+        TIMEOUT
+    }
+    fn complete(&self, system: &str, prompt: &str, _: Option<&AtomicBool>) -> Result<String> {
+        self.asked
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(Asked {
+                system: system.into(),
+                prompt: prompt.into(),
+            });
+        let mut r = self.replies.lock().unwrap_or_else(|e| e.into_inner());
+        let next = if r.len() > 1 {
+            r.remove(0)
+        } else {
+            r.first().cloned().unwrap_or_else(|| Err("no reply".into()))
+        };
+        next.map_err(anyhow::Error::msg)
+    }
+}
+
+/// The backends of `[writer.llm]` in the order they are tried: `primary`, then each `fallback`
+/// (no repeats). The template is not one: it is what is left when all of them fail.
+pub fn chain(primary: Backend, cfg: &LlmCfg) -> Chain {
+    let mut order = vec![primary];
+    for b in &cfg.fallback {
+        if !order.contains(b) {
+            order.push(*b);
+        }
+    }
+    order
+        .into_iter()
+        .filter_map(|b| -> Option<Arc<dyn Llm>> {
+            match b {
+                Backend::Claude => Some(Arc::new(ClaudeCli::from_env(cfg.timeout()))),
+                Backend::Local => Some(Arc::new(Local { cfg: cfg.clone() })),
+                Backend::Template => None,
+            }
+        })
+        .collect()
+}
 
 /// The station's house style: who the announcer is (shared by every prompt, `polish` too).
 pub const HOUSE_STYLE: &str = "You write copy for Samurai Radio, a small station whose announcer \
@@ -51,23 +287,6 @@ pub fn split_reply(raw: &str) -> (String, Option<String>) {
     (raw.to_string(), None)
 }
 
-/// Run `claude -p <prompt>` and return `.result`. Any failure (missing binary, timeout,
-/// non-zero exit, `is_error`, bad JSON) is an error; callers fall back to a template.
-pub fn ask_claude(prompt: &str, timeout: Duration) -> Result<String> {
-    ask_claude_cancellable(prompt, timeout, None)
-}
-
-/// [`ask_claude`] that also gives up (killing `claude`) as soon as `cancel` becomes true,
-/// so a worker stops promptly on SIGTERM.
-pub fn ask_claude_cancellable(
-    prompt: &str,
-    timeout: Duration,
-    cancel: Option<&AtomicBool>,
-) -> Result<String> {
-    let bin = std::env::var("RADIO_WRITER_CLAUDE").unwrap_or_else(|_| "claude".into());
-    ask_claude_with(&bin, prompt, timeout, cancel)
-}
-
 /// Kill the whole process group led by `child` (claude and anything it started), then reap it.
 fn kill_group(child: &mut Child) {
     let pgid = child.id() as libc::pid_t;
@@ -77,18 +296,6 @@ fn kill_group(child: &mut Child) {
     }
     let _ = child.kill();
     let _ = child.wait();
-}
-
-/// [`ask_claude_cancellable`] with an explicit binary. The CLI runs in its own process group,
-/// and on cancel or timeout the whole group is killed, so no grandchild (node, MCP helpers)
-/// outlives the call or keeps its pipes open.
-pub fn ask_claude_with(
-    bin: &str,
-    prompt: &str,
-    timeout: Duration,
-    cancel: Option<&AtomicBool>,
-) -> Result<String> {
-    parse_result(&run_claude(bin, SYSTEM_PROMPT, prompt, timeout, cancel)?)
 }
 
 /// Run `claude -p <prompt> --output-format json` with this system prompt and return its raw
@@ -229,17 +436,48 @@ fn first_line(s: &str) -> Option<&str> {
     s.lines().map(str::trim).find(|l| !l.is_empty())
 }
 
-/// `.result` of `claude --output-format json`, refusing `is_error` replies.
+/// The CLI's JSON envelope could not be read: not JSON, or no `.result` (polish: exit 5).
+#[derive(Debug, Clone, PartialEq)]
+pub enum BadReply {
+    /// `error`: the parser's message; `raw`: the output, for the person.
+    NotJson {
+        error: String,
+        raw: String,
+    },
+    NoResult,
+}
+
+impl std::fmt::Display for BadReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BadReply::NotJson { error, .. } => write!(f, "claude output is not JSON: {error}"),
+            BadReply::NoResult => write!(f, "claude output has no .result"),
+        }
+    }
+}
+
+impl std::error::Error for BadReply {}
+
+/// `.result` of `claude --output-format json`, refusing `is_error` replies (a
+/// [`ClaudeReported`]); an envelope that is not JSON or has no `.result` is a [`BadReply`].
 pub fn parse_result(json: &str) -> Result<String> {
-    let v: serde_json::Value =
-        serde_json::from_str(json.trim()).context("claude output is not JSON")?;
+    let v: serde_json::Value = match serde_json::from_str(json.trim()) {
+        Ok(v) => v,
+        Err(e) => {
+            return Err(BadReply::NotJson {
+                error: e.to_string(),
+                raw: json.to_string(),
+            }
+            .into());
+        }
+    };
     if let Some(e) = envelope_error(json) {
         return Err(e.into());
     }
-    v.get("result")
-        .and_then(|r| r.as_str())
-        .map(String::from)
-        .context("claude output has no .result")
+    match v.get("result").and_then(|r| r.as_str()) {
+        Some(r) => Ok(r.to_string()),
+        None => Err(BadReply::NoResult.into()),
+    }
 }
 
 #[cfg(test)]
@@ -299,8 +537,7 @@ mod tests {
     fn missing_binary_is_an_error_not_a_panic() {
         // The binary is passed in: no set_var, which would race the other unit tests (any
         // of them spawning a process copies the environment).
-        assert!(
-            ask_claude_with("/nonexistent/claude", "hi", Duration::from_secs(1), None).is_err()
-        );
+        let c = ClaudeCli::new("/nonexistent/claude", Duration::from_secs(1));
+        assert!(c.complete(SYSTEM_PROMPT, "hi", None).is_err());
     }
 }

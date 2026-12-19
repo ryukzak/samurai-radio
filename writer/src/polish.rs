@@ -16,7 +16,6 @@ use regex::Regex;
 use serde::Serialize;
 use std::sync::LazyLock;
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
 
 /// Jingle kinds a draft can be for (script v1 `kind`).
 pub const KINDS: [&str; 7] = [
@@ -66,6 +65,10 @@ pub struct Polished {
     pub title: String,
     /// Estimated read-aloud length of `text` (at [`WORDS_PER_SECOND`]).
     pub seconds: f64,
+    /// Who polished it (`--json` done line's `origin`: claude, local-polish); not printed in the
+    /// plain JSON.
+    #[serde(skip)]
+    pub origin: &'static str,
 }
 
 #[derive(Debug)]
@@ -303,40 +306,37 @@ pub fn lost(draft: &str, text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Polish with the Claude CLI at `bin`.
-/// A set `cancel` (SIGTERM) kills the claude process group at once.
+/// Polish with one model. A set `cancel` (SIGTERM) abandons the call at once (the Claude CLI's
+/// process group is killed).
 pub fn polish_with(
-    bin: &str,
+    m: &dyn llm::Llm,
     r: &Request,
-    timeout: Duration,
     cancel: Option<&AtomicBool>,
 ) -> Result<Polished, PolishError> {
+    let name = m.name();
     crate::progress::stage("prompt", "polish prompt");
     let p = prompt(r);
     crate::progress::stage(
-        "claude",
-        &format!("asking claude (timeout {} s)", timeout.as_secs()),
+        name,
+        &format!("asking {name} (timeout {} s)", m.timeout().as_secs()),
     );
-    let out = llm::run_claude(bin, &system_prompt(), &p, timeout, cancel).map_err(|e| {
-        match e.downcast_ref::<llm::ClaudeReported>() {
-            Some(c) => PolishError::Claude(c.clone()),
-            None => PolishError::NoClaude(format!("{e:#}")),
-        }
-    })?;
-    crate::progress::stage("check", "checking claude's reply");
-    let v: serde_json::Value = serde_json::from_str(out.trim()).map_err(|_| {
-        PolishError::Malformed(format!(
-            "claude output is not JSON: {:?}",
-            crate::util::truncate(&crate::util::one_line(&out), 80)
-        ))
-    })?;
-    if let Some(e) = llm::envelope_error(&out) {
-        return Err(PolishError::Claude(e));
-    }
-    let result = v["result"]
-        .as_str()
-        .ok_or_else(|| PolishError::Malformed("claude output has no .result".into()))?;
-    let (text, mut notes, title) = parse_reply(result)?;
+    let result = m
+        .complete_as(llm::Reply::Polish, &system_prompt(), &p, cancel)
+        .map_err(|e| {
+            if let Some(c) = e.downcast_ref::<llm::ClaudeReported>() {
+                return PolishError::Claude(c.clone());
+            }
+            match e.downcast_ref::<llm::BadReply>() {
+                Some(llm::BadReply::NotJson { raw, .. }) => PolishError::Malformed(format!(
+                    "claude output is not JSON: {:?}",
+                    crate::util::truncate(&crate::util::one_line(raw), 80)
+                )),
+                Some(b @ llm::BadReply::NoResult) => PolishError::Malformed(b.to_string()),
+                None => PolishError::NoClaude(format!("{e:#}")),
+            }
+        })?;
+    crate::progress::stage("check", &format!("checking {name}'s reply"));
+    let (text, mut notes, title) = parse_reply(&result)?;
     let title = title
         .or_else(|| crate::headline::from_text(&text))
         .unwrap_or_else(|| "Samurai Radio".into());
@@ -359,13 +359,31 @@ pub fn polish_with(
         text,
         notes,
         title,
+        origin: match m.origin() {
+            llm::Origin::Local => "local-polish",
+            o => o.as_str(),
+        },
     })
 }
 
-/// Polish with `$RADIO_WRITER_CLAUDE` (default `claude` on PATH).
-pub fn polish(r: &Request, cancel: Option<&AtomicBool>) -> Result<Polished, PolishError> {
-    let bin = std::env::var("RADIO_WRITER_CLAUDE").unwrap_or_else(|_| "claude".into());
-    polish_with(&bin, r, llm::TIMEOUT, cancel)
+/// Polish with the models of `[writer.llm]` in order (the next one when one fails); the last
+/// error when all fail. No models: [`PolishError::NoClaude`].
+pub fn polish(
+    llms: &[std::sync::Arc<dyn llm::Llm>],
+    r: &Request,
+    cancel: Option<&AtomicBool>,
+) -> Result<Polished, PolishError> {
+    let mut last = PolishError::NoClaude("no model configured ([writer.llm] backend)".into());
+    for m in llms {
+        match polish_with(m.as_ref(), r, cancel) {
+            Ok(p) => return Ok(p),
+            Err(e) => last = e,
+        }
+        if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst)) {
+            break;
+        }
+    }
+    Err(last)
 }
 
 #[cfg(test)]
@@ -426,5 +444,85 @@ mod tests {
         assert_eq!(default_target("routine", Some("weather")), 20.0);
         assert_eq!(default_target("retro", None), 30.0);
         assert_eq!(estimate_seconds("one two three four five"), 2.0);
+    }
+}
+
+#[cfg(test)]
+mod backend_tests {
+    use super::*;
+    use crate::llm::{BadReply, Fake, Origin};
+
+    fn req() -> Request {
+        Request {
+            kind: "news".into(),
+            routine: None,
+            draft: "Ivan shipped the player.".into(),
+            instruction: None,
+            target_seconds: 20.0,
+            languages: vec![],
+            clock: crate::when::Clock::local(chrono::Utc::now(), 6.0),
+            written_at: None,
+            recent: vec![],
+        }
+    }
+
+    #[test]
+    fn polish_through_the_seam() {
+        let f = Fake::always(r#"{"text": "Flash! Ivan shipped the player.", "notes": "brisker"}"#);
+        let p = polish_with(&f, &req(), None).unwrap();
+        assert_eq!(p.text, "Flash! Ivan shipped the player.");
+        assert_eq!(p.origin, "claude");
+        assert_eq!(f.prompts()[0].system, system_prompt());
+        let local =
+            Fake::always(r#"{"text": "Ivan shipped the player."}"#).named("local", Origin::Local);
+        assert_eq!(
+            polish_with(&local, &req(), None).unwrap().origin,
+            "local-polish"
+        );
+    }
+
+    #[test]
+    fn errors_keep_their_exit_codes() {
+        struct Bad(BadReply);
+        impl crate::llm::Llm for Bad {
+            fn name(&self) -> &str {
+                "claude"
+            }
+            fn origin(&self) -> Origin {
+                Origin::Claude
+            }
+            fn timeout(&self) -> std::time::Duration {
+                crate::llm::TIMEOUT
+            }
+            fn complete(&self, _: &str, _: &str, _: Option<&AtomicBool>) -> anyhow::Result<String> {
+                Err(self.0.clone().into())
+            }
+        }
+        let e = polish_with(
+            &Bad(BadReply::NotJson {
+                error: "x".into(),
+                raw: "oops".into(),
+            }),
+            &req(),
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(e.exit_code(), 5);
+        assert_eq!(
+            e.to_string(),
+            "claude's reply is malformed: claude output is not JSON: \"oops\""
+        );
+        let e = polish_with(&Bad(BadReply::NoResult), &req(), None).unwrap_err();
+        assert_eq!(e.exit_code(), 5);
+        let e = polish_with(&Fake::new(vec![Err("gone".into())]), &req(), None).unwrap_err();
+        assert!(matches!(e, PolishError::NoClaude(_)), "{e}");
+        assert!(matches!(
+            polish(&[], &req(), None),
+            Err(PolishError::NoClaude(_))
+        ));
+        assert!(matches!(
+            polish_with(&Fake::always("Sure thing!"), &req(), None),
+            Err(PolishError::Malformed(_))
+        ));
     }
 }

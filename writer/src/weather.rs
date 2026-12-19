@@ -13,7 +13,7 @@
 
 use crate::cfgfile::RepoEntry;
 use crate::news::{
-    self, Gen, KIND_ROUTINE, Origin, PRIORITY_ROUTINE, Script, Source, ts, words_for,
+    self, Byline, Gen, KIND_ROUTINE, PRIORITY_ROUTINE, Script, Source, ts, words_for,
 };
 use crate::routine::spoken_time;
 use crate::speak::{self, capital, join_and};
@@ -637,20 +637,20 @@ pub fn script(
     hours: u32,
     from: DateTime<Utc>,
     now: DateTime<Utc>,
-) -> (Script, Origin) {
+) -> (Script, Byline) {
     let busy = ws.iter().filter(|w| w.sky() != Sky::Calm).count();
     let calm = ws.len() - busy;
     let target = (8.0 + 4.0 * busy as f64 + if calm > 0 { 3.0 } else { 0.0 }).min(30.0);
     let since = since_phrase(from);
     let names: Vec<&str> = ws.iter().map(|w| w.name.as_str()).collect();
-    let (text, origin) = g.text(
+    let w = g.text(
         &prompt(ws, hours, &since, target),
         target,
         template(ws, &since),
         None,
         &names,
     );
-    let text = news::no_flash(text);
+    let text = news::no_flash(w.text.clone());
     let l = now.with_timezone(&Local);
     let sources = if ws.is_empty() {
         vec![Source {
@@ -684,9 +684,9 @@ pub fn script(
         covers: None,
         air_asap: false,
         origin: None,
-        title: g.headline(&headline(ws)),
+        title: w.headline(&headline(ws)),
     };
-    (s, origin)
+    (s, w.byline())
 }
 
 /// A one-entry list for the folder the command runs in (no repos configured).

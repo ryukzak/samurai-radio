@@ -485,9 +485,9 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
                 Some("station-intro".into()),
             );
             let g = w.words_gen();
-            let (s, origin) = w.with_heartbeat(|| news::intro(&g, Utc::now()));
+            let (s, b) = w.with_heartbeat(|| news::intro(&g, Utc::now()));
             if !stop.load(Ordering::SeqCst) {
-                w.emit(&s, origin, g.take_fallback())?;
+                w.emit(&s, b)?;
             }
         }
     }
@@ -578,11 +578,16 @@ impl Worker {
     }
 
     fn words(&self) -> &'static str {
-        if self.offline || !self.cfg.use_claude {
-            "templates"
+        if self.words_by_model() {
+            self.cfg.backend().as_str()
         } else {
-            "claude"
+            "templates"
         }
+    }
+
+    /// Whether a model is asked for the words (not --offline, not templates by configuration).
+    fn words_by_model(&self) -> bool {
+        !self.offline && self.cfg.template_reason().is_none()
     }
 
     fn words_gen(&self) -> Gen {
@@ -597,7 +602,12 @@ impl Worker {
             }
         }
         Gen {
-            offline: self.offline || !self.cfg.use_claude,
+            offline: !self.words_by_model(),
+            llms: if self.words_by_model() {
+                self.cfg.llms()
+            } else {
+                vec![]
+            },
             recent,
             cancel: Some(self.stop.clone()),
             target_seconds: Some(self.cfg.target_seconds),
@@ -609,9 +619,10 @@ impl Worker {
             offline_reason: Some(if self.offline {
                 "offline".into()
             } else {
-                "use_claude = false".into()
+                self.cfg
+                    .template_reason()
+                    .unwrap_or_else(|| "use_claude = false".into())
             }),
-            ..Default::default()
         }
     }
 
@@ -738,18 +749,19 @@ impl Worker {
     }
 
     /// Write one script; remember it for the rate limit.
-    fn emit(&mut self, s: &Script, origin: Origin, fallback: Option<String>) -> Result<PathBuf> {
+    fn emit(&mut self, s: &Script, b: news::Byline) -> Result<PathBuf> {
+        let (origin, fallback) = (b.origin, b.fallback);
         let mut s = s.clone();
         news::label(&mut s, origin, fallback.as_deref());
         let s = &s;
         let p = news::write_script(&self.home.join("scripts"), s)?;
-        if origin == Origin::Template && !self.offline && self.cfg.use_claude {
+        if origin == Origin::Template && self.words_by_model() {
             self.claude_fallbacks += 1;
         }
         let words = match (origin, &fallback) {
-            (Origin::Claude, _) => "words by claude".to_string(),
-            (_, Some(r)) => format!("template words: {r}"),
-            _ => "template words".to_string(),
+            (Origin::Template, Some(r)) => format!("template words: {r}"),
+            (Origin::Template, None) => "template words".to_string(),
+            (o, _) => format!("words by {}", o.as_str()),
         };
         log(&format!("wrote {} ({}, {words})", s.id, s.kind));
         println!("{}", p.display());
@@ -859,11 +871,11 @@ impl Worker {
                 Some(e.id.clone()),
             );
             let g = self.words_gen();
-            let (s, origin) = self.with_heartbeat(|| news::news(&g, e, Utc::now()));
+            let (s, b) = self.with_heartbeat(|| news::news(&g, e, Utc::now()));
             if self.stop.load(Ordering::SeqCst) {
                 break;
             }
-            match self.emit(&s, origin, g.take_fallback()) {
+            match self.emit(&s, b) {
                 Ok(_) => self.seen.mark(e, Utc::now()),
                 Err(err) => log(&format!("write {} failed: {err:#}", s.id)),
             }
@@ -878,10 +890,10 @@ impl Worker {
             };
             self.set(State::Working, format!("writing: {what}"), None);
             let g = self.words_gen();
-            let (s, origin) = self.with_heartbeat(|| news::roundup(&g, &p.roundup, Utc::now()));
+            let (s, b) = self.with_heartbeat(|| news::roundup(&g, &p.roundup, Utc::now()));
             self.current = Some(s.id.clone());
             if !self.stop.load(Ordering::SeqCst) {
-                match self.emit(&s, origin, g.take_fallback()) {
+                match self.emit(&s, b) {
                     Ok(_) => {
                         for e in &p.roundup {
                             self.seen.mark(e, Utc::now());
@@ -941,24 +953,23 @@ impl Worker {
                 Some(u.id.clone()),
             );
             let g = self.words_gen();
-            let (s, origin) =
-                self.with_heartbeat(|| reminder::script(&g, u, Utc::now(), system_local));
+            let (s, b) = self.with_heartbeat(|| reminder::script(&g, u, Utc::now(), system_local));
+            let origin = b.origin;
             if self.stop.load(Ordering::SeqCst) {
                 break;
             }
             match reminder::write(&self.home.join("scripts"), &s) {
                 Ok(p) => {
-                    if origin == Origin::Template && !self.offline && self.cfg.use_claude {
+                    if origin == Origin::Template && self.words_by_model() {
                         self.claude_fallbacks += 1;
                     }
                     log(&format!(
                         "wrote {} (calendar reminder for {at}, airs from {}, {})",
                         s.id,
                         u.remind_at.with_timezone(&Local).format("%H:%M"),
-                        if origin == Origin::Claude {
-                            "words by claude"
-                        } else {
-                            "template words"
+                        match origin {
+                            Origin::Template => "template words".to_string(),
+                            o => format!("words by {}", o.as_str()),
                         }
                     ));
                     println!("{}", p.display());

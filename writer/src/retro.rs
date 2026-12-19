@@ -4,7 +4,7 @@
 //! the usual chance.
 
 use crate::gitlog::{GitEvent, GitKind, Repo};
-use crate::news::{Covers, Gen, KIND_RETRO, Origin, PRIORITY_RETRO, Script, Source, ts, words_for};
+use crate::news::{Byline, Covers, Gen, KIND_RETRO, PRIORITY_RETRO, Script, Source, ts, words_for};
 use crate::speak::{self, capital, join_and};
 use anyhow::Result;
 use chrono::{DateTime, Datelike, Duration, Local, NaiveTime, TimeZone, Utc};
@@ -260,18 +260,18 @@ pub fn retro_script(
     from: DateTime<Utc>,
     to: DateTime<Utc>,
     now: DateTime<Utc>,
-) -> (Script, Origin) {
+) -> (Script, Byline) {
     let target = g.target_seconds.unwrap_or(30.0);
     let id = retro_id(period, from);
     let (covers_label, spoken) = labels(period, from, Local::now().date_naive());
-    let (text, origin) = g.text(
+    let w = g.text(
         &prompt(s, target, &spoken),
         target,
         template(period, s, &spoken),
         g.phrase_for(&id),
         &[],
     );
-    let text = crate::news::no_flash(text);
+    let text = crate::news::no_flash(w.text.clone());
     let summary = if s.is_quiet() {
         "a quiet period, no commits".to_string()
     } else {
@@ -307,9 +307,9 @@ pub fn retro_script(
         }),
         air_asap: false,
         origin: None,
-        title: g.headline(&headline(&covers_label, s)),
+        title: w.headline(&headline(&covers_label, s)),
     };
-    (script, origin)
+    (script, w.byline())
 }
 
 /// Read the repo for the period that ends at `now`, and build the retro script.
@@ -318,7 +318,7 @@ pub fn retro(
     repo: &Path,
     period: Period,
     now: DateTime<Utc>,
-) -> Result<(Script, Origin, Summary)> {
+) -> Result<(Script, Byline, Summary)> {
     let (from, to) = bounds(period, now);
     let r = Repo::open(repo)?;
     let events = r.events(from, to)?;
