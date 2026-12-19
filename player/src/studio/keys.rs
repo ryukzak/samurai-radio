@@ -144,8 +144,12 @@ impl Studio {
         Handled::Yes
     }
 
-    /// `R`: writes the chosen jingle again (a voiced one asks first).
+    /// `R`: writes the chosen jingle again (a voiced one asks first); on a
+    /// failed placeholder, the same write again.
     fn regenerate_key(&mut self, k: &Keyed) -> Handled {
+        if let Some(Sel::Pending(id)) = &k.row {
+            return Handled::Act(Action::RetryPending { id: *id });
+        }
         match &k.chosen {
             // A voiced jingle loses its voice: press again to confirm.
             Some(j) if j.voiced() && !self.confirmed('R', &j.key) => self.note(format!(
@@ -235,6 +239,10 @@ impl Studio {
     fn delete_key(&mut self, k: &Keyed) -> Handled {
         match (&k.row, &k.chosen) {
             (Some(Sel::Entry(n)), _) => Handled::Act(Action::Unschedule { n: *n }),
+            (Some(Sel::Pending(id)), _) => match self.drop_pending_key(*id) {
+                Some(a) => Handled::Act(a),
+                None => Handled::Yes,
+            },
             (_, Some(j)) if !j.deletable() => self.note(format!(
                 "{} is in the library and cannot be deleted",
                 j.title
@@ -258,7 +266,7 @@ impl Studio {
             self.flash_reason("that write is gone".into());
             return None;
         };
-        let what = format!("{} for {}", p.job.name(), p.slot.said);
+        let what = format!("{} for {}", p.job.name(), p.place());
         if self.confirmed('x', &format!("pending:{id}")) {
             Some(Action::DropPending { id })
         } else {

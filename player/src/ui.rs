@@ -440,6 +440,8 @@ impl Ui {
 }
 
 #[cfg(test)]
+mod placeholder_tests;
+#[cfg(test)]
 mod slot_tests;
 #[cfg(test)]
 mod tests;

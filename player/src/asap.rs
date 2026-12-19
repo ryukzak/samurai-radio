@@ -88,6 +88,8 @@ pub struct Asap {
     pub started: Option<DateTime<Utc>>,
     /// The placeholder rows now ("merge news: writing…").
     pub placeholders: Vec<String>,
+    /// When the station asked for the merge news the rows wait for.
+    pub asked: Option<DateTime<Utc>>,
 }
 
 impl Asap {
@@ -101,6 +103,7 @@ impl Asap {
             handled,
             started: Some(started),
             placeholders: vec![],
+            asked: None,
         }
     }
 
@@ -187,6 +190,14 @@ impl Asap {
             None => vec![],
         };
         let changed = rows != self.placeholders;
+        self.asked = if rows.is_empty() {
+            None
+        } else {
+            read_json(&dirs.state.join("station.json"))
+                .and_then(|v| v["last_start"].as_str().map(str::to_string))
+                .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
+                .map(|t| t.with_timezone(&Utc))
+        };
         self.placeholders = rows;
         changed
     }
