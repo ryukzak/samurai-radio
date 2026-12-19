@@ -1,68 +1,81 @@
-# Voice track: checkpoint V-a "Copy-through for the writer desk fields and the jingle times"
+# R11: voice and integration (jingle library in Rust, no python in the product)
 
-Branch `track/voice`: merge of `track/contracts` (Step 0 contracts), then `fbcc34d` (code +
-tests), plus this report. The V2e report (config.toml, live reload) is in git history at `d4232b0`.
+Branch `track/r11` (worktree `~/src/samurai-radio-wt/r11`), from master 31828bf. Not pushed, not merged.
+Touches voice/, integration/, packaging/ and the root Makefile (install), as the refactor plan's R11 item.
+The previous voice report (V-a) is in git history.
 
-**Result:** the voice accepts scripts that carry the new optional fields: `title`, `draft`,
-`origin`, `replaces`, `air_hint`, and `sources[]` items of type `ci` with `id`/`repo`. It copies
-`title`, `draft`, `origin`, `replaces` and `air_hint` into the segment JSON as they are. It also
-fills the two new optional segment times:
-- `created_at` is the script's `created_at`, copied unchanged. This is when the text was
-  generated. The player can show it as "25 min ago" when it is under 4 hours old.
-- `voiced_at` is when the render finished (UTC, whole seconds).
+Try it:
 
-The voice never reads `drafts/` or `inbox/`. `sources` stays out of the segment, because the
-segment contract has no such field.
+```sh
+cd ~/src/samurai-radio-wt/r11 && make demo-r11              # renders the 6 jingles, then the A/B table (~1.5 min)
+cd ~/src/samurai-radio-wt/r11 && SILENT=1 make demo-install  # install into a temp prefix, one rendered jingle
+```
+
+A/B listen (gitignored, old = shell pipeline, new = `radio-voice library`):
+`voice/out/r11-ab/<name>-old.wav` and `<name>-new.wav` for back-to-music, intro, news-flash,
+station-id, top-of-hour, weather.
 
 ## 1. What was built
 
-- `src/script.rs`: a new `Desk` struct holds the five desk fields. It is `#[serde(flatten)]` into
-  both `Script` and `Segment`, and unset fields are skipped. `draft` and `air_hint` are kept as
-  raw JSON values, so the voice never needs to know their shape. `Segment` also gains
-  `created_at` and `voiced_at`, both optional.
-- `src/render.rs`: `finish` fills in `created_at`, `voiced_at` and the desk fields.
+- `radio-voice library [--jingles DIR] [--out-dir DIR] [--voice B] [--tempo 1.05] [--force] [--only NAME]`
+  (`src/library.rs`). Renders `integration/jingles/*.txt` into `$RADIO_HOME/segments/library/lib-<name>-<V>.wav`
+  plus a segment v1. It uses the same steps as the shell pipeline: clone voice (seed 7, sentence split, the
+  splitter's own pauses, auto language), the Rust stings (`stings.rs`) at their original level, the baked
+  am_1930s chain at tempo 1.05, and no intro or outro silence. It skips a jingle when its segment is newer
+  than its text, as before. The model loads only if something needs rendering, so a run with nothing to
+  do takes 0.03 s. A failed jingle does not stop the others; the command exits non-zero at the end.
+- `radio-voice jingle (--text T | --file F.txt | --script S.json) [--sting] --out X.wav`: renders one jingle
+  the same way. jingle.sh, demo_news.sh and `samurai-radio jingle` use it.
+- `radio-voice model-dir`: the one model lookup (`tts::default_models_dir`). It checks
+  `RADIO_VOICE_MODELS`, then `voice/models` (a symlink is fine), then `$RADIO_HOME/models`, then
+  `~/.samurai-radio/models`. It prints the folder and exits 1 when the model is missing. The worktree paths
+  (`samurai-radio-wt/...`) are gone from lib_audio.sh, lib_env.sh, e2e_merge_news.sh and demo_install.sh.
+- `src/fsutil.rs`: every atomic write uses `<name>.<pid>.<n>.tmp` + rename (contracts/README). This covers
+  render, audio, script/status JSON, cfgfile `publish_new`, radio and library. Cleanup removes only this
+  process's own tmp files.
+- `radio.rs` uses `signals::guard` + `signals::run`, replacing its own handler and poll loop. Tested: a
+  SIGTERM during `radio-voice radio` exits 143, kills ffmpeg and leaves no tmp file.
+- Deleted `integration/render_library.sh` (the python3 one) and `packaging/station.sh` (the shell copy).
+  `integration/lib_audio.sh` now only finds the binary and plays audio. `make radio` and `make station` run
+  `render_library` from lib_env.sh. It execs `radio-voice library`, so quitting the TUI kills the render
+  itself; before, the kill only reached the shell wrapper. `make install` no longer ships
+  `share/samurai-radio/lib/station.sh`, and doctor now checks `jingles/` + `ref/`.
+- Fixed a bug that was already there: demo_news.sh looked for the intro by `"station_id"`, but the writer
+  now writes `kind: routine`, `routine: intro`.
+- `make demo-r11` (voice/Makefile, `scripts/demo_r11.sh`).
 
-## 2. How it was tested (real output)
+## 2. How it was tested (real output, real model in ~/.samurai-radio/models)
 
-- New test `render::desk_fields_and_times_copy_through_to_the_segment`: it runs fx-011 through
-  the post-model pipeline with a synthetic voice. The test checks that each desk field and
-  `created_at` match the script, that `sources` is absent and that `voiced_at` falls inside the
-  test's run time. It then runs `validate.py` on the output: `1 files checked, 0 errors`.
-- `segment_serializes_effect_only_when_set` now also checks that all seven new keys are absent
-  when they are unset, so older segments come out as before.
-- `every_fixture_script_parses` covers all 11 fixture scripts, fx-011 included.
-- `make test`: 71 unit tests pass, plus 2 real-model tests. `cargo fmt` and
-  `cargo clippy --release --all-targets -D warnings` are clean.
-- A real-model render of fx-011 (26.6 s for 16.56 s of audio):
+The old renders came from the unchanged base commit's binary and the shell pipeline (packaging/station.sh
+`render_library`, ref `voice/ref/station-B.wav`). `render_library.sh` itself could not run: the blind-take
+folder it reads (`spike/blind/.key.csv`) exists nowhere now. Per the ref README, station-B is that same take.
 
 ```
-$ RADIO_HOME=<tmp> radio-voice render ../contracts/fixtures/scripts/fx-011-desk-v2.script.json --out-dir <tmp>/segments
-15:38:19 voice: rendered fx-011-desk-v2 in 26.6 s: 16.56 s audio, -15.9 LUFS
-{
-  "v": 1, "id": "fx-011-desk-v2", "script_id": "fx-011-desk-v2", "kind": "breaking", "priority": 90,
-  "expires_at": "2030-01-01T00:00:00Z",
-  "created_at": "2026-12-18T14:41:30Z",
-  "voiced_at": "2026-12-18T14:38:19Z",
-  "audio": "fx-011-desk-v2.wav", "duration_seconds": 16.561, "loudness_lufs": -15.9,
-  "transcript": "Flash from the wire room, folks! ... Back to the music!",
-  "title": "codegen main is red",
-  "draft": {"id": "d-1218-1433-codegen-red", "version": 2},
-  "origin": "claude-polish",
-  "replaces": "fx-011-desk-v1",
-  "air_hint": {"at": "2026-12-18T15:00:00Z", "mode": "at"}
-}
-$ python3 contracts/validate.py <tmp>/segments
-1 files checked, 0 errors
+  back-to-music  new   1.94 s  -16.0 LUFS  old   1.93 s  -16.0 LUFS  diff +0.009 s +0.0 LU  ok
+  intro          new   9.92 s  -15.7 LUFS  old   9.91 s  -15.6 LUFS  diff +0.007 s -0.1 LU  ok
+  news-flash     new  13.84 s  -15.9 LUFS  old  13.84 s  -15.9 LUFS  diff +0.000 s +0.0 LU  ok
+  station-id     new   8.55 s  -15.4 LUFS  old   8.54 s  -15.4 LUFS  diff +0.011 s +0.0 LU  ok
+  top-of-hour    new   7.69 s  -15.3 LUFS  old   7.70 s  -15.3 LUFS  diff -0.001 s +0.0 LU  ok
+  weather        new  12.26 s  -16.1 LUFS  old  12.26 s  -16.2 LUFS  diff -0.001 s +0.1 LU  ok
+R11 demo: PASS
 ```
 
-(The fixture's `created_at` is 14:41Z, which is later than the real `voiced_at`. That is because
-the fixture time was written by hand.)
+- validate.py: `12 files checked, 0 errors` (old + new library); `6 files checked, 0 errors` in demo-r11.
+- `make ci`: every check PASS. That includes the R0 goldens and snapshots, g3 and e2e. Shellcheck flagged
+  SC2015 in demo_r11.sh; it is fixed and passes now. Voice tests: 77 unit tests (new: fsutil, library,
+  model lookup) plus the 2 real-model tests (`--ignored`), all pass.
+- `SILENT=1 make demo-install`: install to a temp prefix, doctor all ok (voice model found by
+  `model-dir`), then `samurai-radio jingle station-id` renders and plays, then uninstall.
+- `make radio` in tmux 170x60 with a fresh RADIO_HOME: library.log shows 6 renders then "library ready",
+  and the TUI lists the 6 `(library)` jingles. That run did not use `--ao null`, so a few seconds of the
+  episode may have played out loud.
+- `make jingle NAME=back-to-music SILENT=1`, `make jingle TEXT=... STING=none SILENT=1`, and
+  `SILENT=1 OFFLINE=1 make demo-news`: all OK.
 
-## 3. Decisions needed / notes
+## 3. Decisions needed
 
-- None blocking. Inside `draft` and `air_hint`, keys come out in alphabetical order (serde_json
-  map). The values are unchanged.
-- Showing the relative or clock time is the player's job (track 1). From this change on, every
-  new segment carries `created_at`.
-- There is no new `make demo-*` target, because the change shows up in the segment JSON from any
-  existing render demo.
+- A/B listen to `voice/out/r11-ab/*-old.wav` vs `*-new.wav`. The numbers match; please confirm by ear.
+- Library segments now carry the measured `loudness_lufs` (for example -15.9) and a `voiced_at`. Before,
+  they had a fixed -16 and no time. Both are optional fields in the v1 contract.
+- A tmp file left by a crashed process (`<name>.<pid>.<n>.tmp`) is no longer removed by a later process.
+  Readers skip it. A periodic sweep of stale tmp files could come later if wanted.
