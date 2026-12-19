@@ -1,114 +1,99 @@
-# Player: checkpoint S3 (the SCHEDULE replaces the timeline)
+# Player: checkpoint P3+P4 (programs: RUNDOWN, picker, meeting silence)
 
-Branch `track/slots-player`, on top of `track/slots-contract` (S1). That merge was a fast-forward. Only
-`player/` changed after it. Nothing was pushed or merged.
+Branch `track/prog-player`. It starts with a fast-forward merge of `track/prog-contract` (P1). After that,
+only `player/` changed. Nothing was pushed or merged.
 
 ## Run it
 
 ```
-cd /Users/samurai/src/samurai-radio-wt/slots-player/player && make demo-slots-player
+cd /Users/samurai/src/samurai-radio-wt/prog-player/player && make demo-programs-player
 ```
 
-It is silent and offline and takes about 3 minutes. It runs:
-1. The slot unit tests, the station's slot driver tests (headless, with a fake clock) and the SCHEDULE panel
-   tests.
-2. The real binary, headless, in a throwaway `RADIO_HOME`. The stand-in writer (`examples/fake_slot_writer`,
-   `plan --ahead 5`) fills two slots due in the next two minutes. The stand-in voice voices them. The
-   player airs both in AUTO, and `contracts/validate.py` checks every file written.
+The demo is silent and offline. It takes about 5 minutes and runs these steps:
+1. The programs unit tests.
+2. The station on a fake clock, with a meeting in MANUAL printed step by step.
+3. The screen tests.
+4. It prints the 170x60 golden screen.
+5. It runs the real player headless with mpv `--ao=null`, on the live clock, through a one-minute meeting.
 
-To try it by hand (the TUI, MANUAL, stand-in writer and voice worker; `AO=null` for no sound):
-`make demo-slots-tui`. Press Tab to reach the SCHEDULE, then try ↑/↓, Enter, F, R, e, L, X, m, a and h, and
-press A for AUTO.
+To try it by hand: `make demo-programs-tui` (add `AO=null` for no sound). The "Demo focus" program starts by
+itself. A two-minute meeting begins 3 to 4 minutes later. Things to try:
+- Tab to the RUNDOWN.
+- `P` opens the Programs picker.
+- During the meeting: `E` ends it now, `>` adds 5 minutes, `C` cancels the silence. Space plays the music anyway.
 
 ## What was built
 
 | Commit | What |
 |---|---|
-| `d1a2137` | `src/slots.rs` and `src/slots/`: the day file model (serde, field for field the S1 schema; the contract fixture reads and writes back the same JSON). `clock.rs` reads the [schedule] table of config.toml (defaults are `fixtures/config/schedule.toml`) and expands a local day into clock slots with stable ids: 36 on a weekday, none on Saturday, and the 17:30 retro replaces the 17:30 weather. `store.rs` does the locked read-modify-write: `flock` on `<file>.lock`, re-read, change, `rev`+1, `<file>.<pid>.<n>.tmp` + rename. `rules.rs` holds the news rules (gap, cap, wait inside the window, else skip). `migrate.rs` moves `player-schedule.json` into `migrated` slots once (timed entries become hard; "after this track" and "before episode N" keep an `anchor`) and renames the file `.migrated`. `Desk` holds the user edits: lock, skip/un-skip (a user slot is deleted instead), move, add, reopen. |
-| `f2df35e` | `src/station/slotting.rs`, the station's slot driver, runs once a second. It turns voicing into ready when the slot's script has a segment. A ready slot whose voice was moved aside goes back to voicing. Expired segments become missed (`expired`); a window or time that passed becomes missed (`late`). It then **arms** slots as rows of the station's schedule, which is now in memory only, so the existing airing machine airs them. Hard slots get a timed row at `at` (the radio break-in). Soft slots inside their window get "after this track" when the mix ends inside the window; otherwise a timed row now, over the ducked music. They never cut a mix. A soft slot waits for a track end only while it is due 30 s (`BREAK_IN_LEAD`) before the window closes; past that point, or when the player is ENDED or failed with no break between tracks, it airs over the music (or the silence) at once, so it cannot go missed while waiting for a track end that never comes. Anchored user slots wait for their boundary. MANUAL arms only merge, user and migrated slots and "air now"; AUTO arms every ready slot. On the program clock the old AUTO scan of `segments/` is off. News rules are checked at airing time. When the row airs the slot becomes `aired` with `aired_at`. A row nobody armed becomes a one-off slot: merge news (asap) is a `merge` hard slot, and a studio `t` or "air when voiced" is a locked `user` slot. An airing with no slot (Enter in the studio) is logged as an aired `user` slot, so the day file is the day's log. |
-| `65bf04c` | `src/schedule_view.rs` draws the SCHEDULE panel in the TIMELINE's place, with the same size and focus. A slot row shows the time, a glyph (✓●◐○·–✗), a kind badge in its colour, HARD and the origin, the state with the headline or the reason, and `locked` or `aired HH:MM` on the right. The picked row gets a second line saying how it will air ("soft until 14:30 · over the mix · waits for you (MANUAL)"). Each mix is one dim line (played mixes from the history, the mix on now, the next two with times). A `── now ──` rule sits in the upper third, with ▲/▼ for more. The bottom has the legend and clickable keys. `src/ui/slots.rs` handles the keys: ↑/↓ PgUp/PgDn Home/End pick; Enter airs now (exempt from the news rules, in any mode; a slot that is not ready is filled, then airs once voiced); F runs `radio-writer plan --slot ID --json-progress`; R adds `--regenerate`; e opens the studio editor on the slot's script and locks the slot; L locks; X skips; m moves (↑/↓ ±5 min, shift ±1, enter, esc); a adds a user slot; h hides the past. A, or a click on the header's mode, toggles MANUAL/AUTO and saves it to config.toml. Clicks pick a row, a double-click airs it, the wheel scrolls. NOW's "next" line and the header show the next slot and "slots: 2 ready, 2 voicing, 2 writing". When a writer job ends, the studio voices the new script unless the voice worker is running. |
-| `564b9c3` | UI tests and the new snapshots `tests/snapshots/ui-slots-170x60.txt` and `ui-slots-80x30.txt` (a pinned Friday 14:11; every state and origin). The studio integration test now expects `player-schedule.json` to be migrated. |
-| `30035a7` | `make demo-slots-player`, `make demo-slots-tui`, `demo/slots-home.sh`, `demo/slots-headless.sh`, and `examples/fake_slot_writer.rs` (a stand-in for S2's `radio-writer plan`, with `show` to print the day). |
-| (fix) | A soft slot armed for a track end that never came went `missed: late` without airing (seen live: the 13:32 news, held by the news gap until 13:40:22, armed for the track end, then the player ENDED with no break; missed at 13:47). The missed check ran before the fallback, and `episode_end()` gave a future end for an ENDED player. Now the fallback runs at `deadline - 30 s`, before the missed check can fire; an "at the track end" row is armed only if the end comes before that point; `episode_end()` is None unless the music is loaded and playing; and an armed track-end row falls back at once when the player is ENDED or failed. |
-| `626c93b` | A studio row taken off (x) deletes its user slot, or skips any other slot with reason `user`. A studio move ([ ] { }) moves its hard slot. |
+| `4504d47` | **Model.** `slots.rs` reads and writes the day file's `program` and `blocks`, the new slot fields (`program`, `daypart`, `block_id`, `seconds`) and the new reasons (`meeting`, `quiet`, `talk_cap`). `deny_unknown_fields` is gone: the day file, slots, blocks and the program keep unknown fields when the player rewrites the file (P9). **`slots/program.rs`** has: the four presets (`program/presets.toml`, a test checks it is byte-equal to the contract fixture); the `[[program]]` tables of config.toml with a preset underneath (lists replace); time specs; dayparts; the expansion (sign-on, top-of-hour ids, news minutes, weather, tease, retro with Friday's week retro, sign-off, quiet blocks and the slots they hold); start, switch and stop on a day file (P6.2); end now, extend and cancel on a meeting; talk estimates and priorities (P6.4); `set_auto` (S, via toml_edit). The `Desk` gains the catalog, `start_program`, `stop_program`, `auto_start` and `schedule_program`. |
+| `d3710cb` | **On air** (`station/blocks.rs`, plus changes in `slotting.rs`). The meeting silence: `meeting_fade_seconds` before the start, the music fades out and pauses; a jingle on air finishes first. The block becomes `active`. Nothing arms itself; Enter still airs a slot. Hard slots wait past their 30-minute grace with the note "held: meeting until 14:45". A soft slot whose window ends inside the block becomes `skipped: meeting` instead of `missed`. At the end the block is `done`, the welcome back airs over the silence, the music fades in where it paused, and then the held slots air. A welcome back not ready 2 minutes after the end becomes `missed: late`, and the music comes back without it. After a restart inside a meeting the music pauses at once with no fade. Space hands the music back to the listener. Quiet blocks: the music plays; everything except the meeting reminders waits for the block's end. Talk cap at airing time (P7.3) for soft clock slots of priority 3 or lower; the slot's `seconds` is set when it becomes ready. meeting_before and meeting_after air by themselves in MANUAL (P12.2). Programs: start, switch and stop from the station; the `auto` program starts by itself; the program's `mode` sets the air mode. |
+| `6573b48` | **Screens.** SCHEDULE is renamed RUNDOWN: the panel, the studio's list ("RUNDOWN (n)"), the "ADD TO RUNDOWN" dialog, the docs and the Makefile. The RUNDOWN with a program on air has: the title `RUNDOWN · Fri 8 Jan · Workday 09:00–18:00 · talk cap 4 min/h`; a day ribbon (─ music, ░ quiet, █ meeting, ▲ now) with the dayparts under it; daypart rule lines; a meeting bracket (`┌ 14:00–14:45 MEETING … · active`, `│` rows inside, `└` the welcome back); `░ QUIET` rows; "held: meeting" and "held: quiet" rows; and a third key line (`on a MEETING: E end now > extend C cancel silence   P programs`). The header shows `ON AIR: Workday · Afternoon · until 17:00` (a click opens the picker), `■ MEETING Sprint review · until 14:45` and `talk 0:00/4:00 this hour`. NOW during a silence shows the meeting, the minutes gone, where the music paused, and what comes after. The compact header shows `Workday · ■ MEETING until 14:45`. **Programs picker** (`P`, over the right column): the program on air, the presets, then yours (length, news, weather, talk cap, meetings), and the picked program's plan for today including today's meetings from the day file. Keys: Enter starts it now; while another program is on air, Enter asks and a second Enter switches. S writes `auto = true` in config.toml and copies a preset into a new `[[program]]`. x stops the program. Esc closes. `E`, `>` and `C` work on the RUNDOWN (the picked row's meeting) and from anywhere during a silence. |
+| `e8a6c8a` | Golden screens `tests/snapshots/ui-program-170x60.txt` and `-80x30.txt`: the contract fixture day moved to local time, at 14:12 inside the Sprint review. Also tests for the picker keys and the meeting keys. |
+| `8b11f92` | `make demo-programs-player`, `make demo-programs-tui`, `demo/programs-home.sh`, `demo/programs-headless.sh`. A `meeting_paused` log line records where the music stopped. `fake_slot_writer show` prints the program and the blocks. |
+| `f5c7937` | X on a held row (meeting, quiet or talk cap) un-skips it and locks it, so it airs despite a quiet block (P8.3). |
 
 ## How it was tested (real output)
 
-- `cargo test` passes everything: 243 lib tests (26 new) and every integration test.
-  - New tests in `slots::tests` (7): the fixture round-trips; 36 slots on a weekday; the [schedule] table;
-    two threads × 50 locked writes keep all 100 changes (rev 100, no .tmp left); the news gap and cap; Desk
-    edits; the migration of the three `When` kinds.
-  - New tests in `station::slot_tests` (13):
-    - AUTO soft at the track end inside the window, and soft over the mix;
-    - hard at 14:25, not before;
-    - MANUAL waits, Enter airs, and the reminder is missed late;
-    - skip is unarmed; paused past the window is missed;
-    - voiced becomes ready, and the 14:10 news holds the 14:15 news until 14:20;
-    - merge news airs in MANUAL as a `merge` slot;
-    - studio air now is logged as a user slot;
-    - a studio move or removal changes the slot;
-    - the fallback (4, each fails on the old code): held by the news gap until 14:20, armed for a track end
-      that never comes, it airs over the music at 14:29:30, inside its window, and is not missed; a track
-      end at 14:29:45 is not waited for; an ENDED player arms it at once and it airs over the silence; a
-      slot armed for the track end airs at once when the player ends with no break. A track end inside the
-      window still airs at the track end (the first test, unchanged).
-  - New tests in `ui::slot_tests` (6): the snapshots; every slot key changes the file on disk; A saves
-    `air_mode` in config.toml; F/R run the writer with `plan --slot … --json-progress [--regenerate]`;
-    clicks, double-click and wheel.
-- The old goldens are byte-identical. `git diff master -- tests/golden tests/snapshots` shows only the two new
-  `ui-slots-*` files: the air-test golden, the station trace and the 80x24 / 170x60 snapshots are unchanged.
-  Headless `--air-test` and `--studio-test` keep the free schedule those goldens were recorded on.
-- `cargo fmt --check` and `cargo clippy --all-targets` are clean. The layering guard passes, with
-  `schedule_view` added to its views and no new cycles.
-- `make demo-slots-player`: PASS. Real output of its live part:
-  ```
-  {"event":"slot","id":"20261219-1201-news","state":"ready","text":"12:01 NEWS armed: slot 12:01"}
-  {"event":"on_air","id":"slot-20261219-1201-news","kind":"news","scheduled":true}
-  {"event":"aired","id":"slot-20261219-1201-news","played_seconds":2.9,"reason":"scheduled","completed":true}
-  {"event":"slot","id":"20261219-1202-routine-time_check","state":"ready","text":"12:02 ROUTINE·time_check armed: slot 12:02"}
-  {"event":"aired","id":"slot-20261219-1202-routine-time_check", ...}
-  12:01 ✓ NEWS  clock  aired · news for 12:01: two merges, one release  (aired 12:01:02)
-  12:02 ✓ ROUTINE·time_check  clock  aired · It is 12:02, Samurai Radio  (aired 12:02:02)
-  10 files checked, 0 errors
-  ```
-- `make demo-g3` (from the repo root): PASS, 18 checks.
-- Not run: `make demo-e2e`, which needs a release build of the writer. Merge news on the program clock is
-  covered by `merge_news_still_airs_in_manual_and_becomes_a_merge_slot`.
+`make demo-programs-player` exited 0. The headless part ran the real binary and mpv:
 
-## Where it differs from the spec (simplified or not done)
+```
+{"by":"auto","event":"program_start","name":"Demo focus","t":0.028}
+{"event":"on_air","id":"lib-station-id-F",...,"t":52.152}            <- meeting_before, 21:12, MANUAL
+{"block":"20261219-2113-meeting-5e1f0a2b","event":"meeting_silence","fade_seconds":4,"position":106.03,"t":106.814}
+{"event":"volume","music":89.64} ... {"event":"volume","music":0.0,"t":110.815}   <- 4 s fade
+{"event":"meeting_paused","position":110.051273,"t":110.879}
+{"event":"meeting_end","t":170.805}
+{"event":"on_air","music_volume":0.0,"t":172.818}                   <- welcome back over the silence
+{"event":"meeting_over","music_resumes":true,"position":110.051273,"t":177.966}
+{"event":"volume","music":10.19} ...                                <- fade in
+{"event":"on_air","t":180.013}                                      <- the merge news that came in at 21:13:20
+4 files checked, 0 errors                                           <- contracts/validate.py
+music paused at 110.05 s, came back at 110.05 s (the same: it was paused)
+jingles aired: 3 (want 3: the reminder before, the welcome back, then the merge news)
+jingles on air during the silence: 0 (want 0)
+PASS
+```
 
-- **`a`** adds a soft user slot 5 min after the picked slot, carrying the studio's picked voiced jingle (ready,
-  locked) or empty (F fills it). There is no dialog for kind, hard, time or brief.
-- **`t` in the studio** still opens the old picker (after this track / in N min / at HH:MM). The row it makes
-  becomes a locked user slot, so it works, but the "next slots" picker of 7.2 is not built.
-- **Not built:** dragging a slot row, dragging a studio jingle onto a slot, the right-click "add slot here",
-  and the studio's "selected slot" card. A click on a slot shows its jingle in the studio.
-- **Soft over the mix** uses the same radio break-in (static and duck) as a hard slot. The spec asks for no
-  flash sting.
-- **Collisions** air one after the other, in the airing machine's order (no 3 s spacing). Yesterday's ready
-  slots are not carried over midnight.
-- **Hard slot grace.** A hard slot not ready at `at` may still air for 30 min (merge news: always). A reminder
-  should stop at its event's start, but the slot does not carry that start.
-- **Clock changes.** The player only makes a missing day file. Re-expanding on a `clock_hash` change is left to
-  the writer, as the README says.
-- **Escape hatch.** `RADIO_SLOTS=0` runs the old free schedule.
+After the run, the day file says: program "Demo focus" (Auto); the block is `done`; the reminder aired
+21:12:02, the welcome back 21:14:02, the merge news 21:14:09.
 
-## Contract proposals (for `contracts/`, not edited)
+`cargo test`: 266 lib tests pass (23 new), and so does every integration test: golden_air, airing, break_in,
+studio, the pty tests, and layering (no new import cycle). The new tests:
+- `slots::program::tests` (9):
+  - The presets equal the fixture.
+  - The fixture day round-trips, and unknown fields survive.
+  - Workday on a Monday makes the 27 slots of P4, with the 3 held by Lunch and Friday's week retro.
+  - 2h focus at 14:07; 4h at 10:00 (weather 10:05 and 12:05, retro 13:45); 6h (weather +0:05 +2:05 +4:05, tease 12:30).
+  - `programs.user.toml` overrides and auto start.
+  - Start, switch and stop on a day file.
+  - End now, extend and cancel; talk estimates.
+- `station::block_tests` (8):
+  - The silence in MANUAL and in AUTO: the fade is sampled at 66.67 → 0, nothing airs inside, then the welcome back, the music at the paused position, then the merge news.
+  - A restart inside a meeting.
+  - E, > and C.
+  - The welcome back not ready.
+  - A quiet block holds the merge news and lets the reminder air.
+  - The talk cap drops the 14:45 news ("the hour had 2:59 of 3:00").
+  - Start, switch, stop and auto start.
+- `ui::program_tests` (5): the snapshots; the RUNDOWN content; the picker (start, confirm and switch, S into config.toml, S refused on a "now" preset, x); the meeting keys; X on a held row.
+- Old snapshots changed only by the rename (SCHEDULE → RUNDOWN), the legend (`–skipped/held`), and the key bar (`A auto  P programs`). `tests/mouse_pty.rs` follows the new key bar.
 
-1. **`clock_hash`.** The player uses FNV-1a 32 (8 hex digits) of the JSON of the effective [schedule] (defaults
-   filled, the key order of the schema). The writer (S2) must compute the same, or the README should define it.
-2. **Unslotted airings.** An airing with no slot is written as a `user` slot: `hard`, `aired`, `locked`, and
-   `note` holds how it aired ("air now"). Worth a line in the README.
-3. **Migrated jingle gone.** A migrated entry whose jingle is gone becomes `missed` with reason `failed`, or
-   `voicing` when only its script id is known.
+Disk: 23 GB free.
+
+## Not done (follow-ups)
+
+- **A program across midnight.** Only the start date's day file gets the slots, which is enough for the four presets.
+- **`after_end = "stop"`** (pausing after the sign-off).
+- **`merge_news = false`.**
+- **Mouse:** a click on the day ribbon does not scroll yet.
+- **`hosts`** is stored only; the cast step comes later.
+- **The ribbon** is one line plus the daypart names; the mockup's hour-tick line is left out to keep room for rows.
 
 ## Decisions needed
 
-1. **Past empty slots.** When the player starts mid-day, empty clock slots whose window has passed become
-   `missed` (`late`). A morning with no writer shows a column of ✗. Alternative: leave them empty, or call them
-   `skipped` with reason `off_hours`.
-2. **Soft slots over the mix** use the full radio break-in. Keep it, or add a softer duck without static?
-3. **Headless tests.** `--air-test` and `--studio-test` stay on the free schedule to keep their goldens; every
-   other run (TUI, headless, `make station`) is on the program clock. OK?
-4. **The studio's own "SCHEDULE (n)" list** (right panel) now shows the armed rows. Rename it "ARMED", or hide
-   it, on the program clock?
+1. **Who defines the program `hash`?** The player uses FNV-1a 32 over the JSON of the merged `[[program]]` table, then `|`, then `started_at`. The writer (P2) must make the same hash, or both tracks will keep re-expanding the same program. Proposal: write this rule into contracts/README.md.
+2. **2h focus at 14:07: does it get a 16:00 station id?** P11 lists 15:00 only, but rule P6.3 ("every HH:00 inside the span") also gives 16:00. The player follows the rule. Which one is right?
+3. **A program started late.** An `HH:MM` program picked late, or auto-started after its start time, starts now: the sign-on airs now and the end stays the same. P6.2 says this for the picker; I applied it to auto start too. OK?
+4. **The header, to fit 170 columns.** With a program on air the header drops the episode title (NOW shows it) and the "off air" lamp. It also shortens the texts: "■ MEETING Sprint review · until 14:45" and "talk 0:00/4:00 this hour". OK?
+5. **E, > and C during a silence** work from any panel (and from the RUNDOWN at any time). Outside the RUNDOWN they act on the meeting on air now; on the RUNDOWN, on the picked row's meeting. OK?
