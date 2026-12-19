@@ -317,7 +317,7 @@ without reason, ready without segment, routine on a news slot, bad clock `at`, u
 with `validate.py` on mutated copies.
 
 Writer (S2), unit + fixture tests with a fake clock and `--no-llm`:
-- Expansion: default clock on a weekday 09-18 = 36 hourly + 1 daily, 17:30 daily replaces 17:30 weather, no
+- Expansion: default clock on a weekday 09-18 = 36 slots (35 hourly + the 17:30 retro, which replaces the 17:30 weather), no
   slots on Saturday, ids stable across runs; a changed clock adds/removes/supersedes only future slots.
 - Same input twice = byte-identical file, no `rev` bump on the second run (idempotent).
 - Policies: `if_news` with an empty pool waits until at-5 then `nothing_new`; `if_due` weather skips when CI
