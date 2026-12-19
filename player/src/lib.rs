@@ -25,6 +25,7 @@ pub mod playlist;
 pub mod render;
 pub mod restart;
 pub mod schedule;
+pub mod schedule_view;
 pub mod segments;
 pub mod settings;
 pub mod settings_view;

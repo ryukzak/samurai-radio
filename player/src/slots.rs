@@ -743,6 +743,23 @@ impl Desk {
     }
 }
 
+/// The next slot that may still air: the first open one whose deadline
+/// has not passed.
+pub fn next_up(desk: &Desk, utc: DateTime<Utc>) -> Option<&Slot> {
+    desk.slots()
+        .iter()
+        .filter(|s| !s.state.closed() && s.deadline() >= utc && s.anchor.is_none())
+        .min_by_key(|s| s.at)
+}
+
+/// The program clock is on unless `RADIO_SLOTS=0` (the old free
+/// schedule, an escape hatch).
+pub fn enabled_by_env() -> bool {
+    std::env::var("RADIO_SLOTS")
+        .map(|v| v != "0")
+        .unwrap_or(true)
+}
+
 /// At most `n` characters.
 pub fn cut(text: &str, n: usize) -> String {
     text.chars().take(n).collect()

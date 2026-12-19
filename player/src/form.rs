@@ -489,6 +489,32 @@ impl Form {
         FormOut::Nothing
     }
 
+    /// Sets one setting of a track (as if picked and changed here), e.g.
+    /// the player's `air_mode` from the screen's `A`. Nothing when that
+    /// tab is not ready.
+    pub fn set_setting(&mut self, track: &str, key: &str, value: SettingValue) -> FormOut {
+        let Some(t) = self.tabs.iter().position(|t| t.track == track) else {
+            return FormOut::Nothing;
+        };
+        let Source::Ready { descriptor, .. } = &self.tabs[t].source else {
+            return FormOut::Nothing;
+        };
+        let order = descriptor.screen_order();
+        let Some(row) = order
+            .iter()
+            .position(|&i| descriptor.settings[i].key == key)
+        else {
+            return FormOut::Nothing;
+        };
+        let (tab, at) = (self.tab, self.row);
+        self.tab = t;
+        self.row = row;
+        let out = self.save(Some(value));
+        self.tab = tab;
+        self.row = at;
+        out
+    }
+
     /// Opens tab `i` (a click on it). Ignored while typing.
     pub fn select_tab(&mut self, i: usize) {
         if self.editing.is_none() && i < self.tabs.len() && i != self.tab {
