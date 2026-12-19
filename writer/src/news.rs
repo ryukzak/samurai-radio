@@ -130,6 +130,35 @@ impl Default for Gen {
 }
 
 impl Gen {
+    /// R5: the one way to build a generator: the `[writer]` settings applied. `offline`
+    /// (--offline): templates and no `gh`; otherwise templates only when the settings say so
+    /// ([`WatchSettings::template_reason`](crate::settings::WatchSettings::template_reason)).
+    /// The caller sets what is its own: recent transcripts, the cancel flag, the length.
+    pub fn from_settings(s: &crate::settings::WatchSettings, offline: bool) -> Gen {
+        let offline_reason = if offline {
+            Some("offline".to_string())
+        } else {
+            s.template_reason()
+        };
+        Gen {
+            offline: offline_reason.is_some(),
+            llms: if offline_reason.is_none() {
+                s.llms()
+            } else {
+                vec![]
+            },
+            offline_reason,
+            recent: vec![],
+            cancel: None,
+            target_seconds: None,
+            languages: s.languages.clone(),
+            phrase_chance: s.phrase_chance,
+            breaking_score: s.breaking_score,
+            relative_hours: s.relative_hours,
+            people: crate::people::Namer::new(s.people.clone(), !offline),
+        }
+    }
+
     /// The writing-time clock for when-words (local time zone).
     pub fn clock(&self, now: DateTime<Utc>) -> Clock {
         Clock::local(now, self.relative_hours)
@@ -329,7 +358,8 @@ pub struct Judged {
 }
 
 /// Judge one model reply: split the JSON and the phrase line, refuse meta talk, sanitize to the
-/// length, check the required strings, clean the headline, and check the phrase.
+/// length, check the required strings, say numbers in words and tidy doubled punctuation (L3),
+/// clean the headline, and check the phrase.
 pub fn judge(raw: &str, target_seconds: f64, phrase: Option<Pick>, required: &[&str]) -> Judged {
     let (words, raw_title) = llm::split_reply(raw);
     let (body, said) = lang::split_phrase(&words);
@@ -345,7 +375,11 @@ pub fn judge(raw: &str, target_seconds: f64, phrase: Option<Pick>, required: &[&
         return j;
     }
     let t = match speak::sanitize(&body, target_seconds) {
-        Some(t) if required.iter().all(|r| t.contains(r)) => t,
+        // L3: numbers in words and single punctuation, whoever wrote it (the required strings
+        // stay as they are).
+        Some(t) if required.iter().all(|r| t.contains(r)) => {
+            crate::numbers::tidy_punct(&crate::numbers::spell_digits(&t, required))
+        }
         Some(_) => {
             j.words = Err(Unusable::Required);
             return j;
@@ -722,5 +756,24 @@ mod words_tests {
         let w = gen_with(vec![local]).text("p", 20.0, "T.".into(), None, &[]);
         assert_eq!(w.origin, Origin::Local);
         assert_eq!(words_note(w.origin, None), "words: local");
+    }
+}
+
+#[cfg(test)]
+mod judge_tests {
+    use super::*;
+
+    /// L3: a model's digits are read out in words and doubled punctuation is made single, while
+    /// a required string keeps its digits.
+    #[test]
+    fn numbers_in_words_and_single_punctuation() {
+        let raw = r#"{"text": "Flash! Version 0.3.1 of the writer landed at 7:30 for Room 101, with 3 fixes!. Back to the music!!", "title": "Writer 0.3.1"}"#;
+        let j = judge(raw, 20.0, None, &["Room 101"]);
+        let w = j.words.unwrap();
+        assert_eq!(
+            w,
+            "Flash! Version zero point three point one of the writer landed at seven thirty for Room 101, with three fixes! Back to the music!"
+        );
+        assert!(!crate::numbers::has_digits(&w, &["Room 101"]));
     }
 }

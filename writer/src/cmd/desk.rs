@@ -1,7 +1,8 @@
-//! W3 command handlers for the Writer desk: `sources`, `inbox mark`, `git-news --from`,
-//! `regenerate` (kept out of main.rs so the track's other branches merge cleanly).
+//! The Writer desk's commands: W1 `kinds` and `measure`; W3 `sources`, `inbox mark`,
+//! `git-news --from` and `regenerate`.
 
-use super::{WordsFlags, parse_now, report};
+use super::words::{WordsFlags, report};
+use super::{parse_now, read_text};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Duration, Utc};
 use clap::{ArgGroup, Args, Subcommand};
@@ -11,6 +12,25 @@ use radio_writer::sources::{self, Filter, ItemsFile};
 use std::path::{Path, PathBuf};
 
 const KINDS: [&str; 4] = ["routine", "news", "breaking", "retro"];
+
+#[derive(Args)]
+pub struct MeasureFlags {
+    /// The text from a file ("-" = stdin).
+    #[arg(long, conflicts_with_all = ["text", "constants"])]
+    text_file: Option<PathBuf>,
+    /// The text itself.
+    #[arg(long, conflicts_with = "constants")]
+    text: Option<String>,
+    /// Compare with this length (adds target_seconds, over_by, fits).
+    #[arg(long)]
+    target_seconds: Option<f64>,
+    /// Print the constants (words_per_second, min/max seconds) instead.
+    #[arg(long)]
+    constants: bool,
+    /// One `{"event":"done", ...}` JSON line (default: a short human line).
+    #[arg(long)]
+    pub json: bool,
+}
 
 #[derive(Args)]
 pub struct SourcesFlags {
@@ -342,5 +362,46 @@ pub fn regenerate(home: &Path, f: RegenFlags) -> Result<()> {
         &[m],
         serde_json::json!({"replaces": old["id"], "items": ids}),
     );
+    Ok(())
+}
+
+/// W1 `kinds`: what the writer can make (one `done` line).
+pub fn kinds(home: &Path) {
+    let s = radio_writer::settings::load(home);
+    progress::init(true);
+    progress::done(radio_writer::desk::kinds(&s));
+}
+
+/// W1 `measure`: how long a text reads on air, or the constants.
+pub fn measure(f: MeasureFlags) -> Result<()> {
+    let v = if f.constants {
+        radio_writer::desk::constants()
+    } else {
+        let t = match (f.text, f.text_file) {
+            (Some(t), _) => t,
+            (None, Some(p)) => read_text(&p)?,
+            (None, None) => {
+                anyhow::bail!("measure: give --text-file PATH|-, --text or --constants")
+            }
+        };
+        radio_writer::desk::measure(&t, f.target_seconds)
+    };
+    if f.json {
+        progress::done(v);
+    } else if f.constants {
+        println!("{v}");
+    } else {
+        println!(
+            "{} words, ~{} s at {} words/s{}",
+            v["words"],
+            v["seconds"],
+            v["words_per_second"],
+            match v.get("over_by").and_then(|o| o.as_f64()) {
+                Some(o) if o > 0.0 => format!(", {o} s over the target"),
+                Some(_) => ", fits the target".into(),
+                None => String::new(),
+            }
+        );
+    }
     Ok(())
 }

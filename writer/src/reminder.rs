@@ -58,41 +58,14 @@ pub struct ReminderScript {
     /// Short human title for the studio; never read on air.
     pub title: String,
     pub origin: &'static str,
+    /// L3: the local model that wrote the words (script v1 `model`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
-const NUMBERS: [&str; 20] = [
-    "zero",
-    "one",
-    "two",
-    "three",
-    "four",
-    "five",
-    "six",
-    "seven",
-    "eight",
-    "nine",
-    "ten",
-    "eleven",
-    "twelve",
-    "thirteen",
-    "fourteen",
-    "fifteen",
-    "sixteen",
-    "seventeen",
-    "eighteen",
-    "nineteen",
-];
-const TENS: [&str; 10] = [
-    "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
-];
-
+/// L3: one number-words helper for the writer ([`crate::numbers`]).
 fn number(n: u32) -> String {
-    match n {
-        0..=19 => NUMBERS[n as usize].into(),
-        20..=99 if n.is_multiple_of(10) => TENS[(n / 10) as usize].into(),
-        20..=99 => format!("{}-{}", TENS[(n / 10) as usize], NUMBERS[(n % 10) as usize]),
-        _ => n.to_string(),
-    }
+    crate::numbers::cardinal(n as u64)
 }
 
 /// "in five minutes", "in a quarter of an hour", "any moment now".
@@ -254,6 +227,7 @@ pub fn script(
         },
         title,
         origin: w.origin.as_str(),
+        model: w.origin.model(),
     };
     (rs, w.byline())
 }

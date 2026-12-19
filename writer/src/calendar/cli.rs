@@ -362,15 +362,8 @@ pub fn reminder_cmd(home: &Path, a: ReminderArgs) -> Result<()> {
         return Ok(());
     }
     let s = wc.settings;
-    let offline = a.offline || s.template_reason().is_some();
-    let g = Gen {
-        offline,
-        llms: if offline { vec![] } else { s.llms() },
-        recent: crate::watch::recent_aired(home, crate::watch::RECENT_AIRED),
-        languages: s.languages.clone(),
-        relative_hours: s.relative_hours,
-        ..Default::default()
-    };
+    let mut g = Gen::from_settings(&s, a.offline);
+    g.recent = crate::watch::recent_aired(home, crate::watch::RECENT_AIRED);
     let (rs, b) = crate::reminder::script(&g, u, now, plan::system_local);
     let path = crate::reminder::write(&out_dir, &rs)?;
     if to_spool {

@@ -1,170 +1,175 @@
-# Writer track: checkpoint L2 "Local model eval"
+# Writer track: checkpoint L3 "Local model, production-ready"
 
-Branch `track/w-lane`, after R4. Only `writer/` changed. **The default backend is still `claude`.**
-(R4's checkpoint: `git show ac12dbf:writer/CHECKPOINT.md`.)
+Branch `track/w-lane`, after R5. Only `writer/` changed. **The default backend is still `claude`.**
+(L2's checkpoint: `git show 16a97f1:writer/CHECKPOINT.md`.)
 
 ## Try it
 
 ```
-cd writer && make demo-llm-eval        # local Qwen3-4B vs the signed-in claude, 33 cases x 3 runs, ~7 min, silent
-cd writer && make demo-llm-eval QUICK=1                       # one run per case
-cd writer && make demo-llm-eval BACKENDS=local:qwen3-1.7b,local:qwen3-4b,claude   # needs fetch_llm.sh qwen3-1.7b
-cd writer && make test-local           # the real-model tests (ignored in cargo test), one at a time
-cd writer && make demo-l1 LOCAL=1      # the L1 demo, now with Qwen3-4B
+cd writer && make demo-l3              # models, doctor, the eval fixes, the eval once per case (~4 min, silent)
+cd writer && make demo-l3 STATION=1    # + the full-station run with the real voice, twice (~12 min more, silent)
+cd ~/.samurai-radio/llm-ab && mpv --no-video pair-*.wav   # the blind A/B (L4): already made, see below
 ```
-
-The report is `writer/out/llm-eval.md`, and every run is in `writer/out/llm-eval.json`.
-`writer/out/` is gitignored.
-
-## Result (real run, Apple M2 Pro 16 GB, 297 runs in 427 s)
-
-| backend | runs | rubric pass | template fallback | median s | p90 s | max s | gen tok/s | load s | model process peak / after reply MB | checks failed | digits read out |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| local:qwen3-1.7b | 99 | 88.9% | 4.0% | 1.4 | 1.9 | 4.3 | 67.1 | 2.8 | 4898 / 3568 | lost 6, required 4, phrase 1 | 38 |
-| **local:qwen3-4b** | 99 | **100.0%** | **0.0%** | **2.8** | 3.9 | 6.7 | 43.7 | 3.2 | 5458 / 1531 | - | 27 |
-| claude | 99 | 100.0% | 0.0% | 3.0 | 5.7 | 14.2 | - | - | - | - | 0 |
-
-Pass bar from the plan: at least 95% rubric, template fallback within 2 points of Claude, median
-latency under 20 s.
-- **qwen3-4b: PASS** (100%, +0.0 points, 2.8 s).
-- **qwen3-1.7b: FAIL** (88.9%, +4.0 points).
-  - The time check said "Half past seven", so the required "half past seven" check failed.
-  - It dropped the credited name (Alice) in desk roundups.
-  - One Russian phrase was broken ("Держите себя в check!").
-
-A second identical run gave the same numbers: each model runs in a fresh child, and the sampler
-seed is fixed.
-
-The writer process itself stays at 16 to 18 MB RSS. The model lives in its child, which peaks at
-4.7 to 6.1 GB while loading (mistral.rs makes load-time copies) and holds 0.8 to 4.2 GB after a
-reply. The child exits when idle, and all of that memory goes back.
-
-**Recommendation: Qwen3-4B-Instruct-2507 Q4_K_M.** It is now the default `model` (the default
-*backend* is unchanged). I deleted the 1.7B file (1.75 GB). `scripts/fetch_llm.sh qwen3-1.7b`
-still fetches it as a low-RAM option. Free disk: 13 GB at the start, 15 GB now (I deleted the 7 GB
-debug target; one release build per worktree).
-
-**Quality notes the rubric does not catch** (samples are in the report):
-- The 4B model writes digits in 27 of 84 aired word runs ("version 0.3.1", "1.0.0"). The prompts
-  say to read no digits, and Claude wrote none. **Decision 2** asks whether to fix this.
-- It now and then gets a fact or a time wrong:
-  - "a little more sparkle in the voice track" (made up);
-  - a merge from yesterday afternoon called "just a few minutes ago" (demo-l1, git news);
-  - "Calm seas in the harbour" for a weather report about one repo.
-- Its polish changes the draft very little. Once it dropped a clause ("the writer now puts fresh
-  news first"). Names and links were always kept.
-- Its words are plainer and shorter than Claude's, and less 1930s.
 
 ## What was built
 
-- **Model** `scripts/fetch_llm.sh qwen3-4b`:
-  - source: `unsloth/Qwen3-4B-Instruct-2507-GGUF` at revision
-    `a06e946bb6b655725eafa393f4a9745d460374c9` (Qwen publishes no GGUF of the 2507 release);
-  - file: `Qwen3-4B-Instruct-2507-Q4_K_M.gguf`, 2,497,281,120 bytes;
-  - sha256 `3605803b...4c67e597`, checked before the file is moved into place;
-  - it now refuses if less than 12 GB would be left free.
-- **`radio-writer llm-serve` (the plan's memory recommendation)**:
-  - `Local` runs the model in a child `radio-writer llm-serve --idle-secs N`, with one JSON
-    request and one JSON answer per line.
-  - The child loads the model on its first request. It exits after `idle_unload_secs` without a
-    request (0 = after each reply), or when the writer goes away (stdin closes).
-  - The writer never maps the model.
-  - In-process mode is used only when the binary is not `radio-writer` (library tests) or when
-    `RADIO_WRITER_LLM_INPROC=1` is set.
-  - Measured in-process with the 4B model: about 2.15 GB stays resident after an unload. With the
-    child, the test checks that the process is gone and its RSS is 0.
-- **L1 issues fixed**:
-  - **PHRASE leak:** `lang::split_phrase` now also splits an upper-case `PHRASE:` in the middle of
-    a line. Also, a constrained model gets the phrase as its own schema field (`Reply::WordsPhrase`
-    = `{text, title, phrase}`). `split_reply` turns it back into the `PHRASE:` line, and removes a
-    copy of the phrase from the end of the text. Without its own field, the 4B model left the
-    phrase out every time.
-  - **Headline truncation:**
-    - The schema's `maxLength: 60` made llguidance stop the title in the middle of a word. The
-      schema bound is now 120, and `headline::clean` cuts at a word boundary as before.
-    - A reply cut off at `max_tokens` is now an error, so the template airs instead of half a
-      bulletin.
-    - `x-guidance: whitespace_flexible = false` was needed. Without it, a model that wanted to stop
-      before a required key padded `\r  \r ...` up to max_tokens.
-  - **Concurrent replies ("channel closed"):** one reply at a time. The child slot and the
-    in-process `RUN` lock are held for the whole reply, and the idle reaper skips while a reply
-    runs. `concurrent_replies_take_turns` runs 3 threads in each mode, and all succeed.
-  - **Timeout covers load:** the deadline starts at the call. It covers waiting for the slot,
-    starting the child, the model load and generation. On timeout or cancel the child is killed.
-    `the_timeout_covers_the_load`: a cold child with a 1 s budget errors in under 4 s and is gone.
-  - **demo temp dir:** `demo_l1.sh` removes its directory on exit (trap) and keeps its stats in
-    `out/l1-stats.txt`. I removed 2 stale `radio-l1.*` directories left by L1.
-  - **Ignored tests serialized:** a lock in `tests/local_llm.rs`, plus `make test-local` with
-    `--test-threads=1`.
-- **`radio-writer eval`** (`src/eval.rs`, cases in `eval/cases.json`, built in):
-  - **33 frozen cases:**
-    - every generator's R0 golden prompt: git news and breaking, back-on-air singles and roundup,
-      the desk bulletin and its regeneration, retro day and week, intro, closing, station id,
-      time check, weather, and the calendar reminder;
-    - with and without ru/es phrases (the phrase request is added exactly as `Gen::text` adds it);
-    - 5 polish drafts.
-  - **Rubric:** the station's own checks. `Gen::check` became `news::judge` (same checks, same
-    messages), so the eval measures what airs. The checks are:
-    - the backend answered;
-    - meta_talk;
-    - sanitize;
-    - required strings;
-    - headline (kept by `headline::clean`, and at most 60 characters as asked);
-    - phrase (usable, and no `PHRASE:` left in the words);
-    - lost facts (the case's credited names; for polish, `polish::lost`).
-  - **Fallback:** what would air the template.
-  - **Also reported:** latency, load time, tok/s, the child's peak and after-reply RSS, the
-    writer's own peak RSS, pass and fail counts by kind, every failure with its text, and a seed-1
-    sample of each case from each backend.
-  - **Runs:** claude runs in a thread beside the local models. Each local model gets a fresh
-    child, which is stopped afterwards.
-  - mistral.rs 0.8.1 has no per-request seed, so the "seeds" are 3 runs from a child whose
-    sampler is seeded once.
+- **`radio-writer models`** (`src/llm/models.rs`):
+  - `models` / `models list`: each pinned model, with its size, source and state (missing, wrong
+    size, present, sha256 ok, sha256 mismatch), and the free disk.
+  - `models verify [NAME]`: hashes the files now.
+  - `models download NAME`:
+    - the pinned Hugging Face revision;
+    - a size line, and the free disk before;
+    - refuses when less than 12 GB would be left free;
+    - resumes a `.part` file;
+    - checks the sha256 before it moves the file into place.
+  - A verified file gets a `<file>.sha256` stamp (hash, size, mtime), so `doctor` and `models`
+    do not hash 2.5 GB every time. A changed file is hashed again.
+  - The pins moved from `scripts/fetch_llm.sh` into Rust. The script now only calls
+    `radio-writer models download`.
+- **`radio-writer doctor`**: one line each for:
+  - the config;
+  - the words chain ("local, claude (then the templates)");
+  - the claude CLI;
+  - **the local model**: its name, its role (backend, fallback or not used), the file, whether
+    the sha256 is ok, and the fix (`radio-writer models download NAME`);
+  - the watch worker's status.
+
+  It exits 1 when something the configured chain needs is missing.
+- **Lazy load, unload when idle, and memory.** The watch worker loads the model only through the
+  `llm-serve` child, on the first local reply. The writer stays at 7 MB, and the model lives in the
+  child. The child exits:
+  - after `idle_unload_secs` (default 300 s);
+  - **new:** at once while idle, when the Mac has less than `unload_below_free_pct` of its memory
+    free (new key in `[writer.llm]`, default 30 %, 0 = off; it reads `kern.memorystatus_level`,
+    the number `memory_pressure` prints).
+
+  The voice uses up to 9-10 GB while it renders. Without this rule the swap traffic was 6-8 times
+  the baseline (see the table below). The model loads again in about 4 s from the page cache.
+- **Eval findings fixed:**
+  - **Numbers are spoken words.** `src/numbers.rs` handles:
+    - versions: "version zero point three point one", "one point oh point oh";
+    - times: "seven thirty", "ten o'clock";
+    - decimals, ordinals, percent, thousands, years ("twenty twenty-six");
+    - digits glued to a name: "Qwen three".
+
+    It runs on every model reply that airs: `news::judge` (all generators) and polish
+    (`polish::aired`). Required strings, and the draft's names and links, keep their digits.
+    The reminder's number words now come from the same helper.
+  - **Doubled punctuation** is made single, both in the words and in the phrase: "!." becomes
+    "!", "?!." becomes "?!", ".." becomes ".", ",." becomes ".". An ellipsis stays.
+  - **Unnatural ru/es phrases** are refused by `lang::clean_phrase`, and a vetted phrase airs
+    instead. Refused:
+    - "Хорошо делается" and any "хорошо/отлично + -ается/-ется" verb;
+    - calques: "держите себя", "продолжайте хорошую", "счастливого кодирования / дня",
+      "имейте ...", "buen hecho", "mantengan el buen trabajo", "feliz codificación",
+      "ten un buen día", "buena trabajo";
+    - a repeated word, or a lower-case start.
+
+    Every vetted phrase still passes.
+  - **Rubric check `digits`** (eval, both backends): the aired words keep no digit. It is part of
+    the pass bar, and the report column is "digits left (want 0)".
+- **Origin and model:** local words get `origin: local`, polish gets `local-polish`, and the new
+  `model` field (contract v1 already allows it) is the lower-case file stem, e.g.
+  `qwen3-4b-instruct-2507-q4_k_m`. It is set on:
+  - scripts, by `label`;
+  - desk scripts, by `compose::write`;
+  - reminders;
+  - the polish `--json` done line.
+
+  Claude and template scripts carry no `model`.
+- **Blind A/B kit for L4** (`make llm-ab`, `llm_ab.sh`, `radio-writer eval --ab-scripts DIR`):
+  - **10 cases:** news, breaking, roundup, retro, routine closing, reminder, polish, one Russian
+    phrase, one Spanish phrase, merge news.
+  - Each case is written by local:qwen3-4b and by claude, as it would air. A reply that fails the
+    station's checks is asked again, up to 3 times; all 20 passed on the first try.
+  - Each text is voiced with `radio-voice render`, station voice B.
+  - The pairs are shuffled at random into `~/.samurai-radio/llm-ab/pair-NN-A.wav` and `-B.wav`.
+  - `.key.csv` (mode 600) says who is A.
+  - `README.md` says how to listen, with the texts per letter below a line.
+  - The work is resumable (`OUT/.work`, removed when the kit is done).
 
 ## How it was tested (real output)
 
-- `make demo-llm-eval BACKENDS=local:qwen3-1.7b,local:qwen3-4b,claude`: the table above.
-- `make test-local` (4B), 6 of 6 pass:
+- `cargo test --release`: all pass. That is 123 lib tests (plus 2 ignored), with new tests for:
+  - numbers;
+  - judge (digits and punctuation, a required "Room 101" kept);
+  - unnatural phrases;
+  - models: the stamp, a wrong size, a bad hash, refusing under the disk floor;
+  - the `model` label;
+  - the memory reading.
+
+  All integration tests pass, `golden` included: the goldens are byte-identical.
+- The ignored tests:
+  - `downloads_and_resumes_a_small_pinned_file` (network) passes. It is the real HF download of a
+    pinned 11 KB file: a fresh fetch, then a resume from a cut `.part`, both checked by sha256.
+  - `make test-local`: 6 of 6 pass with the new child flags. The child loads in 3.15 s.
+- `cargo clippy --release --all-targets -D warnings` and `cargo fmt` are clean. shellcheck is
+  clean on the new scripts.
+- `make demo-l3` (output trimmed):
   ```
-  loads_lazily...: first reply (with load) 3.44 s, second 1.06 s; RSS loaded 6015 MB, after unload 2152 MB
-  repeated_load_and_unload: RSS after each unload: [2164, 2166, 2169, 2171, 2171, 2171] MB
-  the_child_answers...: child pid 78095: load 3.35 s, RSS 1006 MB (peak 4691 MB); writer RSS 2171 -> 513 MB
-  concurrent_replies_take_turns ok; the_timeout_covers_the_load ok; a_cancel_ends_the_reply ok
+  qwen3-4b    sha256 ok     2.33 GiB (2497281120 bytes), unsloth/Qwen3-4B-Instruct-2507-GGUF@a06e946b
+  ok    local model    qwen3-4b: backend; ~/.samurai-radio/models/llm/Qwen3-4B-Instruct-2507-Q4_K_M.gguf sha256 ok
+  | local:qwen3-4b | 33 | 100.0% | 0.0% | 4.9 s | ... | digits left 0 |
+  | claude         | 33 |  97.0% | 0.0% | 3.0 s | ... | headline 1 | digits left 0 |
+  local:qwen3-4b: PASS (...; digits left in aired words: 0 (want 0))
   ```
-- A real one-shot `routine intro` with `backend = "local"`:
-  - writer: maximum RSS 16.7 MB, peak footprint 5 MB;
-  - child: load 2.29 s, reply 2.09 s at 46 tok/s, peak 6134 MB;
-  - script: `origin: local`, and validate.py reports 0 errors.
-- `make demo-l1 LOCAL=1` (4B):
-  - 20 of 20 replies are valid JSON, and all 16 scripts kept the local words;
-  - load median 2.09 s, 43.9 tok/s, mean reply 3.38 s;
-  - validate.py reports 0 errors.
-  - The first load of the 4B model ever took 38 s (Metal kernels compile once, then they are
-    cached).
-- `cargo test --release`: all pass:
-  - 110 lib tests, including new tests for eval, split_phrase, split_reply and the schema;
-  - all integration tests, including `golden`. The goldens are byte-identical: Claude's prompts
-    are unchanged.
-- `cargo clippy --release --all-targets -D warnings` is clean, both with the default features and
-  with `--no-default-features --features calendar`. `cargo fmt` is clean, and shellcheck is clean.
+  An earlier run the same day: local 100 % at 2.8 s, claude 100 %, digits 0 and 0.
+  - Local versions now read "Version one point zero point zero is live". At L2, 27 of 84 local
+    texts had digits.
+  - Local phrases: "Удачи вам, друзья!", "¡Ánimo, equipo!", "Хорошего дня, товарищи!",
+    "¡Buena suerte, equipo!".
+- **Full-station runs** (`demo_l3_station.sh`):
+  - Each run has the writer watch on a throwaway repo, with 4 merges 50 s apart plus the intro
+    (5 jingles); `radio-voice watch` with the real voice B; and the player headless with
+    `--ao null` on a test tone.
+  - Each run is 300 s, with memory sampled every ~2 s (footprint and `memory_pressure`). The
+    swap counts come from `vm_stat`.
+  - Other agents' jobs were running on this Mac at the same time, so read the numbers relative
+    to the baseline.
+
+  | run | lowest memory free | peak footprint: voice / llm child | swapins / swapouts (pages) | local reply |
+  |---|---|---|---|---|
+  | template words (baseline) | 12 % | 9855 MB / - | 120,329 / 187,800 | - |
+  | local, idle 60 s, no memory rule (L2 behaviour) | 9 % | 8904 / 4867 MB (resident all along) | **922,079 / 1,162,609** | 7.6-10.7 s, 25-33 tok/s |
+  | local, idle 0 (unload after each reply) | 5 % | 9950 / 5456 MB | 241,424 / 326,408 | ~3 s + 3.6-7 s load |
+  | **local, defaults (idle 300 + unload under 30 % free)** | 10 % | 9014 / 6326 MB | **134,836 / 324,899** | 2.8-3.8 s + 3.8-4.2 s load |
+
+  - With the defaults, swapins stay at the baseline (1.1 times) and swapouts are 1.7 times the
+    baseline. There is no swap storm.
+  - The log shows the child leaving each time the voice starts a render, for example
+    `llm-serve exits (memory free 7% < 30%, idle 5 s)`.
+  - All 5 scripts are `origin: local`, `model: qwen3-4b-instruct-2507-q4_k_m`, with no digits
+    ("Studio track four is now live ... with three fixes").
+  - The voice made 5 segments, and validate.py reports 0 errors.
+- `make llm-ab`: 20 of 20 passed on the first try. The renders took 14-78 s each. The kit is 29 MB
+  in `~/.samurai-radio/llm-ab/`, and the README texts have no digits.
+- Disk: 30 GB free. I deleted `writer/target/debug` (8.3 GB); the A/B kit is 29 MB.
 
 ## Decisions needed
 
-1. **Recommend Qwen3-4B for L3**, in the `llm-serve` child with `idle_unload_secs = 300`. Its
-   load-time peak of up to 6.1 GB is brief, but it lands on top of the TTS. L3's full-station run
-   should check RAM pressure while both are loaded. **OK?**
-2. **Digits in local words.** Options:
-   - (a) a writer-side `speak` pass that spells versions and numbers out ("zero point three point
-     one"). It applies to every backend, so the template output and the goldens may change.
-   - (b) a local-only system-prompt line.
-   - (c) leave it to the voice.
+1. **The L4 blind A/B** (yours). The listen command:
+   ```
+   cd ~/.samurai-radio/llm-ab && mpv --no-video pair-*.wav
+   ```
+   Vote A, B or same per pair, then open `.key.csv`. `README.md` has the texts.
+2. **Memory defaults:** keep the model 300 s, but give it up at once while idle when memory free
+   is under 30 % (the voice rendering). **OK?** The alternative is idle 0, which reloads for every
+   jingle (about 4 s): fewer swapins than no rule, but more than the 30 % rule.
+3. **Digits in template words.** Templates are untouched, so the template airs "The studio 4
+   track was merged" (from the branch `track/studio-4`), and the voice reads the digit. Running
+   `numbers::spell_digits` over the templates would change their texts. The plan lists template
+   texts as "do not change", so I left them. **Spell them out too?** Git news ids come from the
+   event (`git-merge-<hash>`). I have not checked whether anything else keys on a template's text.
+4. **Proposal for packaging (not my folder):** `samurai-radio doctor` could print the
+   `radio-writer doctor` "local model" line.
+5. **Claude's `model`:** left out. The CLI picks the model, and the envelope's `modelUsage` could
+   fill it in if you want.
 
-   I recommend **(a)** in L3.
-3. **Polish on local?** It keeps names and links, but it changes little and once dropped a clause.
-   I recommend **keeping polish on Claude** (local as its fallback) until the L4 blind A/B.
+## Notes
 
-## Still open from L1
-
-1. **cargo-deny licenses** (root `deny.toml`, per-crate exceptions for mistral.rs deps): please
-   confirm.
-2. **`local-llm` on by default on macOS** (+60 MB binary, +90 s clean build), or opt-in until L4?
+- The headless player played the music but aired none of the 5 segments in these runs. I did not
+  look into why; its help lists jingle airing under `--air-test` only. The run measures the
+  writer, the voice and memory. The player's own footprint is 2 MB; mpv is a separate process and is not counted.
+- Still open from L1/L2: the cargo-deny license exceptions, and whether `local-llm` stays on by
+  default on macOS (+60 MB binary).

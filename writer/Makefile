@@ -10,7 +10,7 @@ FIXTURE_REPOS := HealthSamurai/hyper-fhir-studio,HealthSamurai/aidbox-docs,Healt
 # worktree too).
 NEWS_REPO ?= $(abspath $(shell git rev-parse --path-format=absolute --git-common-dir)/..)
 
-.PHONY: build test demo-l0 demo-l1 demo-llm-eval test-local demo-r4 demo-t3e demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b fixtures clean demo-cal demo-w3
+.PHONY: build test demo-l0 demo-l1 demo-l3 llm-ab demo-llm-eval test-local demo-r4 demo-t3e demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b fixtures clean demo-cal demo-w3
 build:
 	cargo build --release --quiet
 	@# CAL: bind the embedded Info.plist (calendar usage text) to an ad-hoc signature (macOS).
@@ -45,7 +45,7 @@ demo-l0: build
 
 # L1 spike: the local backend (GGUF, mistral.rs on Metal, JSON-schema constrained).
 # Offline and quick by default; LOCAL=1 runs 20 generations by the model with measurements
-# (needs scripts/fetch_llm.sh qwen3-4b first: 2.5 GB into ~/.samurai-radio/models/llm/;
+# (needs radio-writer models download qwen3-4b first: 2.5 GB into ~/.samurai-radio/models/llm/;
 # MODEL=qwen3-1.7b for the L1 model).
 demo-l1: build
 	caffeinate -i ./demo_l1.sh $(abspath $(BIN)) $(LOCAL) $(MODEL)
@@ -53,11 +53,26 @@ demo-l1: build
 # L2: `radio-writer eval`: the local models present (Qwen3-4B; Qwen3-1.7B if fetched), each in its llm-serve child, against
 # the signed-in claude on 33 frozen cases x 3 runs, judged by the station's own checks, with
 # latency and memory; the plan's pass bar per local model. Writes out/llm-eval.md (+ .json) and
-# prints the summary. Silent (no audio), ~15 min. Needs both models (scripts/fetch_llm.sh
+# prints the summary. Silent (no audio), ~15 min. Needs both models (radio-writer models download
 # qwen3-1.7b / qwen3-4b); a missing model or claude is left out. QUICK=1: one run per case.
 # BACKENDS=... overrides the list (e.g. BACKENDS=local:qwen3-4b,claude).
 demo-llm-eval: build
 	caffeinate -i ./demo_llm_eval.sh $(abspath $(BIN)) "$(QUICK)" "$(BACKENDS)"
+
+# L3: the local model production-ready (default backend unchanged): models (pinned, sha256),
+# doctor, the eval fixes (numbers in words, punctuation, ru/es phrases; `digits` in the rubric)
+# and the eval once per case, local vs claude (~5 min, silent). STATION=1 adds the full-station
+# run with the real voice, template baseline then local, measuring memory pressure (~15 min more,
+# silent: mpv --ao=null).
+demo-l3: build
+	./demo_l3.sh $(abspath $(BIN)) "$(STATION)"
+
+# L3 (for the L4 decision): the blind A/B kit: 10 cases by the local model and by claude, voiced
+# with the real voice (station voice B), shuffled into ~/.samurai-radio/llm-ab/pair-NN-A|B.wav,
+# hidden key .key.csv, README with the texts. Nothing plays; prints the listen command (~25 min).
+VOICE_BIN ?= $(abspath $(dir $(shell git rev-parse --path-format=absolute --git-common-dir)))/voice/target/release/radio-voice
+llm-ab: build
+	caffeinate -i ./llm_ab.sh $(abspath $(BIN)) $(VOICE_BIN)
 
 # The real-model tests (ignored in `cargo test`), one at a time. MODEL=qwen3-4b picks the model.
 test-local:

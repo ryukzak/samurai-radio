@@ -1,7 +1,7 @@
 //! L1/L2: the `local` backend, a model on this Mac (mistral.rs, GGUF on Metal).
 //!
 //! - **Which model:** `[writer.llm] model`: empty or a known name = a file in
-//!   `$RADIO_HOME/models/llm/` (downloaded by `scripts/fetch_llm.sh`); a path to a `.gguf` = that
+//!   `$RADIO_HOME/models/llm/` (downloaded by `radio-writer models download`); a path to a `.gguf` = that
 //!   file. The model directory follows `$RADIO_HOME` (not `--home`): models are big and shared.
 //! - **In a short-lived child process (L2):** the writer runs `radio-writer llm-serve`, which
 //!   loads the model on its first request and exits after `idle_unload_secs` without one (0:
@@ -30,10 +30,13 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+/// Whether this build has the local model (feature `local-llm` on macOS).
+pub const BUILT: bool = imp::BUILT;
+
 /// The recommended model (L2 eval: Qwen3-4B passes the pass bar, 1.7B does not).
 pub const DEFAULT_MODEL: &str = "qwen3-4b";
 
-/// Known model names and their files in `$RADIO_HOME/models/llm/` (`scripts/fetch_llm.sh NAME`).
+/// Known model names and their files in `$RADIO_HOME/models/llm/` (`radio-writer models download NAME`).
 pub const MODELS: &[(&str, &str)] = &[
     ("qwen3-1.7b", "Qwen3-1.7B-Q8_0.gguf"),
     ("qwen3-4b", "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"),
@@ -61,6 +64,26 @@ pub fn model_path(model: &str) -> Result<PathBuf, String> {
         .join("models")
         .join("llm")
         .join(file))
+}
+
+/// The model's name as scripts record it (script v1 `model`): the lower-case file stem, e.g.
+/// `qwen3-4b-instruct-2507-q4_k_m`; the configured name when it is not a known one.
+pub fn model_label(model: &str) -> String {
+    match model_path(model) {
+        Ok(p) => p
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_lowercase())
+            .unwrap_or_else(|| model.trim().to_lowercase()),
+        Err(_) => model.trim().to_lowercase(),
+    }
+}
+
+static LAST_MODEL: Mutex<Option<String>> = Mutex::new(None);
+
+/// The model of the last local reply in this process ([`model_label`]): what a script written
+/// with `origin: local` records as its `model`.
+pub fn last_model() -> Option<String> {
+    LAST_MODEL.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// Where the model runs.
@@ -128,6 +151,7 @@ impl Llm for Local {
         prompt: &str,
         cancel: Option<&AtomicBool>,
     ) -> Result<String> {
+        *LAST_MODEL.lock().unwrap_or_else(|e| e.into_inner()) = Some(model_label(&self.cfg.model));
         let ask = Ask {
             shape: match shape {
                 Reply::Words => "words".into(),
@@ -276,9 +300,10 @@ mod child {
         s.is_some()
     }
 
-    fn spawn(bin: &PathBuf, idle: u64) -> Result<Server> {
+    fn spawn(bin: &PathBuf, idle: u64, low: u32) -> Result<Server> {
         let mut child = Command::new(bin)
             .args(["llm-serve", "--idle-secs", &idle.max(1).to_string()])
+            .args(["--exit-below-free-pct", &low.to_string()])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -363,7 +388,7 @@ mod child {
         for attempt in 0..2 {
             if slot.is_none() {
                 let t = Instant::now();
-                *slot = Some(spawn(bin, cfg.idle_unload_secs)?);
+                *slot = Some(spawn(bin, cfg.idle_unload_secs, cfg.unload_below_free_pct)?);
                 spawn_secs = Some(t.elapsed().as_secs_f64());
             }
             let s = slot.as_mut().expect("spawned");
@@ -421,7 +446,7 @@ mod child {
 /// `radio-writer llm-serve`: the model's process. Reads one JSON [`Ask`] per stdin line, answers
 /// one JSON line `{"ok", "text" | "error", "stats"}` on stdout, and exits after `idle` without a
 /// request (or when stdin closes: the writer went away). The model loads on the first request.
-pub fn serve(idle: Duration) -> Result<()> {
+pub fn serve(idle: Duration, low_free_pct: u32) -> Result<()> {
     use std::io::{BufRead, Write};
     use std::sync::mpsc::{RecvTimeoutError, channel};
     let (tx, rx) = channel::<String>();
@@ -434,14 +459,36 @@ pub fn serve(idle: Duration) -> Result<()> {
         }
     });
     let mut out = std::io::stdout().lock();
+    let mut last = std::time::Instant::now();
     loop {
-        let line = match rx.recv_timeout(idle) {
+        // L3: wake every second while idle: exit after `idle`, or at once when the Mac runs
+        // low on memory (the voice is rendering): the model loads again in a few seconds from
+        // the page cache, swapping costs far more.
+        let wait = idle
+            .saturating_sub(last.elapsed())
+            .min(Duration::from_secs(1));
+        let line = match rx.recv_timeout(wait) {
             Ok(l) => l,
             Err(RecvTimeoutError::Timeout) => {
-                if stats_on() {
-                    eprintln!("local-llm: llm-serve exits (idle {} s)", idle.as_secs());
+                if last.elapsed() >= idle {
+                    if stats_on() {
+                        eprintln!("local-llm: llm-serve exits (idle {} s)", idle.as_secs());
+                    }
+                    return Ok(());
                 }
-                return Ok(());
+                if low_free_pct > 0
+                    && let Some(free) = memory_free_pct()
+                    && free < low_free_pct
+                {
+                    if stats_on() {
+                        eprintln!(
+                            "local-llm: llm-serve exits (memory free {free}% < {low_free_pct}%, idle {} s)",
+                            last.elapsed().as_secs()
+                        );
+                    }
+                    return Ok(());
+                }
+                continue;
             }
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
         };
@@ -471,7 +518,31 @@ pub fn serve(idle: Duration) -> Result<()> {
         };
         writeln!(out, "{answer}")?;
         out.flush()?;
+        last = std::time::Instant::now();
     }
+}
+
+/// The system's free memory, percent (macOS `kern.memorystatus_level`, what `memory_pressure`
+/// prints as "memory free percentage"); `None` elsewhere.
+pub fn memory_free_pct() -> Option<u32> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut v: libc::c_int = 0;
+        let mut len = std::mem::size_of::<libc::c_int>();
+        // SAFETY: sysctlbyname writes at most `len` bytes into `v`; the name is NUL-terminated.
+        let r = unsafe {
+            libc::sysctlbyname(
+                c"kern.memorystatus_level".as_ptr(),
+                (&mut v as *mut libc::c_int).cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        (r == 0).then_some(v.max(0) as u32)
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
 }
 
 #[cfg(not(all(feature = "local-llm", target_os = "macos")))]
@@ -588,7 +659,7 @@ mod imp {
     ) -> Result<(Arc<Model>, Arc<tokio::runtime::Runtime>)> {
         if !path.is_file() {
             bail!(
-                "the local model file is missing: {} (run writer/scripts/fetch_llm.sh)",
+                "the local model file is missing: {} (run: radio-writer models download)",
                 path.display()
             );
         }
@@ -821,6 +892,17 @@ pub fn loaded() -> bool {
 mod tests {
     use super::*;
 
+    /// The tests that ask a `Local` take turns: [`last_model`] is process-wide.
+    static ASKING: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn memory_free_is_read_on_macos() {
+        if cfg!(target_os = "macos") {
+            let f = memory_free_pct().expect("kern.memorystatus_level");
+            assert!((1..=100).contains(&f), "{f}");
+        }
+    }
+
     #[test]
     fn model_names_and_paths() {
         let p = model_path("").unwrap();
@@ -838,6 +920,43 @@ mod tests {
         assert!(model_path("gpt-9").unwrap_err().contains("qwen3-1.7b"));
     }
 
+    /// L3: local words carry the model's name (script v1 `model`), and `origin: local`.
+    #[test]
+    fn local_words_name_their_model() {
+        let _turn = ASKING.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(model_label(""), "qwen3-4b-instruct-2507-q4_k_m");
+        assert_eq!(model_label("qwen3-1.7b"), "qwen3-1.7b-q8_0");
+        assert_eq!(model_label("/x/My-Model.gguf"), "my-model");
+        let l = Local {
+            cfg: LlmCfg {
+                model: "/nonexistent/test-model.gguf".into(),
+                ..Default::default()
+            },
+            mode: Mode::InProcess,
+        };
+        assert!(l.complete("s", "p", None).is_err());
+        assert_eq!(Origin::Local.model().as_deref(), Some("test-model"));
+        assert_eq!(Origin::Claude.model(), None);
+        let mut s = crate::script::Script::new(
+            "x",
+            "news",
+            50,
+            chrono::Utc::now(),
+            chrono::Duration::hours(1),
+            20.0,
+            "Words.".into(),
+            vec![],
+        );
+        crate::script::label(&mut s, Origin::Local, None);
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(
+            (v["origin"].as_str(), v["model"].as_str()),
+            (Some("local"), Some("test-model"))
+        );
+        crate::script::label(&mut s, Origin::Template, Some("x"));
+        assert!(serde_json::to_value(&s).unwrap().get("model").is_none());
+    }
+
     #[test]
     fn the_schemas_ask_for_text_and_title() {
         let s = Reply::Words.schema();
@@ -849,6 +968,7 @@ mod tests {
     /// The unit-test binary is not radio-writer: in-process by default.
     #[test]
     fn tests_run_the_model_in_process() {
+        let _turn = ASKING.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(Local::new(LlmCfg::default()).child_bin(), None);
         let l = Local {
             cfg: LlmCfg::default(),
@@ -861,6 +981,7 @@ mod tests {
     #[cfg(all(feature = "local-llm", target_os = "macos"))]
     #[test]
     fn a_missing_child_binary_is_an_error() {
+        let _turn = ASKING.lock().unwrap_or_else(|e| e.into_inner());
         let l = Local {
             cfg: LlmCfg::default(),
             mode: Mode::Child("/nonexistent/radio-writer".into()),
@@ -872,6 +993,7 @@ mod tests {
     #[cfg(not(all(feature = "local-llm", target_os = "macos")))]
     #[test]
     fn without_the_feature_it_is_an_error() {
+        let _turn = ASKING.lock().unwrap_or_else(|e| e.into_inner());
         let l = Local::new(LlmCfg::default());
         let e = l.complete("s", "p", None).unwrap_err().to_string();
         assert!(e.contains("local-llm"), "{e}");
