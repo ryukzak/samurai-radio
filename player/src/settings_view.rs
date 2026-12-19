@@ -14,13 +14,9 @@ use crate::form::{Form, Source};
 use crate::mouse::{self, Target, hot_line, key_parts};
 use crate::settings::{Kind, Setting, SettingValue};
 use crate::station::Station;
+use crate::style::{BOLD, dim, red};
 
-const BOLD: Modifier = Modifier::BOLD;
 const SLIDER: usize = 21;
-
-fn dim() -> Style {
-    Style::default().fg(Color::DarkGray)
-}
 
 /// `━━━━━━━●─────────────`: where `n` sits between min and max.
 pub fn slider(s: &Setting, n: f64) -> String {
@@ -64,7 +60,7 @@ pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, n
     let outer = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Double)
-        .border_style(Style::default().fg(Color::Red));
+        .border_style(red());
     let area = outer.inner(whole);
     frame.render_widget(ratatui::widgets::Clear, whole);
     frame.render_widget(outer, whole);
@@ -86,12 +82,15 @@ pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, n
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
             "SAMURAI RADIO · SETTINGS",
-            Style::default().fg(Color::Red).add_modifier(BOLD),
+            red().add_modifier(BOLD),
         )))
         .alignment(Alignment::Center),
         header,
     );
-    frame.render_widget(Paragraph::new(crate::tui::now_line(station, now)), playing);
+    frame.render_widget(
+        Paragraph::new(crate::compact_view::now_line(station, now)),
+        playing,
+    );
     draw_tabs(frame, form, tabs);
 
     let tab = form.current_tab();
@@ -139,7 +138,7 @@ pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, n
             if let Some(why) = broken {
                 lines.push(Line::from(Span::styled(
                     format!("config file unreadable, showing defaults: {why}"),
-                    Style::default().fg(Color::Red),
+                    red(),
                 )));
                 line_rows.push(None);
             }
@@ -153,10 +152,7 @@ pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, n
                 } else {
                     group
                 };
-                lines.push(Line::from(Span::styled(
-                    title,
-                    Style::default().fg(Color::Red).add_modifier(BOLD),
-                )));
+                lines.push(Line::from(Span::styled(title, red().add_modifier(BOLD))));
                 line_rows.push(None);
                 for i in list {
                     let s = &descriptor.settings[i];
@@ -200,7 +196,7 @@ pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, n
                 lines.push(Line::from(vec![
                     Span::styled(
                         "Repos",
-                        Style::default().fg(Color::Red).add_modifier(BOLD),
+                        red().add_modifier(BOLD),
                     ),
                     Span::styled(
                         "  github = GitHub news, paths = local clones (globs ok); enter edit, x remove",
@@ -252,10 +248,7 @@ pub fn draw_in(frame: &mut Frame, whole: Rect, form: &Form, station: &Station, n
                                     format!("  {ok}"),
                                     Style::default().fg(Color::Green),
                                 ),
-                                Err(why) => Span::styled(
-                                    format!("  ✗ {why}"),
-                                    Style::default().fg(Color::Red),
-                                ),
+                                Err(why) => Span::styled(format!("  ✗ {why}"), red()),
                             },
                         ],
                         (None, None) => vec![Span::styled(
@@ -487,7 +480,7 @@ mod tests {
     }
 
     fn station() -> Station {
-        crate::tui::tests::station_of(crate::tui::tests::app())
+        crate::compact_view::tests::station_of(crate::compact_view::tests::app())
     }
 
     #[test]

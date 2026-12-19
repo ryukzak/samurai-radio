@@ -21,6 +21,7 @@ use crate::kind::{Kind, KindInfo, ROUTINES};
 use crate::schedule::{self, When};
 use crate::segments::AiredRec;
 use crate::station::{Out, Station};
+use crate::status::VoiceWorker;
 use crate::timeline::{PendingRow, Progress};
 
 /// How far back the timeline and the aired marks read `aired/`.
@@ -123,7 +124,7 @@ impl Slot {
     pub fn of(when: When) -> Self {
         let said = match &when {
             When::AfterTrack => "after this track".to_string(),
-            When::At { at } => format!("at {}", at.with_timezone(&Local).format("%H:%M")),
+            When::At { at } => format!("at {}", crate::timefmt::hm(*at)),
             When::BeforeEpisode { label, .. } => format!("before {label}"),
         };
         Self { when, said }
@@ -595,6 +596,9 @@ pub struct Studio {
     last_render_s: Option<f64>,
     /// The worker's script and failure count when we last looked.
     worker_seen: Option<(Option<String>, u64)>,
+    /// The automatic voice worker as last read ([`Studio::sense_worker`],
+    /// once per [`Studio::tick`]): what the screen shows.
+    pub worker: Option<VoiceWorker>,
     /// Jingles that became voiced since the last tick (key, title).
     became_voiced: Vec<(String, String)>,
     /// Airings from `aired/` (last [`AIRED_DAYS`]), oldest first.
@@ -649,6 +653,7 @@ impl Studio {
             voice_failed: HashMap::new(),
             last_render_s: None,
             worker_seen: None,
+            worker: None,
             became_voiced: vec![],
             aired: vec![],
             aired_marks: HashMap::new(),
@@ -761,7 +766,7 @@ impl Studio {
 
     /// The voice's work for the screen: who is voicing, who waits.
     pub fn voice_queue(&self, now: Instant) -> crate::voicing::Queue {
-        let worker = self.voice_worker();
+        let worker = &self.worker;
         let mut voicing: HashMap<String, u64> = self
             .jobs
             .rendering()
@@ -786,7 +791,7 @@ impl Studio {
     /// The worker moved off a script without voicing it and counted a
     /// failure: that script failed.
     fn watch_worker(&mut self) {
-        let worker = self.voice_worker();
+        let worker = &self.worker;
         let seen = worker.as_ref().map(|w| (w.current.clone(), w.failed_today));
         if let (Some((Some(was), failed_before)), Some((now_on, failed_now))) =
             (&self.worker_seen, &seen)
@@ -965,6 +970,11 @@ impl Studio {
         VoiceWorker::read(home, chrono::Utc::now())
     }
 
+    /// Reads the voice worker's status file into [`Studio::worker`].
+    pub fn sense_worker(&mut self) {
+        self.worker = self.voice_worker();
+    }
+
     /// Time passes: finished jobs report (and what waited for them
     /// happens), the list is re-read.
     pub fn tick(&mut self, station: &mut Station, now: Instant) -> Vec<serde_json::Value> {
@@ -984,6 +994,7 @@ impl Studio {
                 }
             }
         }
+        self.sense_worker();
         self.watch_worker();
         for d in done {
             logs.push(json!({
@@ -1948,96 +1959,5 @@ fn action_json(a: &Action) -> serde_json::Value {
         }
         Action::Unschedule { n } => json!({"do": "unschedule", "entry": n}),
         Action::Delete { key } => json!({"do": "delete", "jingle": key}),
-    }
-}
-
-/// What `status/voice.status.json` says about the automatic voice worker.
-#[derive(Debug, Clone, PartialEq)]
-pub struct VoiceWorker {
-    /// Its state is `working` (not `idle`).
-    pub working: bool,
-    /// The script being voiced now.
-    pub current: Option<String>,
-    /// Seconds spent on it so far (from the worker's message).
-    pub seconds: u64,
-    /// Scripts waiting after it.
-    pub queue: u64,
-    /// How long its last render took (counters.last_render_s).
-    pub last_render_s: Option<f64>,
-    /// Scripts it could not voice today (counters.failed_today).
-    pub failed_today: u64,
-}
-
-impl VoiceWorker {
-    /// None when there is no worker, it stopped, failed, or its status is stale.
-    pub fn read(home: &std::path::Path, now: chrono::DateTime<chrono::Utc>) -> Option<Self> {
-        let bytes = std::fs::read(home.join("status/voice.status.json")).ok()?;
-        let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-        let state = v["state"].as_str()?;
-        if !matches!(state, "working" | "idle") {
-            return None;
-        }
-        let at = chrono::DateTime::parse_from_rfc3339(v["updated_at"].as_str()?).ok()?;
-        if (now - at.with_timezone(&chrono::Utc)).num_seconds() > 90 {
-            return None;
-        }
-        let message = v["message"].as_str().unwrap_or("");
-        let seconds = message
-            .split_once(" (")
-            .and_then(|(_, t)| t.split_once(" s)"))
-            .and_then(|(n, _)| n.trim().parse().ok())
-            .unwrap_or(0);
-        Some(Self {
-            working: state == "working",
-            current: v["current"]
-                .as_str()
-                .filter(|_| state == "working")
-                .map(String::from),
-            seconds,
-            queue: v["counters"]["queue"].as_u64().unwrap_or(0),
-            last_render_s: v["counters"]["last_render_s"].as_f64(),
-            failed_today: v["counters"]["failed_today"].as_u64().unwrap_or(0),
-        })
-    }
-}
-
-#[cfg(test)]
-mod voice_worker_tests {
-    use super::VoiceWorker;
-
-    fn write(home: &std::path::Path, body: &str) {
-        std::fs::create_dir_all(home.join("status")).unwrap();
-        std::fs::write(home.join("status/voice.status.json"), body).unwrap();
-    }
-
-    #[test]
-    fn reads_a_fresh_working_worker_and_ignores_stale_or_stopped() {
-        let home = std::env::temp_dir().join(format!("vw-{}", std::process::id()));
-        let now = chrono::DateTime::parse_from_rfc3339("2026-12-18T13:00:30Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
-        write(
-            &home,
-            r#"{"v":1,"track":"voice","state":"working","message":"rendering fx-007-news (16 s), 1 queued","updated_at":"2026-12-18T13:00:00Z","counters":{"queue":1,"last_render_s":34.6,"failed_today":2},"current":"fx-007-news"}"#,
-        );
-        assert_eq!(
-            VoiceWorker::read(&home, now),
-            Some(VoiceWorker {
-                working: true,
-                current: Some("fx-007-news".into()),
-                seconds: 16,
-                queue: 1,
-                last_render_s: Some(34.6),
-                failed_today: 2,
-            })
-        );
-        let later = now + chrono::TimeDelta::seconds(120);
-        assert_eq!(VoiceWorker::read(&home, later), None, "stale");
-        write(
-            &home,
-            r#"{"v":1,"track":"voice","state":"stopped","message":"","updated_at":"2026-12-18T13:00:00Z"}"#,
-        );
-        assert_eq!(VoiceWorker::read(&home, now), None, "stopped");
-        let _ = std::fs::remove_dir_all(&home);
     }
 }

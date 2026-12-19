@@ -266,14 +266,14 @@ pub fn run_until(
     let _ = crate::config::ensure(&crate::home::radio_home(), &[&player]);
     let mut form = Form::new(vec![Tab::ready(
         player,
-        &crate::settings::config_path("player"),
+        &crate::config::config_path("player"),
         None,
     )]);
     if air.on {
         let mut saved = press(&mut form, "air_mode", FormKey::Right, 1);
         saved.extend(press(&mut form, "min_gap_minutes", FormKey::Left, 60));
         saved.extend(press(&mut form, "hiss", FormKey::Left, 2));
-        let path = crate::settings::config_path("player");
+        let path = crate::config::config_path("player");
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         air.settings_written = !saved.is_empty()
             && text.contains("min_gap_minutes = 0")
@@ -296,7 +296,7 @@ pub fn run_until(
         .back_after
         .clone()
         .map(|b| station.back_after_update(b, Instant::now(), crate::restart::FADE_IN));
-    let mut studio = Studio::default_dirs(crate::tui::news_repo(&station.settings));
+    let mut studio = Studio::default_dirs(crate::home::news_repo(&station.settings.news_repo));
     let mut st = StudioTest {
         on: plan.studio_test,
         ..StudioTest::default()
@@ -429,7 +429,7 @@ pub fn run_until(
             }
         }
         if let Some(path) = &plan.state_path
-            && last_save.elapsed() >= crate::tui::SAVE_EVERY
+            && last_save.elapsed() >= crate::state::SAVE_EVERY
         {
             save(&station.app, &deck, path);
             last_save = Instant::now();

@@ -4,8 +4,9 @@
 
 use serde_json::json;
 
+use crate::config::Config;
 use crate::effect::RadioSound;
-use crate::settings::{Config, Descriptor};
+use crate::settings::Descriptor;
 use crate::transition::Transition;
 
 /// Group names, as the settings screen shows them.
@@ -15,6 +16,9 @@ pub const TRANSITION: &str = "Transition";
 pub const PLAYBACK: &str = "Playback";
 pub const STUDIO: &str = "Studio";
 pub const SCREEN: &str = "Screen";
+
+/// The default for the `jingle_age_relative_hours` player setting.
+pub const AGE_RELATIVE_HOURS: f64 = 4.;
 
 /// The player's descriptor (settings v1).
 pub fn descriptor() -> Descriptor {
@@ -203,7 +207,7 @@ pub fn descriptor() -> Descriptor {
             "jingle_age_relative_hours",
             "Jingle age: relative for",
             STUDIO,
-            crate::timeline::AGE_RELATIVE_HOURS,
+            AGE_RELATIVE_HOURS,
             (0., 48., 1.),
             Some("h"),
             true,

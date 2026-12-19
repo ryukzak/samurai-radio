@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::{DateTime, Local, TimeDelta, Utc};
+use chrono::{DateTime, Local, TimeDelta};
 
 use crate::app::App;
 use crate::jingles::{self, Jingle};
@@ -18,7 +18,7 @@ use crate::playlist;
 use crate::schedule::{Entry, Schedule, When};
 use crate::segments::AiredRec;
 use crate::station::{OnAir, Past};
-use crate::tui::clock;
+use crate::timefmt::{clock, minutes_text, written};
 use crate::voicing::{Label, Queue};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -329,7 +329,7 @@ pub fn plan(input: &Input) -> Plan {
             format!(
                 "{} · aired {} · {}",
                 info.badge(),
-                a.aired_at.with_timezone(&Local).format("%H:%M:%S"),
+                crate::timefmt::hms(a.aired_at),
                 how_aired(a, input.history)
             ),
             a.transcript.clone(),
@@ -682,60 +682,6 @@ fn set_ids(rows: &mut [Row]) {
     }
 }
 
-/// "3 min", "40 s".
-pub fn minutes_text(seconds: f64) -> String {
-    if seconds >= 60. {
-        format!("{} min", (seconds / 60.).round() as u64)
-    } else {
-        format!("{} s", seconds.round() as u64)
-    }
-}
-
-/// "in 40 s", "in 12 min", "now": how far `at` is from `now` (live).
-pub fn relative(at: DateTime<Local>, now: DateTime<Local>) -> String {
-    let secs = (at - now).num_seconds();
-    if secs <= 0 {
-        "now".into()
-    } else if secs < 60 {
-        format!("in {secs} s")
-    } else {
-        format!("in {} min", (secs + 30) / 60)
-    }
-}
-
-/// The default for the `jingle_age_relative_hours` player setting.
-pub const AGE_RELATIVE_HOURS: f64 = 4.;
-
-/// How long ago a jingle was written or voiced: relative while it is
-/// fresh (under `relative_hours`: "just now", "12 min ago",
-/// "2 h 05 min ago"; a time in the future is "just now"), then the clock
-/// time ([`clock_time`]: "09:12", "yesterday 18:30", "Tue 09:10",
-/// "Dec 8 09:10"). Computed at draw time, so it stays live.
-pub fn written(at: DateTime<Utc>, now: DateTime<Local>, relative_hours: f64) -> String {
-    let secs = (now.with_timezone(&Utc) - at).num_seconds().max(0);
-    if secs < 60 {
-        "just now".into()
-    } else if (secs as f64) < relative_hours * 3600. && secs < 3600 {
-        format!("{} min ago", secs / 60)
-    } else if (secs as f64) < relative_hours * 3600. {
-        format!("{} h {:02} min ago", secs / 3600, secs % 3600 / 60)
-    } else {
-        clock_time(at, now)
-    }
-}
-
-/// The clock time of `at`: "09:12" today, "yesterday 18:30", "Tue 09:10"
-/// within the week, "Dec 8 09:10" before that (or on a later day).
-pub fn clock_time(at: DateTime<Utc>, now: DateTime<Local>) -> String {
-    let at = at.with_timezone(&Local);
-    match (now.date_naive() - at.date_naive()).num_days() {
-        0 => at.format("%H:%M").to_string(),
-        1 => at.format("yesterday %H:%M").to_string(),
-        2..=6 => at.format("%a %H:%M").to_string(),
-        _ => at.format("%b %-d %H:%M").to_string(),
-    }
-}
-
 /// "~" when a time is only a guess (a segment file's mtime, for segments
 /// written before `created_at` / `voiced_at`).
 pub fn guess_mark(guessed: bool) -> &'static str {
@@ -896,7 +842,7 @@ mod tests {
                 progress: &progress,
                 pending: &[],
                 episodes_ahead: 3,
-                age_hours: AGE_RELATIVE_HOURS,
+                age_hours: crate::player_settings::AGE_RELATIVE_HOURS,
             })
         };
         let plan_with = |schedule: &Schedule, position: f64| plan_at(schedule, position, now);
@@ -1047,7 +993,7 @@ mod tests {
             progress: &progress,
             pending: &[],
             episodes_ahead: 2,
-            age_hours: AGE_RELATIVE_HOURS,
+            age_hours: crate::player_settings::AGE_RELATIVE_HOURS,
         };
         let p = plan(&input);
         let t = texts(&p);
@@ -1078,7 +1024,7 @@ mod tests {
         let (at, badge, title) = p.next_jingle.unwrap();
         assert_eq!((badge.as_str(), title.as_str()), ("NEWS", "hand"));
         assert_eq!((at - now).num_minutes(), 10);
-        assert_eq!(relative(at, now), "in 10 min");
+        assert_eq!(crate::timefmt::relative(at, now), "in 10 min");
         let (ep_at, ep) = p.next_episode.unwrap();
         assert_eq!(ep, "#79 Artist 79");
         // The episode starts after the jingle: 30 min left + 3 s (the
@@ -1152,7 +1098,7 @@ mod tests {
             progress: &progress,
             pending: &[],
             episodes_ahead: 0,
-            age_hours: AGE_RELATIVE_HOURS,
+            age_hours: crate::player_settings::AGE_RELATIVE_HOURS,
         });
         let t = texts(&p);
         assert!(
@@ -1197,7 +1143,7 @@ mod tests {
             progress: &progress,
             pending: &[],
             episodes_ahead: 1,
-            age_hours: AGE_RELATIVE_HOURS,
+            age_hours: crate::player_settings::AGE_RELATIVE_HOURS,
         });
         let n = p.rows.len();
         add_placeholders(

@@ -2,13 +2,12 @@
 //! header (no position bar: that is NOW's, [`crate::nowline`]), NOW and the TIMELINE on the left, the JINGLE STUDIO, STATION
 //! and LOG on the right, a key bar at the bottom. Settings, write,
 //! schedule and the playlist open as centered dialogs. Below 120 columns
-//! the compact screen ([`crate::tui::draw`]) is used, with the studio as
+//! the compact screen ([`crate::compact_view::draw`]) is used, with the studio as
 //! an overlay on `j`.
 //!
 //! Widths are display widths (`unicode-width`), so Cyrillic, accents and
 //! ¡ ¿ line up and wrap.
 
-use std::path::Path;
 use std::time::Instant;
 
 use chrono::{DateTime, Local, Utc};
@@ -18,54 +17,26 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 use crate::app::State;
+use crate::compact_view::next_text;
 use crate::form::Form;
 use crate::jingles::{Jingle, Origin};
 use crate::kind::Kind;
 use crate::mouse::{self, Pane, Target, hot_line, key_parts};
 use crate::schedule::When;
 use crate::station::Station;
+use crate::status::Status;
 use crate::studio::{Dialog, Field, Focus, Menu, Sel, Studio};
+use crate::style::{self, BOLD, dim, fit, red};
+use crate::timefmt;
 use crate::timeline::{self, Plan, Tone};
 
 /// From this many columns the wide screen is drawn.
 pub const WIDE_FROM: u16 = 120;
 /// The left column's width on the wide screen.
 pub const LEFT_COLUMNS: u16 = 72;
-
-const BOLD: Modifier = Modifier::BOLD;
-
-fn dim() -> Style {
-    Style::default().fg(Color::DarkGray)
-}
-
-fn red() -> Style {
-    Style::default().fg(Color::Red)
-}
-
-/// `s` cut to `width` display columns (with "…") and padded to it.
-pub fn fit(s: &str, width: usize) -> String {
-    let mut out = String::new();
-    let mut used = 0;
-    let total = s.width();
-    for c in s.chars() {
-        let w = c.width().unwrap_or(0);
-        if total > width && used + w + 1 > width {
-            out.push('…');
-            used += 1;
-            break;
-        }
-        if used + w > width {
-            break;
-        }
-        out.push(c);
-        used += w;
-    }
-    out.push_str(&" ".repeat(width.saturating_sub(used)));
-    out
-}
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
@@ -132,43 +103,13 @@ pub fn badge_span(badge: &str, kind: Kind) -> Span<'static> {
     )
 }
 
-/// "next: weather after this track", "next: news at 14:30".
-/// A timed entry due before this track ends comes first (as in the
-/// timeline), else the first after-track entry.
-pub fn next_text(station: &Station) -> Option<String> {
-    let app = &station.app;
-    let left = app.duration.unwrap_or(app.position).max(app.position) - app.position;
-    let track_end = if station.between_tracks() {
-        Utc::now()
-    } else {
-        Utc::now() + chrono::TimeDelta::milliseconds((left.max(0.) * 1000.) as i64)
-    };
-    let timed = station.schedule.timed().into_iter().next();
-    let after = station.schedule.after_track().into_iter().next();
-    let e = match (timed, after) {
-        (Some(t), Some(a)) => match t.when {
-            When::At { at } if at <= track_end => t,
-            _ => a,
-        },
-        (t, a) => t.or(a)?,
-    };
-    Some(match e.when {
-        When::AfterTrack => format!("next: {} after this track", e.title),
-        When::BeforeEpisode { ref label, .. } => format!("next: {} before {label}", e.title),
-        When::At { at } => format!(
-            "next: {} at {}",
-            e.title,
-            at.with_timezone(&Local).format("%H:%M")
-        ),
-    })
-}
-
 /// Everything the wide screen needs besides the station and studio.
 pub struct View<'a> {
     pub form: &'a Form,
     pub now: Instant,
     pub local: DateTime<Local>,
-    pub home: &'a Path,
+    /// The status files, as last read ([`Status::read`]).
+    pub status: &'a Status,
 }
 
 /// Plans the timeline for the screen.
@@ -222,9 +163,7 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
     let [now_area, timeline_area, station_area, log_area] = Layout::vertical([
         Constraint::Length(8),
         Constraint::Min(10),
-        Constraint::Length(
-            5 + u16::from(update_line(view.home, view.local.with_timezone(&Utc)).is_some()),
-        ),
+        Constraint::Length(5 + u16::from(view.status.update.is_some())),
         Constraint::Length(10),
     ])
     .areas(left);
@@ -279,7 +218,7 @@ pub fn draw_dialogs(
             );
             let inner = block.inner(r);
             frame.render_widget(block, r);
-            return crate::tui::draw_list(frame, &mut station.app, inner);
+            return crate::compact_view::draw_list(frame, &mut station.app, inner);
         }
         Some(Dialog::Write(ed)) => {
             let r = centered(area, 96, 22);
@@ -589,13 +528,7 @@ fn draw_header(
         .areas(inner);
     let app = &station.app;
     let lamp = if let Some(item) = station.on_air() {
-        Span::styled(
-            format!(" ON AIR · {} ", item.title),
-            Style::default()
-                .fg(Color::White)
-                .bg(Color::Red)
-                .add_modifier(BOLD),
-        )
+        Span::styled(format!(" ON AIR · {} ", item.title), style::on_air())
     } else {
         Span::styled(" off air ", dim())
     };
@@ -753,7 +686,7 @@ fn draw_now(frame: &mut Frame, station: &Station, plan: &Plan, view: &View, area
             Line::from(vec![
                 Span::raw("next jingle "),
                 Span::styled(
-                    timeline::relative(*at, view.local),
+                    timefmt::relative(*at, view.local),
                     Style::default().add_modifier(BOLD),
                 ),
                 Span::raw(" · "),
@@ -771,7 +704,7 @@ fn draw_now(frame: &mut Frame, station: &Station, plan: &Plan, view: &View, area
         Some((at, label)) => Line::from(vec![
             Span::raw("next episode "),
             Span::styled(
-                timeline::relative(*at, view.local),
+                timefmt::relative(*at, view.local),
                 Style::default().add_modifier(BOLD),
             ),
             Span::styled(format!(" · {label} · {}", at.format("%H:%M")), dim()),
@@ -779,7 +712,10 @@ fn draw_now(frame: &mut Frame, station: &Station, plan: &Plan, view: &View, area
         None => Line::from(""),
     };
     frame.render_widget(Paragraph::new(episode_line), episode);
-    frame.render_widget(Paragraph::new(crate::tui::air_line(station, view.now)), air);
+    frame.render_widget(
+        Paragraph::new(crate::compact_view::air_line(station, view.now)),
+        air,
+    );
 }
 
 fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
@@ -938,8 +874,8 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
 fn times_of(j: &Jingle, now: DateTime<Local>, hours: f64) -> String {
     let one = |what: &str, at: Option<DateTime<Utc>>, guessed: bool| {
         at.map(|t| {
-            let clock = timeline::clock_time(t, now);
-            let age = timeline::written(t, now, hours);
+            let clock = timefmt::clock_time(t, now);
+            let age = timefmt::written(t, now, hours);
             let mark = timeline::guess_mark(guessed);
             if age == clock {
                 format!("{what} {mark}{clock}")
@@ -1118,7 +1054,7 @@ pub fn draw_studio(
                 format!(
                     "at {}{day} ({})",
                     at.format("%H:%M"),
-                    timeline::relative(at, local_now)
+                    timefmt::relative(at, local_now)
                 )
             }
         };
@@ -1282,9 +1218,7 @@ pub fn draw_studio(
                     format!(
                         "event: {} · {}{}",
                         ev.title.clone().unwrap_or_else(|| "(private)".into()),
-                        ev.starts_at
-                            .map(|t| t.with_timezone(&Local).format("%H:%M").to_string())
-                            .unwrap_or_default(),
+                        ev.starts_at.map(timefmt::hm).unwrap_or_default(),
                         ev.calendar
                             .as_ref()
                             .map(|c| format!(" · {c}"))
@@ -1387,65 +1321,20 @@ pub fn draw_studio(
     );
 }
 
-/// One line per worker from `status/<track>.status.json` (or
-/// `<track>.json`), else "ready (on demand)".
-pub fn worker_line(home: &Path, track: &str, now: DateTime<Utc>) -> (String, bool) {
-    let dir = home.join("status");
-    let file = [format!("{track}.status.json"), format!("{track}.json")]
-        .into_iter()
-        .map(|n| dir.join(n))
-        .find(|p| p.is_file());
-    let Some(v) = file
-        .and_then(|p| std::fs::read(p).ok())
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-    else {
-        return ("ready (on demand)".into(), true);
-    };
-    let state = v["state"].as_str().unwrap_or("?");
-    let message = match v["counters"]["queue"].as_u64() {
-        Some(q) => {
-            let m = v["message"].as_str().unwrap_or("");
-            // The voice says ", N queued" itself; the queue is shown up front instead.
-            let m = m
-                .rsplit_once(", ")
-                .filter(|(_, t)| t.ends_with(" queued"))
-                .map_or(m, |(h, _)| h);
-            format!("queue {q} · {m}")
-        }
-        None => v["message"].as_str().unwrap_or("").to_string(),
-    };
-    let age = v["updated_at"]
-        .as_str()
-        .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-        .map(|t| (now - t.with_timezone(&Utc)).num_seconds());
-    match age {
-        Some(a) if a > 90 => (
-            format!(
-                "stale: {state} · {message} ({} ago)",
-                timeline::minutes_text(a as f64)
-            ),
-            false,
-        ),
-        Some(a) => (format!("{state} · {message} ({a} s ago)"), state != "error"),
-        None => (format!("{state} · {message}"), state != "error"),
-    }
-}
-
 fn draw_station(frame: &mut Frame, station: &Station, studio: &Studio, view: &View, area: Rect) {
     let block = panel("STATION", false);
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let utc = view.local.with_timezone(&Utc);
     let width = inner.width.saturating_sub(12) as usize;
     let mut lines = vec![];
-    if let Some((text, ok)) = update_line(view.home, utc) {
+    if let Some((text, ok)) = view.status.update.clone() {
         lines.push(Line::from(vec![
             Span::styled(fit("update", 8), Style::default().add_modifier(BOLD)),
             Span::styled(fit(&text, width), if ok { Style::default() } else { red() }),
         ]));
     }
     for track in ["writer", "voice"] {
-        let (mut text, ok) = worker_line(view.home, track, utc);
+        let (mut text, ok) = view.status.worker(track).clone();
         let running: Vec<String> = studio
             .jobs
             .summary(view.now)
@@ -1546,50 +1435,6 @@ fn draw_keys(frame: &mut Frame, area: Rect) {
     frame.render_widget(Paragraph::new(hot_line(area, spans)), area);
 }
 
-/// The live station (make station): "on master a71ee43 since 14:33 · building 5d1c2e0…",
-/// "error: build failed …". None when the station supervisor is not running.
-pub fn update_line(home: &Path, now: DateTime<Utc>) -> Option<(String, bool)> {
-    let bytes = std::fs::read(home.join("status/station.status.json")).ok()?;
-    let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    let state = v["state"].as_str().unwrap_or("?");
-    if state == "stopped" {
-        return None;
-    }
-    let message = v["message"].as_str().unwrap_or("");
-    let since = std::fs::read(home.join("state/station.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .map(|s| {
-            let commit: String = s["last_commit"]
-                .as_str()
-                .unwrap_or("")
-                .chars()
-                .take(7)
-                .collect();
-            let at = s["last_start"]
-                .as_str()
-                .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-                .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
-                .unwrap_or_default();
-            format!("master {commit} since {at} · ")
-        })
-        .unwrap_or_default();
-    let age = v["updated_at"]
-        .as_str()
-        .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-        .map(|t| (now - t.with_timezone(&Utc)).num_seconds())
-        .unwrap_or(0);
-    let stale = if age > 300 {
-        " (station not answering)"
-    } else {
-        ""
-    };
-    Some((
-        format!("{since}{state} · {message}{stale}"),
-        state != "error" && stale.is_empty(),
-    ))
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1599,6 +1444,7 @@ pub(crate) mod tests {
     use crate::studio::Studio;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use std::path::Path;
 
     pub(crate) fn render(
         station: &mut Station,
@@ -1607,6 +1453,7 @@ pub(crate) mod tests {
         w: u16,
         h: u16,
     ) -> String {
+        let status = Status::read(home, Utc::now());
         let form = Form::new(vec![]);
         let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
         terminal
@@ -1615,12 +1462,12 @@ pub(crate) mod tests {
                     form: &form,
                     now: Instant::now(),
                     local: Local::now(),
-                    home,
+                    status: &status,
                 };
                 if w >= WIDE_FROM {
                     draw_wide(f, station, studio, &view);
                 } else {
-                    crate::tui::draw(f, station, Instant::now());
+                    crate::compact_view::draw(f, station, Instant::now());
                     draw_dialogs(f, station, studio, &view);
                 }
             })
@@ -1652,7 +1499,7 @@ pub(crate) mod tests {
             Utc::now(),
         )
         .unwrap();
-        let mut station = crate::tui::tests::station_of(crate::tui::tests::app());
+        let mut station = crate::compact_view::tests::station_of(crate::compact_view::tests::app());
         station.dirs = dirs.clone();
         station.schedule = Schedule::default();
         let now = Utc::now();
@@ -1935,7 +1782,7 @@ pub(crate) mod tests {
         );
         studio.refresh();
         studio.focus = Focus::Studio;
-        let five_h = timeline::clock_time(now - chrono::TimeDelta::hours(5), Local::now());
+        let five_h = timefmt::clock_time(now - chrono::TimeDelta::hours(5), Local::now());
         let s = render(&mut station, &studio, &home, 170, 60);
         for part in [
             // The studio list: voiced, else written.

@@ -8,6 +8,7 @@ use serde_json::json;
 
 use radio_player::app::App;
 use radio_player::deck::Deck;
+use radio_player::event_loop;
 use radio_player::feed::{self, Catalog};
 use radio_player::form::Form;
 use radio_player::headless::{self, Plan};
@@ -17,7 +18,6 @@ use radio_player::restart::{self, Exit, Marker};
 use radio_player::schedule::{self, Schedule};
 use radio_player::state::{self, Saved};
 use radio_player::station::{Spool, Station};
-use radio_player::tui;
 
 /// Exit code when another player already holds this RADIO_HOME (AIR-3).
 const LOCKED_EXIT: u8 = 3;
@@ -372,7 +372,7 @@ fn run(mut args: Args) -> Result<ExitCode> {
         }
         None => {}
     }
-    let result = tui::run(
+    let result = event_loop::run(
         &deck,
         &events,
         station,

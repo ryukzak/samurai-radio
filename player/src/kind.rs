@@ -8,7 +8,7 @@
 //! station furniture they are (`routine`), retro ones the period they
 //! look back on (`covers`), reminders the calendar event (`event`).
 
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -149,7 +149,7 @@ impl KindInfo {
         match self.kind {
             Kind::Routine if self.is_reminder() => {
                 match self.event.as_ref().and_then(|e| e.starts_at) {
-                    Some(t) => format!("REMINDER {}", t.with_timezone(&Local).format("%H:%M")),
+                    Some(t) => format!("REMINDER {}", crate::timefmt::hm(t)),
                     None => "REMINDER".into(),
                 }
             }
@@ -241,7 +241,7 @@ mod tests {
         assert!(reminder.2.starts_with("REMINDER "), "{reminder:?}");
         let want = DateTime::parse_from_rfc3339("2026-12-18T10:30:00Z")
             .unwrap()
-            .with_timezone(&Local)
+            .with_timezone(&chrono::Local)
             .format("%H:%M")
             .to_string();
         assert_eq!(reminder.2, format!("REMINDER {want}"));

@@ -477,7 +477,7 @@ impl Station {
             .asap
             .plan(&self.dirs, &aired, &mut self.schedule, delay, utc)
         {
-            let local = s.at.with_timezone(&Local).format("%H:%M:%S");
+            let local = crate::timefmt::hms(s.at);
             let text = format!("{}: {} at {local}", crate::asap::LABEL, s.title);
             self.log(
                 out,
@@ -855,7 +855,7 @@ impl Station {
         {
             *pos = to;
             out.push(Out::SegmentSeek(to));
-            let text = format!("jingle seek {}", crate::tui::clock(to));
+            let text = format!("jingle seek {}", crate::timefmt::clock(to));
             self.log(
                 &mut out,
                 text,
@@ -878,7 +878,7 @@ impl Station {
             && skip.is_none()
         {
             *skip = Some(now);
-            let text = format!("skipping {} at {}", item.id, crate::tui::clock(*pos));
+            let text = format!("skipping {} at {}", item.id, crate::timefmt::clock(*pos));
             let value = json!({"event": "skip", "id": item.id, "at": *pos});
             self.log(&mut out, text, value);
         } else {
@@ -1362,7 +1362,7 @@ impl Station {
         let breaking = best.segment.kind == "breaking";
         match policy.check(&log, utc, breaking) {
             Err(Hold::Gap(free)) => {
-                let local = free.with_timezone(&chrono::Local).format("%H:%M:%S");
+                let local = crate::timefmt::hms(free);
                 self.hold = Some(format!("next jingle at {local} (min gap)"));
             }
             Err(Hold::HourFull) => {
@@ -1577,7 +1577,7 @@ impl Station {
                                 format!(
                                     "skipped {} at {}",
                                     ready.segment.id,
-                                    crate::tui::clock(played)
+                                    crate::timefmt::clock(played)
                                 )
                             } else if reason == "asap" {
                                 format!("aired {} ({})", ready.segment.id, crate::asap::LABEL)

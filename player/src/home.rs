@@ -2,6 +2,16 @@
 
 use std::path::PathBuf;
 
+/// The repo `g` reads: the News repo setting (`setting`), else the start
+/// folder's git top level.
+pub fn news_repo(setting: &str) -> Option<PathBuf> {
+    if setting.is_empty() {
+        git_toplevel()
+    } else {
+        Some(PathBuf::from(setting))
+    }
+}
+
 /// The spool root.
 pub fn radio_home() -> PathBuf {
     if let Some(home) = std::env::var_os("RADIO_HOME").filter(|v| !v.is_empty()) {

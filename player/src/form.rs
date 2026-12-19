@@ -10,7 +10,9 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::settings::{self, Config, Descriptor, Kind, Setting, SettingValue};
+use crate::config::{self, Config};
+use crate::settings;
+use crate::settings::{Descriptor, Kind, Setting, SettingValue};
 
 /// Where a tab's form comes from.
 #[derive(Clone, Debug)]
@@ -65,7 +67,7 @@ impl Tab {
         let source = match settings::locate(track) {
             Err(why) => Source::Missing(why),
             Ok(bin) => match settings::describe(&bin, track) {
-                Ok(d) => return Self::ready(d, &settings::config_path(track), Some(bin)),
+                Ok(d) => return Self::ready(d, &config::config_path(track), Some(bin)),
                 Err(e) => Source::Missing(format!("{}: {e:#}", bin.display())),
             },
         };
