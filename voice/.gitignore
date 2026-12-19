@@ -5,3 +5,4 @@
 /spike/*
 !/spike/README.md
 !/spike/timings.csv
+/out/

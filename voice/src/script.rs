@@ -235,14 +235,11 @@ pub fn audio_name(id: &str) -> String {
     format!("{id}.wav")
 }
 
-/// Write JSON via `<path>.tmp` + rename.
+/// Write pretty JSON atomically (a per-process tmp name + rename, see `fsutil`).
 pub fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<()> {
-    let tmp = crate::audio::tmp_path(path);
     let mut text = serde_json::to_string_pretty(value)?;
     text.push('\n');
-    std::fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
-    std::fs::rename(&tmp, path).with_context(|| format!("renaming {}", tmp.display()))?;
-    Ok(())
+    crate::fsutil::write_atomic(path, text.as_bytes())
 }
 
 /// What the worker should do with the scripts folder right now.
