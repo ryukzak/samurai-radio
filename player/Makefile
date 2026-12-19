@@ -1,7 +1,7 @@
 # Samurai Radio, track 1: the player.
 CARGO ?= cargo
 
-.PHONY: build test demo-roll demo-pfx demo-pfx-headless demo-p2-headless demo-p3-headless demo-p3b-headless demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
+.PHONY: build test demo-r6 demo-roll demo-pfx demo-pfx-headless demo-p2-headless demo-p3-headless demo-p3b-headless demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
 
 build:
 	$(CARGO) build --release
@@ -14,6 +14,18 @@ build:
 # All silent (--ao null) and offline.
 test:
 	$(CARGO) test
+
+# R6 player layering (refactor, no behaviour change): the module graph has no
+# cycles but restart<->station, only the event loop uses crate::tui, screens read
+# no files; then the R0 safety net: the air-test golden and the 80x24 / 170x60
+# screen snapshots, byte-identical. Silent, offline (~1 min).
+demo-r6:
+	@echo "== layering: module cycles, who uses crate::tui, screens read no files"
+	@$(CARGO) test --locked -q --test layering -- --nocapture --test-threads=1 2>&1 | grep -oE "(cycle|crate::tui|views|test result).*"
+	@echo "== R0 net: headless air-test golden + TUI snapshots (unchanged)"
+	@$(CARGO) test --locked -q --test golden_air 2>&1 | grep "test result"
+	@$(CARGO) test --locked -q --lib screen_snapshots 2>&1 | grep "test result"
+	@git diff --quiet master -- tests/golden tests/snapshots && echo "goldens and snapshots: byte-identical to master"
 
 # HOTFIX: a jingle at the current position that is still being voiced
 # keeps the music; it airs once voiced (fake voice takes 10 s; silent).
