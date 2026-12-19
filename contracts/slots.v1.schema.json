@@ -393,6 +393,24 @@
           "minimum": 0,
           "maximum": 600,
           "description": "Talk length for the talk cap: the writer's estimate (script target_seconds) until the player sets the segment's duration."
+        },
+        "speaker": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+          "description": "Optional (cast). Speaker id of who reads this slot (the lead of a two-voice jingle). Set by the writer's assignment pass; the player sets it when the user swaps the speaker (then speaker_pinned). Final once the slot's script is written."
+        },
+        "cohost": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+          "description": "Optional (cast). Two-voice slots: the second speaker (never equal to `speaker`)."
+        },
+        "speaker_pinned": {
+          "type": "boolean",
+          "description": "Optional (cast). true: the user chose the speaker (player key H); the writer never changes `speaker` / `cohost` of this slot."
+        },
+        "handoff_to": {
+          "$ref": "#/$defs/slot_id",
+          "description": "Optional (cast). Set by the writer when this slot's script ends by passing the microphone (\"over to Viola\") to that later slot of the same day, whose speaker is the other host. The target may open by thanking this slot's speaker."
         }
       },
       "allOf": [
@@ -499,6 +517,47 @@
                 "const": "reminder"
               }
             }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "cohost"
+            ]
+          },
+          "then": {
+            "required": [
+              "speaker"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "speaker_pinned": {
+                "const": true
+              }
+            },
+            "required": [
+              "speaker_pinned"
+            ]
+          },
+          "then": {
+            "required": [
+              "speaker"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "handoff_to"
+            ]
+          },
+          "then": {
+            "required": [
+              "speaker"
+            ]
           }
         }
       ]
@@ -683,8 +742,15 @@
         },
         "host": {
           "type": "string",
-          "maxLength": 40,
-          "description": "Host (cast) name for this program or daypart; used when hosts = by_daypart. No effect until the cast step."
+          "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+          "description": "Speaker id ([[station.speakers]] id) of the host for this program or daypart: the one speaker for hosts = one and by_daypart, the first speaker for alternate. Default: the station's first speaker."
+        },
+        "hosts": {
+          "enum": [
+            "one",
+            "alternate"
+          ],
+          "description": "For a program with hosts = by_daypart: one = this daypart's `host` speaks; alternate = the speakers alternate inside this daypart. Default one."
         }
       },
       "description": "A part of the program with its own settings (any program setting may be overridden). Dayparts do not overlap; time outside every daypart uses the program's settings."
@@ -808,7 +874,7 @@
             "alternate",
             "by_daypart"
           ],
-          "description": "Who announces (the cast step comes later; today always one). Default one."
+          "description": "Who announces (cast, docs/cast-design.md). one: `host` speaks every single-voice jingle. alternate: single-voice jingles alternate between the speakers in rundown order. by_daypart: each daypart's `host` (or its own `hosts = alternate`); time outside dayparts and dayparts without a host use the program's `host`. Default one."
         },
         "quiet": {
           "type": "array",
@@ -887,8 +953,8 @@
         },
         "host": {
           "type": "string",
-          "maxLength": 40,
-          "description": "Host (cast) name for this program or daypart; used when hosts = by_daypart. No effect until the cast step."
+          "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+          "description": "Speaker id ([[station.speakers]] id) of the host for this program or daypart: the one speaker for hosts = one and by_daypart, the first speaker for alternate. Default: the station's first speaker."
         }
       },
       "not": {
@@ -1002,11 +1068,32 @@
               },
               "host": {
                 "type": "string",
-                "maxLength": 40
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+                "description": "The daypart's host (speaker id), when it has one."
+              },
+              "hosts": {
+                "enum": [
+                  "one",
+                  "alternate"
+                ],
+                "description": "Optional (cast): the daypart's resolved hosts mode."
               }
             }
           },
           "description": "Resolved dayparts (UTC), for the header (\"Morning show · until 12:30\"). Empty: the program has none."
+        },
+        "hosts": {
+          "enum": [
+            "one",
+            "alternate",
+            "by_daypart"
+          ],
+          "description": "Optional (cast): the resolved hosts mode, for the header."
+        },
+        "host": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+          "description": "Optional (cast): the resolved program host (speaker id)."
         }
       },
       "description": "The active program of this day. One program at a time; absent = no program (the [schedule] clock, if enabled, as before)."
