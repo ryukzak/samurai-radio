@@ -28,8 +28,10 @@ release_dir() {
 
 # render_library ROOT: the jingle library (ROOT/integration/jingles/*.txt) into $RADIO_HOME/segments/library/
 # in the station voice (VOICE, default B) with stings and the baked AM sound; up-to-date jingles are skipped.
+# Run it in the background (`render_library ROOT &`): the exec makes $! the radio-voice process itself, so
+# a kill reaches it (it stops ffmpeg and removes its tmp files).
 render_library() {
-  "$RADIO_VOICE_BIN" library --jingles "$1/integration/jingles" --voice "${VOICE:-B}" --tempo "${TEMPO:-1.05}"
+  exec "$RADIO_VOICE_BIN" library --jingles "$1/integration/jingles" --voice "${VOICE:-B}" --tempo "${TEMPO:-1.05}"
 }
 
 # build_crates ROOT CARGO_ARGS...: `cargo build --release CARGO_ARGS` in ROOT's player, writer and voice.
