@@ -96,7 +96,18 @@ cd ~/src/samurai-radio-wt/r0 && make ci          # everything, now with g3 + e2e
   and writer unit-test suites and 4 `yes` CPU burners:
   - run 1: 317/320 passed; all 3 failures were p3 air (CI-5, "15 % ducked"), fixed in 04d7e19;
   - run 2: 318/320; p3 air again, the other order of the same race, fixed in e103ccb;
-  - run 3 (all fixes): **320/320, 0 failures** (every test 20x under load).
+  - run 3 (all fixes): 320/320. A verifier did not reproduce it: t3b
+    concurrent_first_starts failed about 1 run in 6 (see run 4).
+  - run 4, after the verifier's report: `cfgfile::unique_tmp` gets a per-process counter
+    (macOS SystemTime is only microsecond-resolution, so two threads could share a tmp name and
+    one hard_link failed with ENOENT). This round ran at 01:40-02:45 local time and found
+    four tests that depend on the date or time of day (all predate R0 except the golden):
+    writer golden retro (the period name follows the real clock: masked as `<PERIOD>`), t3c
+    "yesterday" (26 h ago is two days back before 02:00: now yesterday at local noon), t3e
+    retro day/week (the writer now runs in a fixed zone where it is mid-afternoon), and player
+    jingle_ages_at_170_by_60 ("yesterday 20:50" is cut off at 170 columns). After these fixes:
+    t3b alone 30/30; full writer and player suites in parallel **20/20 each, 0 failures**
+    (01:55-02:43); `make ci` 0 failures.
 - The goldens re-run a minute later (clock moved) and in parallel runs: identical.
 - Linux (debian container; rustup auto-installed 1.100.1 from rust-toolchain.toml): writer golden,
   w3, cal, t3b, llm, llm_phrase, watch all pass, goldens byte-identical to macOS (after the W3
