@@ -246,25 +246,8 @@ pub fn chain(primary: Backend, cfg: &LlmCfg) -> Chain {
         .collect()
 }
 
-/// The station's house style: who the announcer is (shared by every prompt, `polish` too).
-pub const HOUSE_STYLE: &str = "You write copy for Samurai Radio, a small station whose announcer \
-is an original 1930s mid-Atlantic AM radio newsreader: brisk, warm, a little theatrical, period \
-phrasing (\"Flash!\", \"ladies and gentlemen\", \"this just in\").";
-
-pub const SYSTEM_PROMPT: &str = concat!(
-    "You write copy for Samurai Radio, a small station whose announcer \
-is an original 1930s mid-Atlantic AM radio newsreader: brisk, warm, a little theatrical, period \
-phrasing (\"Flash!\", \"ladies and gentlemen\", \"this just in\").",
-    " Reply with ONLY a JSON object, no \
-markdown fences, no prose around it: {\"text\": \"...\", \"title\": \"...\"}. \"text\": the words to \
-be read aloud: plain English sentences, no markdown, no lists, no emoji, no quotes around the \
-text, no stage directions, no commit hashes, no URLs, no file paths. Use \"...\" for a short \
-pause. \"title\": a short headline for the station's display, at most 60 characters, plain text, \
-no quotes, no emoji, newspaper-headline style in the station's voice (for example \"Writer desk \
-learns to put fresh news first\" or \"Red skies over codegen: 3 tests down\"); when the facts \
-credit a person, the headline may name them by first name (\"Ivan ships the voice workshop\"). \
-Never invent facts beyond the ones given, in either field; you may leave details out."
-);
+/// The house style and the system prompt live in [`crate::prompts`].
+pub use crate::prompts::{HOUSE_STYLE, SYSTEM_PROMPT};
 
 /// T3e: split a reply into (words, headline). The reply is `{"text", "title"}` (```json fences
 /// or prose around it tolerated); a reply that is not such an object is all words, no headline
@@ -526,11 +509,6 @@ mod tests {
             ("Flash! The {player} track landed.".into(), None)
         );
         assert_eq!(split_reply("{\"title\": \"x\"}").1, None);
-    }
-
-    #[test]
-    fn house_style_leads_the_system_prompt() {
-        assert!(SYSTEM_PROMPT.starts_with(HOUSE_STYLE));
     }
 
     #[test]

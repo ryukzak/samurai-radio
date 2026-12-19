@@ -8,7 +8,8 @@
 
 use crate::calendar::plan::{ToLocal, Upcoming};
 use crate::news::{Byline, Gen, ts, words_for};
-use crate::routine::{NO_FLASH, spoken_time};
+use crate::prompts::NO_FLASH;
+use crate::routine::spoken_time;
 use crate::util::write_atomic;
 use anyhow::Result;
 use chrono::{DateTime, Timelike, Utc};

@@ -73,9 +73,9 @@ pub const PRIORITY_INTRO: u32 = 100;
 /// Default `breaking_score`: fresh merges into the default branch and release tags.
 pub const DEFAULT_BREAKING_SCORE: u32 = 85;
 
+pub(crate) use crate::length::words_for;
 /// Where the words came from (script v1 `origin`).
 pub use crate::llm::Origin;
-pub(crate) use crate::length::words_for;
 
 /// The words of one [`Gen::text`] call: what to read, who wrote them, their headline, and why
 /// they are a template when they are one.
@@ -215,7 +215,7 @@ impl Gen {
         if let Some(p) = &phrase {
             prompt.push_str(&lang::phrase_request(p));
         }
-        let prompt = with_recent(&prompt, &self.recent);
+        let prompt = crate::prompts::with_recent(&prompt, &self.recent);
         let mut why: Vec<String> = vec![];
         for m in &self.llms {
             let name = m.name();
@@ -308,24 +308,6 @@ impl Gen {
     pub fn phrase_for(&self, id: &str) -> Option<Pick> {
         lang::pick(id, &self.languages, self.phrase_chance)
     }
-}
-
-/// Append the lately aired transcripts, so the new copy reads fresh.
-fn with_recent(prompt: &str, recent: &[String]) -> String {
-    if recent.is_empty() {
-        return prompt.to_string();
-    }
-    let mut p = format!(
-        "{prompt}\n\nThese bulletins aired just before; do NOT reuse their openings, sign-offs or \
-         turns of phrase (vary the greeting, the hook and the hand-back to the music):"
-    );
-    for r in recent {
-        p.push_str(&format!(
-            "\n- \"{}\"",
-            crate::util::truncate(&crate::util::one_line(r), 400)
-        ));
-    }
-    p
 }
 
 /// Routine and retro copy must not open like a bulletin: a leading "Flash!" (or "Flash:",
@@ -497,7 +479,7 @@ pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Byline) 
              itself is being built. End on a short hook like \"Stay tuned!\". {}",
             words_for(target),
             part.english(),
-            crate::routine::NO_FLASH
+            crate::prompts::NO_FLASH
         )
     } else {
         let names: Vec<&str> = g.languages.iter().map(|l| l.name()).collect();
@@ -517,7 +499,7 @@ pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Byline) 
                 .map(|g| format!("\"{g}\""))
                 .collect::<Vec<_>>()
                 .join(" "),
-            crate::routine::NO_FLASH,
+            crate::prompts::NO_FLASH,
         )
     };
     let w = g.text(
@@ -587,45 +569,7 @@ pub fn event_facts(e: &GitEvent) -> String {
     }
 }
 
-/// The prompt for one event's bulletin; `who`: the people's spoken names (T3d).
-pub fn news_prompt(
-    e: &GitEvent,
-    target: f64,
-    clock: &Clock,
-    breaking: bool,
-    who: &[String],
-) -> String {
-    let facts = with_people(&event_facts(e), who);
-    format!(
-        "Write a {kind} radio news bulletin of at most {words} words ({target} seconds read aloud) \
-         about this event in the Samurai workshop's code repository (the workshop is where Samurai \
-         Radio itself is being built by its players, voice and writer tracks).\n\
-         Event: {facts}\n\
-         {line}\n\
-         {rule}\n\
-         Open like a 1930s newsreader (\"Flash!\", \"This just in from the Samurai workshop\"), \
-         turn one or two of the changes into plain words a listener understands, and close by \
-         handing back to the music.",
-        kind = if breaking {
-            "breaking"
-        } else {
-            "short roundup"
-        },
-        words = words_for(target),
-        line = clock.line(e.ts),
-        rule = clock.rule(),
-    )
-}
-
-/// The facts plus the people rule (T3d), when anyone is known.
-pub fn with_people(facts: &str, who: &[String]) -> String {
-    let rule = crate::people::prompt_rule(who);
-    if rule.is_empty() {
-        facts.to_string()
-    } else {
-        format!("{facts}\n{rule}")
-    }
-}
+pub use crate::prompts::{news_prompt, with_people};
 
 /// `breaking` when the event scores at least `breaking_score`, else `news`.
 pub fn kind_for(e: &GitEvent, breaking_score: u32) -> &'static str {
@@ -733,18 +677,7 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Byl
     let clock = g.clock(now);
     let facts = speak::roundup_facts(events, &clock, &g.people);
     let crew = g.people.crew(events);
-    let crew_rule = crate::people::crew_rule(&crew);
-    let prompt = format!(
-        "Write a short radio news roundup of at most {words} words ({target} seconds read aloud) \
-         covering these smaller happenings in the Samurai workshop's code repository (the workshop \
-         is where Samurai Radio itself is being built by its player, voice and writer tracks):{facts}\n\
-         {crew_rule}\n\
-         {rule}\n\
-         Open like a 1930s newsreader doing the roundup, give each line one brisk sentence in plain \
-         words a listener understands, and close by handing back to the music.",
-        words = words_for(target),
-        rule = clock.rule(),
-    );
+    let prompt = crate::prompts::roundup_prompt(&facts, &crew, target, &clock);
     let id = format!("git-roundup-{hex}");
     let w = g.text(
         &prompt,

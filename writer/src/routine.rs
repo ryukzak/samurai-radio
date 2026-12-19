@@ -33,8 +33,7 @@ impl Routine {
     }
 }
 
-/// Routine and retro copy is station furniture, not a bulletin.
-pub const NO_FLASH: &str = "Do not open with \"Flash\" or \"This just in\": this is not news.";
+pub use crate::prompts::NO_FLASH;
 
 fn local_part(now: DateTime<Utc>) -> DayPart {
     DayPart::of_hour(now.with_timezone(&Local).hour())

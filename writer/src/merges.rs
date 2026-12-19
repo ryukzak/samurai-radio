@@ -13,10 +13,8 @@
 //! script is already queued, voiced or aired (scripts/, segments/, aired/).
 
 use crate::gitlog::{GitEvent, Repo};
-use crate::news::{
-    self, Byline, Covers, Gen, KIND_NEWS, Origin, PRIORITY_NEWS, Script, Source, words_for,
-};
 use crate::length;
+use crate::news::{self, Byline, Covers, Gen, KIND_NEWS, Origin, PRIORITY_NEWS, Script, Source};
 use crate::speak;
 use crate::util::write_atomic;
 use crate::when::Clock;
@@ -236,10 +234,6 @@ pub fn write(
     })
 }
 
-const BACK_ON_AIR: &str = "Samurai Radio has just come back on the air running a fresh build of \
-itself, and this is what changed in the Samurai workshop's code repository (where the station is \
-built by its player, voice and writer tracks) since it last went on air";
-
 fn priority(air_asap: bool) -> u32 {
     if air_asap {
         PRIORITY_AIR_ASAP
@@ -248,57 +242,7 @@ fn priority(air_asap: bool) -> u32 {
     }
 }
 
-/// The prompt for one merge or tag; `who`: the people's spoken names (T3d).
-pub fn single_prompt(e: &GitEvent, target: f64, clock: &Clock, who: &[String]) -> String {
-    format!(
-        "Write a radio news bulletin of at most {words} words ({target} seconds read aloud). \
-         {BACK_ON_AIR}:\n{facts}\n{line}\n{rule}\n\
-         Open like a 1930s newsreader announcing that the station is back with something new, \
-         turn one or two of the changes into plain words a listener understands, and close by \
-         handing back to the music.",
-        words = words_for(target),
-        facts = news::with_people(&news::event_facts(e), who),
-        line = clock.line(e.ts),
-        rule = clock.rule(),
-    )
-}
-
-/// The prompt for a roundup of several merges and tags, with who did each (T3d).
-pub fn roundup_prompt(
-    events: &[GitEvent],
-    target: f64,
-    clock: &Clock,
-    namer: &crate::people::Namer,
-) -> String {
-    let mut facts = String::new();
-    for e in events {
-        let hl = speak::highlights(e, 2);
-        facts.push_str(&format!("\n- {}", capital_headline(e)));
-        if !hl.is_empty() {
-            facts.push_str(&format!(" (changes: {})", hl.join("; ")));
-        }
-        let who = namer.names(e);
-        if !who.is_empty() {
-            facts.push_str(&format!(" [by: {}]", crate::people::crew_phrase(&who)));
-        }
-        facts.push_str(&format!(" [when: {}]", clock.say(e.ts)));
-    }
-    let crew_rule = crate::people::crew_rule(&namer.crew(events));
-    format!(
-        "Write a short radio news roundup of at most {words} words ({target} seconds read aloud). \
-         {BACK_ON_AIR}, {n} items:{facts}\n{crew_rule}\n{rule}\n\
-         Open like a 1930s newsreader announcing that the station is back with a bundle of news, \
-         give each item one brisk sentence in plain words a listener understands, and close by \
-         handing back to the music.",
-        words = words_for(target),
-        n = events.len(),
-        rule = clock.rule(),
-    )
-}
-
-fn capital_headline(e: &GitEvent) -> String {
-    speak::capital(&speak::headline(e))
-}
+pub use crate::prompts::{merge_prompt as single_prompt, merges_roundup_prompt as roundup_prompt};
 
 fn template_single(e: &GitEvent, clock: &Clock, who: &[String]) -> String {
     let body = speak::template_news(e, &clock.say(e.ts), who);
