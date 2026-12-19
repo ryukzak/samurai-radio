@@ -122,6 +122,10 @@ enum Cmd {
     LlmServe {
         #[arg(long, default_value_t = 300)]
         idle_secs: u64,
+        /// Exit at once, when idle, while the Mac has less than this percent of memory free
+        /// (0 = never).
+        #[arg(long, default_value_t = 0)]
+        exit_below_free_pct: u32,
     },
     /// Record a sanitized real sample (public repos only) to tests/data for offline replay.
     DumpFixtures(cmd::collectors::DumpFlags),
@@ -236,6 +240,9 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Eval(f) => cmd::llm::eval_cmd(f),
         Cmd::Models { cmd: c } => cmd::llm::models_cmd(c),
         Cmd::Doctor => cmd::llm::doctor(home),
-        Cmd::LlmServe { idle_secs } => cmd::llm::llm_serve(idle_secs),
+        Cmd::LlmServe {
+            idle_secs,
+            exit_below_free_pct,
+        } => cmd::llm::llm_serve(idle_secs, exit_below_free_pct),
     }
 }

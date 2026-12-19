@@ -30,8 +30,8 @@ pub struct EvalFlags {
 }
 
 /// `llm-serve`: one JSON request per stdin line until --idle-secs pass without one.
-pub fn llm_serve(idle_secs: u64) -> Result<()> {
-    radio_writer::llm::local::serve(std::time::Duration::from_secs(idle_secs))
+pub fn llm_serve(idle_secs: u64, low_free_pct: u32) -> Result<()> {
+    radio_writer::llm::local::serve(std::time::Duration::from_secs(idle_secs), low_free_pct)
 }
 
 /// `radio-writer eval`: run the plan, write the report and every run as JSON, print the summary.
@@ -59,7 +59,12 @@ pub fn eval_cmd(f: EvalFlags) -> Result<()> {
         let made = eval::ab_scripts(&backends, &cfg, &dir, seeds.max(1), &|l| eprintln!("{l}"))?;
         let list = dir.join("ab-scripts.json");
         std::fs::write(&list, serde_json::to_string_pretty(&made)?)?;
-        println!("{} scripts in {}; list {}", made.len(), dir.display(), list.display());
+        println!(
+            "{} scripts in {}; list {}",
+            made.len(),
+            dir.display(),
+            list.display()
+        );
         return Ok(());
     }
     let plan = eval::Plan {

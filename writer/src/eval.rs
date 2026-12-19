@@ -793,7 +793,10 @@ pub fn ab_scripts(
                 chrono::Duration::days(30),
                 c.target_seconds.unwrap_or(20.0),
                 r.text.clone(),
-                vec![crate::script::Source::new("station", format!("A/B case {id}"))],
+                vec![crate::script::Source::new(
+                    "station",
+                    format!("A/B case {id}"),
+                )],
             )
             .title(r.title.clone().or_else(|| Some(id.to_string())));
             if let Some(rt) = routine {

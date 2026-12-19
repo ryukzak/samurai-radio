@@ -57,6 +57,9 @@ pub struct LlmCfg {
     pub temperature: f64,
     /// Local model: freed from memory after this many idle seconds.
     pub idle_unload_secs: u64,
+    /// L3: local model: freed at once, when idle, while the Mac has less than this percent of
+    /// memory free (the voice rendering); 0 = never.
+    pub unload_below_free_pct: u32,
 }
 
 impl Default for LlmCfg {
@@ -69,6 +72,7 @@ impl Default for LlmCfg {
             max_tokens: 400,
             temperature: 0.7,
             idle_unload_secs: 300,
+            unload_below_free_pct: 30,
         }
     }
 }
@@ -116,6 +120,7 @@ const KEYS: &[(&str, Kind)] = &[
     ("max_tokens", Kind::Num(16.0, 8192.0)),
     ("temperature", Kind::Num(0.0, 2.0)),
     ("idle_unload_secs", Kind::Num(0.0, 86_400.0)),
+    ("unload_below_free_pct", Kind::Num(0.0, 95.0)),
 ];
 
 /// A list: a TOML list of strings, or one comma separated string (what the TUI form writes).
@@ -195,6 +200,7 @@ pub fn from_value(v: &toml::Value, warnings: &mut Vec<String>) -> Result<LlmCfg,
                     "timeout_secs" => c.timeout_secs = n.round() as u64,
                     "max_tokens" => c.max_tokens = n.round() as u32,
                     "temperature" => c.temperature = n,
+                    "unload_below_free_pct" => c.unload_below_free_pct = n.round() as u32,
                     _ => c.idle_unload_secs = n.round() as u64,
                 }
             }
@@ -223,6 +229,8 @@ pub fn descriptor_entries() -> Vec<Value> {
             "min": 0, "max": 1.5, "step": 0.05, "live": false, "help": "Local backend: higher = more varied words, lower = steadier. Claude ignores it." }),
         json!({ "key": "llm.idle_unload_secs", "label": "Unload local model after", "group": g, "type": "number", "default": d.idle_unload_secs,
             "min": 0, "max": 3600, "step": 30, "unit": "s", "live": false, "help": "Local backend: the model leaves memory after this many idle seconds (0 = right after each reply). Claude ignores it." }),
+        json!({ "key": "llm.unload_below_free_pct", "label": "Unload local model when memory free under", "group": g, "type": "number", "default": d.unload_below_free_pct,
+            "min": 0, "max": 90, "step": 5, "unit": "%", "live": false, "help": "Local backend: an idle model leaves memory at once when the Mac has less than this percent of memory free (the voice rendering), and loads again (a few seconds) for the next reply. 0 = only the idle timer. Claude ignores it." }),
     ]
 }
 

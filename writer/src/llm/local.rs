@@ -300,9 +300,10 @@ mod child {
         s.is_some()
     }
 
-    fn spawn(bin: &PathBuf, idle: u64) -> Result<Server> {
+    fn spawn(bin: &PathBuf, idle: u64, low: u32) -> Result<Server> {
         let mut child = Command::new(bin)
             .args(["llm-serve", "--idle-secs", &idle.max(1).to_string()])
+            .args(["--exit-below-free-pct", &low.to_string()])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -387,7 +388,7 @@ mod child {
         for attempt in 0..2 {
             if slot.is_none() {
                 let t = Instant::now();
-                *slot = Some(spawn(bin, cfg.idle_unload_secs)?);
+                *slot = Some(spawn(bin, cfg.idle_unload_secs, cfg.unload_below_free_pct)?);
                 spawn_secs = Some(t.elapsed().as_secs_f64());
             }
             let s = slot.as_mut().expect("spawned");
@@ -445,7 +446,7 @@ mod child {
 /// `radio-writer llm-serve`: the model's process. Reads one JSON [`Ask`] per stdin line, answers
 /// one JSON line `{"ok", "text" | "error", "stats"}` on stdout, and exits after `idle` without a
 /// request (or when stdin closes: the writer went away). The model loads on the first request.
-pub fn serve(idle: Duration) -> Result<()> {
+pub fn serve(idle: Duration, low_free_pct: u32) -> Result<()> {
     use std::io::{BufRead, Write};
     use std::sync::mpsc::{RecvTimeoutError, channel};
     let (tx, rx) = channel::<String>();
@@ -458,14 +459,36 @@ pub fn serve(idle: Duration) -> Result<()> {
         }
     });
     let mut out = std::io::stdout().lock();
+    let mut last = std::time::Instant::now();
     loop {
-        let line = match rx.recv_timeout(idle) {
+        // L3: wake every second while idle: exit after `idle`, or at once when the Mac runs
+        // low on memory (the voice is rendering): the model loads again in a few seconds from
+        // the page cache, swapping costs far more.
+        let wait = idle
+            .saturating_sub(last.elapsed())
+            .min(Duration::from_secs(1));
+        let line = match rx.recv_timeout(wait) {
             Ok(l) => l,
             Err(RecvTimeoutError::Timeout) => {
-                if stats_on() {
-                    eprintln!("local-llm: llm-serve exits (idle {} s)", idle.as_secs());
+                if last.elapsed() >= idle {
+                    if stats_on() {
+                        eprintln!("local-llm: llm-serve exits (idle {} s)", idle.as_secs());
+                    }
+                    return Ok(());
                 }
-                return Ok(());
+                if low_free_pct > 0
+                    && let Some(free) = memory_free_pct()
+                    && free < low_free_pct
+                {
+                    if stats_on() {
+                        eprintln!(
+                            "local-llm: llm-serve exits (memory free {free}% < {low_free_pct}%, idle {} s)",
+                            last.elapsed().as_secs()
+                        );
+                    }
+                    return Ok(());
+                }
+                continue;
             }
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
         };
@@ -495,7 +518,31 @@ pub fn serve(idle: Duration) -> Result<()> {
         };
         writeln!(out, "{answer}")?;
         out.flush()?;
+        last = std::time::Instant::now();
     }
+}
+
+/// The system's free memory, percent (macOS `kern.memorystatus_level`, what `memory_pressure`
+/// prints as "memory free percentage"); `None` elsewhere.
+pub fn memory_free_pct() -> Option<u32> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut v: libc::c_int = 0;
+        let mut len = std::mem::size_of::<libc::c_int>();
+        // SAFETY: sysctlbyname writes at most `len` bytes into `v`; the name is NUL-terminated.
+        let r = unsafe {
+            libc::sysctlbyname(
+                c"kern.memorystatus_level".as_ptr(),
+                (&mut v as *mut libc::c_int).cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        (r == 0).then_some(v.max(0) as u32)
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
 }
 
 #[cfg(not(all(feature = "local-llm", target_os = "macos")))]
@@ -845,6 +892,17 @@ pub fn loaded() -> bool {
 mod tests {
     use super::*;
 
+    /// The tests that ask a `Local` take turns: [`last_model`] is process-wide.
+    static ASKING: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn memory_free_is_read_on_macos() {
+        if cfg!(target_os = "macos") {
+            let f = memory_free_pct().expect("kern.memorystatus_level");
+            assert!((1..=100).contains(&f), "{f}");
+        }
+    }
+
     #[test]
     fn model_names_and_paths() {
         let p = model_path("").unwrap();
@@ -865,6 +923,7 @@ mod tests {
     /// L3: local words carry the model's name (script v1 `model`), and `origin: local`.
     #[test]
     fn local_words_name_their_model() {
+        let _turn = ASKING.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(model_label(""), "qwen3-4b-instruct-2507-q4_k_m");
         assert_eq!(model_label("qwen3-1.7b"), "qwen3-1.7b-q8_0");
         assert_eq!(model_label("/x/My-Model.gguf"), "my-model");
@@ -909,6 +968,7 @@ mod tests {
     /// The unit-test binary is not radio-writer: in-process by default.
     #[test]
     fn tests_run_the_model_in_process() {
+        let _turn = ASKING.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(Local::new(LlmCfg::default()).child_bin(), None);
         let l = Local {
             cfg: LlmCfg::default(),
@@ -921,6 +981,7 @@ mod tests {
     #[cfg(all(feature = "local-llm", target_os = "macos"))]
     #[test]
     fn a_missing_child_binary_is_an_error() {
+        let _turn = ASKING.lock().unwrap_or_else(|e| e.into_inner());
         let l = Local {
             cfg: LlmCfg::default(),
             mode: Mode::Child("/nonexistent/radio-writer".into()),
@@ -932,6 +993,7 @@ mod tests {
     #[cfg(not(all(feature = "local-llm", target_os = "macos")))]
     #[test]
     fn without_the_feature_it_is_an_error() {
+        let _turn = ASKING.lock().unwrap_or_else(|e| e.into_inner());
         let l = Local::new(LlmCfg::default());
         let e = l.complete("s", "p", None).unwrap_err().to_string();
         assert!(e.contains("local-llm"), "{e}");
