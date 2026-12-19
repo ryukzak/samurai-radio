@@ -5,7 +5,7 @@
 use crate::gitlog::{GitEvent, GitKind, Repo};
 use crate::lang::{self, DayPart, Lang, Pick};
 use crate::llm;
-use crate::speak::{self, WORDS_PER_SECOND};
+use crate::speak;
 use crate::util::write_atomic;
 use crate::when::{self, Clock};
 use anyhow::Result;
@@ -75,6 +75,7 @@ pub const DEFAULT_BREAKING_SCORE: u32 = 85;
 
 /// Where the words came from (script v1 `origin`).
 pub use crate::llm::Origin;
+pub(crate) use crate::length::words_for;
 
 /// The words of one [`Gen::text`] call: what to read, who wrote them, their headline, and why
 /// they are a template when they are one.
@@ -352,10 +353,6 @@ pub(crate) fn ts(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-pub(crate) fn words_for(seconds: f64) -> usize {
-    (seconds * WORDS_PER_SECOND).round() as usize
-}
-
 pub fn write_script(dir: &Path, s: &Script) -> Result<PathBuf> {
     let path = dir.join(format!("{}.script.json", s.id));
     let mut json = serde_json::to_string_pretty(s)?;
@@ -478,7 +475,7 @@ pub fn write_fresh(
             None
         },
         words,
-        seconds: ((words as f64 / WORDS_PER_SECOND) * 10.0).round() / 10.0,
+        seconds: crate::length::seconds_for(words),
         target_seconds: s.target_seconds,
         title: s.title.clone(),
     })
@@ -652,7 +649,7 @@ pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Byline) {
     let breaking = kind == KIND_BREAKING;
     let target = g
         .target_seconds
-        .unwrap_or(if breaking { 18.0 } else { 20.0 });
+        .unwrap_or_else(|| crate::length::default_target(kind, None));
     let clock = g.clock(now);
     let who = g.people.names(e);
     let w = g.text(
@@ -721,9 +718,8 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Byl
     if events.len() == 1 {
         return news(g, &events[0], now);
     }
-    let base = g.target_seconds.unwrap_or(18.0);
-    let subjects = speak::by_subject(events).len();
-    let target = (base + 5.0 * (subjects as f64 - 1.0)).min(45.0);
+    let base = g.target_seconds.unwrap_or(crate::length::BREAKING_SECONDS);
+    let target = crate::length::roundup(base, 5.0, speak::by_subject(events).len());
     let mut ids: Vec<&str> = events.iter().map(|e| e.id.as_str()).collect();
     ids.sort();
     let mut h = Sha256::new();

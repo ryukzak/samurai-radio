@@ -261,7 +261,7 @@ pub fn retro_script(
     to: DateTime<Utc>,
     now: DateTime<Utc>,
 ) -> (Script, Byline) {
-    let target = g.target_seconds.unwrap_or(30.0);
+    let target = g.target_seconds.unwrap_or(crate::length::RETRO_SECONDS);
     let id = retro_id(period, from);
     let (covers_label, spoken) = labels(period, from, Local::now().date_naive());
     let w = g.text(

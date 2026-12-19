@@ -37,6 +37,7 @@ pub mod gitlog;
 pub mod headline;
 pub mod inbox;
 pub mod lang;
+pub mod length;
 pub mod llm;
 pub mod merges;
 pub mod news;

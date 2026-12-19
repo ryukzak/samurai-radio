@@ -93,7 +93,7 @@ pub fn closing(g: &Gen, now: DateTime<Utc>) -> (Script, Byline) {
 /// End-of-day sign-off; the farewells follow the part of the day ("Спокойной ночи, друзья!",
 /// "¡Buenas noches, amigos!" in the evening).
 pub fn closing_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Byline) {
-    let target = 10.0 + 2.0 * g.languages.len() as f64;
+    let target = crate::length::ROUTINE_SECONDS + 2.0 * g.languages.len() as f64;
     let farewells: Vec<&str> = g.languages.iter().map(|l| l.farewell(part)).collect();
     let mut prompt = format!(
         "Write the closing sign-off that ends Samurai Radio's broadcast day, about {} words ({} \
@@ -144,7 +144,7 @@ pub fn closing_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Byline
 // ---------------------------------------------------------------- station id
 
 pub fn station_id(g: &Gen, now: DateTime<Utc>) -> (Script, Byline) {
-    let target = 6.0;
+    let target = crate::length::STATION_ID_SECONDS;
     let prompt = format!(
         "Write a short station identification for Samurai Radio, at most {} words (about {} \
          seconds read aloud): say \"Samurai Radio\" and that it broadcasts from the Health Samurai \
@@ -211,7 +211,7 @@ pub fn time_check(g: &Gen, now: DateTime<Utc>) -> (Script, Byline) {
 
 /// "It's three o'clock at Health Samurai ..." for the given local time.
 pub fn time_check_at(g: &Gen, now: DateTime<Utc>, h: u32, m: u32) -> (Script, Byline) {
-    let target = 6.0;
+    let target = crate::length::STATION_ID_SECONDS;
     let t = spoken_time(h, m);
     let prompt = format!(
         "Write a time check for Samurai Radio, at most {} words (about {} seconds read aloud), in \

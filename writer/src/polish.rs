@@ -101,23 +101,7 @@ impl std::fmt::Display for PolishError {
     }
 }
 
-/// The usual length of a jingle of this kind (the writer's own defaults).
-pub fn default_target(kind: &str, routine: Option<&str>) -> f64 {
-    match (kind, routine) {
-        ("routine", Some("station_id" | "time_check")) | ("station_id", _) => 6.0,
-        ("routine", Some("weather")) => 20.0,
-        ("routine", _) => 10.0,
-        ("breaking", _) => 18.0,
-        ("retro", _) => 30.0,
-        _ => 20.0,
-    }
-}
-
-/// Estimated seconds to read `text` aloud.
-pub fn estimate_seconds(text: &str) -> f64 {
-    let s = text.split_whitespace().count() as f64 / WORDS_PER_SECOND;
-    (s * 10.0).round() / 10.0
-}
+pub use crate::length::{default_target, estimate_seconds};
 
 static URL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(?:https?://|www\.)\S+").unwrap());
@@ -186,7 +170,7 @@ pub fn prompt(r: &Request) -> String {
         "news" | "roundup" | "aside" => "It may open like a 1930s newsreader (\"This just in\").",
         _ => crate::routine::NO_FLASH,
     };
-    let words = (r.target_seconds * WORDS_PER_SECOND).round() as usize;
+    let words = crate::length::words_for(r.target_seconds);
     let mut p = format!(
         "Polish this hand-written draft of {what} for Samurai Radio. Rewrite it in the station's \
          voice: an original 1930s mid-Atlantic radio announcer, brisk, warm, a little theatrical, \

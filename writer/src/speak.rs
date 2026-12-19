@@ -6,7 +6,7 @@ use regex::Regex;
 use std::sync::LazyLock;
 
 /// Words per second for a measured announcer read (used to size text to `target_seconds`).
-pub const WORDS_PER_SECOND: f64 = 2.5;
+pub use crate::length::WORDS_PER_SECOND;
 
 static HEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b[0-9a-f]{7,40}\b").unwrap());
 static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bhttps?://\S+").unwrap());

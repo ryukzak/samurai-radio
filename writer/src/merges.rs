@@ -16,6 +16,7 @@ use crate::gitlog::{GitEvent, Repo};
 use crate::news::{
     self, Byline, Covers, Gen, KIND_NEWS, Origin, PRIORITY_NEWS, Script, Source, words_for,
 };
+use crate::length;
 use crate::speak;
 use crate::util::write_atomic;
 use crate::when::Clock;
@@ -311,15 +312,13 @@ fn template_single(e: &GitEvent, clock: &Clock, who: &[String]) -> String {
 /// The roundup's length (W-5): the configured news length plus 5 s per item after the first
 /// (as the setting's help says), else 12 s + 5 s per item; at most 45 s.
 pub fn roundup_target(configured: Option<f64>, items: usize) -> f64 {
-    let extra = 5.0 * items.saturating_sub(1) as f64;
     match configured {
-        Some(t) => (t + extra).min(ROUNDUP_MAX_SECONDS.max(t)),
+        Some(t) => length::roundup(t, 5.0, items).max(t),
         None => (12.0 + 5.0 * items as f64).min(ROUNDUP_MAX_SECONDS),
     }
 }
 
-/// The longest roundup.
-pub const ROUNDUP_MAX_SECONDS: f64 = 45.0;
+pub use crate::length::ROUNDUP_MAX_SECONDS;
 
 /// The template roundup, kept near `target` seconds (W-5): each item with a highlight if that
 /// fits, else the headlines only.
@@ -376,7 +375,7 @@ fn source(e: &GitEvent) -> Source {
 
 /// One merge or tag: a `news` script with the watch worker's id for the same item.
 pub fn single(g: &Gen, e: &GitEvent, air_asap: bool, now: DateTime<Utc>) -> (Script, Byline) {
-    let target = g.target_seconds.unwrap_or(18.0);
+    let target = g.target_seconds.unwrap_or(length::BREAKING_SECONDS);
     let clock = g.clock(now);
     let who = g.people.names(e);
     let w = g.text(

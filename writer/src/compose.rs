@@ -95,7 +95,7 @@ pub fn target_for(items: &[Item]) -> f64 {
         .filter_map(|i| i.seconds_hint)
         .max()
         .unwrap_or(20) as f64;
-    (top + 6.0 * (items.len().saturating_sub(1)) as f64).min(45.0)
+    crate::length::roundup(top, 6.0, items.len())
 }
 
 /// `sansara` for `HealthSamurai/sansara`, `samurai radio` for `~/src/samurai-radio`.
@@ -367,7 +367,7 @@ pub fn write(
         },
         words,
         title: headline,
-        seconds: ((words as f64 / crate::speak::WORDS_PER_SECOND) * 10.0).round() / 10.0,
+        seconds: crate::length::seconds_for(words),
         target_seconds: v["target_seconds"].as_f64().unwrap_or(0.0),
     })
 }
