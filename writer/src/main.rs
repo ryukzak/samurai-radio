@@ -327,10 +327,8 @@ impl WordsFlags {
         };
         let offline_reason = if offline {
             Some("offline".to_string())
-        } else if !s.use_claude {
-            Some("use_claude = false".to_string())
         } else {
-            None
+            s.template_reason()
         };
         let recent = if offline_reason.is_none() {
             watch::recent_words(home, Some(out_dir), watch::RECENT_AIRED)
@@ -343,6 +341,11 @@ impl WordsFlags {
             .map(|t| t.clamp(3.0, 180.0));
         let g = news::Gen {
             offline: offline_reason.is_some(),
+            llms: if offline_reason.is_none() {
+                s.llms()
+            } else {
+                vec![]
+            },
             offline_reason,
             recent,
             cancel: Some(radio_writer::progress::cancel_flag()),
@@ -355,7 +358,6 @@ impl WordsFlags {
             breaking_score: s.breaking_score,
             relative_hours: s.relative_hours,
             people: radio_writer::people::Namer::new(s.people.clone(), !offline),
-            ..Default::default()
         };
         (g, s)
     }
@@ -637,8 +639,8 @@ fn run(cli: Cli) -> Result<()> {
         } => {
             progress::stage("collect", "intro: no sources");
             let (g, _) = words.words_gen(&home, offline, false, &out_dir);
-            let (s, origin) = news::intro(&g, Utc::now());
-            let m = news::write_fresh(&out_dir, &home, s, origin, g.take_fallback())?;
+            let (s, by) = news::intro(&g, Utc::now());
+            let m = news::write_fresh(&out_dir, &home, s, by.origin, by.fallback)?;
             report(&[m], serde_json::json!({}));
         }
         Cmd::Routine {
@@ -654,7 +656,7 @@ fn run(cli: Cli) -> Result<()> {
             use radio_writer::weather;
             let now = parse_now(now.as_deref())?;
             let (g, settings) = words.words_gen(&home, offline, false, &out_dir);
-            let (s, origin) = if which == Routine::Weather {
+            let (s, by) = if which == Routine::Weather {
                 progress::stage(
                     "collect",
                     "the weather in the repos (CI, pull requests, commits)",
@@ -697,7 +699,7 @@ fn run(cli: Cli) -> Result<()> {
                 progress::stage("collect", &format!("routine {}: the clock", which.as_str()));
                 routine::routine(&g, which, now)
             };
-            let m = news::write_fresh(&out_dir, &home, s, origin, g.take_fallback())?;
+            let m = news::write_fresh(&out_dir, &home, s, by.origin, by.fallback)?;
             report(&[m], serde_json::json!({}));
         }
         Cmd::Retro {
@@ -711,7 +713,7 @@ fn run(cli: Cli) -> Result<()> {
             let now = parse_now(now.as_deref())?;
             let (g, _) = words.words_gen(&home, offline, false, &out_dir);
             progress::stage("collect", &format!("git history of {}", repo.display()));
-            let (s, origin, sum) = radio_writer::retro::retro(&g, &repo, period, now)?;
+            let (s, by, sum) = radio_writer::retro::retro(&g, &repo, period, now)?;
             let c = s.covers.as_ref().map(|c| (c.from.as_str(), c.to.as_str()));
             eprintln!(
                 "retro {} ({} .. {}) from {}: {}; people: {}",
@@ -738,7 +740,7 @@ fn run(cli: Cli) -> Result<()> {
                 None => "no phrase".into(),
             };
             eprintln!("  ({phrase})");
-            let m = news::write_fresh(&out_dir, &home, s, origin, g.take_fallback())?;
+            let m = news::write_fresh(&out_dir, &home, s, by.origin, by.fallback)?;
             report(&[m], serde_json::json!({}));
         }
         Cmd::Sources(f) => desk_cmds::sources(&home, f)?,
@@ -1234,15 +1236,15 @@ fn polish_cmd(home: &std::path::Path, f: PolishFlags) -> Result<()> {
         };
         progress::fail(code, &e.to_string(), e.exit_code())
     };
-    if !settings.use_claude {
+    if let Some(why) = settings.template_reason() {
         fail(PolishError::NoClaude(format!(
-            "use_claude = false in {}",
+            "{why} in {}",
             radio_writer::cfgfile::path(home).display()
         )));
     }
     let languages = match &f.language {
         Some(l) => radio_writer::lang::parse_languages(l).0,
-        None => settings.languages,
+        None => settings.languages.clone(),
     };
     let written_at = field("created_at")
         .and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok())
@@ -1259,13 +1261,13 @@ fn polish_cmd(home: &std::path::Path, f: PolishFlags) -> Result<()> {
         recent: radio_writer::watch::recent_aired(home, radio_writer::watch::RECENT_AIRED),
     };
     let cancel = progress::cancel_flag();
-    let r = polish::polish(&req, Some(&cancel));
+    let r = polish::polish(&settings.llms(), &req, Some(&cancel));
     progress::check_cancel();
     match r {
         Ok(p) => {
             if progress::json() {
                 let mut v = serde_json::to_value(&p)?;
-                v["origin"] = serde_json::json!("claude");
+                v["origin"] = serde_json::json!(p.origin);
                 v["target_seconds"] = serde_json::json!(target);
                 progress::done(v);
             } else {

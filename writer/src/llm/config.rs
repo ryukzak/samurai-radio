@@ -1,0 +1,338 @@
+//! `[writer.llm]` in `$RADIO_HOME/config.toml`: who writes the words. Self-documenting like the
+//! rest of `[writer]` (the descriptor entries below, keys `llm.<name>`, give each key its comment
+//! and the TUI its form). Absent keys = defaults; a wrong type or range = a bad file (the last
+//! good settings stay); unknown keys = warnings.
+//!
+//! The old `[writer] use_claude = false` still means templates, unless `backend` is set here.
+
+use serde_json::{Value, json};
+use std::time::Duration;
+
+/// Who writes the words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    /// The signed-in Claude Code CLI.
+    Claude,
+    /// An in-process local model (L1).
+    Local,
+    /// No model: the built-in templates.
+    Template,
+}
+
+pub const BACKENDS: [&str; 3] = ["claude", "local", "template"];
+
+impl Backend {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Backend::Claude => "claude",
+            Backend::Local => "local",
+            Backend::Template => "template",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Backend> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "claude" => Some(Backend::Claude),
+            "local" => Some(Backend::Local),
+            "template" | "templates" => Some(Backend::Template),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LlmCfg {
+    /// `None`: not set (claude, or templates under the old `use_claude = false`).
+    pub backend: Option<Backend>,
+    /// Tried in order after the backend fails (an error, a timeout, an unusable reply); the
+    /// template comes last anyway.
+    pub fallback: Vec<Backend>,
+    /// The local model (empty: the recommended one). Not used by claude.
+    pub model: String,
+    /// Seconds one reply may take.
+    pub timeout_secs: u64,
+    /// Local model: most tokens in one reply.
+    pub max_tokens: u32,
+    /// Local model: sampling temperature.
+    pub temperature: f64,
+    /// Local model: freed from memory after this many idle seconds.
+    pub idle_unload_secs: u64,
+}
+
+impl Default for LlmCfg {
+    fn default() -> Self {
+        LlmCfg {
+            backend: None,
+            fallback: vec![],
+            model: String::new(),
+            timeout_secs: super::TIMEOUT.as_secs(),
+            max_tokens: 400,
+            temperature: 0.7,
+            idle_unload_secs: 300,
+        }
+    }
+}
+
+impl LlmCfg {
+    pub fn timeout(&self) -> Duration {
+        Duration::from_secs(self.timeout_secs)
+    }
+
+    /// The backend in effect: `backend` when set, else templates under the old
+    /// `use_claude = false`, else claude.
+    pub fn effective(&self, use_claude: bool) -> Backend {
+        match self.backend {
+            Some(b) => b,
+            None if !use_claude => Backend::Template,
+            None => Backend::Claude,
+        }
+    }
+
+    /// Why the words are templates by configuration (`None`: a model writes them). The old
+    /// switch keeps its old reason.
+    pub fn template_reason(&self, use_claude: bool) -> Option<String> {
+        match (self.effective(use_claude), self.backend) {
+            (Backend::Template, None) => Some("use_claude = false".into()),
+            (Backend::Template, Some(_)) => Some("llm backend = template".into()),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Backend,
+    Backends,
+    Text,
+    Num(f64, f64),
+}
+
+/// Every key with its hard range.
+const KEYS: &[(&str, Kind)] = &[
+    ("backend", Kind::Backend),
+    ("fallback", Kind::Backends),
+    ("model", Kind::Text),
+    ("timeout_secs", Kind::Num(1.0, 3600.0)),
+    ("max_tokens", Kind::Num(16.0, 8192.0)),
+    ("temperature", Kind::Num(0.0, 2.0)),
+    ("idle_unload_secs", Kind::Num(0.0, 86_400.0)),
+];
+
+/// A list: a TOML list of strings, or one comma separated string (what the TUI form writes).
+fn list(v: &toml::Value) -> Option<Vec<String>> {
+    let v: Vec<String> = match v {
+        toml::Value::String(s) => s.split(',').map(|x| x.trim().to_string()).collect(),
+        toml::Value::Array(a) if a.iter().all(toml::Value::is_str) => a
+            .iter()
+            .filter_map(|x| x.as_str())
+            .map(|x| x.trim().to_string())
+            .collect(),
+        _ => return None,
+    };
+    Some(v.into_iter().filter(|x| !x.is_empty()).collect())
+}
+
+fn num(v: &toml::Value) -> Option<f64> {
+    match v {
+        toml::Value::Integer(i) => Some(*i as f64),
+        toml::Value::Float(f) if f.is_finite() => Some(*f),
+        _ => None,
+    }
+}
+
+/// `[writer.llm]` from its TOML value. `Err` = a bad file; warnings for unknown keys.
+pub fn from_value(v: &toml::Value, warnings: &mut Vec<String>) -> Result<LlmCfg, String> {
+    let Some(t) = v.as_table() else {
+        return Err("writer.llm: want a table".into());
+    };
+    let mut c = LlmCfg::default();
+    for (k, v) in t {
+        let Some((_, kind)) = KEYS.iter().find(|(n, _)| n == k) else {
+            warnings.push(format!("writer.llm.{k}: unknown key, ignored"));
+            continue;
+        };
+        let want = BACKENDS.join(", ");
+        match kind {
+            Kind::Backend => {
+                let s = v.as_str().ok_or_else(|| {
+                    format!("writer.llm.{k}: want a string, got {}", v.type_str())
+                })?;
+                c.backend = Some(
+                    Backend::parse(s)
+                        .ok_or_else(|| format!("writer.llm.{k} = {s:?}: want one of {want}"))?,
+                );
+            }
+            Kind::Backends => {
+                let l = list(v).ok_or_else(|| {
+                    format!(
+                        "writer.llm.{k}: want a list of strings (or one comma separated string), got {}",
+                        v.type_str()
+                    )
+                })?;
+                c.fallback = l
+                    .iter()
+                    .map(|s| {
+                        Backend::parse(s)
+                            .ok_or_else(|| format!("writer.llm.{k}: {s:?} is not one of {want}"))
+                    })
+                    .collect::<Result<_, _>>()?;
+            }
+            Kind::Text => {
+                c.model = v
+                    .as_str()
+                    .ok_or_else(|| format!("writer.llm.{k}: want a string, got {}", v.type_str()))?
+                    .trim()
+                    .to_string();
+            }
+            Kind::Num(lo, hi) => {
+                let n = num(v).ok_or_else(|| {
+                    format!("writer.llm.{k}: want a number, got {}", v.type_str())
+                })?;
+                if n < *lo || n > *hi {
+                    return Err(format!("writer.llm.{k} = {n}: out of range ({lo} to {hi})"));
+                }
+                match k.as_str() {
+                    "timeout_secs" => c.timeout_secs = n.round() as u64,
+                    "max_tokens" => c.max_tokens = n.round() as u32,
+                    "temperature" => c.temperature = n,
+                    _ => c.idle_unload_secs = n.round() as u64,
+                }
+            }
+        }
+    }
+    Ok(c)
+}
+
+/// The descriptor entries (settings v1), keys `llm.<name>`: the TUI writes them into
+/// `[writer.llm]`. The fallback list is `text` (comma separated) for the form.
+pub fn descriptor_entries() -> Vec<Value> {
+    let d = LlmCfg::default();
+    let g = "Words";
+    vec![
+        json!({ "key": "llm.backend", "label": "Words by", "group": g, "type": "choice", "default": "claude",
+            "choices": BACKENDS, "live": false, "help": "Who writes the words: claude = the signed-in Claude Code CLI; local = a model on this Mac (not built yet); template = the built-in templates (no model, no network). Set here, it wins over the old use_claude switch." }),
+        json!({ "key": "llm.fallback", "label": "Then try", "group": g, "type": "text", "default": "",
+            "live": false, "help": "Comma separated backends tried in order when the first one fails (an error, a timeout, an unusable reply), e.g. claude. The templates come last anyway. Empty = straight to the templates." }),
+        json!({ "key": "llm.model", "label": "Local model", "group": g, "type": "text", "default": d.model,
+            "live": false, "help": "The local backend's model. Empty = the recommended one. Claude ignores it." }),
+        json!({ "key": "llm.timeout_secs", "label": "Reply timeout", "group": g, "type": "number", "default": d.timeout_secs,
+            "min": 10, "max": 600, "step": 10, "unit": "s", "live": false, "help": "How long one reply may take; then the next backend (or the template) writes the words." }),
+        json!({ "key": "llm.max_tokens", "label": "Local reply length", "group": g, "type": "number", "default": d.max_tokens,
+            "min": 64, "max": 2048, "step": 32, "unit": "tokens", "live": false, "help": "Local backend: most tokens in one reply. Claude ignores it." }),
+        json!({ "key": "llm.temperature", "label": "Local temperature", "group": g, "type": "number", "default": d.temperature,
+            "min": 0, "max": 1.5, "step": 0.05, "live": false, "help": "Local backend: higher = more varied words, lower = steadier. Claude ignores it." }),
+        json!({ "key": "llm.idle_unload_secs", "label": "Unload local model after", "group": g, "type": "number", "default": d.idle_unload_secs,
+            "min": 0, "max": 3600, "step": 30, "unit": "s", "live": false, "help": "Local backend: the model leaves memory after this many idle seconds (0 = right after each reply). Claude ignores it." }),
+    ]
+}
+
+/// A TOML value for a descriptor default; the fallback list as a list.
+fn toml_default(key: &str, d: &Value) -> String {
+    if key == "fallback" {
+        let items: Vec<toml::Value> = list(&toml::Value::String(d.as_str().unwrap_or("").into()))
+            .unwrap_or_default()
+            .into_iter()
+            .map(toml::Value::String)
+            .collect();
+        return toml::Value::Array(items).to_string();
+    }
+    match d {
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => toml::Value::String(s.clone()).to_string(),
+        other => other.to_string(),
+    }
+}
+
+pub const SECTION_COMMENT: &str = "# Who writes the words: the Claude CLI, a local model, or the built-in templates, with\n\
+# fallbacks tried in order.\n";
+
+/// The self-documented `[writer.llm]` table: every key commented out at its default.
+pub fn section_text() -> String {
+    let mut s = String::from(SECTION_COMMENT);
+    s.push_str("[writer.llm]\n");
+    for d in descriptor_entries() {
+        let key = d["key"].as_str().unwrap_or("");
+        let k = key.trim_start_matches("llm.");
+        s.push_str(&crate::cfgfile::key_comment(&d));
+        s.push('\n');
+        s.push_str(&format!("# {k} = {}\n", toml_default(k, &d["default"])));
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(s: &str) -> (Result<LlmCfg, String>, Vec<String>) {
+        let t: toml::Table = s.parse().unwrap();
+        let mut w = vec![];
+        let r = from_value(&toml::Value::Table(t), &mut w);
+        (r, w)
+    }
+
+    #[test]
+    fn defaults_and_overrides() {
+        let (c, w) = parse("");
+        assert_eq!(c.unwrap(), LlmCfg::default());
+        assert!(w.is_empty());
+        let (c, w) = parse(
+            "backend = \"local\"\nfallback = \"claude, template\"\nmodel = \"qwen3-4b\"\ntimeout_secs = 30\nmax_tokens = 300\ntemperature = 0.5\nidle_unload_secs = 60\nfoo = 1",
+        );
+        let c = c.unwrap();
+        assert_eq!(c.backend, Some(Backend::Local));
+        assert_eq!(c.fallback, [Backend::Claude, Backend::Template]);
+        assert_eq!(c.model, "qwen3-4b");
+        assert_eq!(
+            (c.timeout_secs, c.max_tokens, c.idle_unload_secs),
+            (30, 300, 60)
+        );
+        assert_eq!(c.temperature, 0.5);
+        assert_eq!(w, ["writer.llm.foo: unknown key, ignored"]);
+        assert_eq!(
+            parse("fallback = [\"claude\"]").0.unwrap().fallback,
+            [Backend::Claude]
+        );
+        assert!(parse("backend = \"gpt\"").0.is_err());
+        assert!(parse("backend = 1").0.is_err());
+        assert!(parse("fallback = [\"x\"]").0.is_err());
+        assert!(parse("timeout_secs = 0").0.is_err());
+        assert!(parse("temperature = 5").0.is_err());
+    }
+
+    #[test]
+    fn the_old_switch_maps_to_the_backend() {
+        let d = LlmCfg::default();
+        assert_eq!(d.effective(true), Backend::Claude);
+        assert_eq!(d.effective(false), Backend::Template);
+        assert_eq!(d.template_reason(false).unwrap(), "use_claude = false");
+        assert_eq!(d.template_reason(true), None);
+        let set = |b| LlmCfg {
+            backend: Some(b),
+            ..Default::default()
+        };
+        // Set in [writer.llm], the backend wins over the old switch.
+        assert_eq!(set(Backend::Claude).effective(false), Backend::Claude);
+        assert_eq!(
+            set(Backend::Template).template_reason(true).unwrap(),
+            "llm backend = template"
+        );
+    }
+
+    #[test]
+    fn section_is_documented_and_parses_to_defaults() {
+        let s = section_text();
+        assert!(s.contains("# backend = \"claude\""), "{s}");
+        assert!(s.contains("# fallback = []"), "{s}");
+        assert!(s.contains("# Words by: "));
+        let t: toml::Table = s.parse().unwrap();
+        let c = from_value(&t["writer"]["llm"], &mut vec![]).unwrap();
+        assert_eq!(c, LlmCfg::default());
+        for d in descriptor_entries() {
+            let k = d["key"].as_str().unwrap().trim_start_matches("llm.");
+            let text = format!("{k} = {}", toml_default(k, &d["default"]));
+            assert!(parse(&text).0.is_ok(), "{text}");
+        }
+    }
+}

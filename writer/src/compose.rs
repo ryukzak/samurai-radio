@@ -9,7 +9,7 @@
 //!   script stays (the player swaps it out once the new one is voiced). People's names and facts
 //!   are carried over; time words are restated as of now.
 
-use crate::news::{self, Gen, Made, Origin};
+use crate::news::{self, Byline, Gen, Made, Origin};
 use crate::sources::{Item, ItemsFile};
 use crate::when::Clock;
 use anyhow::{Context, Result, bail};
@@ -381,7 +381,7 @@ fn expires(kind: &str, now: DateTime<Utc>) -> DateTime<Utc> {
 }
 
 /// One script about exactly `items` (not written yet: see [`write`]).
-pub fn from_items(g: &Gen, items: &[Item], ask: &Ask, now: DateTime<Utc>) -> (Value, Origin) {
+pub fn from_items(g: &Gen, items: &[Item], ask: &Ask, now: DateTime<Utc>) -> (Value, Byline) {
     let kind = ask.kind.clone().unwrap_or_else(|| kind_for(items));
     let target = ask
         .target_seconds
@@ -397,7 +397,7 @@ pub fn from_items(g: &Gen, items: &[Item], ask: &Ask, now: DateTime<Utc>) -> (Va
     });
     let title = crate::util::truncate(&title, 200);
     let id = base_id(&kind, &title, now);
-    let (text, origin) = g.text(
+    let w = g.text(
         &prompt(&kind, items, target, &clock, &who, ask.note.as_deref()),
         target,
         template(&kind, items, &clock, &who, &id),
@@ -405,9 +405,9 @@ pub fn from_items(g: &Gen, items: &[Item], ask: &Ask, now: DateTime<Utc>) -> (Va
         &[],
     );
     let text = if kind == news::KIND_ROUTINE || kind == news::KIND_RETRO {
-        news::no_flash(text)
+        news::no_flash(w.text.clone())
     } else {
-        text
+        w.text.clone()
     };
     let mut v = json!({
         "v": 1,
@@ -424,7 +424,7 @@ pub fn from_items(g: &Gen, items: &[Item], ask: &Ask, now: DateTime<Utc>) -> (Va
     if let Some(r) = &ask.routine {
         v["routine"] = json!(r);
     }
-    (v, origin)
+    (v, w.byline())
 }
 
 /// `<base>-v<N+1>` for `<base>-v<N>`, else `<id>-v2`. A `-xxxx` clash suffix after the version
@@ -541,7 +541,7 @@ pub fn regenerate(
     items: &[Item],
     ask: &Ask,
     now: DateTime<Utc>,
-) -> Result<(Value, Origin)> {
+) -> Result<(Value, Byline)> {
     let old_id = old["id"].as_str().context("the script has no id")?;
     if old["text"].as_str().unwrap_or("").trim().is_empty() {
         bail!("{old_id}: the script has no text");
@@ -565,7 +565,7 @@ pub fn regenerate(
     } else {
         template(&kind, items, &clock, &who, &id)
     };
-    let (text, origin) = g.text(
+    let w = g.text(
         &regen_prompt(old, &kind, items, target, &clock, &who, ask.note.as_deref()),
         target,
         fallback,
@@ -573,9 +573,9 @@ pub fn regenerate(
         &[],
     );
     let text = if kind == news::KIND_ROUTINE || kind == news::KIND_RETRO {
-        news::no_flash(text)
+        news::no_flash(w.text.clone())
     } else {
-        text
+        w.text.clone()
     };
     let mut v = old.clone();
     let o = v
@@ -599,5 +599,5 @@ pub fn regenerate(
     if let Some(t) = &ask.title {
         o.insert("title".into(), json!(crate::util::truncate(t, 200)));
     }
-    Ok((v, origin))
+    Ok((v, w.byline()))
 }

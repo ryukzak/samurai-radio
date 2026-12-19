@@ -13,7 +13,9 @@
 //! script is already queued, voiced or aired (scripts/, segments/, aired/).
 
 use crate::gitlog::{GitEvent, Repo};
-use crate::news::{self, Covers, Gen, KIND_NEWS, Origin, PRIORITY_NEWS, Script, Source, words_for};
+use crate::news::{
+    self, Byline, Covers, Gen, KIND_NEWS, Origin, PRIORITY_NEWS, Script, Source, words_for,
+};
 use crate::speak;
 use crate::util::write_atomic;
 use crate::when::Clock;
@@ -197,16 +199,16 @@ pub fn write(
     } else if fresh.len() <= SINGLES_MAX {
         let mut v = vec![];
         for e in &fresh {
-            let (s, o) = single(g, e, air_asap, now);
-            v.push((s, o, g.take_fallback(), vec![e.id.clone()]));
+            let (s, b) = single(g, e, air_asap, now);
+            v.push((s, b.origin, b.fallback, vec![e.id.clone()]));
         }
         v
     } else {
-        let (s, o) = roundup(g, &fresh, air_asap, now);
+        let (s, b) = roundup(g, &fresh, air_asap, now);
         vec![(
             s,
-            o,
-            g.take_fallback(),
+            b.origin,
+            b.fallback,
             fresh.iter().map(|e| e.id.clone()).collect(),
         )]
     };
@@ -373,11 +375,11 @@ fn source(e: &GitEvent) -> Source {
 }
 
 /// One merge or tag: a `news` script with the watch worker's id for the same item.
-pub fn single(g: &Gen, e: &GitEvent, air_asap: bool, now: DateTime<Utc>) -> (Script, Origin) {
+pub fn single(g: &Gen, e: &GitEvent, air_asap: bool, now: DateTime<Utc>) -> (Script, Byline) {
     let target = g.target_seconds.unwrap_or(18.0);
     let clock = g.clock(now);
     let who = g.people.names(e);
-    let (text, origin) = g.text(
+    let w = g.text(
         &single_prompt(e, target, &clock, &who),
         target,
         template_single(e, &clock, &who),
@@ -392,15 +394,15 @@ pub fn single(g: &Gen, e: &GitEvent, air_asap: bool, now: DateTime<Utc>) -> (Scr
         created_at: news::ts(now),
         expires_at: news::ts(now + Duration::days(3)),
         target_seconds: target,
-        text,
+        text: w.text.clone(),
         sources: vec![source(e)],
         routine: None,
         covers: None,
         air_asap,
         origin: None,
-        title: g.headline(&crate::headline::for_event(e, &who)),
+        title: w.headline(&crate::headline::for_event(e, &who)),
     };
-    (s, origin)
+    (s, w.byline())
 }
 
 /// Several merges and tags in one `news` roundup: id `git-merges-<hex of the member ids>`,
@@ -410,7 +412,7 @@ pub fn roundup(
     events: &[GitEvent],
     air_asap: bool,
     now: DateTime<Utc>,
-) -> (Script, Origin) {
+) -> (Script, Byline) {
     use sha2::{Digest, Sha256};
     let mut ids: Vec<&str> = events.iter().map(|e| e.id.as_str()).collect();
     ids.sort();
@@ -427,7 +429,7 @@ pub fn roundup(
     let target = roundup_target(g.target_seconds, events.len());
     let clock = g.clock(now);
     let crew = g.people.crew(events);
-    let (text, origin) = g.text(
+    let w = g.text(
         &roundup_prompt(events, target, &clock, &g.people),
         target,
         template_roundup(events, &clock, &crew, target),
@@ -444,7 +446,7 @@ pub fn roundup(
         created_at: news::ts(now),
         expires_at: news::ts(now + Duration::days(3)),
         target_seconds: target,
-        text,
+        text: w.text.clone(),
         sources: events.iter().map(source).collect(),
         routine: None,
         covers: Some(Covers {
@@ -454,11 +456,11 @@ pub fn roundup(
         }),
         air_asap,
         origin: None,
-        title: g.headline(&crate::headline::for_roundup(
+        title: w.headline(&crate::headline::for_roundup(
             "Back on a fresh build",
             events,
             &crew,
         )),
     };
-    (s, origin)
+    (s, w.byline())
 }

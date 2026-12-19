@@ -7,7 +7,7 @@
 //! A hidden title ([`crate::calendar::plan::on_air_title`]) is never put in the prompt.
 
 use crate::calendar::plan::{ToLocal, Upcoming};
-use crate::news::{Gen, Origin, ts, words_for};
+use crate::news::{Byline, Gen, ts, words_for};
 use crate::routine::{NO_FLASH, spoken_time};
 use crate::util::write_atomic;
 use anyhow::Result;
@@ -213,20 +213,20 @@ pub fn script(
     u: &Upcoming,
     now: DateTime<Utc>,
     local: ToLocal,
-) -> (ReminderScript, Origin) {
+) -> (ReminderScript, Byline) {
     let s = said(u, now, local);
     let mut required: Vec<&str> = vec![s.clock.as_str()];
     if let Some(t) = &u.title_on_air {
         required.push(t.as_str());
     }
-    let (text, origin) = g.text(
+    let w = g.text(
         &prompt(u, &s),
         TARGET_SECONDS,
         template(u, &s),
         None,
         &required,
     );
-    let text = crate::news::no_flash(text);
+    let text = crate::news::no_flash(w.text.clone());
     let e = &u.event;
     let title = match &u.title_on_air {
         Some(t) => format!("Reminder: {t}"),
@@ -262,12 +262,9 @@ pub fn script(
             at: ts(u.remind_at),
         },
         title,
-        origin: match origin {
-            Origin::Claude => "claude",
-            Origin::Template => "template",
-        },
+        origin: w.origin.as_str(),
     };
-    (rs, origin)
+    (rs, w.byline())
 }
 
 pub fn path(dir: &Path, id: &str) -> PathBuf {
@@ -391,7 +388,7 @@ mod tests {
             ..Default::default()
         };
         let (rs, origin) = script(&g, &u, at("2026-12-18T15:12:00Z"), utc);
-        assert_eq!(origin, Origin::Template);
+        assert_eq!(origin, crate::news::Origin::Template);
         assert_eq!(rs.kind, "routine");
         assert_eq!(rs.routine, "reminder");
         assert_eq!(rs.priority, PRIORITY_REMINDER);

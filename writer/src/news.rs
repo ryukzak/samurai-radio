@@ -73,15 +73,59 @@ pub const PRIORITY_INTRO: u32 = 100;
 /// Default `breaking_score`: fresh merges into the default branch and release tags.
 pub const DEFAULT_BREAKING_SCORE: u32 = 85;
 
-/// Where the words came from, for the human summary.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Origin {
-    Claude,
-    Template,
+/// Where the words came from (script v1 `origin`).
+pub use crate::llm::Origin;
+
+/// The words of one [`Gen::text`] call: what to read, who wrote them, their headline, and why
+/// they are a template when they are one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Words {
+    pub text: String,
+    pub origin: Origin,
+    /// T3e: the model's headline (cleaned, at most 60 characters); `None` for template words or
+    /// a reply without one.
+    pub title: Option<String>,
+    /// W1: why the words are a template (`None`: a model wrote them).
+    pub fallback: Option<String>,
+}
+
+impl Words {
+    /// T3e: the script's `title`: the model's headline, else `fallback` (the template headline
+    /// from the facts), cleaned.
+    pub fn headline(&self, fallback: &str) -> Option<String> {
+        self.title
+            .clone()
+            .or_else(|| crate::headline::clean(fallback))
+    }
+
+    pub fn byline(&self) -> Byline {
+        Byline {
+            origin: self.origin,
+            fallback: self.fallback.clone(),
+        }
+    }
+}
+
+/// Who wrote a script's words and, for a template, why: what a generator returns beside its
+/// script (the `origin` field and the words note of [`label`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Byline {
+    pub origin: Origin,
+    pub fallback: Option<String>,
+}
+
+impl PartialEq<Origin> for Byline {
+    fn eq(&self, o: &Origin) -> bool {
+        self.origin == *o
+    }
 }
 
 pub struct Gen {
+    /// Templates only (with [`Gen::offline_reason`]); else the words come from [`Gen::llms`].
     pub offline: bool,
+    /// R3: the models to ask, in order: the next one after an error or an unusable reply, the
+    /// template after the last ([`crate::llm::chain`]). Empty = templates.
+    pub llms: crate::llm::Chain,
     /// Transcripts that aired lately: shown to claude so it does not repeat their phrasing.
     pub recent: Vec<String>,
     /// Set on SIGTERM/SIGINT: a running claude call is abandoned.
@@ -97,24 +141,20 @@ pub struct Gen {
     /// T3c: events younger than this many hours are told relative to the writing time ("twenty
     /// minutes ago"), older ones by the time of day or the day ([`crate::when`]).
     pub relative_hours: f64,
-    /// W1: why the last [`Gen::text`] call used the template (`None` after a claude text).
-    /// Read it with [`Gen::take_fallback`] right after each script.
-    pub fallback: std::sync::Mutex<Option<String>>,
-    /// W1: why the words are templates before any call ("offline" for --offline, "disabled" for
-    /// `use_claude = false`); `None` = ask claude.
+    /// W1: why the words are templates before any call ("offline" for --offline,
+    /// "use_claude = false"); `None` = "offline".
     pub offline_reason: Option<String>,
     /// T3d: who did it, as speakable names (`[writer.people]` applied; `gh` for PR authors only
     /// when online).
     pub people: crate::people::Namer,
-    /// T3e: the headline claude wrote with the last [`Gen::text`] words (`None`: template words,
-    /// or claude's reply had none). Read it with [`Gen::headline`] right after each text.
-    pub title: std::sync::Mutex<Option<String>>,
 }
 
+/// Offline: template words, no model, nothing called out.
 impl Default for Gen {
     fn default() -> Self {
         Gen {
-            offline: false,
+            offline: true,
+            llms: vec![],
             recent: vec![],
             cancel: None,
             target_seconds: None,
@@ -122,10 +162,8 @@ impl Default for Gen {
             phrase_chance: 0.0,
             breaking_score: DEFAULT_BREAKING_SCORE,
             relative_hours: when::DEFAULT_RELATIVE_HOURS,
-            fallback: Default::default(),
             offline_reason: None,
             people: Default::default(),
-            title: Default::default(),
         }
     }
 }
@@ -136,10 +174,11 @@ impl Gen {
         Clock::local(now, self.relative_hours)
     }
 
-    /// Claude text, or the template when offline / on any failure (the reason goes to stderr
-    /// and to [`Gen::take_fallback`]). With a `phrase` pick the text ends with that language's
-    /// phrase (claude's own when it is usable, else the vetted one). Claude's text must contain
-    /// every `required` string verbatim. Progress stages: prompt, claude, check.
+    /// A model's words, or the template when offline / when every model fails (the reason goes
+    /// to stderr and to [`Words::fallback`]). With a `phrase` pick the text ends with that
+    /// language's phrase (the model's own when it is usable, else the vetted one). The model's
+    /// text must contain every `required` string verbatim. Progress stages: prompt, <model
+    /// name> ("claude"), check.
     pub(crate) fn text(
         &self,
         prompt: &str,
@@ -147,19 +186,20 @@ impl Gen {
         fallback: String,
         phrase: Option<Pick>,
         required: &[&str],
-    ) -> (String, Origin) {
-        let vetted = |t: String| match phrase {
-            Some(p) => lang::with_phrase(&t, p.phrase),
-            None => t,
-        };
-        self.set_title(None);
+    ) -> Words {
         let template = |why: String| {
-            self.set_title(None);
             crate::progress::stage("check", &format!("template words: {why}"));
-            *self.fallback.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
-            (vetted(fallback.clone()), Origin::Template)
+            Words {
+                text: match phrase {
+                    Some(p) => lang::with_phrase(&fallback, p.phrase),
+                    None => fallback.clone(),
+                },
+                origin: Origin::Template,
+                title: None,
+                fallback: Some(why),
+            }
         };
-        if self.offline {
+        if self.offline || self.llms.is_empty() {
             let why = self
                 .offline_reason
                 .clone()
@@ -175,84 +215,85 @@ impl Gen {
             prompt.push_str(&lang::phrase_request(p));
         }
         let prompt = with_recent(&prompt, &self.recent);
-        crate::progress::stage(
-            "claude",
-            &format!("asking claude (timeout {} s)", llm::TIMEOUT.as_secs()),
-        );
-        let reply = llm::ask_claude_cancellable(&prompt, llm::TIMEOUT, self.cancel.as_deref());
-        if self.cancelled() {
-            // The caller exits 2 before writing; the template is never used.
-            return (fallback, Origin::Template);
-        }
-        match reply {
-            Ok(raw) => {
-                crate::progress::stage("check", "checking claude's words");
-                let (words, title) = llm::split_reply(&raw);
-                let (body, said) = lang::split_phrase(&words);
-                if speak::meta_talk(&body) {
-                    eprintln!("  claude refused or asked a question, using the template");
-                    return template("unusable: claude refused or asked a question".into());
-                }
-                match speak::sanitize(&body, target_seconds) {
-                    Some(t) if required.iter().all(|r| t.contains(r)) => {
-                        *self.fallback.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                        self.set_title(title.as_deref().and_then(crate::headline::clean));
-                        match phrase {
-                            Some(p) => {
-                                match said.as_deref().and_then(|x| lang::clean_phrase(p.lang, x)) {
-                                    Some(own) => (lang::with_phrase(&t, &own), Origin::Claude),
-                                    None => {
-                                        eprintln!(
-                                            "  claude's {} phrase unusable ({:?}), using a vetted one",
-                                            p.lang.code(),
-                                            said.unwrap_or_default()
-                                        );
-                                        (lang::with_phrase(&t, p.phrase), Origin::Claude)
-                                    }
-                                }
-                            }
-                            None => (t, Origin::Claude),
-                        }
-                    }
-                    Some(_) => {
-                        eprintln!("  claude left out the fixed greetings, using the template");
-                        template("unusable: claude left out the fixed greetings".into())
-                    }
-                    None => {
-                        eprintln!(
-                            "  claude reply unusable (empty or too long), using the template"
-                        );
-                        template("unusable: claude's reply was empty or too long".into())
-                    }
-                }
+        let mut why: Vec<String> = vec![];
+        for m in &self.llms {
+            let name = m.name();
+            crate::progress::stage(
+                name,
+                &format!("asking {name} (timeout {} s)", m.timeout().as_secs()),
+            );
+            let reply = m.complete(llm::SYSTEM_PROMPT, &prompt, self.cancel.as_deref());
+            if self.cancelled() {
+                // The caller exits 2 before writing; the template is never used.
+                return Words {
+                    text: fallback,
+                    origin: Origin::Template,
+                    title: None,
+                    fallback: None,
+                };
             }
-            Err(e) => {
-                eprintln!("  claude failed ({e:#}), using the template");
-                template(crate::util::one_line(&format!("{e:#}")))
+            match reply.map_err(|e| {
+                eprintln!("  {name} failed ({e:#}), using the template");
+                crate::util::one_line(&format!("{e:#}"))
+            }) {
+                Ok(raw) => match self.check(&raw, m.as_ref(), target_seconds, phrase, required) {
+                    Ok(w) => return w,
+                    Err(e) => why.push(e),
+                },
+                Err(e) => why.push(e),
             }
         }
+        template(why.join("; "))
     }
 
-    fn set_title(&self, t: Option<String>) {
-        *self.title.lock().unwrap_or_else(|e| e.into_inner()) = t;
-    }
-
-    /// T3e: the script's `title`: claude's headline from the last [`Gen::text`] (cleaned, at
-    /// most 60 characters), else `fallback` (the template headline from the facts), cleaned.
-    pub fn headline(&self, fallback: &str) -> Option<String> {
-        self.title
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-            .or_else(|| crate::headline::clean(fallback))
-    }
-
-    /// Why the last script's words are a template (`None`: claude wrote them). Clears it.
-    pub fn take_fallback(&self) -> Option<String> {
-        self.fallback
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
+    /// One model's reply as words, or why it is unusable.
+    fn check(
+        &self,
+        raw: &str,
+        m: &dyn llm::Llm,
+        target_seconds: f64,
+        phrase: Option<Pick>,
+        required: &[&str],
+    ) -> Result<Words, String> {
+        let name = m.name();
+        crate::progress::stage("check", &format!("checking {name}'s words"));
+        let (words, title) = llm::split_reply(raw);
+        let (body, said) = lang::split_phrase(&words);
+        if speak::meta_talk(&body) {
+            eprintln!("  {name} refused or asked a question, using the template");
+            return Err(format!("unusable: {name} refused or asked a question"));
+        }
+        let t = match speak::sanitize(&body, target_seconds) {
+            Some(t) if required.iter().all(|r| t.contains(r)) => t,
+            Some(_) => {
+                eprintln!("  {name} left out the fixed greetings, using the template");
+                return Err(format!("unusable: {name} left out the fixed greetings"));
+            }
+            None => {
+                eprintln!("  {name} reply unusable (empty or too long), using the template");
+                return Err(format!("unusable: {name}'s reply was empty or too long"));
+            }
+        };
+        let text = match phrase {
+            Some(p) => match said.as_deref().and_then(|x| lang::clean_phrase(p.lang, x)) {
+                Some(own) => lang::with_phrase(&t, &own),
+                None => {
+                    eprintln!(
+                        "  {name}'s {} phrase unusable ({:?}), using a vetted one",
+                        p.lang.code(),
+                        said.unwrap_or_default()
+                    );
+                    lang::with_phrase(&t, p.phrase)
+                }
+            },
+            None => t,
+        };
+        Ok(Words {
+            text,
+            origin: m.origin(),
+            title: title.as_deref().and_then(crate::headline::clean),
+            fallback: None,
+        })
     }
 
     /// Whether a SIGTERM / SIGINT came in.
@@ -321,15 +362,6 @@ pub fn write_script(dir: &Path, s: &Script) -> Result<PathBuf> {
     json.push('\n');
     write_atomic(&path, json.as_bytes())?;
     Ok(path)
-}
-
-impl Origin {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Origin::Claude => "claude",
-            Origin::Template => "template",
-        }
-    }
 }
 
 /// W1: the `sources[]` note that tells any reader where the words came from and, for a
@@ -452,12 +484,12 @@ pub fn write_fresh(
     })
 }
 
-pub fn intro(g: &Gen, now: DateTime<Utc>) -> (Script, Origin) {
+pub fn intro(g: &Gen, now: DateTime<Utc>) -> (Script, Byline) {
     intro_at(g, now, DayPart::of_hour(now.with_timezone(&Local).hour()))
 }
 
 /// The intro for a given part of the day (greetings follow the local time).
-pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Origin) {
+pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Byline) {
     let target = 8.0 + 2.0 * g.languages.len() as f64;
     let greetings: Vec<&str> = g.languages.iter().map(|l| l.greeting(part)).collect();
     let prompt = if greetings.is_empty() {
@@ -491,14 +523,14 @@ pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Origin) 
             crate::routine::NO_FLASH,
         )
     };
-    let (text, origin) = g.text(
+    let w = g.text(
         &prompt,
         target,
         lang::intro_template(&g.languages, part),
         None,
         &greetings,
     );
-    let text = no_flash(text);
+    let text = no_flash(w.text.clone());
     let s = Script {
         v: 1,
         id: "station-intro".into(),
@@ -517,13 +549,13 @@ pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Origin) 
         covers: None,
         air_asap: false,
         origin: None,
-        title: g.headline(match part {
+        title: w.headline(match part {
             DayPart::Morning => "Good morning from Samurai Radio",
             DayPart::Afternoon => "Good afternoon from Samurai Radio",
             DayPart::Evening => "Good evening from Samurai Radio",
         }),
     };
-    (s, origin)
+    (s, w.byline())
 }
 
 /// The facts of one event for a prompt: what happened, then what changed (speakable names and
@@ -615,7 +647,7 @@ pub fn priority_of(kind: &str) -> u32 {
     }
 }
 
-pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Origin) {
+pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Byline) {
     let kind = kind_for(e, g.breaking_score);
     let breaking = kind == KIND_BREAKING;
     let target = g
@@ -623,7 +655,7 @@ pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Origin) {
         .unwrap_or(if breaking { 18.0 } else { 20.0 });
     let clock = g.clock(now);
     let who = g.people.names(e);
-    let (text, origin) = g.text(
+    let w = g.text(
         &news_prompt(e, target, &clock, breaking, &who),
         target,
         speak::template_news(e, &clock.say(e.ts), &who),
@@ -638,7 +670,7 @@ pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Origin) {
         created_at: ts(now),
         expires_at: ts(now + Duration::days(3)),
         target_seconds: target,
-        text,
+        text: w.text.clone(),
         sources: vec![Source {
             kind: "git".into(),
             title: e.title.clone(),
@@ -647,9 +679,9 @@ pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Origin) {
         covers: None,
         air_asap: false,
         origin: None,
-        title: g.headline(&crate::headline::for_event(e, &who)),
+        title: w.headline(&crate::headline::for_event(e, &who)),
     };
-    (s, origin)
+    (s, w.byline())
 }
 
 /// Written script path, where its words came from, and why they are a template.
@@ -673,18 +705,18 @@ pub fn git_news(
     let events = r.events(since, now)?;
     let mut made = Vec::new();
     for e in events.iter().filter(|e| e.score >= min_score).take(max) {
-        let (s, origin) = news(g, e, now);
+        let (s, b) = news(g, e, now);
         if g.cancelled() {
             break;
         }
-        made.push((s, origin, g.take_fallback()));
+        made.push((s, b.origin, b.fallback));
     }
     Ok((events, made))
 }
 
 /// One script for several small events (new branches, worktrees, commit batches): a `news` roundup
 /// whose id is derived from the member ids, so the same batch always gets the same id.
-pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Origin) {
+pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Byline) {
     use sha2::{Digest, Sha256};
     if events.len() == 1 {
         return news(g, &events[0], now);
@@ -718,7 +750,7 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Ori
         rule = clock.rule(),
     );
     let id = format!("git-roundup-{hex}");
-    let (text, origin) = g.text(
+    let w = g.text(
         &prompt,
         target,
         speak::template_roundup(events, &clock, &crew),
@@ -733,7 +765,7 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Ori
         created_at: ts(now),
         expires_at: ts(now + Duration::days(3)),
         target_seconds: target,
-        text,
+        text: w.text.clone(),
         sources: events
             .iter()
             .map(|e| Source {
@@ -745,13 +777,13 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Ori
         covers: None,
         air_asap: false,
         origin: None,
-        title: g.headline(&crate::headline::for_roundup(
+        title: w.headline(&crate::headline::for_roundup(
             "Workshop roundup",
             events,
             &crew,
         )),
     };
-    (s, origin)
+    (s, w.byline())
 }
 
 #[cfg(test)]
@@ -773,5 +805,87 @@ mod no_flash_tests {
             "Flashing lights at the workshop."
         );
         assert_eq!(no_flash("Good evening!".into()), "Good evening!");
+    }
+}
+
+#[cfg(test)]
+mod words_tests {
+    use super::*;
+    use crate::llm::{Fake, Llm};
+
+    fn gen_with(llms: Vec<Arc<dyn Llm>>) -> Gen {
+        Gen {
+            offline: false,
+            llms,
+            ..Default::default()
+        }
+    }
+
+    const REPLY: &str = r#"{"text": "Flash! The writer track landed. Back to the music!", "title": "Writer lands"}"#;
+
+    #[test]
+    fn default_gen_is_offline_and_asks_nobody() {
+        let fake = Arc::new(Fake::always(REPLY));
+        let g = Gen {
+            llms: vec![fake.clone()],
+            ..Default::default()
+        };
+        let w = g.text("p", 20.0, "Template words.".into(), None, &[]);
+        assert_eq!(
+            w,
+            Words {
+                text: "Template words.".into(),
+                origin: Origin::Template,
+                title: None,
+                fallback: Some("offline".into()),
+            }
+        );
+        assert!(fake.prompts().is_empty());
+        assert_eq!(w.headline("From the facts"), Some("From the facts".into()));
+    }
+
+    #[test]
+    fn a_model_reply_gives_words_and_headline() {
+        let fake = Arc::new(Fake::always(REPLY));
+        let g = gen_with(vec![fake.clone()]);
+        let w = g.text("Write it.", 20.0, "Template.".into(), None, &[]);
+        assert_eq!(w.text, "Flash! The writer track landed. Back to the music!");
+        assert_eq!((w.origin, w.fallback.as_deref()), (Origin::Claude, None));
+        assert_eq!(w.headline("ignored"), Some("Writer lands".into()));
+        assert_eq!(w.byline(), Origin::Claude);
+        let asked = fake.prompts();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].system, llm::SYSTEM_PROMPT);
+        assert_eq!(asked[0].prompt, "Write it.");
+    }
+
+    #[test]
+    fn the_next_backend_then_the_template() {
+        let local =
+            Arc::new(Fake::new(vec![Err("not built".into())]).named("local", Origin::Local));
+        let claude = Arc::new(Fake::always(REPLY));
+        let g = gen_with(vec![local.clone(), claude.clone()]);
+        let w = g.text("p", 20.0, "Template.".into(), None, &[]);
+        assert_eq!((w.origin, w.fallback), (Origin::Claude, None));
+        assert_eq!((local.prompts().len(), claude.prompts().len()), (1, 1));
+
+        // Both fail (one errors, one refuses): the template, with both reasons.
+        let refuses = Arc::new(Fake::always("I'm sorry, could you clarify the facts?"));
+        let g = gen_with(vec![local, refuses]);
+        let w = g.text("p", 20.0, "Template.".into(), None, &[]);
+        assert_eq!((w.origin, w.text.as_str()), (Origin::Template, "Template."));
+        assert_eq!(
+            w.fallback.as_deref(),
+            Some("not built; unusable: claude refused or asked a question")
+        );
+        assert_eq!(w.title, None);
+    }
+
+    #[test]
+    fn a_local_reply_is_labelled_local() {
+        let local = Arc::new(Fake::always(REPLY).named("local", Origin::Local));
+        let w = gen_with(vec![local]).text("p", 20.0, "T.".into(), None, &[]);
+        assert_eq!(w.origin, Origin::Local);
+        assert_eq!(words_note(w.origin, None), "words: local");
     }
 }

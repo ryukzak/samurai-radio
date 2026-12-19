@@ -1,8 +1,7 @@
 //! Claude's PHRASE line is checked before it is used. Fake CLI, never the real one.
 //!
-//! `news::news` finds claude through `$RADIO_WRITER_CLAUDE`, so this test sets the variable:
-//! it is the only test in this binary on purpose. A test running beside it that spawns a
-//! process copies the environment and would race the `set_var` (tests/llm.rs had that race).
+//! R3: the generator is given the fake CLI as its backend (`Gen::default()` is offline), so no
+//! environment variable is set.
 
 /// Claude's own phrase is used when it passes the checks; otherwise the vetted one. Fake CLI.
 #[test]
@@ -16,9 +15,6 @@ fn claude_phrase_is_checked() {
     std::fs::write(&fake, format!("#!/bin/sh\ncat {}\n", reply.display())).unwrap();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // SAFETY: the only test in this binary (see the module doc): no other thread reads or
-    // copies the environment (a spawn in a parallel test would) while it changes.
-    unsafe { std::env::set_var("RADIO_WRITER_CLAUDE", &fake) };
 
     let now = chrono::Utc::now();
     // An id that gets a Russian phrase at chance 1 with only Russian configured.
@@ -36,6 +32,11 @@ fn claude_phrase_is_checked() {
         pr: None,
     };
     let g = Gen {
+        offline: false,
+        llms: vec![std::sync::Arc::new(radio_writer::llm::ClaudeCli::new(
+            fake.to_str().unwrap(),
+            radio_writer::llm::TIMEOUT,
+        ))],
         languages: vec![Lang::Ru],
         phrase_chance: 1.0,
         ..Default::default()
@@ -59,5 +60,4 @@ fn claude_phrase_is_checked() {
         assert_eq!(o, Origin::Claude);
         assert_eq!(s.text, format!("{body}\n\n{}", pick.phrase), "{bad}");
     }
-    unsafe { std::env::remove_var("RADIO_WRITER_CLAUDE") };
 }

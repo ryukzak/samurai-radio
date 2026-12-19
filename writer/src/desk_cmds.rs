@@ -286,8 +286,8 @@ pub fn git_news_from(
     for i in &items {
         eprintln!("  [{:>3}] {:<46} {}", i.score, i.id, i.title);
     }
-    let (v, origin) = compose::from_items(&g, &items, &ask, now);
-    let m = compose::write(&out_dir, home, v, origin, g.take_fallback())?;
+    let (v, by) = compose::from_items(&g, &items, &ask, now);
+    let m = compose::write(&out_dir, home, v, by.origin, by.fallback)?;
     let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
     report(&[m], serde_json::json!({"from": ids}));
     Ok(())
@@ -327,10 +327,10 @@ pub fn regenerate(home: &Path, f: RegenFlags) -> Result<()> {
         title: f.title,
         note: f.note,
     };
-    let (mut v, origin) = compose::regenerate(&g, &old, &items, &ask, now)?;
+    let (mut v, by) = compose::regenerate(&g, &old, &items, &ask, now)?;
     let old_id = old["id"].as_str().unwrap_or("script");
     v["id"] = serde_json::json!(compose::free_version_id(old_id, &out_dir, home));
-    let m = compose::write(&out_dir, home, v, origin, g.take_fallback())?;
+    let m = compose::write(&out_dir, home, v, by.origin, by.fallback)?;
     eprintln!(
         "regenerated {} -> {} (replaces {}; the old file is kept)",
         old["id"].as_str().unwrap_or("?"),
