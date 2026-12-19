@@ -1,0 +1,1093 @@
+//! `radio-writer plan` (docs/slots-design.md section 4): fill the day's slots that are due soon.
+//!
+//! Per slot, soonest first: pick the candidates (empty, not locked, not merge news; a dead run's
+//! planned/writing ones), check the policy (`always`; `if_news`: the inbox pool, else wait until
+//! `at - 5 min`, then skip `nothing_new`; `if_due`: the repo weather changed since the last
+//! weather slot today, else `nothing_changed`), check the news rules (gap, cap), then planned ->
+//! writing -> (script written, no lock held) -> voicing. Every change is a locked
+//! read-modify-write of the day file ([`super::day::update`]); a slot the user skipped, locked or
+//! edited meanwhile keeps the user's change and the new script is deleted.
+//!
+//! Idempotent: a second run with nothing new writes nothing. Single instance: the run holds
+//! `state/writer/plan.lock` (`flock`); a second run gets [`Busy`] (exit 3).
+
+use super::clock::Schedule;
+use super::day::{self, DayFile, Flock, Slot};
+use crate::news::{self, Gen};
+use crate::sources::Item;
+use anyhow::{Context, Result};
+use chrono::{DateTime, Duration, Local, NaiveDate, NaiveTime, TimeZone, Utc};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+/// At most this many inbox items in one news slot.
+pub const MAX_ITEMS: usize = 3;
+/// Inbox items older than this are not news for a slot any more.
+pub const POOL_HOURS: i64 = 24;
+/// An `if_news` slot with an empty pool waits until this many minutes before `at`.
+pub const NEWS_DECIDE_MINUTES: i64 = 5;
+/// `if_due` slots (weather) and the retro are decided this many minutes before `at`, so they
+/// tell the state of things close to airing (and the weather asks `gh` once, not every minute).
+pub const LATE_DECIDE_MINUTES: i64 = 10;
+
+/// Another `plan` holds `state/writer/plan.lock`.
+#[derive(Debug)]
+pub struct Busy;
+
+impl std::fmt::Display for Busy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "already planning: another `radio-writer plan` holds the plan lock")
+    }
+}
+
+impl std::error::Error for Busy {}
+
+/// How far ahead to fill.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Horizon {
+    /// `lead_minutes` of [schedule].
+    Lead,
+    /// `--ahead MIN`.
+    Ahead(u32),
+    /// `--until HH:MM` (local; earlier than now = tomorrow, or on `--date`).
+    Until(NaiveTime),
+}
+
+pub struct Opts {
+    pub now: DateTime<Utc>,
+    pub horizon: Horizon,
+    /// `--slot`: only these (any time).
+    pub slots: Vec<String>,
+    pub regenerate: bool,
+    pub date: Option<NaiveDate>,
+    pub dry_run: bool,
+    /// Template words, no model.
+    pub no_llm: bool,
+    /// Refresh the inbox cache when it is older than [`crate::sources::FRESH_MINUTES`].
+    pub refresh: bool,
+    /// Weather CI from fixture files (tests).
+    pub weather_fixtures: Option<PathBuf>,
+    /// The repo the command runs in (retro / weather when config.toml has no repos).
+    pub cwd_repo: Option<PathBuf>,
+    pub cancel: Option<Arc<AtomicBool>>,
+}
+
+impl Opts {
+    pub fn new(now: DateTime<Utc>) -> Opts {
+        Opts {
+            now,
+            horizon: Horizon::Lead,
+            slots: vec![],
+            regenerate: false,
+            date: None,
+            dry_run: false,
+            no_llm: false,
+            refresh: true,
+            weather_fixtures: None,
+            cwd_repo: None,
+            cancel: None,
+        }
+    }
+}
+
+/// What one run did.
+#[derive(Debug, Default, Clone, serde::Serialize)]
+pub struct Summary {
+    pub filled: usize,
+    pub skipped: usize,
+    pub waiting: usize,
+    pub unchanged: usize,
+    pub errors: usize,
+    /// Dry run: the plan, one entry per slot looked at.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub plan: Vec<Value>,
+}
+
+/// The decision for one slot.
+#[derive(Debug, Clone)]
+enum Decision {
+    Fill {
+        items: Vec<Item>,
+        headline: String,
+        note: Option<String>,
+        /// Weather: the facts fingerprint to remember.
+        weather_fp: Option<String>,
+    },
+    Skip(&'static str, Option<String>),
+    Wait(String),
+}
+
+/// The writer's private ledger (`state/writer/plan.json`): what the weather looked like when
+/// each weather slot was filled (for `if_due`).
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+struct Ledger {
+    #[serde(default)]
+    v: u32,
+    #[serde(default)]
+    weather: BTreeMap<String, String>,
+}
+
+fn ledger_path(home: &Path) -> PathBuf {
+    crate::watch::state_dir(home).join("plan.json")
+}
+
+impl Ledger {
+    fn load(home: &Path) -> Ledger {
+        std::fs::read_to_string(ledger_path(home))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+    fn save(&mut self, home: &Path, now: DateTime<Utc>) -> Result<()> {
+        // Keep two days of weather slots (ids start with YYYYMMDD).
+        let keep = (now - Duration::days(2)).format("%Y%m%d").to_string();
+        self.weather.retain(|k, _| k[..8.min(k.len())] >= *keep);
+        self.v = 1;
+        let mut j = serde_json::to_string_pretty(self)?;
+        j.push('\n');
+        crate::util::write_atomic(&ledger_path(home), j.as_bytes())
+    }
+}
+
+pub fn lock_path(home: &Path) -> PathBuf {
+    crate::watch::state_dir(home).join("plan.lock")
+}
+
+/// One run, events to `sink` (the `--json-progress` objects, `"v":1` included).
+pub fn run(home: &Path, opts: &Opts, sink: &mut dyn FnMut(&Value)) -> Result<Summary> {
+    let sched = Schedule::load(home)?;
+    if opts.regenerate && opts.slots.is_empty() {
+        anyhow::bail!("--regenerate needs --slot ID");
+    }
+    // Single instance. A dry run only looks: it holds the lock for a moment to tell a dead
+    // run's leftovers from a live one's.
+    let lock = Flock::try_take(&lock_path(home))?;
+    let live_other = lock.is_none();
+    if live_other && !opts.dry_run {
+        return Err(Busy.into());
+    }
+    let mut p = Planner {
+        home: home.to_path_buf(),
+        opts,
+        sched,
+        live_other,
+        gen_cache: None,
+        pool: None,
+        weather: None,
+        ledger: Ledger::load(home),
+        ledger_dirty: false,
+        sum: Summary::default(),
+    };
+    let r = p.run_all(sink);
+    if p.ledger_dirty && !opts.dry_run {
+        p.ledger.save(home, opts.now)?;
+    }
+    drop(lock);
+    r?;
+    Ok(p.sum)
+}
+
+struct Planner<'a> {
+    home: PathBuf,
+    opts: &'a Opts,
+    sched: Schedule,
+    /// A dry run while another plan runs: its planned/writing slots are live, not leftovers.
+    live_other: bool,
+    gen_cache: Option<Gen>,
+    /// The inbox items that may be news (not archived, not aired, not in a free script).
+    pool: Option<Vec<Item>>,
+    /// The repo weather now: (fingerprint, the script's inputs) or why there is none.
+    weather: Option<std::result::Result<WeatherNow, String>>,
+    ledger: Ledger,
+    ledger_dirty: bool,
+    sum: Summary,
+}
+
+#[derive(Clone)]
+struct WeatherNow {
+    fp: String,
+    ws: Vec<crate::weather::RepoWeather>,
+    hours: u32,
+    from: DateTime<Utc>,
+}
+
+fn local_date(t: DateTime<Utc>) -> NaiveDate {
+    t.with_timezone(&Local).date_naive()
+}
+
+fn local_at(date: NaiveDate, t: NaiveTime) -> DateTime<Utc> {
+    Local
+        .from_local_datetime(&date.and_time(t))
+        .earliest()
+        .map(|d| d.with_timezone(&Utc))
+        .unwrap_or_else(|| date.and_time(t).and_utc())
+}
+
+fn hm(t: DateTime<Utc>) -> String {
+    t.with_timezone(&Local).format("%H:%M").to_string()
+}
+
+/// "20261218-1415-news" -> 2026-12-18.
+fn date_of_id(id: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(id.get(..8)?, "%Y%m%d").ok()
+}
+
+const TAKEN: [&str; 5] = [
+    day::PLANNED,
+    day::WRITING,
+    day::VOICING,
+    day::READY,
+    day::AIRED,
+];
+
+impl Planner<'_> {
+    fn now(&self) -> DateTime<Utc> {
+        self.opts.now
+    }
+
+    /// The dates to look at and the horizon end.
+    fn dates_and_until(&self) -> (Vec<NaiveDate>, DateTime<Utc>) {
+        let now = self.now();
+        let today = local_date(now);
+        if !self.opts.slots.is_empty() {
+            let mut d: Vec<NaiveDate> = self
+                .opts
+                .slots
+                .iter()
+                .filter_map(|s| date_of_id(s))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            if d.is_empty() {
+                d.push(self.opts.date.unwrap_or(today));
+            }
+            return (d, now);
+        }
+        if let Some(date) = self.opts.date {
+            let until = match self.opts.horizon {
+                Horizon::Until(t) => local_at(date, t),
+                Horizon::Ahead(m) => now + Duration::minutes(m as i64),
+                Horizon::Lead => local_at(date.succ_opt().unwrap_or(date), NaiveTime::MIN),
+            };
+            return (vec![date], until);
+        }
+        let until = match self.opts.horizon {
+            Horizon::Lead => now + Duration::minutes(self.sched.lead_minutes as i64),
+            Horizon::Ahead(m) => now + Duration::minutes(m as i64),
+            Horizon::Until(t) => {
+                let u = local_at(today, t);
+                if u < now {
+                    local_at(today.succ_opt().unwrap_or(today), t)
+                } else {
+                    u
+                }
+            }
+        };
+        let mut dates = vec![today];
+        let mut d = today;
+        while d < local_date(until) {
+            d = d.succ_opt().unwrap_or(d);
+            dates.push(d);
+        }
+        (dates, until)
+    }
+
+    fn run_all(&mut self, sink: &mut dyn FnMut(&Value)) -> Result<()> {
+        let (dates, until) = self.dates_and_until();
+        for date in dates {
+            self.run_day(date, until, sink)?;
+            if self.cancelled() {
+                break;
+            }
+        }
+        let mut done = json!({"v": 1, "event": "done"});
+        let s = serde_json::to_value(&self.sum)?;
+        if let (Some(d), Some(s)) = (done.as_object_mut(), s.as_object()) {
+            for (k, v) in s {
+                if k != "plan" {
+                    d.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        sink(&done);
+        Ok(())
+    }
+
+    fn cancelled(&self) -> bool {
+        self.opts
+            .cancel
+            .as_ref()
+            .is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    /// Open the day (re-expand on a new clock, recover a dead run's leftovers); in a dry run
+    /// all of it in memory.
+    fn open_day(&self, date: NaiveDate) -> Result<DayFile> {
+        let now = self.now();
+        let sched = self.sched.clone();
+        let recover = !self.live_other;
+        let fix = |d: &mut DayFile| {
+            sched.reexpand(d, &Local, now);
+            if recover {
+                for s in d.slots.iter_mut() {
+                    if matches!(s.state.as_str(), day::PLANNED | day::WRITING) && !s.locked {
+                        s.clear();
+                        s.note = Some("a writer run stopped while working on it".into());
+                    }
+                }
+            }
+        };
+        if self.opts.dry_run {
+            let mut d = day::read(&self.home, date)?.unwrap_or_else(|| sched.new_day(date, &Local));
+            fix(&mut d);
+            Ok(d)
+        } else {
+            let (d, _) = day::update(&self.home, date, now, || sched.new_day(date, &Local), fix)?;
+            Ok(d)
+        }
+    }
+
+    fn is_candidate(&self, s: &Slot) -> bool {
+        if s.origin == "merge" {
+            return false;
+        }
+        if self.opts.regenerate {
+            return true;
+        }
+        if s.locked {
+            return false;
+        }
+        match s.state.as_str() {
+            day::EMPTY => true,
+            // Fill now on a skipped or missed slot: the user asked.
+            day::SKIPPED | day::MISSED => !self.opts.slots.is_empty(),
+            _ => false,
+        }
+    }
+
+    fn run_day(
+        &mut self,
+        date: NaiveDate,
+        until: DateTime<Utc>,
+        sink: &mut dyn FnMut(&Value),
+    ) -> Result<()> {
+        let now = self.now();
+        let mut d = self.open_day(date)?;
+        let in_range = |s: &Slot| -> bool {
+            if !self.opts.slots.is_empty() {
+                return self.opts.slots.contains(&s.id);
+            }
+            s.at_utc()
+                .is_some_and(|a| a + s.window() >= now && a <= until)
+        };
+        let ids: Vec<String> = d
+            .slots
+            .iter()
+            .filter(|s| in_range(s))
+            .map(|s| s.id.clone())
+            .collect();
+        for want in &self.opts.slots {
+            if date_of_id(want).is_none_or(|x| x == date) && !d.slots.iter().any(|s| &s.id == want) {
+                anyhow::bail!("no slot {want} in {}", day::path(&self.home, date).display());
+            }
+        }
+        let cands: Vec<String> = ids
+            .iter()
+            .filter(|id| d.slot(id).is_some_and(|s| self.is_candidate(s)))
+            .cloned()
+            .collect();
+        sink(&json!({"v": 1, "event": "start", "date": d.date, "until": day::ts(until),
+                     "slots": cands.len()}));
+        self.sum.unchanged += ids.len() - cands.len();
+        for id in ids.iter().filter(|i| !cands.contains(i)) {
+            if let Some(s) = d.slot(id) {
+                self.dry_row(s, "unchanged", json!({}));
+            }
+        }
+        for id in cands {
+            if self.cancelled() {
+                break;
+            }
+            if !self.opts.dry_run {
+                d = day::read(&self.home, date)?.unwrap_or(d);
+            }
+            let Some(slot) = d.slot(&id).cloned() else { continue };
+            if !self.is_candidate(&slot) {
+                self.sum.unchanged += 1;
+                continue;
+            }
+            let decision = match self.decide(&slot, &d) {
+                Ok(x) => x,
+                Err(e) => Decision::Skip("failed", Some(crate::util::truncate(&format!("{e:#}"), 300))),
+            };
+            match decision {
+                Decision::Wait(why) => {
+                    self.sum.waiting += 1;
+                    sink(&json!({"v": 1, "event": "slot", "id": id, "state": slot.state, "wait": why}));
+                    self.dry_row(&slot, "wait", json!({"wait": why}));
+                }
+                Decision::Skip(reason, note) => {
+                    self.sum.skipped += 1;
+                    if reason == "failed" {
+                        self.sum.errors += 1;
+                    }
+                    let mut ev = json!({"v": 1, "event": "slot", "id": id, "state": day::SKIPPED,
+                                        "reason": reason});
+                    if let Some(n) = &note {
+                        ev["note"] = json!(n);
+                    }
+                    sink(&ev);
+                    self.dry_row(&slot, "skip", json!({"reason": reason, "note": note}));
+                    if self.opts.dry_run {
+                        continue;
+                    }
+                    let regen = self.opts.regenerate;
+                    let (nd, _) = self.update(date, |dd| {
+                        if let Some(s) = dd.slot_mut(&id)
+                            && (regen || (!s.locked && s.state == slot.state))
+                        {
+                            if regen {
+                                // A failed regenerate leaves the slot as it was.
+                                s.note = note.clone();
+                            } else {
+                                s.clear();
+                                s.state = day::SKIPPED.into();
+                                s.reason = Some(reason.into());
+                                s.note = note.clone();
+                            }
+                        }
+                    })?;
+                    d = nd;
+                }
+                Decision::Fill {
+                    items,
+                    headline,
+                    note,
+                    weather_fp,
+                } => {
+                    let srcs: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
+                    if self.opts.dry_run {
+                        self.sum.filled += 1;
+                        sink(&json!({"v": 1, "event": "slot", "id": id, "state": day::PLANNED,
+                                     "headline": headline, "source_ids": srcs}));
+                        self.dry_row(&slot, "fill", json!({"headline": headline, "source_ids": srcs, "note": note}));
+                        // Later slots of this run see these items as taken.
+                        if let Some(s) = d.slot_mut(&id) {
+                            s.state = day::PLANNED.into();
+                            s.source_ids = srcs;
+                        }
+                        continue;
+                    }
+                    d = self.fill(date, &slot, items, headline, note, weather_fp, sink)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn dry_row(&mut self, s: &Slot, action: &str, extra: Value) {
+        if !self.opts.dry_run {
+            return;
+        }
+        let mut v = json!({"id": s.id, "at": s.at, "local": s.local_hm(), "kind": s.kind,
+                           "state": s.state, "action": action, "locked": s.locked});
+        if let Some(r) = &s.routine {
+            v["routine"] = json!(r);
+        }
+        if let (Some(o), Value::Object(x)) = (v.as_object_mut(), extra) {
+            for (k, val) in x {
+                if !val.is_null() {
+                    o.insert(k, val);
+                }
+            }
+        }
+        self.sum.plan.push(v);
+    }
+
+    fn update(&self, date: NaiveDate, f: impl FnOnce(&mut DayFile)) -> Result<(DayFile, bool)> {
+        let sched = self.sched.clone();
+        day::update(&self.home, date, Utc::now().max(self.now()), || sched.new_day(date, &Local), f)
+    }
+
+    // ------------------------------------------------------------ policies
+
+    fn decide(&mut self, s: &Slot, d: &DayFile) -> Result<Decision> {
+        let now = self.now();
+        let at = s.at_utc().context("slot without a valid at")?;
+        let asked = !self.opts.slots.is_empty();
+        if self.opts.regenerate {
+            return self.decide_regen(s, d);
+        }
+        if s.kind == "routine" && s.routine.as_deref() == Some("reminder") && s.brief.is_none() {
+            return Ok(Decision::Skip(
+                "failed",
+                Some("reminder slots come from the calendar; nothing to write".into()),
+            ));
+        }
+        let policy = s.policy();
+        let late_kind = s.kind == "retro" || policy == "if_due";
+        if late_kind && !asked && now < at - Duration::minutes(LATE_DECIDE_MINUTES) {
+            return Ok(Decision::Wait(format!(
+                "decides at {}",
+                hm(at - Duration::minutes(LATE_DECIDE_MINUTES))
+            )));
+        }
+        match policy.as_str() {
+            "if_news" => {
+                let (items, folded) = self.pool_for(d);
+                if items.is_empty() {
+                    let decide = at - Duration::minutes(NEWS_DECIDE_MINUTES);
+                    if now < decide && !asked {
+                        return Ok(Decision::Wait(format!("decides at {}: nothing new yet", hm(decide))));
+                    }
+                    return Ok(Decision::Skip("nothing_new", None));
+                }
+                if s.kind == "news"
+                    && let Some((reason, note)) = self.news_rules(s, d)
+                {
+                    return Ok(Decision::Skip(reason, Some(note)));
+                }
+                let headline = crate::util::truncate(
+                    &items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>().join("; "),
+                    160,
+                );
+                let note = (!folded.is_empty()).then(|| format!("covers stories from {}", folded.join(", ")));
+                Ok(Decision::Fill { items, headline, note, weather_fp: None })
+            }
+            "if_due" => {
+                if s.routine.as_deref() != Some("weather") {
+                    return Ok(Decision::Fill {
+                        items: vec![],
+                        headline: self.plain_headline(s),
+                        note: None,
+                        weather_fp: None,
+                    });
+                }
+                let w = match self.weather_now() {
+                    Ok(w) => w,
+                    Err(why) => return Ok(Decision::Skip("failed", Some(why))),
+                };
+                let last = d
+                    .slots
+                    .iter()
+                    .filter(|x| {
+                        x.routine.as_deref() == Some("weather")
+                            && x.id != s.id
+                            && matches!(x.state.as_str(), day::VOICING | day::READY | day::AIRED)
+                            && x.at_utc() < s.at_utc()
+                    })
+                    .filter_map(|x| self.ledger.weather.get(&x.id))
+                    .next_back();
+                if last == Some(&w.fp) && !asked {
+                    return Ok(Decision::Skip("nothing_changed", None));
+                }
+                Ok(Decision::Fill {
+                    items: vec![],
+                    headline: crate::weather::headline(&w.ws),
+                    note: None,
+                    weather_fp: Some(w.fp),
+                })
+            }
+            _ => Ok(Decision::Fill {
+                items: vec![],
+                headline: self.plain_headline(s),
+                note: None,
+                weather_fp: None,
+            }),
+        }
+    }
+
+    fn decide_regen(&mut self, s: &Slot, d: &DayFile) -> Result<Decision> {
+        let mut items = vec![];
+        if !s.source_ids.is_empty()
+            && let Some(cache) = crate::sources::read_cache(&self.home)
+        {
+            items = crate::compose::pick(&cache, &s.source_ids).unwrap_or_default();
+        }
+        if items.is_empty() && s.policy() == "if_news" && s.brief.is_none() {
+            items = self.pool_for(d).0;
+            if items.is_empty() {
+                return Ok(Decision::Skip("nothing_new", Some("regenerate: no inbox items".into())));
+            }
+        }
+        let mut fp = None;
+        let mut headline = self.plain_headline(s);
+        if s.routine.as_deref() == Some("weather") {
+            match self.weather_now() {
+                Ok(w) => {
+                    headline = crate::weather::headline(&w.ws);
+                    fp = Some(w.fp);
+                }
+                Err(why) => return Ok(Decision::Skip("failed", Some(why))),
+            }
+        }
+        if !items.is_empty() {
+            headline = crate::util::truncate(
+                &items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>().join("; "),
+                160,
+            );
+        }
+        Ok(Decision::Fill { items, headline, note: None, weather_fp: fp })
+    }
+
+    fn plain_headline(&self, s: &Slot) -> String {
+        if let Some(b) = &s.brief {
+            return crate::util::truncate(b, 160);
+        }
+        if let Some(l) = &s.label {
+            return l.clone();
+        }
+        match (&s.kind[..], &s.routine) {
+            ("retro", _) => "end of day retro".into(),
+            (_, Some(r)) => r.replace('_', " "),
+            (k, None) => k.into(),
+        }
+    }
+
+    /// The pool for a news slot of day `d`: items not in any slot of the day that is
+    /// planned..aired. Also the times of the skipped / missed slots whose items it takes (the
+    /// fold).
+    fn pool_for(&mut self, d: &DayFile) -> (Vec<Item>, Vec<String>) {
+        let pool = self.pool().clone();
+        let taken: BTreeSet<&str> = d
+            .slots
+            .iter()
+            .filter(|s| TAKEN.contains(&s.state.as_str()))
+            .flat_map(|s| s.source_ids.iter().map(String::as_str))
+            .collect();
+        let items: Vec<Item> = pool
+            .into_iter()
+            .filter(|i| !taken.contains(i.id.as_str()))
+            .take(MAX_ITEMS)
+            .collect();
+        let mut folded: Vec<String> = d
+            .slots
+            .iter()
+            .filter(|s| matches!(s.state.as_str(), day::SKIPPED | day::MISSED))
+            .filter(|s| items.iter().any(|i| s.source_ids.contains(&i.id)))
+            .map(|s| s.local_hm())
+            .collect();
+        folded.dedup();
+        (items, folded)
+    }
+
+    fn pool(&mut self) -> &Vec<Item> {
+        if self.pool.is_none() {
+            self.pool = Some(self.load_pool());
+        }
+        self.pool.as_ref().expect("pool")
+    }
+
+    fn load_pool(&self) -> Vec<Item> {
+        let now = self.now();
+        let mut cache = crate::sources::read_cache(&self.home);
+        let stale = cache.as_ref().is_none_or(|c| {
+            now - c.fetched_at > Duration::minutes(crate::sources::FRESH_MINUTES)
+        });
+        if stale && self.opts.refresh && !self.opts.dry_run {
+            match self.refresh_inbox() {
+                Ok(Some(c)) => cache = Some(c),
+                Ok(None) => {}
+                Err(e) => eprintln!("plan: inbox refresh failed ({e:#}); using the cached inbox"),
+            }
+        }
+        let Some(mut c) = cache else { return vec![] };
+        crate::sources::annotate(&mut c.items, &self.home, now);
+        crate::sources::sort(&mut c.items);
+        let since = now - Duration::hours(POOL_HOURS);
+        c.items
+            .into_iter()
+            .filter(|i| i.state != "archived" && i.at >= since && i.at <= now)
+            // Aired anywhere, or already in a script that is not a slot's (the slot ones are
+            // judged by the day file, so a missed slot's items fold into the next one).
+            .filter(|i| {
+                !i.used_in.iter().any(|u| {
+                    u.aired_at.is_some()
+                        || u.script.as_deref().is_some_and(|s| !s.starts_with("slot-"))
+                })
+            })
+            .collect()
+    }
+
+    fn refresh_inbox(&self) -> Result<Option<crate::sources::ItemsFile>> {
+        let cfg = crate::cfgfile::load_or_exit(&self.home)?;
+        let t = crate::sources::targets(&cfg, self.opts.cwd_repo.as_deref());
+        if t.is_empty() {
+            return Ok(None);
+        }
+        let gh = crate::sources::gh_status(self.opts.no_llm);
+        let now = self.now();
+        Ok(Some(crate::sources::refresh(
+            &self.home,
+            &t,
+            &gh,
+            crate::sources::default_since(now),
+            now,
+        )?))
+    }
+
+    fn weather_now(&mut self) -> std::result::Result<WeatherNow, String> {
+        if self.weather.is_none() {
+            self.weather = Some(self.gather_weather());
+        }
+        self.weather.clone().expect("weather")
+    }
+
+    fn gather_weather(&self) -> std::result::Result<WeatherNow, String> {
+        use crate::weather;
+        let wc = crate::cfgfile::load_or_exit(&self.home).map_err(|e| format!("{e:#}"))?;
+        let mut entries = wc.repos.clone();
+        if entries.is_empty()
+            && let Some(r) = &self.opts.cwd_repo
+        {
+            entries.push(weather::entry_for_dir(r));
+        }
+        if entries.is_empty() {
+            return Err("no repos for the weather: add [[writer.repos]] to config.toml".into());
+        }
+        let now = self.now();
+        let hours = wc.settings.weather_window_hours.max(1);
+        let from = now - Duration::hours(hours as i64);
+        let fx = self.opts.weather_fixtures.clone().map(weather::FixtureCi);
+        let ci: Option<&dyn weather::CiSource> = match &fx {
+            Some(f) => Some(f),
+            None if !self.opts.no_llm && weather::gh_available() => Some(&weather::GhCi),
+            None => None,
+        };
+        let ws = weather::gather(&entries, ci, from, now);
+        let fp = ws
+            .iter()
+            .map(|w| format!("{}: {}", w.name, w.facts()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        Ok(WeatherNow { fp, ws, hours, from })
+    }
+
+    /// The news rules (design 4.3): a news airing near enough that no point of the window is
+    /// `news_min_gap_minutes` from it, or the hour already full.
+    fn news_rules(&self, s: &Slot, d: &DayFile) -> Option<(&'static str, String)> {
+        let at = s.at_utc()?;
+        let others: Vec<(DateTime<Utc>, &Slot)> = d
+            .slots
+            .iter()
+            .filter(|x| x.id != s.id && x.kind == "news" && x.origin != "breaking")
+            .filter(|x| TAKEN.contains(&x.state.as_str()))
+            .filter_map(|x| Some((x.aired_utc().or(x.at_utc())?, x)))
+            .collect();
+        let gap = Duration::minutes(self.sched.news_min_gap_minutes as i64);
+        if gap > Duration::zero() {
+            let end = at + s.window();
+            let mut iv: Vec<(DateTime<Utc>, DateTime<Utc>)> =
+                others.iter().map(|(t, _)| (*t - gap, *t + gap)).collect();
+            iv.sort();
+            let mut cur = at;
+            let mut free = None;
+            for (lo, hi) in &iv {
+                if *hi <= cur {
+                    continue;
+                }
+                if *lo >= cur {
+                    free = Some(cur);
+                    break;
+                }
+                cur = *hi;
+            }
+            if free.is_none() && cur > end {
+                let near = others
+                    .iter()
+                    .filter(|(t, _)| (*t - at).abs() < gap + s.window())
+                    .map(|(t, x)| {
+                        let what = if x.origin == "merge" { "merge news" } else { "news" };
+                        format!("{what} at {}", hm(*t))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Some(("news_gap", format!("too close to {near}")));
+            }
+        }
+        let cap = self.sched.news_max_per_hour as usize;
+        let hour = Duration::minutes(60);
+        for k in 0..60 {
+            let start = at - Duration::minutes(59) + Duration::minutes(k);
+            let n = others
+                .iter()
+                .filter(|(t, _)| *t >= start && *t < start + hour)
+                .count();
+            if n >= cap {
+                return Some((
+                    "news_cap",
+                    format!("{n} news already within an hour of {}", hm(at)),
+                ));
+            }
+        }
+        None
+    }
+
+    // ------------------------------------------------------------ writing
+
+    fn generator(&mut self) -> &Gen {
+        if self.gen_cache.is_none() {
+            let s = crate::settings::load(&self.home);
+            let mut g = Gen::from_settings(&s, self.opts.no_llm);
+            let scripts = self.home.join("scripts");
+            if !g.offline {
+                g.recent = crate::watch::recent_words(&self.home, Some(&scripts), crate::watch::RECENT_AIRED);
+            }
+            g.cancel = self.opts.cancel.clone();
+            self.gen_cache = Some(g);
+        }
+        self.gen_cache.as_ref().expect("gen")
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fill(
+        &mut self,
+        date: NaiveDate,
+        slot: &Slot,
+        items: Vec<Item>,
+        headline: String,
+        note: Option<String>,
+        weather_fp: Option<String>,
+        sink: &mut dyn FnMut(&Value),
+    ) -> Result<DayFile> {
+        let id = slot.id.clone();
+        let regen = self.opts.regenerate;
+        let srcs: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
+        let was = slot.state.clone();
+        if !regen {
+            // planned, then writing (two writes: a reader sees each step).
+            let mut ok = false;
+            self.update(date, |d| {
+                if let Some(s) = d.slot_mut(&id)
+                    && !s.locked
+                    && s.state == was
+                {
+                    s.clear();
+                    s.state = day::PLANNED.into();
+                    s.source_ids = srcs.clone();
+                    s.headline = Some(headline.clone());
+                    s.note = note.clone();
+                    ok = true;
+                }
+            })?;
+            if !ok {
+                self.sum.unchanged += 1;
+                return Ok(self.update(date, |_| {})?.0);
+            }
+            sink(&json!({"v": 1, "event": "slot", "id": id, "state": day::PLANNED, "headline": headline,
+                         "source_ids": srcs}));
+            self.update(date, |d| {
+                if let Some(s) = d.slot_mut(&id)
+                    && s.state == day::PLANNED
+                    && !s.locked
+                {
+                    s.state = day::WRITING.into();
+                }
+            })?;
+        }
+        sink(&json!({"v": 1, "event": "slot", "id": id, "state": day::WRITING, "headline": headline}));
+        let made = self.write_script(slot, &items);
+        let made = match made {
+            Ok(m) => m,
+            Err(e) => {
+                let msg = crate::util::truncate(&format!("{e:#}"), 300);
+                self.sum.errors += 1;
+                self.sum.skipped += 1;
+                sink(&json!({"v": 1, "event": "slot", "id": id, "state": day::SKIPPED,
+                             "reason": "failed", "note": msg}));
+                let (d, _) = self.update(date, |d| {
+                    if let Some(s) = d.slot_mut(&id) {
+                        if regen {
+                            s.note = Some(msg.clone());
+                        } else if s.state == day::WRITING && !s.locked {
+                            s.clear();
+                            s.state = day::SKIPPED.into();
+                            s.reason = Some("failed".into());
+                            s.note = Some(msg.clone());
+                        }
+                    }
+                })?;
+                return Ok(d);
+            }
+        };
+        let title = made.title.clone().unwrap_or(headline.clone());
+        let mut kept = false;
+        let (d, _) = self.update(date, |d| {
+            let Some(s) = d.slot_mut(&id) else { return };
+            if regen {
+                s.script_id = Some(made.id.clone());
+                s.headline = Some(crate::util::truncate(&title, 160));
+                s.source_ids = srcs.clone();
+                s.reason = None;
+                if s.state != day::READY {
+                    s.state = day::VOICING.into();
+                    s.aired_at = None;
+                }
+                kept = true;
+            } else if s.state == day::WRITING && !s.locked {
+                s.state = day::VOICING.into();
+                s.script_id = Some(made.id.clone());
+                s.headline = Some(crate::util::truncate(&title, 160));
+                kept = true;
+            }
+        })?;
+        if kept {
+            self.sum.filled += 1;
+            if let Some(fp) = weather_fp {
+                self.ledger.weather.insert(id.clone(), fp);
+                self.ledger_dirty = true;
+            }
+            sink(&json!({"v": 1, "event": "slot", "id": id, "state": day::VOICING,
+                         "script_id": made.id, "headline": title, "words": made.origin,
+                         "fallback_reason": made.fallback_reason}));
+        } else {
+            // The user skipped, locked or edited it while we wrote: theirs wins.
+            let _ = std::fs::remove_file(&made.path);
+            self.sum.unchanged += 1;
+            sink(&json!({"v": 1, "event": "slot", "id": id,
+                         "state": d.slot(&id).map(|s| s.state.clone()),
+                         "note": "changed meanwhile; the new script was discarded"}));
+        }
+        Ok(d)
+    }
+
+    /// The script id for a slot: `slot-<id>`, or the next free `slot-<id>-rN` on regenerate.
+    fn script_id_for(&self, slot: &Slot) -> String {
+        let base = format!("slot-{}", slot.id);
+        let scripts = self.home.join("scripts");
+        if !self.opts.regenerate && !crate::script::id_taken(&base, &scripts, &self.home) {
+            return base;
+        }
+        for n in 2.. {
+            let id = format!("{base}-r{n}");
+            if !crate::script::id_taken(&id, &scripts, &self.home) {
+                return id;
+            }
+        }
+        unreachable!()
+    }
+
+    fn write_script(&mut self, slot: &Slot, items: &[Item]) -> Result<news::Made> {
+        let at = slot.at_utc().context("slot without a valid at")?;
+        let real_now = Utc::now().max(self.now());
+        let (mut v, by) = self.words(slot, items, at)?;
+        if self.cancelled() {
+            anyhow::bail!("cancelled");
+        }
+        let id = self.script_id_for(slot);
+        v["id"] = json!(id);
+        v["created_at"] = json!(day::ts(real_now));
+        // Never expire before the slot's window is over (the player never airs an expired one).
+        let min_exp = at + slot.window() + Duration::minutes(15);
+        let exp = crate::util::parse_ts(Some(&v["expires_at"])).unwrap_or(min_exp);
+        v["expires_at"] = json!(day::ts(exp.max(min_exp)));
+        v["air_hint"] = json!({"mode": "at", "at": day::ts(at)});
+        if self.opts.regenerate
+            && let Some(old) = &slot.script_id
+        {
+            v["replaces"] = json!(old);
+        }
+        if let Some(o) = v.as_object_mut() {
+            o.remove("air_asap");
+        }
+        crate::compose::write(&self.home.join("scripts"), &self.home, v, by.origin, by.fallback)
+    }
+
+    /// The words for a slot, as a script v1 JSON (id, times and air hint set by the caller).
+    fn words(&mut self, slot: &Slot, items: &[Item], at: DateTime<Utc>) -> Result<(Value, news::Byline)> {
+        use crate::routine::{self, Routine};
+        let routine = slot.routine.clone();
+        let kind = slot.kind.clone();
+        let brief = slot.brief.clone();
+        let target_news = crate::settings::load(&self.home).target_seconds;
+        if kind == "news" || kind == "breaking" {
+            if items.is_empty() {
+                let b = brief.clone().unwrap_or_else(|| "station news".into());
+                return Ok(self.brief_words(&kind, None, &b, at));
+            }
+            let ask = crate::compose::Ask {
+                kind: Some(kind.clone()),
+                target_seconds: Some(target_news),
+                note: brief,
+                ..Default::default()
+            };
+            let g = self.generator();
+            let (v, by) = crate::compose::from_items(g, items, &ask, at);
+            return Ok((v, by));
+        }
+        if let Some(b) = &brief
+            && kind == "routine"
+        {
+            return Ok(self.brief_words(&kind, routine.as_deref(), b, at));
+        }
+        let (s, by) = match (kind.as_str(), routine.as_deref()) {
+            ("retro", _) => {
+                let repo = self.retro_repo().context("no repo for the retro: add [[writer.repos]]")?;
+                let g = self.generator();
+                let (s, by, _) = crate::retro::retro(g, &repo, crate::retro::Period::Day, at)?;
+                (s, by)
+            }
+            ("routine", Some("weather")) => {
+                let w = self.weather_now().map_err(anyhow::Error::msg)?;
+                let g = self.generator();
+                crate::weather::script(g, &w.ws, w.hours, w.from, at)
+            }
+            ("routine", Some(r)) => {
+                let which = match r {
+                    "intro" => Routine::Intro,
+                    "closing" => Routine::Closing,
+                    "station_id" => Routine::StationId,
+                    "time_check" => Routine::TimeCheck,
+                    other => anyhow::bail!("routine {other}: not written by plan"),
+                };
+                let g = self.generator();
+                routine::routine(g, which, at)
+            }
+            (k, r) => anyhow::bail!("cannot write kind {k} routine {r:?}"),
+        };
+        Ok((serde_json::to_value(&s)?, by))
+    }
+
+    /// A user slot's brief, said by the announcer (the brief itself is the template).
+    fn brief_words(
+        &mut self,
+        kind: &str,
+        routine: Option<&str>,
+        brief: &str,
+        at: DateTime<Utc>,
+    ) -> (Value, news::Byline) {
+        let target = 15.0;
+        let prompt = format!(
+            "Write a short Samurai Radio announcement of about {} words ({} seconds read aloud) \
+             that does exactly this: {brief}. {}",
+            news::words_for(target),
+            target,
+            crate::prompts::NO_FLASH,
+        );
+        let g = self.generator();
+        let w = g.text(&prompt, target, brief.to_string(), None, &[]);
+        let mut v = json!({
+            "v": 1, "id": "slot", "kind": kind,
+            "priority": crate::compose::priority_of(kind),
+            "created_at": day::ts(at), "expires_at": day::ts(at + Duration::hours(12)),
+            "target_seconds": target, "text": news::no_flash(w.text.clone()),
+            "sources": [{"type": "station", "title": format!("brief: {}", crate::util::truncate(brief, 100))}],
+            "title": w.headline(&crate::util::truncate(brief, 60)),
+        });
+        if kind == "routine" {
+            v["routine"] = json!(routine.unwrap_or("station_id"));
+        }
+        (v, w.byline())
+    }
+
+    fn retro_repo(&self) -> Option<PathBuf> {
+        crate::cfgfile::load_or_exit(&self.home)
+            .ok()
+            .and_then(|c| c.local_paths().into_iter().next())
+            .or_else(|| self.opts.cwd_repo.clone())
+    }
+}
+

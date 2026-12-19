@@ -55,6 +55,12 @@ enum Cmd {
     /// W3: a NEW version of a script (fresh id <base>-v<N+1>, "replaces" = the old id) from its
     /// inbox items and text; never overwrites. Names and facts are kept, time words restated.
     Regenerate(cmd::desk::RegenFlags),
+    /// S2: fill the day's slots (the program clock in config.toml [schedule], expanded into
+    /// $RADIO_HOME/state/slots-YYYY-MM-DD.json) due within lead_minutes: news from the inbox
+    /// (skipped with a reason when there is nothing new), the time check, the repo weather (when
+    /// it changed), the end-of-day retro. Scripts go to $RADIO_HOME/scripts/slot-<id>.script.json
+    /// for the voice. Never touches a locked slot. Exit 3: another plan is running.
+    Plan(cmd::plan::PlanFlags),
     /// Long-running git news worker: scans the repos every interval and writes scripts for new
     /// events to $RADIO_HOME/scripts (settings: $RADIO_HOME/config.toml [writer], re-read within
     /// a second of a change).
@@ -197,6 +203,7 @@ impl Cmd {
                 | Cmd::Polish(_)
                 | Cmd::Sources(_)
                 | Cmd::Regenerate(_)
+                | Cmd::Plan(_)
         )
     }
 }
@@ -225,6 +232,7 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Cmd::Measure(f) => cmd::desk::measure(f),
+        Cmd::Plan(f) => cmd::plan::plan_cmd(home, f),
         Cmd::Watch(f) => cmd::watch::watch(home, f),
         Cmd::Calendar(a) => radio_writer::calendar::cli::calendar_cmd(home, a),
         Cmd::Reminder(a) => radio_writer::calendar::cli::reminder_cmd(home, a),

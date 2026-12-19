@@ -16,6 +16,8 @@
 //! `inbox/items.json` cache), [`inbox`] (seen/archived marks) and [`compose`] (`git-news --from`
 //! items, `regenerate`).
 //!
+//! S2: [`slots`]: the program clock, the day slot files and `plan` (fill slots ahead).
+//!
 //! T1: setup wizard + GitHub/blog collectors (kept, not used by T2a).
 //!
 //! Pipeline: collectors (GitHub via the `gh` CLI, blog RSS/Atom) -> [`event::Event`]
@@ -56,6 +58,7 @@ pub mod score;
 pub mod script;
 pub mod settings;
 pub mod setup;
+pub mod slots;
 pub mod sources;
 pub mod speak;
 pub mod status;
