@@ -33,6 +33,7 @@ use crate::timeline::Plan;
 
 mod click;
 mod keys;
+mod programs;
 mod slots;
 
 /// Two clicks on the same thing within this long are a double-click.
@@ -88,6 +89,8 @@ pub struct Ui {
     reschedule: Option<u64>,
     /// The wall clock (pinned in tests, see [`Ui::with_clock`]).
     clock: Arc<dyn Clock>,
+    /// The Programs picker, while it is open (`P`).
+    pub programs: Option<crate::schedule_view::ProgramPicker>,
 }
 
 impl Ui {
@@ -113,6 +116,7 @@ impl Ui {
             drag_column: None,
             reschedule: None,
             clock: Arc::new(SystemClock),
+            programs: None,
         }
     }
 
@@ -161,6 +165,21 @@ impl Ui {
                 shown
             }
         };
+        if let Some(p) = &self.programs {
+            // Over the right column (the studio's place), else centered.
+            let r = if wide {
+                let x = crate::studio_view::LEFT_COLUMNS;
+                ratatui::layout::Rect {
+                    x,
+                    y: 3,
+                    width: area.width.saturating_sub(x),
+                    height: area.height.saturating_sub(4),
+                }
+            } else {
+                crate::studio_view::centered(area, area.width, area.height)
+            };
+            crate::schedule_view::draw_programs(f, &self.station, p, self.clock.utc(), r);
+        }
         if shown > 0 {
             self.page = shown.saturating_sub(1).max(1);
         }

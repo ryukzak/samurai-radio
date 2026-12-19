@@ -1,10 +1,17 @@
-//! The SCHEDULE panel (docs/slots-design.md 7.1): the TIMELINE's place
-//! on the wide screen, on the program clock. One row per slot (time, state
+//! The RUNDOWN panel (docs/rundown-design.md Part B 7.1, P7.4): the
+//! TIMELINE's place on the wide screen, on the program clock. One row per slot (time, state
 //! glyph, kind badge, HARD and origin when not a plain clock slot, the
 //! state and headline or the reason, `locked`), the music between them as
 //! one dim line per mix, the played day above a `── now ──` rule. The
 //! picked row gets a second line: how it will air. Two lines at the bottom:
 //! the glyph legend and the slot keys (clickable).
+//!
+//! With a program on air (Part A): the title names it and its talk cap, a
+//! day ribbon sits on top (─ music, ░ quiet, █ meeting, ▲ now), a rule
+//! line starts each daypart, a quiet block is one `░ QUIET` row, and a
+//! meeting is a bracket (`┌ 14:00–14:45 MEETING …`) around the rows it
+//! holds, closed by its welcome back (`└`). The Programs picker
+//! ([`draw_programs`]) is drawn here too.
 //!
 //! Draws from state only (the station's cached day file).
 
@@ -19,6 +26,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::mouse::{self, Target, hot_line};
 use crate::player_settings::AirMode;
+use crate::slots::program::{self, Block as RBlock, BlockKind, BlockState};
 use crate::slots::{Hardness, Origin, Slot, SlotState};
 use crate::station::{Past, Station};
 use crate::studio::{Focus, Studio};
@@ -55,6 +63,15 @@ fn kind_color(s: &Slot) -> Color {
     }
 }
 
+/// The meeting keys (with a program on air), as the panel's last line
+/// shows them.
+pub const MEETING_KEYS: [(&str, char, &str); 4] = [
+    ("E", 'E', "end now"),
+    (">", '>', "extend"),
+    ("C", 'C', "cancel silence"),
+    ("P", 'P', "programs"),
+];
+
 fn glyph_style(state: SlotState) -> Style {
     match state {
         SlotState::Aired => Style::default().fg(Color::Green),
@@ -72,7 +89,9 @@ fn hm(t: DateTime<Utc>) -> String {
 
 /// True when the mode lets this slot air by itself.
 pub fn airs_by_itself(s: &Slot, mode: AirMode) -> bool {
-    mode == AirMode::Auto || matches!(s.origin, Origin::Merge | Origin::User | Origin::Migrated)
+    mode == AirMode::Auto
+        || matches!(s.origin, Origin::Merge | Origin::User | Origin::Migrated)
+        || program::meeting_routine(s)
 }
 
 /// The picked row's second line: how it will air (or did).
@@ -117,7 +136,11 @@ pub fn how_it_airs(s: &Slot, station: &Station, utc: DateTime<Utc>) -> String {
                     _ => "over the mix".into(),
                 });
             }
-            if armed {
+            if let Some(n) = s.note.as_deref().filter(|n| n.starts_with("held:")) {
+                parts.push(format!("{n} · airs after the welcome back"));
+            } else if s.routine.as_deref() == Some("meeting_after") {
+                parts.push("airs over the silence, then the music fades in".into());
+            } else if armed {
                 parts.push("armed".into());
             } else if !airs_by_itself(s, mode) {
                 parts.push("waits for you (MANUAL)".into());
@@ -127,8 +150,15 @@ pub fn how_it_airs(s: &Slot, station: &Station, utc: DateTime<Utc>) -> String {
     parts.join(" · ")
 }
 
-/// A slot's row: `HH:MM G BADGE [HARD origin] state · headline   locked`.
-fn slot_line(s: &Slot, width: usize, picked: bool, now: DateTime<Utc>) -> Line<'static> {
+/// A slot's row: `HH:MM G BADGE [HARD origin] state · headline   locked`
+/// (`bracket`: "│ " or "└ " inside a meeting).
+fn slot_line(
+    s: &Slot,
+    width: usize,
+    picked: bool,
+    now: DateTime<Utc>,
+    bracket: &str,
+) -> Line<'static> {
     let past = s.at < now && s.state.closed();
     let base = if picked {
         Style::default().add_modifier(Modifier::REVERSED)
@@ -139,8 +169,10 @@ fn slot_line(s: &Slot, width: usize, picked: bool, now: DateTime<Utc>) -> Line<'
     };
     let mark = if picked { "▸" } else { " " };
     let mut spans = vec![
+        Span::styled(mark, base),
+        Span::styled(bracket.to_string(), base.fg(Color::Red)),
         Span::styled(
-            format!("{mark}{} ", hm(s.at)),
+            format!("{} ", hm(s.at)),
             if past || picked {
                 base
             } else {
@@ -192,6 +224,45 @@ enum Item<'a> {
     Slot(&'a Slot),
     Music(String, Style),
     Now,
+    /// A daypart's rule line.
+    Rule(String),
+    /// A quiet block's row, or a cancelled meeting's.
+    Block(&'a RBlock),
+    /// A meeting's `┌` line.
+    Open(&'a RBlock),
+    /// A meeting's `└` line when it has no welcome back.
+    Close(&'a RBlock),
+}
+
+/// The live meeting whose bracket `s` sits in: the rows it holds (by
+/// `block_id` or time) and its welcome back.
+fn bracket_of<'a>(s: &Slot, blocks: &'a [RBlock]) -> Option<&'a RBlock> {
+    if s.routine.as_deref() == Some("meeting_before") {
+        return None;
+    }
+    blocks.iter().filter(|b| b.silence()).find(|b| {
+        s.block_id.as_deref() == Some(b.id.as_str())
+            && s.reason != Some(crate::slots::Reason::Quiet)
+            || b.covers(s.at)
+            || s.at == b.ends_at && s.routine.as_deref() == Some("meeting_after")
+    })
+}
+
+/// "Afternoon 13:30–17:00 · news :30 · weather 15:00" (a daypart's rule).
+fn daypart_text(station: &Station, d: &program::DayPart, utc: DateTime<Utc>) -> String {
+    let mut t = format!("{} {}–{}", d.name, hm(d.from), hm(d.to));
+    if d.quiet == Some(true) {
+        t.push_str(" · quiet, music only");
+        return t;
+    }
+    if let Some(p) = station.slots.as_ref().and_then(|desk| desk.running(utc)) {
+        let part = p.part(Some(&d.name));
+        t.push_str(&format!(" · news {}", part.news_text()));
+        if let Some(w) = part.weather_at.as_ref().filter(|w| !w.is_empty()) {
+            t.push_str(&format!(" · weather {}", w.join(" ")));
+        }
+    }
+    t
 }
 
 /// The panel's lines (unscrolled) and the index of the now rule.
@@ -204,7 +275,38 @@ pub fn lines(
     let local = utc.with_timezone(&Local);
     let mut items: Vec<(DateTime<Utc>, u8, Item)> = vec![];
     let hide = studio.slot_hide_past;
+    let blocks: &[RBlock] = station
+        .slots
+        .as_ref()
+        .and_then(|d| d.day.as_ref())
+        .map(|d| d.blocks.as_slice())
+        .unwrap_or(&[]);
     if let Some(desk) = &station.slots {
+        if let Some(p) = desk.day.as_ref().and_then(|d| d.program.as_ref()) {
+            for d in &p.dayparts {
+                if !(hide && d.to < utc) {
+                    let text = daypart_text(station, d, utc);
+                    items.push((d.from, 0, Item::Rule(text)));
+                }
+            }
+        }
+        for b in blocks {
+            if hide && b.ends_at < utc {
+                continue;
+            }
+            if b.silence() {
+                items.push((b.starts_at, 1, Item::Open(b)));
+                let welcome = desk.slots().iter().any(|s| {
+                    s.block_id.as_deref() == Some(b.id.as_str())
+                        && s.routine.as_deref() == Some("meeting_after")
+                });
+                if !welcome {
+                    items.push((b.ends_at, 1, Item::Close(b)));
+                }
+            } else {
+                items.push((b.starts_at, 1, Item::Block(b)));
+            }
+        }
         for s in desk.slots() {
             if hide && s.state.closed() && s.at < utc {
                 continue;
@@ -308,13 +410,19 @@ pub fn lines(
         .or_else(|| crate::slots::next_up(station.slots.as_ref()?, utc).map(|s| s.id.clone()));
     let mut out = vec![];
     let mut now_at = 0;
+    let silence = station.silence();
     for (_, _, item) in items {
         match item {
             Item::Slot(s) => {
                 let picked = pick.as_deref() == Some(s.id.as_str());
+                let bracket = match bracket_of(s, blocks) {
+                    Some(_) if s.routine.as_deref() == Some("meeting_after") => "└ ",
+                    Some(_) => "│ ",
+                    None => "",
+                };
                 out.push(SLine {
                     slot: Some(s.id.clone()),
-                    line: slot_line(s, width, picked, utc),
+                    line: slot_line(s, width, picked, utc, bracket),
                 });
                 if picked {
                     let how = how_it_airs(s, station, utc);
@@ -341,27 +449,191 @@ pub fn lines(
             }),
             Item::Now => {
                 now_at = out.len();
-                let label = format!("── now {} ", local.format("%H:%M"));
-                let rule = "─".repeat(width.saturating_sub(label.width() + 1));
+                let (lead, label) = match silence {
+                    Some(sil) => (
+                        " │ ",
+                        format!(
+                            "── now {} · silence · music paused at {} ",
+                            local.format("%H:%M"),
+                            clock(sil.paused_at)
+                        ),
+                    ),
+                    None => (" ", format!("── now {} ", local.format("%H:%M"))),
+                };
+                let rule = "─".repeat(width.saturating_sub(label.width() + lead.width()));
                 out.push(SLine {
                     slot: None,
                     line: Line::from(Span::styled(
-                        format!(" {label}{rule}"),
+                        format!("{lead}{label}{rule}"),
                         Style::default().fg(Color::Green).add_modifier(BOLD),
                     )),
                 });
             }
+            Item::Rule(text) => {
+                let label = format!(" ── {text} ");
+                let rule = "─".repeat(width.saturating_sub(label.width()));
+                out.push(SLine {
+                    slot: None,
+                    line: Line::from(Span::styled(
+                        fit(&format!("{label}{rule}"), width),
+                        Style::default().fg(Color::Magenta),
+                    )),
+                });
+            }
+            Item::Block(b) => out.push(SLine {
+                slot: None,
+                line: block_line(b, width, utc),
+            }),
+            Item::Open(b) => {
+                let state = if silence.is_some_and(|s| s.block == b.id) {
+                    "active".to_string()
+                } else {
+                    b.state.word().to_string()
+                };
+                let label = format!(
+                    " ┌ {}–{} MEETING {} · silence · {state} ",
+                    hm(b.starts_at),
+                    hm(b.ends_at),
+                    b.name()
+                );
+                let rule = "─".repeat(width.saturating_sub(label.width()));
+                let style = if b.state == BlockState::Done {
+                    dim()
+                } else {
+                    Style::default().fg(Color::Red).add_modifier(BOLD)
+                };
+                out.push(SLine {
+                    slot: None,
+                    line: Line::from(Span::styled(fit(&format!("{label}{rule}"), width), style)),
+                });
+            }
+            Item::Close(b) => out.push(SLine {
+                slot: None,
+                line: Line::from(Span::styled(
+                    fit(
+                        &format!(
+                            " └ {} end of the meeting · the music comes back",
+                            hm(b.ends_at)
+                        ),
+                        width,
+                    ),
+                    Style::default().fg(Color::Red),
+                )),
+            }),
         }
     }
     (out, now_at)
 }
 
-/// The panel's title: `SCHEDULE · Fri 18 Dec · clock 09-18 · lead 45 min`.
+/// A quiet block's row (`12:30 ░ QUIET  Lunch · music only   done`), or a
+/// cancelled meeting's.
+fn block_line(b: &RBlock, width: usize, utc: DateTime<Utc>) -> Line<'static> {
+    let (glyph, badge, what, color) = match b.kind {
+        BlockKind::Quiet => ("░", "QUIET", "music only".to_string(), Color::Blue),
+        BlockKind::Meeting => (
+            "–",
+            "MEETING",
+            format!("{}–{} · no silence", hm(b.starts_at), hm(b.ends_at)),
+            Color::Red,
+        ),
+    };
+    let past = b.ends_at < utc || !b.live();
+    let base = if past { dim() } else { Style::default() };
+    let left = format!(" {} {glyph} ", hm(b.starts_at));
+    let right = b.state.word().to_string();
+    let used = left.width() + badge.width() + right.width() + 3;
+    Line::from(vec![
+        Span::styled(left, base.fg(Color::Cyan)),
+        Span::styled(badge, base.fg(color).add_modifier(BOLD)),
+        Span::styled(
+            format!(
+                "  {}",
+                fit(
+                    &format!("{} · {what}", b.name()),
+                    width.saturating_sub(used)
+                )
+            ),
+            base,
+        ),
+        Span::styled(format!(" {right}"), base.add_modifier(Modifier::DIM)),
+    ])
+}
+
+/// The day ribbon of the program on air: `09 ──░░█▲██── 18` and the
+/// dayparts under it.
+pub fn ribbon(station: &Station, utc: DateTime<Utc>, width: usize) -> Option<[Line<'static>; 2]> {
+    let desk = station.slots.as_ref()?;
+    let day = desk.day.as_ref()?;
+    let p = day.program.as_ref().filter(|p| p.on_air(utc))?;
+    let left = format!(" {} ", p.started_at.with_timezone(&Local).format("%H"));
+    let right = format!(" {}", p.ends_at.with_timezone(&Local).format("%H"));
+    let cells = width
+        .saturating_sub(left.width() + right.width() + 1)
+        .max(1);
+    let span = (p.ends_at - p.started_at).num_seconds().max(1) as f64;
+    let at = |i: usize| p.started_at + TimeDelta::seconds((span * i as f64 / cells as f64) as i64);
+    let now_cell = (((utc - p.started_at).num_seconds() as f64 / span) * cells as f64) as usize;
+    let mut spans = vec![Span::styled(left, dim())];
+    for i in 0..cells {
+        let (a, b) = (at(i), at(i + 1));
+        let over = |x: &RBlock| x.live() && x.starts_at < b && a < x.ends_at;
+        let (c, style) = if i == now_cell.min(cells - 1) {
+            ("▲", Style::default().fg(Color::Green).add_modifier(BOLD))
+        } else if day.blocks.iter().any(|x| x.silence() && over(x)) {
+            ("█", Style::default().fg(Color::Red))
+        } else if day
+            .blocks
+            .iter()
+            .any(|x| x.kind == BlockKind::Quiet && over(x))
+        {
+            ("░", Style::default().fg(Color::Blue))
+        } else {
+            ("─", dim())
+        };
+        spans.push(Span::styled(c, style));
+    }
+    spans.push(Span::styled(right, dim()));
+    let parts: Vec<String> = p
+        .dayparts
+        .iter()
+        .map(|d| {
+            let q = if d.quiet == Some(true) { "░ " } else { "" };
+            format!("{q}{} {}–{}", d.name, hm(d.from), hm(d.to))
+        })
+        .collect();
+    let under = if parts.is_empty() {
+        "█ meeting (silence)   ░ quiet (music only)   ▲ now".to_string()
+    } else {
+        parts.join(" · ")
+    };
+    Some([
+        Line::from(spans),
+        Line::from(Span::styled(fit(&format!("    {under}"), width), dim())),
+    ])
+}
+
+/// The panel's title: `RUNDOWN · Fri 18 Dec · clock 09-18 · lead 45 min`,
+/// or with a program on air `RUNDOWN · Fri 8 Jan · Workday 09:00–18:00 ·
+/// talk cap 4 min/h`.
 pub fn title(station: &Station, utc: DateTime<Utc>) -> String {
     let local = utc.with_timezone(&Local);
     let Some(desk) = &station.slots else {
-        return "SCHEDULE".into();
+        return "RUNDOWN".into();
     };
+    if let Some(p) = desk.program_on_air(utc) {
+        let cap = desk
+            .part_at(utc, utc)
+            .map(|part| part.talk_cap_seconds() / 60.)
+            .unwrap_or(program::DEFAULT_TALK_CAP);
+        return format!(
+            "RUNDOWN · {} · {} {}–{} · talk cap {} min/h",
+            local.format("%a %-d %b"),
+            p.name,
+            hm(p.started_at),
+            hm(p.ends_at),
+            cap
+        );
+    }
     let c = &desk.config;
     let hours = crate::slots::clock::parse_hours(&c.hours)
         .map(|(a, b)| format!("{:02}-{:02}", a / 60, b / 60))
@@ -372,13 +644,13 @@ pub fn title(station: &Station, utc: DateTime<Utc>) -> String {
         "clock off".into()
     };
     format!(
-        "SCHEDULE · {} · {clock} · lead {} min",
+        "RUNDOWN · {} · {clock} · lead {} min",
         local.format("%a %-d %b"),
         c.lead_minutes
     )
 }
 
-/// The SCHEDULE panel in `area`.
+/// The RUNDOWN panel in `area`.
 pub fn draw(frame: &mut Frame, station: &Station, studio: &Studio, utc: DateTime<Utc>, area: Rect) {
     let focused = studio.focus == Focus::Timeline;
     let style = if focused {
@@ -406,6 +678,21 @@ pub fn draw(frame: &mut Frame, station: &Station, studio: &Studio, utc: DateTime
         return;
     }
     let width = inner.width as usize;
+    let on_air = station
+        .slots
+        .as_ref()
+        .is_some_and(|d| d.program_on_air(utc).is_some());
+    let ribbon = ribbon(station, utc, width).filter(|_| inner.height >= 12);
+    let top_h: u16 = if ribbon.is_some() { 2 } else { 0 };
+    let bottom_h: u16 = if on_air { 3 } else { 2 };
+    if let Some(r) = ribbon {
+        frame.render_widget(Paragraph::new(r.to_vec()), Rect { height: 2, ..inner });
+    }
+    let inner = Rect {
+        y: inner.y + top_h,
+        height: inner.height - top_h - bottom_h + 2,
+        ..inner
+    };
     let list_h = inner.height.saturating_sub(2) as usize;
     let (lines, now_at) = lines(station, studio, utc, width);
     // "now" in the upper third; the wheel scrolls from there; keys keep
@@ -495,7 +782,7 @@ pub fn draw(frame: &mut Frame, station: &Station, studio: &Studio, utc: DateTime
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
             fit(
-                "✓aired ●ready ◐writing/voicing ○planned ·empty –skipped ✗missed",
+                "✓aired ●ready ◐writing/voicing ○planned ·empty –skipped/held ✗missed",
                 width,
             ),
             dim(),
@@ -525,6 +812,29 @@ pub fn draw(frame: &mut Frame, station: &Station, studio: &Studio, utc: DateTime
         ));
     }
     frame.render_widget(Paragraph::new(hot_line(keys, parts)), keys);
+    if on_air {
+        let row = Rect {
+            y: inner.y + inner.height,
+            height: 1,
+            ..inner
+        };
+        let mut parts = vec![(Span::raw("on a MEETING: "), None)];
+        for (label, c, what) in MEETING_KEYS {
+            let code = KeyCode::Char(c);
+            if c == 'P' {
+                parts.push((Span::raw("  "), None));
+            }
+            parts.push((
+                Span::styled(label, key_style),
+                Some(Target::ScheduleKey(code)),
+            ));
+            parts.push((
+                Span::raw(format!(" {what} ")),
+                Some(Target::ScheduleKey(code)),
+            ));
+        }
+        frame.render_widget(Paragraph::new(hot_line(row, parts)), row);
+    }
 }
 
 /// The NOW panel's "next" line on the program clock: the next slot that
@@ -578,4 +888,447 @@ pub fn header_counts(station: &Station) -> Option<String> {
     } else {
         format!("slots: {}", parts.join(", "))
     })
+}
+
+/// The header's program part: "ON AIR: Workday · Afternoon · until 17:00",
+/// during a meeting "■ MEETING Sprint review · silent until 14:45", and
+/// "talk 0:28 / 4:00 this hour" (a click on the program opens the picker).
+pub fn header_parts(station: &Station, utc: DateTime<Utc>) -> Vec<(Span<'static>, Option<Target>)> {
+    let mut out = vec![];
+    let Some(desk) = station.slots.as_ref() else {
+        return out;
+    };
+    let Some(p) = desk.program_on_air(utc) else {
+        return out;
+    };
+    let (part, until) = match p.daypart_at(utc) {
+        Some(d) => (format!(" · {}", d.name), d.to),
+        None => (String::new(), p.ends_at),
+    };
+    out.push((Span::raw("   "), None));
+    out.push((
+        Span::styled(
+            format!(" ON AIR: {}{part} · until {} ", p.name, hm(until)),
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Magenta)
+                .add_modifier(BOLD),
+        ),
+        Some(Target::Key(KeyCode::Char('P'))),
+    ));
+    if let Some(s) = station.silence() {
+        out.push((Span::raw("   "), None));
+        out.push((
+            Span::styled(
+                format!("■ MEETING {} · silent until {}", s.title, hm(s.ends_at)),
+                Style::default().fg(Color::Red).add_modifier(BOLD),
+            ),
+            Some(Target::Pane(crate::mouse::Pane::Timeline)),
+        ));
+    }
+    if let (Some(day), Some(part)) = (desk.day.as_ref(), desk.part_at(utc, utc)) {
+        out.push((Span::raw("   "), None));
+        out.push((
+            Span::styled(
+                format!(
+                    "talk {} / {} this hour",
+                    program::mmss(program::aired_talk(day, utc)),
+                    program::mmss(part.talk_cap_seconds())
+                ),
+                Style::default().fg(Color::Cyan),
+            ),
+            None,
+        ));
+    }
+    out
+}
+
+/// NOW's two lines during a meeting's silence (instead of the jingle line
+/// and the next slot).
+pub fn silence_lines(
+    station: &Station,
+    utc: DateTime<Utc>,
+    width: usize,
+) -> Option<[Line<'static>; 2]> {
+    let s = station.silence()?;
+    let day = station.slots.as_ref()?.day.as_ref()?;
+    let total = (s.ends_at - s.starts_at).num_seconds().max(1);
+    let gone = (utc - s.starts_at).num_seconds().clamp(0, total);
+    let first = format!(
+        "■ SILENCE · meeting {} {}–{} · {} / {} min · music paused at {}",
+        s.title,
+        hm(s.starts_at),
+        hm(s.ends_at),
+        gone / 60,
+        total / 60,
+        clock(s.paused_at)
+    );
+    let welcome = day.slots.iter().find(|x| {
+        x.block_id.as_deref() == Some(s.block.as_str())
+            && x.routine.as_deref() == Some("meeting_after")
+    });
+    let held = day
+        .slots
+        .iter()
+        .filter(|x| {
+            x.note
+                .as_deref()
+                .is_some_and(|n| n.starts_with("held: meeting"))
+        })
+        .count();
+    let mut second = format!(
+        "{} welcome back ({}) → music fades in",
+        hm(s.ends_at),
+        welcome.map(|w| w.state.word()).unwrap_or("none")
+    );
+    if held > 0 {
+        second.push_str(&format!(" → {held} held"));
+    }
+    second.push_str(" · E end now  > +5 min  C cancel");
+    Some([
+        Line::from(Span::styled(
+            fit(&first, width),
+            Style::default().fg(Color::Red).add_modifier(BOLD),
+        )),
+        Line::from(Span::styled(
+            fit(&second, width),
+            Style::default().fg(Color::Yellow),
+        )),
+    ])
+}
+
+/// The Programs picker's state (`P`, docs/rundown-design.md P8.2).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProgramPicker {
+    /// The row picked: presets first, then the user's programs.
+    pub pick: usize,
+    /// Enter was pressed once on this program while another is on air:
+    /// the next Enter switches.
+    pub confirm: Option<String>,
+    /// What the last key did (S, a refusal).
+    pub said: Option<String>,
+}
+
+/// "every 2h", "15:00", "+0:05 +2:05", "–": the program's weather.
+fn weather_text(p: &program::Program) -> String {
+    let mut parts: Vec<String> = vec![];
+    let base = p.base();
+    if let Some(w) = &base.weather_at {
+        parts.extend(w.iter().cloned());
+    } else if let Some(n) = base.weather_every.filter(|n| *n > 0) {
+        parts.push(format!("every {n}h"));
+    }
+    for d in p.dayparts() {
+        if let Some(w) = &d.part.weather_at {
+            parts.extend(w.iter().cloned());
+        }
+    }
+    parts.dedup();
+    if parts.is_empty() {
+        "–".into()
+    } else {
+        parts.join(" ")
+    }
+}
+
+/// ":15 :45 / :30": the program's news minutes (its dayparts' too).
+fn news_text(p: &program::Program) -> String {
+    let mut parts = vec![p.base().news_text()];
+    for d in p.dayparts().iter().filter(|d| d.quiet != Some(true)) {
+        let t = p.part(Some(&d.name)).news_text();
+        if !parts.contains(&t) {
+            parts.push(t);
+        }
+    }
+    parts.join(" / ")
+}
+
+fn picker_row(p: &program::Program, picked: bool, width: usize) -> Line<'static> {
+    let name = match (&p.preset, p.builtin) {
+        (Some(id), false) => format!("{} ({id})", p.name()),
+        _ => p.name().to_string(),
+    };
+    let auto = if p.auto() { " · auto" } else { "" };
+    let text = format!(
+        "{} {:<28}{:<13}{:<16}{:<18}{:<10}{}{auto}",
+        if picked { "▸" } else { " " },
+        fit(&name, 27),
+        fit(&p.span_text(), 12),
+        fit(&news_text(p), 15),
+        fit(&weather_text(p), 17),
+        format!("{} min/h", p.base().talk_cap_seconds() / 60.),
+        p.meetings()
+    );
+    let style = if picked {
+        Style::default().add_modifier(Modifier::REVERSED)
+    } else {
+        Style::default()
+    };
+    Line::from(Span::styled(fit(&format!("  {text}"), width), style))
+}
+
+/// The picked program's plan for today: its dayparts, quiet blocks,
+/// today's meetings (from the day file), the retro and the sign-off.
+fn picker_plan(
+    station: &Station,
+    p: &program::Program,
+    utc: DateTime<Utc>,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let mut out = vec![];
+    let days = p
+        .cfg
+        .days
+        .as_ref()
+        .map(|d| d.join(" "))
+        .unwrap_or_else(|| "every day".into());
+    out.push(Line::from(Span::styled(
+        fit(
+            &format!("  {} · {days} · {}", p.name(), p.span_text()),
+            width,
+        ),
+        Style::default().add_modifier(BOLD),
+    )));
+    let e = p.expand(utc, program::StartedBy::User);
+    let mut rows: Vec<(DateTime<Utc>, String)> = vec![];
+    if let Some(s) = e
+        .slots
+        .iter()
+        .find(|s| s.routine.as_deref() == Some("sign_on"))
+    {
+        rows.push((s.at, "sign-on (today's meetings)".into()));
+    }
+    for d in &e.program.dayparts {
+        let what = if d.quiet == Some(true) {
+            format!("{} {}–{} · quiet, music only", d.name, hm(d.from), hm(d.to))
+        } else {
+            let part = p.part(Some(&d.name));
+            format!(
+                "{} {}–{} · news {}",
+                d.name,
+                hm(d.from),
+                hm(d.to),
+                part.news_text()
+            )
+        };
+        rows.push((d.from, what));
+    }
+    for b in e.blocks.iter().filter(|b| b.daypart.is_none()) {
+        rows.push((
+            b.starts_at,
+            format!("QUIET {} {}–{}", b.name(), hm(b.starts_at), hm(b.ends_at)),
+        ));
+    }
+    let blocks = station
+        .slots
+        .as_ref()
+        .and_then(|d| d.day.as_ref())
+        .map(|d| d.blocks.clone())
+        .unwrap_or_default();
+    let before = i64::from(p.meeting_before_minutes());
+    for b in blocks
+        .iter()
+        .filter(|b| b.kind == BlockKind::Meeting && b.live() && b.ends_at > utc)
+    {
+        let what = match p.meetings() {
+            "silence" => format!(
+                "MEETING {} {}–{} · silence · reminder {} · welcome back {}",
+                b.name(),
+                hm(b.starts_at),
+                hm(b.ends_at),
+                hm(b.starts_at - TimeDelta::minutes(before)),
+                hm(b.ends_at)
+            ),
+            "remind" => format!("MEETING {} {} · reminder only", b.name(), hm(b.starts_at)),
+            _ => format!("MEETING {} {} · ignored", b.name(), hm(b.starts_at)),
+        };
+        rows.push((b.starts_at, what));
+    }
+    for s in e
+        .slots
+        .iter()
+        .filter(|s| s.kind == "retro" || s.routine.as_deref() == Some("sign_off"))
+    {
+        let what = if s.kind == "retro" {
+            format!("retro ({})", s.label.as_deref().unwrap_or("end of day"))
+        } else {
+            format!("sign-off, then {}", p.after_end())
+        };
+        rows.push((s.at, what));
+    }
+    rows.sort_by_key(|r| r.0);
+    for (at, what) in rows {
+        out.push(Line::from(Span::raw(fit(
+            &format!("    {} {what}", hm(at)),
+            width,
+        ))));
+    }
+    out
+}
+
+/// The Programs picker over `area` (the right column on the wide screen).
+pub fn draw_programs(
+    frame: &mut Frame,
+    station: &Station,
+    picker: &ProgramPicker,
+    utc: DateTime<Utc>,
+    area: Rect,
+) {
+    use ratatui::widgets::Clear;
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Thick)
+        .border_style(Style::default().fg(Color::Yellow))
+        .title(Span::styled(
+            " PROGRAMS ",
+            Style::default().fg(Color::Yellow).add_modifier(BOLD),
+        ));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    mouse::add(area, Target::Pane(crate::mouse::Pane::Studio));
+    let width = inner.width as usize;
+    let Some(desk) = station.slots.as_ref() else {
+        frame.render_widget(
+            Paragraph::new("the program clock is off (RADIO_SLOTS=0)"),
+            inner,
+        );
+        return;
+    };
+    let all = desk.programs.all();
+    let mut lines = vec![Line::from("")];
+    let on_air = desk.program_on_air(utc);
+    lines.push(Line::from(Span::styled(
+        fit(
+            &match on_air {
+                Some(p) => {
+                    let now = p
+                        .daypart_at(utc)
+                        .map(|d| format!(" · now: {} until {}", d.name, hm(d.to)))
+                        .unwrap_or_default();
+                    let by = match p.started_by {
+                        program::StartedBy::Auto => "auto start",
+                        program::StartedBy::User => "picked here",
+                    };
+                    format!(
+                        "  ON AIR  {} · started {} ({by}) · ends {}{now}",
+                        p.name,
+                        hm(p.started_at),
+                        hm(p.ends_at)
+                    )
+                }
+                None => "  ON AIR  no program · the [schedule] clock".into(),
+            },
+            width,
+        ),
+        Style::default().fg(Color::Magenta).add_modifier(BOLD),
+    )));
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        fit(
+            &format!(
+                "  PRESETS {:<20}{:<13}{:<16}{:<18}{:<10}meetings",
+                "", "length", "news", "weather", "talk cap"
+            ),
+            width,
+        ),
+        dim(),
+    )));
+    let n_presets = desk.programs.presets.len();
+    for (i, p) in all.iter().enumerate() {
+        if i == n_presets {
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                fit("  YOURS (config.toml [[program]])", width),
+                dim(),
+            )));
+        }
+        lines.push(picker_row(p, i == picker.pick, width));
+    }
+    if desk.programs.user.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            fit(
+                "  YOURS: none yet · S on Workday copies it into config.toml with auto = true",
+                width,
+            ),
+            dim(),
+        )));
+    }
+    if let Some(e) = &desk.programs.error {
+        lines.push(Line::from(Span::styled(
+            fit(&format!("  {e}"), width),
+            crate::style::red(),
+        )));
+    }
+    lines.push(Line::from(""));
+    let picked = all.get(picker.pick).copied();
+    if let Some(p) = picked {
+        lines.extend(picker_plan(station, p, utc, width));
+    }
+    lines.push(Line::from(""));
+    if let Some(c) = &picker.confirm {
+        let on = on_air.map(|p| p.name.as_str()).unwrap_or("it");
+        lines.push(Line::from(Span::styled(
+            fit(&format!("  Enter again: stop {on} and start {c}"), width),
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Yellow)
+                .add_modifier(BOLD),
+        )));
+    } else if let Some(s) = &picker.said {
+        lines.push(Line::from(Span::styled(
+            fit(&format!("  {s}"), width),
+            Style::default().fg(Color::Yellow),
+        )));
+    }
+    let h = inner.height as usize;
+    if lines.len() > h.saturating_sub(1) {
+        lines.truncate(h.saturating_sub(1));
+    }
+    frame.render_widget(Paragraph::new(lines), inner);
+    // The keys, on the last row.
+    let keys = Rect {
+        y: inner.y + inner.height.saturating_sub(1),
+        height: 1,
+        ..inner
+    };
+    let key_style = Style::default().fg(Color::Black).bg(Color::Gray);
+    let ends = picked
+        .map(|p| hm(p.ends(program::floor_minute(utc))))
+        .unwrap_or_default();
+    let start = picked.map(|p| p.start().to_string()).unwrap_or_default();
+    let parts = vec![
+        (Span::raw("  "), None),
+        (
+            Span::styled("Enter", key_style),
+            Some(Target::Key(KeyCode::Enter)),
+        ),
+        (
+            Span::raw(format!(" start now (ends {ends})  ")),
+            Some(Target::Key(KeyCode::Enter)),
+        ),
+        (
+            Span::styled("S", key_style),
+            Some(Target::Key(KeyCode::Char('S'))),
+        ),
+        (
+            Span::raw(format!(" start at {start} (auto)  ")),
+            Some(Target::Key(KeyCode::Char('S'))),
+        ),
+        (
+            Span::styled("x", key_style),
+            Some(Target::Key(KeyCode::Char('x'))),
+        ),
+        (
+            Span::raw(" stop the program  "),
+            Some(Target::Key(KeyCode::Char('x'))),
+        ),
+        (
+            Span::styled("Esc", key_style),
+            Some(Target::Key(KeyCode::Esc)),
+        ),
+        (Span::raw(" close"), Some(Target::Key(KeyCode::Esc))),
+    ];
+    frame.render_widget(Paragraph::new(hot_line(keys, parts)), keys);
 }

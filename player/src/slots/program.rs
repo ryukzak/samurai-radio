@@ -1312,6 +1312,38 @@ impl DayFile {
     }
 }
 
+/// config.toml text with `auto = true` on program `name` only (P8.3 S).
+/// `preset`: it is a built-in preset; a `[[program]]` copying it is added
+/// when no table has that name.
+pub fn set_auto(text: &str, name: &str, preset: Option<&str>) -> anyhow::Result<String> {
+    use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
+    let mut doc: DocumentMut = text.parse()?;
+    if doc.get("program").is_none() {
+        doc.insert("program", Item::ArrayOfTables(ArrayOfTables::new()));
+    }
+    let arr = doc["program"]
+        .as_array_of_tables_mut()
+        .ok_or_else(|| anyhow::anyhow!("program is not a [[program]] array"))?;
+    let mut found = false;
+    for t in arr.iter_mut() {
+        if t.get("name").and_then(|v| v.as_str()) == Some(name) {
+            t["auto"] = value(true);
+            found = true;
+        } else {
+            t.remove("auto");
+        }
+    }
+    if !found {
+        let id = preset.ok_or_else(|| anyhow::anyhow!("no [[program]] called {name}"))?;
+        let mut t = Table::new();
+        t["name"] = value(name);
+        t["preset"] = value(id);
+        t["auto"] = value(true);
+        arr.push(t);
+    }
+    Ok(doc.to_string())
+}
+
 // ---------------------------------------------------------------------
 // Talk (P6.4).
 

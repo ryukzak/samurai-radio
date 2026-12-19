@@ -6,7 +6,7 @@
 //! write is a locked read-modify-write ([`store::update`]).
 //!
 //! This module has no station and no screen: the station's driver
-//! (`station/slotting.rs`) decides what airs, the SCHEDULE panel draws
+//! (`station/slotting.rs`) decides what airs, the RUNDOWN panel draws
 //! [`DayFile`]s, and the UI's slot keys call the [`Desk`] edits here.
 
 use std::collections::{HashMap, HashSet};
@@ -377,7 +377,12 @@ impl Slot {
         if let Some(r) = self.reason
             && self.state.closed()
         {
-            let mut s = format!("{}: {}", self.state.word(), r.text());
+            // Held by a block (docs/rundown-design.md P7.4).
+            let word = match r {
+                Reason::Meeting | Reason::Quiet => "held",
+                _ => self.state.word(),
+            };
+            let mut s = format!("{word}: {}", r.text());
             if let Some(n) = &self.note {
                 s.push_str(&format!(" ({n})"));
             }
@@ -499,6 +504,8 @@ pub struct Desk {
     pub error: Option<String>,
     /// The programs: the presets and the user's `[[program]]` tables.
     pub programs: program::Catalog,
+    /// config.toml, where the picker's S writes `auto` (None: nowhere).
+    pub config_path: Option<PathBuf>,
 }
 
 impl Desk {
@@ -513,6 +520,7 @@ impl Desk {
             air_soon: HashSet::new(),
             error: None,
             programs: program::Catalog::builtin(),
+            config_path: None,
         }
     }
 
@@ -522,6 +530,7 @@ impl Desk {
         let config = ClockConfig::load(&path);
         let mut desk = Self::new(crate::home::radio_home().join("state"), config);
         desk.programs = program::Catalog::load(&path);
+        desk.config_path = Some(path);
         desk
     }
 
@@ -856,6 +865,40 @@ impl Desk {
         let name = self.programs.auto_due(utc)?.name().to_string();
         self.start_program(&name, program::StartedBy::Auto, utc)
             .ok()
+    }
+
+    /// S in the picker: program `name` starts by itself at its start on
+    /// its days (`auto = true` in config.toml; a preset is copied into a
+    /// new `[[program]]`); `auto` is cleared elsewhere. Says what it did.
+    pub fn schedule_program(&mut self, name: &str) -> Result<String, String> {
+        let p = self
+            .programs
+            .find(name)
+            .cloned()
+            .ok_or_else(|| format!("no program called {name}"))?;
+        let start = p.start().to_string();
+        if start == "now" {
+            return Err(format!(
+                "{name} starts \"now\": give it a start = \"HH:MM\" in config.toml first"
+            ));
+        }
+        let path = self
+            .config_path
+            .clone()
+            .ok_or_else(|| "no config.toml".to_string())?;
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let preset = p.builtin.then(|| p.preset.clone()).flatten();
+        let new =
+            program::set_auto(&text, name, preset.as_deref()).map_err(|e| format!("{e:#}"))?;
+        crate::config::write_file(&path, new.as_bytes()).map_err(|e| format!("{e:#}"))?;
+        self.programs = program::Catalog::load(&path);
+        let days = p
+            .cfg
+            .days
+            .as_ref()
+            .map(|d| d.join(" "))
+            .unwrap_or_else(|| "every day".into());
+        Ok(format!("{name} starts by itself at {start} ({days})"))
     }
 
     /// The meeting a user key acts on (see [`DayFile::meeting_for`]).

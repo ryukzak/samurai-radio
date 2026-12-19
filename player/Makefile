@@ -290,11 +290,11 @@ demo-small-headless:
 	sleep 5; kill $$W; sleep 1.2; echo "--- fake worker: status/voice.status.json"; cat $$H/status/voice.status.json; \
 	ls $$H/segments | grep 'fx-00[135]'; python3 ../contracts/validate.py $$H/status $$H/segments; rc=$$?; rm -rf $$H; exit $$rc
 
-# S3 "The SCHEDULE replaces the timeline" (program clock, docs/slots-design.md).
+# S3 "The SCHEDULE (now RUNDOWN) replaces the timeline" (program clock, docs/slots-design.md).
 # Silent and offline (~3 min): the slot unit tests (clock expansion, flock,
 # news rules, migration), the station's slot driver headless (soft at the
 # track end inside the window, over the mix, hard at its time, MANUAL vs
-# AUTO, skip, missed, ready when voiced, merge news, air now), the SCHEDULE
+# AUTO, skip, missed, ready when voiced, merge news, air now), the RUNDOWN
 # panel (snapshots 170x60 + 80x30, keys, clicks, A, F/R run the writer),
 # then the real binary headless in a throwaway RADIO_HOME: the stand-in
 # writer (examples/fake_slot_writer: `plan`) fills two slots due in the next
@@ -307,7 +307,7 @@ demo-slots-player:
 	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture slots:: 2>&1 | grep -v '^$$'
 	@echo "=== the station's slot driver (headless, fake clock)"
 	@$(CARGO) test --quiet --lib -- --test-threads=1 station::slot_tests 2>&1 | grep -E '^test |test result'
-	@echo "=== the SCHEDULE panel: snapshots, keys, clicks"
+	@echo "=== the RUNDOWN panel: snapshots, keys, clicks"
 	@$(CARGO) test --quiet --lib -- --test-threads=1 ui::slot_tests 2>&1 | grep -E '^test |test result'
 	@echo "=== the real player, headless and silent, on a live clock"
 	@caffeinate -i sh demo/slots-headless.sh
@@ -315,7 +315,7 @@ demo-slots-player:
 # The station TUI on the program clock, in a throwaway RADIO_HOME
 # (demo/slots-home.sh): two slots in the next minutes, the stand-in writer
 # (F fills a slot, R regenerates it) and the stand-in voice worker. Tab to
-# the SCHEDULE, try ↑/↓ Enter F R e L X m a h, A for AUTO. AO=null is silent.
+# the RUNDOWN, try ↑/↓ Enter F R e L X m a h, A for AUTO. AO=null is silent.
 demo-slots-tui:
 	@$(CARGO) build --release --quiet --bin radio-player --examples
 	@H=$$(sh demo/slots-home.sh manual); \

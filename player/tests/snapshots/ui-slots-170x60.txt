@@ -2,14 +2,14 @@
 ║ SAMURAI RADIO   ▶ Episode 78: Artist 78    off air    MANUAL   slots: 2 ready, 2 voicing, 2 writing   next: 14:15 NEWS ready, waits for vol ▕███████░░░▏ 70   14:11:00 ║
 ╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
 ╭ NOW ─────────────────────────────────────────────────────────────────╮╭ JINGLE STUDIO ─────────────────────────────────────────────────────────────────────────────────╮
-│ PLAYING   vol 70   #78 · 3rd newest of 80                            ││ SCHEDULE (0)                                                                                   │
+│ PLAYING   vol 70   #78 · 3rd newest of 80                            ││ RUNDOWN (0)                                                                                    │
 │ ▶ Episode 78: Artist 78  █████████░░░░░░░░░░░░░░░░░  23:10 / 1:04:07 ││   nothing scheduled · t on a jingle, or a in the timeline to add one there                     │
 │                                                                      ││                                                                                                │
 │ next slot 14:15  NEWS  ready · waits for you (MANUAL), Enter airs it ││ JINGLES (1/1)  newest first · library last · f all kinds · h aired shown                       │
 │ next episode in 41 min · #77 Artist 77 · 14:51                       ││ ▸  ROUTINE·station id  station-id (library)                    voiced 0:02 (library)           │
 │                                                                      ││                                                                                                │
 ╰──────────────────────────────────────────────────────────────────────╯│                                                                                                │
-┏ SCHEDULE · Fri 18 Dec · clock 09-18 · lead 45 min ━━━━━━━━━━━━━━━━━━━┓│                                                                                                │
+┏ RUNDOWN · Fri 18 Dec · clock 09-18 · lead 45 min ━━━━━━━━━━━━━━━━━━━━┓│                                                                                                │
 ┃  ▲ 14 earlier   [h] hide past                                        ┃│                                                                                                │
 ┃ 12:30 – ROUTINE·weather skipped: nothing changed                     ┃│                                                                                                │
 ┃ 12:45 – NEWS skipped: nothing new                                    ┃│                                                                                                │
@@ -39,7 +39,7 @@
 ┃ 16:30 · ROUTINE·weather empty · repo & CI weather                    ┃│                                                                                                │
 ┃ 16:45 · NEWS empty                                                   ┃│                                                                                                │
 ┃  ▼ 4 later (17:00 ROUTINE·time_check … 17:45 NEWS)                   ┃│                                                                                                │
-┃✓aired ●ready ◐writing/voicing ○planned ·empty –skipped ✗missed       ┃│ ────────────────────────────────────────────────────────────────────────────────────────────── │
+┃✓aired ●ready ◐writing/voicing ○planned ·empty –skipped/held ✗missed  ┃│ ────────────────────────────────────────────────────────────────────────────────────────────── │
 ┃Enter air now F fill R regen e edit L lock X skip m move a add        ┃│  ROUTINE·station id  station-id · lib-station-id-B                                             │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛│ You're listening to Samurai Radio! ... Stay tuned!                                             │
 ╭ STATION ─────────────────────────────────────────────────────────────╮│                                                                                                │
@@ -57,4 +57,4 @@
 │                                                                      ││ item:  [▶ air] [o listen] [t schedule] [e edit] [v voice] [R regen] [x delete]                 │
 │                                                                      ││ enter air now  ↑/↓ choose  x on a schedule row unschedules  esc back                           │
 ╰──────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────╯
-space play/pause  ←/→ seek (jingle ±5s)  k skip jingle  n/b next/prev  +/- vol  p playlist  j studio  tab focus  ↑/↓ pick slot  A auto on/off  s settings  q quit
+space play/pause  ←/→ seek (jingle ±5s)  k skip jingle  n/b next/prev  +/- vol  p playlist  j studio  tab focus  ↑/↓ pick slot  A auto  P programs  s settings  q quit

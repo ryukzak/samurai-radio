@@ -2,7 +2,7 @@
 ║ SAMURAI RADIO   ▶ Episode 78: Artist 78    off air    MANUAL   next: written by hand at ##:##                                           vol ▕███████░░░▏ 70   ##:##:## ║
 ╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
 ╭ NOW ─────────────────────────────────────────────────────────────────╮╭ JINGLE STUDIO ─────────────────────────────────────────────────────────────────────────────────╮
-│ PLAYING   vol 70   #78 · 3rd newest of 80                            ││ SCHEDULE (2)                                                                                   │
+│ PLAYING   vol 70   #78 · 3rd newest of 80                            ││ RUNDOWN (2)                                                                                    │
 │ ▶ Episode 78: Artist 78  █████████░░░░░░░░░░░░░░░░░  ##:## / #:##:## ││   after this track        ROUTINE·station id  station-id                voiced #:## (library)  │
 │                                                                      ││   at ##:## (in 12 min)    NEWS  written by hand                           text only - press v  │
 │ next jingle in 12 min ·  NEWS  written by hand · ##:##               ││                                                                                                │

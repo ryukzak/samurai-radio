@@ -112,6 +112,10 @@ impl Ui {
     fn key_inner(&mut self, code: KeyCode, mods: KeyModifiers, time_pos: Option<f64>) -> Vec<Out> {
         let wide = self.wide();
         let ctrl_c = code == KeyCode::Char('c') && mods.contains(KeyModifiers::CONTROL);
+        // The Programs picker reads its keys first.
+        if self.programs.is_some() && !ctrl_c {
+            return self.programs_key(code);
+        }
         // Each dialog reads its keys first; ctrl+c always goes through.
         let step = match self.studio.dialog.clone() {
             _ if ctrl_c => Step::Next,
@@ -189,7 +193,18 @@ impl Ui {
         if code == KeyCode::Char('A') && self.studio.dialog.is_none() {
             return Step::Done(self.toggle_air_mode());
         }
-        // The SCHEDULE (program clock) has its own keys when focused.
+        // P: the Programs picker (no dialog open, on the program clock).
+        if code == KeyCode::Char('P') && self.studio.dialog.is_none() && self.station.slots_on() {
+            return Step::Done(self.toggle_programs());
+        }
+        // E / > / C during a meeting's silence act from anywhere.
+        if let KeyCode::Char(c @ ('E' | '>' | 'C')) = code
+            && self.studio.dialog.is_none()
+            && self.station.silence().is_some()
+        {
+            return Step::Done(self.meeting_key(c));
+        }
+        // The RUNDOWN (program clock) has its own keys when focused.
         if self.schedule_focused()
             && let Some(outs) = self.schedule_key(code, mods)
         {

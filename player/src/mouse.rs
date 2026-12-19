@@ -95,9 +95,9 @@ pub enum Target {
     MenuItem(usize),
     /// The [+] on timeline row `i`: add a jingle at its place.
     AddAt(usize),
-    /// A SCHEDULE row: the slot (its id).
+    /// A RUNDOWN row: the slot (its id).
     SlotRow(String),
-    /// A SCHEDULE key or button: focuses the SCHEDULE, then presses it.
+    /// A RUNDOWN key or button: focuses the RUNDOWN, then presses it.
     ScheduleKey(KeyCode),
     /// The header's [MANUAL|auto]: toggles the air mode.
     AirMode,
