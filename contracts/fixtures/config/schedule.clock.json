@@ -1,0 +1,15 @@
+{
+  "enabled": true,
+  "hours": "09:00-18:00",
+  "days": ["mon", "tue", "wed", "thu", "fri"],
+  "lead_minutes": 45,
+  "news_min_gap_minutes": 10,
+  "news_max_per_hour": 3,
+  "clock": [
+    { "at": "00", "kind": "routine", "routine": "time_check", "window_minutes": 10, "label": "station id + time" },
+    { "at": "15", "kind": "news", "policy": "if_news", "window_minutes": 15 },
+    { "at": "30", "kind": "routine", "routine": "weather", "policy": "if_due", "window_minutes": 15, "label": "repo & CI weather" },
+    { "at": "45", "kind": "news", "policy": "if_news", "window_minutes": 15 },
+    { "at": "17:30", "kind": "retro", "window_minutes": 30, "label": "end of day" }
+  ]
+}
