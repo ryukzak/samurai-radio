@@ -4,6 +4,7 @@
 //! this transcript).
 use super::*;
 use crate::app::Command;
+use crate::clock::FixedClock;
 use crate::mouse::Target;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -24,10 +25,17 @@ impl Drop for Rig {
 }
 
 fn rig(name: &str) -> Rig {
-    let (home, station, studio) = crate::studio_view::tests::rig(&format!("ui-{name}"));
+    rig_at(name, Arc::new(SystemClock))
+}
+
+/// [`rig`] on `clock`: the studio rig is set up at its time and the UI
+/// reads it.
+fn rig_at(name: &str, clock: Arc<dyn Clock>) -> Rig {
+    let (home, station, studio) =
+        crate::studio_view::tests::rig_at(&format!("ui-{name}"), clock.utc());
     let form = crate::form::tests::form_in(&home);
     let (tx, _rx) = std::sync::mpsc::channel();
-    let ui = Ui::new(station, studio, form, (170, 60), tx);
+    let ui = Ui::new(station, studio, form, (170, 60), tx).with_clock(clock);
     let mut r = Rig {
         ui,
         home,
@@ -2316,37 +2324,15 @@ fn an_outside_edit_of_config_toml_applies_live() {
     println!("  settings: {line}");
     assert!(line.contains("· config.toml: reloaded "), "{screen}");
 }
-
 /// R0 safety net: the whole screen at 80 x 24 and 170 x 60, compared with
 /// tests/snapshots/ui-<w>x<h>.txt after the clock is masked (`HH:MM`
 /// digits, "N min ago"). `UPDATE_SNAPSHOTS=1 cargo test --lib snapshot`
-/// rewrites them; a refactor must leave them byte-identical.
+/// rewrites them; a refactor must leave them byte-identical. The clock is
+/// pinned at noon (R8), so a run at midnight sees the same screen.
 #[test]
 fn screen_snapshots_at_80x24_and_170x60() {
     for (w, h) in [(80u16, 24u16), (170, 60)] {
-        let mut r = rig(&format!("snapshot-{w}"));
-        r.ui.size = (w, h);
-        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
-        r.sense();
-        terminal.draw(|f| r.ui.draw(f)).unwrap();
-        let buf = terminal.backend().buffer().clone();
-        let mut screen = String::new();
-        for y in 0..h {
-            let mut skip = 0;
-            let mut line = String::new();
-            for x in 0..w {
-                if skip > 0 {
-                    skip -= 1;
-                    continue;
-                }
-                let sym = buf[(x, y)].symbol();
-                skip = sym.width().saturating_sub(1);
-                line.push_str(sym);
-            }
-            screen.push_str(line.trim_end());
-            screen.push('\n');
-        }
-        let screen = mask_clock(&screen);
+        let screen = snapshot_screen(w, h, FixedClock::today_at(12, 0));
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(format!("tests/snapshots/ui-{w}x{h}.txt"));
         if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
@@ -2361,6 +2347,59 @@ fn screen_snapshots_at_80x24_and_170x60() {
             path.display()
         );
     }
+}
+
+/// The snapshot screens do not depend on the wall clock: pinned at 00:30,
+/// noon or 21:00 today, or at noon ten days ago, they are the same.
+#[test]
+fn snapshots_do_not_depend_on_the_wall_clock() {
+    let noon = FixedClock::today_at(12, 0);
+    let pins = [
+        ("00:30", FixedClock::today_at(0, 30)),
+        ("21:00", FixedClock::today_at(21, 0)),
+        (
+            "noon, 10 days ago",
+            FixedClock(noon.0 - chrono::TimeDelta::days(10)),
+        ),
+    ];
+    for (w, h) in [(80u16, 24u16), (170, 60)] {
+        let want = snapshot_screen(w, h, noon);
+        for (said, clock) in pins {
+            let screen = snapshot_screen(w, h, clock);
+            println!(
+                "  {w}x{h} pinned at {said}: same as at noon: {}",
+                screen == want
+            );
+            assert!(screen == want, "{w}x{h} at {said}:\n{screen}");
+        }
+    }
+}
+
+/// The snapshot rig drawn at `w` × `h` on `clock`, the clock masked.
+fn snapshot_screen(w: u16, h: u16, clock: FixedClock) -> String {
+    let mut r = rig_at(&format!("snapshot-{w}"), Arc::new(clock));
+    r.ui.size = (w, h);
+    let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+    r.sense();
+    terminal.draw(|f| r.ui.draw(f)).unwrap();
+    let buf = terminal.backend().buffer().clone();
+    let mut screen = String::new();
+    for y in 0..h {
+        let mut skip = 0;
+        let mut line = String::new();
+        for x in 0..w {
+            if skip > 0 {
+                skip -= 1;
+                continue;
+            }
+            let sym = buf[(x, y)].symbol();
+            skip = sym.width().saturating_sub(1);
+            line.push_str(sym);
+        }
+        screen.push_str(line.trim_end());
+        screen.push('\n');
+    }
+    mask_clock(&screen)
 }
 
 /// Masks what depends on the wall clock: every digit of an `H:MM` or

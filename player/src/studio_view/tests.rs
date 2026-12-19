@@ -52,18 +52,23 @@ pub(crate) fn render(
 }
 
 pub(crate) fn rig(name: &str) -> (std::path::PathBuf, Station, Studio) {
+    rig_at(name, Utc::now())
+}
+
+/// [`rig`] with the clock at `now`: the script is written, the entries
+/// scheduled and "ready" said then.
+pub(crate) fn rig_at(name: &str, now: DateTime<Utc>) -> (std::path::PathBuf, Station, Studio) {
     let (home, dirs) = seed(name);
     let (id, _) = crate::jingles::write_script(
         &dirs,
         "aside",
         "¡Buenas noches, señoras y señores! ¿Listos para la música?\nДобрый вечер, дамы и господа. Это Самурай Радио, и сейчас прозвучит новая песня для программистов.",
-        Utc::now(),
+        now,
     )
     .unwrap();
     let mut station = crate::compact_view::tests::station_of(crate::compact_view::tests::app());
     station.dirs = dirs.clone();
     station.schedule = Schedule::default();
-    let now = Utc::now();
     station.schedule.add(
         "lib:lib-station-id-B",
         "station-id",
@@ -81,6 +86,9 @@ pub(crate) fn rig(name: &str) -> (std::path::PathBuf, Station, Studio) {
         now,
     );
     station.say("ready");
+    if let Some(line) = station.log_lines.back_mut() {
+        line.0 = now.with_timezone(&Local);
+    }
     let studio = Studio::new(
         dirs.clone(),
         Jobs::new(home.join("logs"), dirs.scripts.clone()),

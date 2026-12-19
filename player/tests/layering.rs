@@ -1,6 +1,7 @@
 //! R6 layering guard: the player's modules form no import cycles (one known
 //! pair aside), only the event loop touches the terminal module, and no
-//! screen reads a file while drawing.
+//! screen reads a file while drawing. A module's files under src/<module>/ (but
+//! tests.rs) count as the module (R8).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -30,16 +31,35 @@ fn sources() -> BTreeMap<String, String> {
         if path.extension().is_none_or(|e| e != "rs") || name == "main" || name == "lib" {
             continue;
         }
-        let text = std::fs::read_to_string(&path).unwrap();
-        let code = text.split("#[cfg(test)]").next().unwrap();
-        let code: String = code
-            .lines()
-            .map(|l| l.split("//").next().unwrap())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let mut code = non_test(&path);
+        // Its submodules (src/<name>/*.rs, not tests.rs) count as the module.
+        let sub = path.with_extension("");
+        if sub.is_dir() {
+            let mut files: Vec<_> = std::fs::read_dir(&sub)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .filter(|p| p.extension().is_some_and(|e| e == "rs"))
+                .filter(|p| p.file_stem().is_some_and(|s| s != "tests"))
+                .collect();
+            files.sort();
+            for f in files {
+                code.push('\n');
+                code.push_str(&non_test(&f));
+            }
+        }
         out.insert(name, code);
     }
     out
+}
+
+/// A file's code before its first `#[cfg(test)]`, comments dropped.
+fn non_test(path: &Path) -> String {
+    let text = std::fs::read_to_string(path).unwrap();
+    let code = text.split("#[cfg(test)]").next().unwrap();
+    code.lines()
+        .map(|l| l.split("//").next().unwrap())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Module -> the crate modules it names (`crate::x`, `use crate::{x, y}`).
