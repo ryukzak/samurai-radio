@@ -1942,8 +1942,12 @@ pub(crate) mod tests {
             "♪ ~just now",
             "✎ just now",
             &format!("✎ {five_h}"),
-            // The timeline: when it was written.
-            &format!("five hours old · text only - press v · ✎ {five_h}"),
+            // The timeline: when it was written (its first word: between 00:00 and 05:00
+            // it is "yesterday 20:50", which the 170-column timeline cuts after "yesterday").
+            &format!(
+                "five hours old · text only - press v · ✎ {}",
+                five_h.split(' ').next().unwrap_or_default()
+            ),
         ] {
             assert!(s.contains(part), "missing {part:?} in\n{s}");
         }
