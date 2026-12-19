@@ -356,7 +356,7 @@ impl Config {
         let mut settings = vec![json!({
             "key": "voice", "label": "Station voice", "group": "Delivery", "type": "choice",
             "default": d.voice, "choices": voices::available(), "live": false,
-            "help": "Which station reference to clone: B (station voice), D (alternative), or any other station-<NAME> pair in voice/ref/."
+            "help": "Which station reference to clone: B (station voice), G (second station voice, female), D (alternative), or any other station-<NAME> pair in voice/ref/."
         })];
         settings.push(json!({
             "key": "language", "label": "Language", "group": "Delivery", "type": "choice",
@@ -526,7 +526,7 @@ mod tests {
             let toml_line = format!("{} = {}", s["key"].as_str().unwrap(), s["default"]);
             assert_eq!(parse(&toml_line).0, Config::default(), "{toml_line}");
         }
-        assert_eq!(d["settings"][0]["choices"], json!(["B", "D"]));
+        assert_eq!(d["settings"][0]["choices"], json!(["B", "D", "G"]));
         assert_eq!(
             d["settings"][1]["choices"],
             json!(["auto", "en", "ru", "es"])
