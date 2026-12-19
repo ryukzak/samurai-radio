@@ -81,6 +81,25 @@ studio, the pty tests, and layering (no new import cycle). The new tests:
 
 Disk: 23 GB free.
 
+## Verifier fixes
+
+- `make ci` shellcheck: `demo/programs-headless.sh` sources `meeting.env` with a
+  `# shellcheck source=/dev/null` directive. `make ci` passes (every step).
+- Program switch kept a stale day file: now the old program's open, unwritten slots (the still-empty
+  sign-on of this minute too) are removed. An old open slot at the same minute and kind as a new one is
+  `skipped superseded`. The slots that stay (aired, skipped, ready) lose `program` (note "from <old>"),
+  plus any daypart the new program does not have. `start_switch_stop_and_auto_start` now checks every
+  write with contracts/validate.py and the same cross-field rules in Rust.
+- Joined and overlapping meetings (P6.6 step 5) now share one silence. When a meeting ends, a live
+  silence block that starts before its end plus `meeting_join_gap_minutes` (default 10) takes over the
+  silence (log `meeting_joined`). The music stays paused, and the first meeting's welcome back and the
+  next meeting's reminder are `skipped meeting` if the writer did not already skip them. One welcome back
+  airs at the end. A meeting the user ended with E (`locked`) does not join. Tests:
+  `joined_meetings_share_one_silence` and `overlapping_meetings_share_one_silence`: no music volume above 0
+  and no jingle between the meetings.
+- Known edge: if the player restarts inside the gap between two joined meetings, the music plays until
+  the second meeting's fade.
+
 ## Not done (follow-ups)
 
 - **A program across midnight.** Only the start date's day file gets the slots, which is enough for the four presets.
