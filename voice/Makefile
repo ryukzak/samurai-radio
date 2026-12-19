@@ -4,7 +4,7 @@ BIN := ./target/release/radio-voice
 
 .PHONY: build test models-design models-base spike spike-design spike-blind \
         demo-v1 demo-v2c demo-v2d demo-v2e demo-r11 preview clean-spike \
-        spike-female listen-female
+        spike-female listen-female demo-vf
 
 build:
 	cargo build --release
@@ -72,6 +72,11 @@ listen-female:
 	@test -f $(VF_DIR)/all.wav || { echo "no blind set yet: make spike-female"; exit 1; }
 	@echo "== raw takes A..F (1 s gaps)"; mpv --no-video $(MPV_OUT) $(VF_DIR)/all.wav
 	@echo "== on air A..F (fx-007 news, cloned, baked 1930s sound)"; mpv --no-video $(MPV_OUT) $(VF_DIR)/all_radio.wav
+
+# VF milestone demo: build the blind set once (kept, so letters stay put), then listen.
+demo-vf:
+	@test -f $(VF_DIR)/all.wav || $(MAKE) spike-female
+	@$(MAKE) --no-print-directory listen-female
 
 clean-spike:
 	rm -rf spike/takes spike/blind spike/takes-f spike/blind-f spike/demo spike/logs spike/*.wav

@@ -39,15 +39,18 @@ The night voice: slow and calm. Fits `closing`, `retro`, evening hours. Probably
 
 ## What each take reads
 
-Each take reads the male round's ident, `texts/s1_ident.txt`, so the voices compare on equal text:
+Each take reads `texts/vf_take.txt`: the male round's ident (`texts/s1_ident.txt`), so the voices
+compare on equal text, plus one short news line:
 
 > Good evening, ladies and gentlemen, and welcome — welcome! — to Samurai Radio, broadcasting live
-> from the engine room of your very own code. Stay tuned, folks!
+> from the engine room of your very own code. Stay tuned, folks! Word from the wire: the nightly
+> build is green.
 
-The news line is heard in the air test: each take is cloned and reads fixture fx-007 (news) through
-the real render path (`radio_<L>.wav`). The first VF round also put a news line into the take
-(ident + "Word just in from the wire: the nightly build has passed, every test is green, and the
-coffee pot is full."). Those takes ran 17 to 23 s, too long to be a clone reference (see
-CHECKPOINT VF), so the takes now read the ident only, as the male round did.
+A take is also the clone reference, and the clone model holds about 20 s of reference. The first
+VF round used a longer news line; those takes ran 17 to 23 s, and a 22.8 s one overflowed the cache.
+So the news line is now short, and a take over 15 s is cut at the pause after "folks!" for its
+reference (transcript: the ident only). `.key.csv` says which references were cut.
 
-The ident is also the transcript a chosen take keeps as `ref/station-<NAME>.txt`.
+The on-air test (`radio_<L>.wav`) clones each reference and reads fixture fx-007 (news) through the
+real render path. A chosen voice goes to `ref/station-<NAME>.wav` with its reference transcript as
+`ref/station-<NAME>.txt`.
