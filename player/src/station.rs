@@ -21,9 +21,12 @@ use crate::jingles::{self, Dirs, Jingle};
 use crate::mpv::{End, Event, FilterCommand};
 use crate::player_settings::{AirMode, PlayerSettings};
 use crate::schedule::{Entry, Schedule};
-use crate::segments::{self, Hold, Policy, Ready};
+use crate::segments::{self, Hold, Policy};
 pub use crate::transition::Ramp;
 use crate::transition::{Curve, factor};
+
+mod air;
+pub use air::{Air, Break, How, OnAir};
 
 /// How often `segments/` is read while nothing airs.
 pub const SCAN_EVERY: Duration = Duration::from_secs(1);
@@ -65,29 +68,6 @@ pub enum Out {
     StaticStop,
     /// A JSON line for headless mode (the TUI shows its text).
     Log(Value),
-}
-
-/// What is on (or about to be) over the music.
-#[derive(Clone, Debug, PartialEq)]
-pub struct OnAir {
-    pub id: String,
-    /// "breaking", or "preview".
-    pub kind: String,
-    pub transcript: String,
-    pub audio: PathBuf,
-    /// Played through the live radio effect.
-    pub effect: bool,
-    /// The segment; None for a settings preview (it writes no aired file).
-    pub ready: Option<Ready>,
-    /// A short name for the screen ("weather", "written by hand").
-    pub title: String,
-    /// The schedule entry it came from, if any.
-    pub entry: Option<u64>,
-    /// Between two episodes (the music is stopped, not ducked).
-    pub between: bool,
-    /// How it went on air: "air now", "scheduled", "after track", "auto",
-    /// "preview".
-    pub how: String,
 }
 
 /// The jingle on air, as the NOW line shows it.
@@ -178,10 +158,9 @@ pub enum Past {
         title: String,
         seconds: f64,
         completed: bool,
-        /// How it went on air: "air now", "scheduled", "after track",
-        /// "auto" (older history has none).
-        #[serde(default)]
-        how: Option<String>,
+        /// How it went on air (older history has none).
+        #[serde(default, deserialize_with = "How::lenient")]
+        how: Option<How>,
     },
     Pause {
         at: DateTime<Local>,
@@ -191,39 +170,6 @@ pub enum Past {
 
 /// How many log lines the station keeps.
 pub const LOG_LINES: usize = 200;
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Air {
-    Idle,
-    /// The music is going down; the segment starts at `until`.
-    Ducking {
-        item: OnAir,
-        until: Instant,
-    },
-    Airing {
-        item: OnAir,
-        aired_at: DateTime<Utc>,
-        /// The furthest position the segment mpv reported.
-        played: f64,
-        /// The segment's position now (moves back on a seek).
-        position: f64,
-        /// The length mpv reported, if it did.
-        length: Option<f64>,
-        /// When it went on air (the headline scrolls from here).
-        started: Instant,
-        /// A skip's fade-out started here.
-        skip: Option<Instant>,
-        /// The effect's values on the segment mpv now.
-        sound: Option<RadioSound>,
-    },
-    /// The music is coming back up (with the break-in: the static tail,
-    /// then the music). `between` episodes: the static tail, then the
-    /// next episode.
-    Restoring {
-        until: Instant,
-        between: bool,
-    },
-}
 
 /// The spool folders.
 #[derive(Clone, Debug)]
@@ -279,9 +225,8 @@ pub struct Station {
     /// What the user scheduled.
     pub schedule: Schedule,
     /// The episode ended and "after this track" jingles air before the
-    /// next one: the next episode's Play waits here.
-    held_music: Option<Command>,
-    between_pending: bool,
+    /// next one.
+    between: Option<Break>,
     next_due_check: Instant,
     /// The episode on now: since when, from where.
     music_since: Option<(DateTime<Local>, f64)>,
@@ -295,14 +240,8 @@ pub struct Station {
     /// Merge news that airs by itself (G3).
     pub asap: crate::asap::Asap,
     next_asap: Instant,
-    /// The segment on air came from a merge news row.
-    asap_on_air: Option<String>,
     /// "back on air after update abc1234", since when.
     banner: Option<(String, Instant)>,
-    /// The schedule row of the segment on air (removed from the schedule
-    /// when it went on air): put back if the player quits mid-jingle, so a
-    /// restart airs it again (AIR-1).
-    airing_entry: Option<Entry>,
     /// Restarted while paused: start the music paused (AIR-4).
     start_paused: bool,
 }
@@ -313,8 +252,6 @@ pub const MIN_STRETCH_SECONDS: f64 = 3.0;
 pub const SKIP_FADE: Duration = Duration::from_millis(400);
 /// A jingle seek moves this far.
 pub const JINGLE_SEEK: f64 = 5.;
-/// The reason `finish` gets for a skip.
-const SKIPPED: &str = "skipped";
 
 /// How many timeline items are kept (across runs).
 pub const HISTORY_KEEP: usize = 300;
@@ -365,8 +302,7 @@ impl Station {
             note: None,
             dirs,
             schedule: Schedule::default(),
-            held_music: None,
-            between_pending: false,
+            between: None,
             next_due_check: now,
             music_since: None,
             paused_since: None,
@@ -375,9 +311,7 @@ impl Station {
             log_lines: VecDeque::new(),
             asap: crate::asap::Asap::default(),
             next_asap: now,
-            asap_on_air: None,
             banner: None,
-            airing_entry: None,
             start_paused: false,
         }
     }
@@ -546,7 +480,7 @@ impl Station {
 
     /// True while "after this track" jingles air between two episodes.
     pub fn between_tracks(&self) -> bool {
-        self.between_pending
+        self.between.is_some()
     }
 
     /// Notes when the episode changes (for the timeline).
@@ -709,7 +643,7 @@ impl Station {
             && self.noise.end() == 0.
             && self.sweep.done(now)
             && self.sweep.end() == 0.;
-        if self.noise_on && quiet && matches!(self.air, Air::Idle) && !self.between_pending {
+        if self.noise_on && quiet && matches!(self.air, Air::Idle) && self.between.is_none() {
             self.noise_on = false;
             out.push(Out::StaticStop);
             out.push(Out::Log(json!({"event": "static", "on": false})));
@@ -772,12 +706,12 @@ impl Station {
             self.schedule.reach_boundary(&finished_url, &starting);
             if !self.schedule.after_track().is_empty() {
                 // The next episode waits for the jingles.
-                self.held_music = out.iter().find_map(|o| match o {
+                let next = out.iter().find_map(|o| match o {
                     Out::Music(c) => Some(c.clone()),
                     _ => None,
                 });
                 out.retain(|o| !matches!(o, Out::Music(_)));
-                self.between_pending = true;
+                self.between = Some(Break { next });
                 self.next_due_check = Instant::now();
                 let n = self.schedule.after_track().len();
                 self.log(
@@ -917,10 +851,9 @@ impl Station {
                 out.push(Out::SegmentVolume(f64::from(v)));
             }
             Some(c) => {
-                if matches!(c, Command::Play { .. }) && self.between_pending {
+                if matches!(c, Command::Play { .. }) {
                     // The listener picked the next episode: the break ends.
-                    self.held_music = None;
-                    self.between_pending = false;
+                    self.between = None;
                 }
                 out.push(Out::Music(c))
             }
@@ -1037,7 +970,7 @@ impl Station {
             let t = now.saturating_duration_since(*start).as_secs_f64() / SKIP_FADE.as_secs_f64();
             if t >= 1. {
                 out.push(Out::SegmentStop);
-                self.finish(false, Some(SKIPPED.into()), now, &mut out);
+                self.finish(air::End::Skipped, now, &mut out);
             } else {
                 let v = (f64::from(self.app.volume) * (1. - t) * 100.).round() / 100.;
                 out.push(Out::SegmentVolume(v));
@@ -1064,7 +997,10 @@ impl Station {
                     ),
                     volume: f64::from(self.app.volume),
                 });
-                self.airing_entry = item.entry.and_then(|n| self.schedule.remove(n));
+                let row = item
+                    .entry
+                    .and_then(|n| self.schedule.remove(n))
+                    .map(Box::new);
                 let text = format!("ON AIR: {} {}", item.kind, item.id);
                 let value = json!({
                     "event": "on_air",
@@ -1075,7 +1011,7 @@ impl Station {
                     "music_volume": self.sent_volume,
                     "static_volume": self.noise_on.then_some(self.sent_noise).flatten(),
                     "scheduled": item.entry.is_some(),
-                    "between_tracks": item.between,
+                    "between_tracks": item.between(),
                 });
                 self.air = Air::Airing {
                     item,
@@ -1086,6 +1022,7 @@ impl Station {
                     started: now,
                     skip: None,
                     sound,
+                    row,
                 };
                 self.log(&mut out, text, value);
             }
@@ -1111,7 +1048,7 @@ impl Station {
                     json!({"event": "music_back", "volume": self.sent_volume}),
                 );
             }
-            Air::Idle if self.between_pending => self.air_between(now, &mut out),
+            Air::Idle if self.between.is_some() => self.air_between(now, &mut out),
             Air::Idle
                 if now >= self.next_due_check
                     && !self.user_paused()
@@ -1143,7 +1080,7 @@ impl Station {
     }
 
     /// An OnAir for a voiced jingle.
-    fn item_of(j: &Jingle, entry: Option<u64>, between: bool) -> Option<OnAir> {
+    fn item_of(j: &Jingle, entry: Option<u64>, how: How) -> Option<OnAir> {
         let ready = j.ready.clone()?;
         Some(OnAir {
             id: ready.segment.id.clone(),
@@ -1154,15 +1091,8 @@ impl Station {
             ready: Some(ready),
             title: j.title.clone(),
             entry,
-            between,
-            how: if between {
-                "after track"
-            } else if entry.is_some() {
-                "scheduled"
-            } else {
-                "air now"
-            }
-            .into(),
+            how,
+            asap: false,
         })
     }
 
@@ -1192,8 +1122,8 @@ impl Station {
                 }
                 Some(j) if !j.voiced() => waiting.push(e.title.clone()),
                 Some(j) => {
-                    let item = Self::item_of(j, Some(e.n), false).expect("voiced");
-                    self.asap_on_air = crate::asap::is_asap_entry(&e).then(|| item.id.clone());
+                    let mut item = Self::item_of(j, Some(e.n), How::Scheduled).expect("voiced");
+                    item.asap = crate::asap::is_asap_entry(&e);
                     self.hold = None;
                     self.duck_for(item, now, out);
                     return;
@@ -1239,7 +1169,7 @@ impl Station {
                 }
                 Some(j) if !self.reported.contains(&format!("aired-between-{}", e.n)) => {
                     self.reported.insert(format!("aired-between-{}", e.n));
-                    let item = Self::item_of(j, Some(e.n), true).expect("voiced");
+                    let item = Self::item_of(j, Some(e.n), How::AfterTrack).expect("voiced");
                     self.duck_for(item, now, out);
                     return;
                 }
@@ -1247,8 +1177,7 @@ impl Station {
             }
         }
         // Nothing left to air: the next episode.
-        self.between_pending = false;
-        if let Some(c) = self.held_music.take() {
+        if let Some(c) = self.between.take().and_then(|b| b.next) {
             let before = self.before();
             let outs = vec![Out::Music(c)];
             self.track_music(before, &outs);
@@ -1275,7 +1204,7 @@ impl Station {
             );
             return out;
         }
-        if !matches!(self.air, Air::Idle) || self.between_pending {
+        if !matches!(self.air, Air::Idle) || self.between.is_some() {
             self.log(
                 &mut out,
                 "busy: wait a moment",
@@ -1283,7 +1212,7 @@ impl Station {
             );
             return out;
         }
-        if let Some(item) = Self::item_of(j, None, false) {
+        if let Some(item) = Self::item_of(j, None, How::AirNow) {
             let mut log = json!({"event": "air_now", "id": item.id, "jingle": j.key});
             log["library"] = json!(j.origin == jingles::Origin::Library);
             out.push(Out::Log(log));
@@ -1379,8 +1308,8 @@ impl Station {
                     title: best.segment.id.clone(),
                     ready: Some(best),
                     entry: None,
-                    between: false,
-                    how: "auto".into(),
+                    how: How::Auto,
+                    asap: false,
                 };
                 self.duck_for(item, now, out);
             }
@@ -1394,7 +1323,7 @@ impl Station {
         if self.settings.transition.on {
             return self.break_in(item, now, out);
         }
-        if item.between {
+        if item.between() {
             self.air = Air::Ducking { item, until: now };
             return;
         }
@@ -1428,9 +1357,14 @@ impl Station {
         }
         let t = self.settings.transition.clone();
         let to = duck_factor(self.settings.duck_level);
-        let (env, voice_at) =
-            t.break_in(now, self.duck.at(now), self.noise.at(now), to, item.between);
-        if !item.between {
+        let (env, voice_at) = t.break_in(
+            now,
+            self.duck.at(now),
+            self.noise.at(now),
+            to,
+            item.between(),
+        );
+        if !item.between() {
             self.duck = env.music;
         }
         self.noise = env.noise;
@@ -1440,12 +1374,12 @@ impl Station {
             "event": "duck",
             "style": "break_in",
             "id": item.id,
-            "between_tracks": item.between,
+            "between_tracks": item.between(),
             "from_volume": round2(self.music_volume(now)),
-            "to_volume": if item.between { Value::Null } else { json!(round2(f64::from(self.app.volume) * to * self.fade.to)) },
+            "to_volume": if item.between() { Value::Null } else { json!(round2(f64::from(self.app.volume) * to * self.fade.to)) },
             "level_percent": (self.settings.duck_level * 100.).round(),
             "static_in": t.static_in,
-            "overlap": if item.between { 0. } else { t.overlap },
+            "overlap": if item.between() { 0. } else { t.overlap },
             "static_peak_volume": round2(f64::from(self.app.volume) * factor(t.static_peak)),
             "voice_in": round2(voice_at.saturating_duration_since(now).as_secs_f64()),
         });
@@ -1477,8 +1411,8 @@ impl Station {
             ready: None,
             title: format!("{track} preview"),
             entry: None,
-            between: false,
-            how: "preview".into(),
+            how: How::Preview,
+            asap: false,
         };
         self.duck_for(item, now, &mut out);
         out
@@ -1502,11 +1436,13 @@ impl Station {
                     *length = Some(*d);
                 }
             }
-            Event::Ended(End::Finished) => self.finish(true, None, now, &mut out),
-            Event::Ended(End::Failed(why)) => self.finish(false, Some(why.clone()), now, &mut out),
+            Event::Ended(End::Finished) => self.finish(air::End::Completed, now, &mut out),
+            Event::Ended(End::Failed(why)) => {
+                self.finish(air::End::Failed(why.clone()), now, &mut out)
+            }
             Event::Exited(words) => {
                 let why = words.clone().unwrap_or_else(|| "mpv exited".into());
-                self.finish(false, Some(why), now, &mut out)
+                self.finish(air::End::Failed(why), now, &mut out)
             }
             _ => {}
         }
@@ -1515,7 +1451,7 @@ impl Station {
 
     /// The segment ended (or failed, or the player quits): write aired/,
     /// bring the music back.
-    fn finish(&mut self, completed: bool, error: Option<String>, now: Instant, out: &mut Vec<Out>) {
+    fn finish(&mut self, end: air::End, now: Instant, out: &mut Vec<Out>) {
         let Air::Airing {
             item,
             aired_at,
@@ -1526,8 +1462,9 @@ impl Station {
         else {
             return;
         };
-        self.airing_entry = None;
-        let skipped = error.as_deref() == Some(SKIPPED);
+        let completed = end.completed();
+        let skipped = end.skipped();
+        let error = end.error().map(str::to_string);
         // A skip is recorded where it was cut.
         let played = if skipped { pos } else { played };
         if item.ready.is_some() {
@@ -1546,10 +1483,10 @@ impl Station {
                     played
                 },
                 completed,
-                how: Some(item.how.clone()),
+                how: Some(item.how),
             });
         }
-        let reason = if self.asap_on_air.take().is_some_and(|id| id == item.id) {
+        let reason = if item.asap {
             "asap"
         } else if item.entry.is_some() {
             "scheduled"
@@ -1626,20 +1563,20 @@ impl Station {
             // episode) while the static fades.
             let t = self.settings.transition.clone();
             let (env, back_at) =
-                t.break_out(now, self.duck.at(now), self.noise.at(now), item.between);
-            if !item.between {
+                t.break_out(now, self.duck.at(now), self.noise.at(now), item.between());
+            if !item.between() {
                 self.duck = env.music;
             }
             self.noise = env.noise;
             self.sweep = env.sweep;
-            let until = if item.between {
+            let until = if item.between() {
                 back_at
             } else {
                 self.duck.ends_at()
             };
             self.air = Air::Restoring {
                 until,
-                between: item.between,
+                between: item.between(),
             };
             self.log(
                 out,
@@ -1647,9 +1584,9 @@ impl Station {
                 json!({
                     "event": "unduck",
                     "style": "break_out",
-                    "between_tracks": item.between,
+                    "between_tracks": item.between(),
                     "static_out": t.static_out,
-                    "music_return": if item.between { 0. } else { t.music_return },
+                    "music_return": if item.between() { 0. } else { t.music_return },
                     "tuning_sweep": t.tuning_sweep,
                     "seconds": round2(until.saturating_duration_since(now).as_secs_f64()),
                 }),
@@ -1659,7 +1596,7 @@ impl Station {
         // No break-in (off, or switched off mid-air): any static fades.
         self.noise = Ramp::new(self.noise.at(now), 0., now, MIN_DUCK).into();
         self.sweep = Curve::hold(0., now);
-        if item.between {
+        if item.between() {
             // The music was stopped, not ducked: the break goes on.
             self.air = Air::Idle;
             return;
@@ -1699,8 +1636,8 @@ impl Station {
         // The duck level follows at once on air (and while a plain duck
         // runs; a break-in keeps its plan and the next one uses it).
         let ducked = match &self.air {
-            Air::Airing { item, .. } => !item.between,
-            Air::Ducking { item, .. } => !item.between && !old.transition.on,
+            Air::Airing { item, .. } => !item.between(),
+            Air::Ducking { item, .. } => !item.between() && !old.transition.on,
             _ => false,
         };
         if ducked && old.duck_level != self.settings.duck_level {
@@ -1714,10 +1651,10 @@ impl Station {
     /// interrupted.
     pub fn shutdown(&mut self, now: Instant) -> Vec<Out> {
         let mut out = vec![];
-        if matches!(self.air, Air::Airing { .. }) {
+        if let Air::Airing { row, .. } = &mut self.air {
             // A scheduled or merge-news jingle cut short goes back on the
             // schedule, due at once: it airs again after a restart (AIR-1).
-            if let Some(e) = self.airing_entry.take() {
+            if let Some(e) = row.take() {
                 let when = crate::schedule::When::At { at: Utc::now() };
                 let back = self
                     .schedule
@@ -1728,7 +1665,7 @@ impl Station {
                     json!({"event": "requeued", "jingle": e.jingle, "entry": back.n}),
                 );
             }
-            self.finish(false, Some("the player quit".into()), now, &mut out);
+            self.finish(air::End::Failed("the player quit".into()), now, &mut out);
         }
         // Close the music played so far, so a restart shows it.
         let b = self.before();

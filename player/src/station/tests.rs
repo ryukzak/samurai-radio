@@ -158,7 +158,7 @@ fn seek_inside_a_jingle_and_skip_it() {
     let Some(Past::Jingle { how, completed, .. }) = s.history.last() else {
         panic!()
     };
-    assert_eq!((how.as_deref(), *completed), (Some("auto"), false));
+    assert_eq!((*how, *completed), (Some(How::Auto), false));
     // With nothing on air, → seeks the music again.
     let out = s.key(Key::Forward, Some(600.), 10, ms(t0, 9000));
     assert!(
@@ -747,8 +747,8 @@ fn headlines_fall_back_from_the_segment_title_to_the_first_words() {
         ready: None,
         title: title.into(),
         entry: None,
-        between: false,
-        how: "air now".into(),
+        how: How::AirNow,
+        asap: false,
     };
     assert_eq!(
         headline(&item("  Weather   now ", "id", "t")),
@@ -1392,4 +1392,16 @@ fn an_old_history_file_loads_and_is_written_back_the_same() {
     old[1]["how"] = Value::Null;
     assert_eq!(back, old);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_history_how_this_build_does_not_know_still_loads() {
+    let text = r#"[{"type":"jingle","at":"2026-12-18T13:01:00+01:00","id":"x","kind":"news","title":"X","seconds":1.0,"completed":true,"how":"by carrier pigeon"},{"type":"jingle","at":"2026-12-18T13:02:00+01:00","id":"y","kind":"news","title":"Y","seconds":1.0,"completed":true,"how":null}]"#;
+    let items: Vec<Past> = serde_json::from_str(text).unwrap();
+    assert!(
+        items
+            .iter()
+            .all(|p| matches!(p, Past::Jingle { how: None, .. })),
+        "{items:?}"
+    );
 }

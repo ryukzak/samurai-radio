@@ -364,7 +364,7 @@ fn aired_rows_show_badge_words_and_how() {
         title: "intro".into(),
         seconds: 14.2,
         completed: true,
-        how: Some("after track".into()),
+        how: Some(crate::station::How::AfterTrack),
     }];
     let mut intro = jingle("script:fx-006-routine-intro", "routine", "intro", "x");
     intro.info.routine = Some("intro".into());
