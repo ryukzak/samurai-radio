@@ -309,3 +309,21 @@ fn meeting_keys_on_the_rundown() {
     std::fs::remove_dir_all(r.home).unwrap();
     std::fs::remove_dir_all(r2.home).unwrap();
 }
+
+#[test]
+fn x_on_a_held_row_unskips_it() {
+    let mut r = rig("unskip", t(12, 40), |_| {});
+    r.ui.studio.focus = crate::studio::Focus::Timeline;
+    r.ui.studio.slot_pick = Some("20270108-1300-routine-time_check".into());
+    r.key(KeyCode::Char('X'));
+    let s = r
+        .day()
+        .get("20270108-1300-routine-time_check")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (s.state, s.reason, s.locked),
+        (crate::slots::SlotState::Empty, None, true)
+    );
+    std::fs::remove_dir_all(r.home).unwrap();
+}

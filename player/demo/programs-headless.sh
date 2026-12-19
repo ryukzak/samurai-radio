@@ -21,7 +21,7 @@ echo "== the player, MANUAL, headless, silent, for $secs s"
 ./target/release/radio-player --headless --ao null --url "$H/music.wav" --seconds "$secs" > "$H/events.jsonl" || true
 grep -E '"event":"(program_start|meeting_silence|meeting_paused|meeting_end|meeting_over|on_air|aired|volume)"' "$H/events.jsonl" \
   | sed -E 's/"(file|static_volume|priority|effect|between_tracks|scheduled|kind|played_seconds|completed|reason|ends_at|until)":("[^"]*"|[0-9.a-z]+),?//g' \
-  | cut -c1-150 | sed 's/^/  /'
+  | sed 's/,}/}/' | cut -c1-150 | sed 's/^/  /'
 echo "== the day file after"
 $FW show
 echo "== contracts/validate.py on what was written"

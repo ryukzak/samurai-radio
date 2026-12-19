@@ -661,7 +661,17 @@ impl Desk {
             }
             match s.state {
                 SlotState::Aired => return false,
-                SlotState::Skipped if s.reason == Some(Reason::User) => {
+                SlotState::Skipped
+                    if matches!(
+                        s.reason,
+                        Some(Reason::User | Reason::Meeting | Reason::Quiet | Reason::TalkCap)
+                    ) =>
+                {
+                    // A held row un-skipped airs despite its quiet block
+                    // or the talk cap: the user asked (locked).
+                    if s.reason != Some(Reason::User) {
+                        s.locked = true;
+                    }
                     s.state = if s.segment_id.is_some() {
                         SlotState::Ready
                     } else if s.script_id.is_some() {

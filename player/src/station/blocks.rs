@@ -65,7 +65,8 @@ pub fn held(
         }
         return None;
     }
-    if program::meeting_routine(s) {
+    // The reminders, and a held row the user un-skipped (X, locked).
+    if program::meeting_routine(s) || s.locked {
         return None;
     }
     day.blocks
