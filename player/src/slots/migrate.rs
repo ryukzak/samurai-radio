@@ -47,10 +47,21 @@ pub fn jingle_for<'a>(slot: &Slot, list: &'a [Jingle]) -> Option<&'a Jingle> {
             return list.iter().find(|j| j.key == format!("lib:{lib}"));
         }
     }
-    if let Some(script) = &slot.script_id
-        && let Some(j) = list.iter().find(|j| j.key == format!("script:{script}"))
-    {
-        return Some(j);
+    if let Some(script) = &slot.script_id {
+        let by_script = list.iter().find(|j| j.key == format!("script:{script}"));
+        // A segment whose script is not in scripts/ (any more).
+        let by_segment = || {
+            list.iter()
+                .filter(|j| j.origin != JOrigin::Library)
+                .find(|j| {
+                    j.ready
+                        .as_ref()
+                        .is_some_and(|r| &r.segment.script_id == script)
+                })
+        };
+        if let Some(j) = by_script.or_else(by_segment) {
+            return Some(j);
+        }
     }
     let seg = slot.segment_id.as_ref()?;
     list.iter().find(|j| {
