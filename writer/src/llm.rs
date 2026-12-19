@@ -2,7 +2,8 @@
 //!
 //! - [`ClaudeCli`]: the signed-in Claude Code CLI (`claude -p ... --output-format json`), with
 //!   minimal overhead: custom system prompt, no tools, no MCP, no settings, one turn, no session.
-//! - [`Local`]: an in-process local model (L1: mistral.rs, GGUF on Metal, feature `local-llm`).
+//! - [`Local`]: a local model (mistral.rs, GGUF on Metal, feature `local-llm`), in a short-lived
+//!   `radio-writer llm-serve` child process (L2).
 //! - [`Fake`]: canned replies, for tests.
 //!
 //! The template is not an [`Llm`]: it is the no-LLM path ([`crate::news::Gen`] with no backends).
@@ -71,6 +72,9 @@ pub trait Llm: Send + Sync {
     }
 }
 
+/// The longest title a constrained model may write ([`Reply::schema`]).
+pub const TITLE_SCHEMA_MAX: usize = 120;
+
 /// The JSON object a prompt asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reply {
@@ -78,25 +82,42 @@ pub enum Reply {
     Words,
     /// `{"text", "title", "notes"}`: a polished draft ([`crate::polish`]).
     Polish,
+    /// L2: `{"text", "title", "phrase"}`: words that end with a phrase in a team language. The
+    /// prompt asks for a `PHRASE:` line at the end of "text"; a constrained local model is given
+    /// its own field for it (a small model leaves the line out, or runs it into the last
+    /// sentence), and [`split_reply`] turns that field back into the `PHRASE:` line.
+    WordsPhrase,
 }
 
 impl Reply {
     /// Its JSON schema (for constrained generation).
     pub fn schema(self) -> serde_json::Value {
+        // The title is asked for at most 60 characters, but the schema allows more: a constrained
+        // model would be stopped mid-word at the limit ("...and demo cre"), while a longer one
+        // is cut on a word boundary by `headline::clean`. The bound only stops a runaway.
         let mut props = serde_json::json!({
             "text": {"type": "string", "minLength": 1},
-            "title": {"type": "string", "minLength": 1, "maxLength": 60}
+            "title": {"type": "string", "minLength": 1, "maxLength": TITLE_SCHEMA_MAX}
         });
         let mut required = vec!["text", "title"];
         if self == Reply::Polish {
             props["notes"] = serde_json::json!({"type": "string"});
             required.push("notes");
         }
+        if self == Reply::WordsPhrase {
+            props["phrase"] =
+                serde_json::json!({"type": "string", "minLength": 1, "maxLength": 60});
+            required.push("phrase");
+        }
         serde_json::json!({
             "type": "object",
             "properties": props,
             "required": required,
-            "additionalProperties": false
+            "additionalProperties": false,
+            // llguidance: no free whitespace between the JSON tokens. With it, a model that
+            // wants to stop before a required key pads with whitespace up to max_tokens (seen
+            // with the phrase field: "\r  \r  ..."); without it the next key is the only way on.
+            "x-guidance": {"whitespace_flexible": false, "item_separator": ", ", "key_separator": ": "}
         })
     }
 }
@@ -239,7 +260,7 @@ pub fn chain(primary: Backend, cfg: &LlmCfg) -> Chain {
         .filter_map(|b| -> Option<Arc<dyn Llm>> {
             match b {
                 Backend::Claude => Some(Arc::new(ClaudeCli::from_env(cfg.timeout()))),
-                Backend::Local => Some(Arc::new(Local { cfg: cfg.clone() })),
+                Backend::Local => Some(Arc::new(Local::new(cfg.clone()))),
                 Backend::Template => None,
             }
         })
@@ -251,7 +272,8 @@ pub use crate::prompts::{HOUSE_STYLE, SYSTEM_PROMPT};
 
 /// T3e: split a reply into (words, headline). The reply is `{"text", "title"}` (```json fences
 /// or prose around it tolerated); a reply that is not such an object is all words, no headline
-/// (the older plain-text format: the caller derives the headline).
+/// (the older plain-text format: the caller derives the headline). A `"phrase"` field
+/// ([`Reply::WordsPhrase`]) comes back as the words' last line, `PHRASE: ...`.
 pub fn split_reply(raw: &str) -> (String, Option<String>) {
     let t = raw.trim();
     if let (Some(a), Some(b)) = (t.find('{'), t.rfind('}'))
@@ -265,7 +287,17 @@ pub fn split_reply(raw: &str) -> (String, Option<String>) {
             .map(str::trim)
             .filter(|x| !x.is_empty())
             .map(String::from);
-        return (text.to_string(), title);
+        let text = match v.get("phrase").and_then(|x| x.as_str()).map(str::trim) {
+            // The phrase may also end the text (with or without its marker): said once.
+            Some(p) if !p.is_empty() => {
+                let t = text.trim_end();
+                let t = t.strip_suffix(p).unwrap_or(t).trim_end();
+                let t = t.strip_suffix("PHRASE:").unwrap_or(t).trim_end();
+                format!("{t}\nPHRASE: {p}")
+            }
+            _ => text.to_string(),
+        };
+        return (text, title);
     }
     (raw.to_string(), None)
 }
@@ -509,6 +541,23 @@ mod tests {
             ("Flash! The {player} track landed.".into(), None)
         );
         assert_eq!(split_reply("{\"title\": \"x\"}").1, None);
+        // L2: the phrase field becomes the PHRASE line.
+        assert_eq!(
+            split_reply(
+                "{\"text\": \"Flash! Hi.\", \"title\": \"Hi\", \"phrase\": \"Удачи, друзья!\"}"
+            )
+            .0,
+            "Flash! Hi.\nPHRASE: Удачи, друзья!"
+        );
+        assert_eq!(
+            split_reply("{\"text\": \"Flash! Hi. Удачи, друзья!\", \"title\": \"Hi\", \"phrase\": \"Удачи, друзья!\"}").0,
+            "Flash! Hi.\nPHRASE: Удачи, друзья!"
+        );
+        let s = Reply::WordsPhrase.schema();
+        assert_eq!(
+            s["required"],
+            serde_json::json!(["text", "title", "phrase"])
+        );
     }
 
     #[test]

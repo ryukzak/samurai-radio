@@ -183,7 +183,12 @@ impl Gen {
                 name,
                 &format!("asking {name} (timeout {} s)", m.timeout().as_secs()),
             );
-            let reply = m.complete(llm::SYSTEM_PROMPT, &prompt, self.cancel.as_deref());
+            let reply = m.complete_as(
+                reply_shape(phrase),
+                llm::SYSTEM_PROMPT,
+                &prompt,
+                self.cancel.as_deref(),
+            );
             if self.cancelled() {
                 // The caller exits 2 before writing; the template is never used.
                 return Words {
@@ -218,41 +223,25 @@ impl Gen {
     ) -> Result<Words, String> {
         let name = m.name();
         crate::progress::stage("check", &format!("checking {name}'s words"));
-        let (words, title) = llm::split_reply(raw);
-        let (body, said) = lang::split_phrase(&words);
-        if speak::meta_talk(&body) {
-            eprintln!("  {name} refused or asked a question, using the template");
-            return Err(format!("unusable: {name} refused or asked a question"));
+        let j = judge(raw, target_seconds, phrase, required);
+        let text = match j.words {
+            Ok(t) => t,
+            Err(u) => {
+                eprintln!("  {}", u.log(name));
+                return Err(u.reason(name));
+            }
+        };
+        if let (Some(p), Some(false)) = (phrase, j.phrase_ok) {
+            eprintln!(
+                "  {name}'s {} phrase unusable ({:?}), using a vetted one",
+                p.lang.code(),
+                j.said.unwrap_or_default()
+            );
         }
-        let t = match speak::sanitize(&body, target_seconds) {
-            Some(t) if required.iter().all(|r| t.contains(r)) => t,
-            Some(_) => {
-                eprintln!("  {name} left out the fixed greetings, using the template");
-                return Err(format!("unusable: {name} left out the fixed greetings"));
-            }
-            None => {
-                eprintln!("  {name} reply unusable (empty or too long), using the template");
-                return Err(format!("unusable: {name}'s reply was empty or too long"));
-            }
-        };
-        let text = match phrase {
-            Some(p) => match said.as_deref().and_then(|x| lang::clean_phrase(p.lang, x)) {
-                Some(own) => lang::with_phrase(&t, &own),
-                None => {
-                    eprintln!(
-                        "  {name}'s {} phrase unusable ({:?}), using a vetted one",
-                        p.lang.code(),
-                        said.unwrap_or_default()
-                    );
-                    lang::with_phrase(&t, p.phrase)
-                }
-            },
-            None => t,
-        };
         Ok(Words {
             text,
             origin: m.origin(),
-            title: title.as_deref().and_then(crate::headline::clean),
+            title: j.title,
             fallback: None,
         })
     }
@@ -268,6 +257,118 @@ impl Gen {
     pub fn phrase_for(&self, id: &str) -> Option<Pick> {
         lang::pick(id, &self.languages, self.phrase_chance)
     }
+}
+
+/// The reply shape [`Gen::text`] asks for: with a phrase, its own field for constrained models.
+pub fn reply_shape(phrase: Option<Pick>) -> llm::Reply {
+    if phrase.is_some() {
+        llm::Reply::WordsPhrase
+    } else {
+        llm::Reply::Words
+    }
+}
+
+/// Why a model's reply cannot air (the template airs instead).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unusable {
+    /// It refused or asked a question ([`speak::meta_talk`]).
+    MetaTalk,
+    /// Empty or too long after [`speak::sanitize`].
+    EmptyOrLong,
+    /// A required string (a greeting, the time, a name) is missing.
+    Required,
+}
+
+impl Unusable {
+    /// The short label (`eval`).
+    pub fn label(self) -> &'static str {
+        match self {
+            Unusable::MetaTalk => "meta_talk",
+            Unusable::EmptyOrLong => "sanitize",
+            Unusable::Required => "required",
+        }
+    }
+
+    /// The reason recorded as the script's fallback reason.
+    pub fn reason(self, name: &str) -> String {
+        match self {
+            Unusable::MetaTalk => format!("unusable: {name} refused or asked a question"),
+            Unusable::EmptyOrLong => format!("unusable: {name}'s reply was empty or too long"),
+            Unusable::Required => format!("unusable: {name} left out the fixed greetings"),
+        }
+    }
+
+    /// The stderr line.
+    fn log(self, name: &str) -> String {
+        match self {
+            Unusable::MetaTalk => format!("{name} refused or asked a question, using the template"),
+            Unusable::EmptyOrLong => {
+                format!("{name} reply unusable (empty or too long), using the template")
+            }
+            Unusable::Required => {
+                format!("{name} left out the fixed greetings, using the template")
+            }
+        }
+    }
+}
+
+/// A model's reply judged by the station's checks: what [`Gen::text`] airs, and the auto rubric
+/// of `radio-writer eval` (the same checks, so the eval measures what airs).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Judged {
+    /// The words to air (with the phrase when one was asked), or why the template airs.
+    pub words: Result<String, Unusable>,
+    /// The model's headline, cleaned ([`crate::headline::clean`]); `None`: none usable.
+    pub title: Option<String>,
+    /// The model's headline as written.
+    pub raw_title: Option<String>,
+    /// With a phrase asked: whether the model's own phrase was usable (else a vetted one airs).
+    pub phrase_ok: Option<bool>,
+    /// The model's phrase as written.
+    pub said: Option<String>,
+}
+
+/// Judge one model reply: split the JSON and the phrase line, refuse meta talk, sanitize to the
+/// length, check the required strings, clean the headline, and check the phrase.
+pub fn judge(raw: &str, target_seconds: f64, phrase: Option<Pick>, required: &[&str]) -> Judged {
+    let (words, raw_title) = llm::split_reply(raw);
+    let (body, said) = lang::split_phrase(&words);
+    let title = raw_title.as_deref().and_then(crate::headline::clean);
+    let mut j = Judged {
+        words: Err(Unusable::MetaTalk),
+        title,
+        raw_title,
+        phrase_ok: None,
+        said: said.clone(),
+    };
+    if speak::meta_talk(&body) {
+        return j;
+    }
+    let t = match speak::sanitize(&body, target_seconds) {
+        Some(t) if required.iter().all(|r| t.contains(r)) => t,
+        Some(_) => {
+            j.words = Err(Unusable::Required);
+            return j;
+        }
+        None => {
+            j.words = Err(Unusable::EmptyOrLong);
+            return j;
+        }
+    };
+    j.words = Ok(match phrase {
+        Some(p) => match said.as_deref().and_then(|x| lang::clean_phrase(p.lang, x)) {
+            Some(own) => {
+                j.phrase_ok = Some(true);
+                lang::with_phrase(&t, &own)
+            }
+            None => {
+                j.phrase_ok = Some(false);
+                lang::with_phrase(&t, p.phrase)
+            }
+        },
+        None => t,
+    });
+    j
 }
 
 /// Routine and retro copy must not open like a bulletin: a leading "Flash!" (or "Flash:",
