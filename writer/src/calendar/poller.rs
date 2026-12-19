@@ -106,9 +106,7 @@ pub fn retract(home: &Path, id: &str, now: DateTime<Utc>) -> Result<Retract> {
         &std::fs::read_to_string(&script).with_context(|| format!("read {}", script.display()))?,
     )?;
     j["expires_at"] = crate::news::ts(now).into();
-    let mut t = serde_json::to_string_pretty(&j)?;
-    t.push('\n');
-    write_atomic(&script, t.as_bytes())?;
+    crate::script::write_json(&home.join("scripts"), id, &j)?;
     Ok(Retract::Expired)
 }
 

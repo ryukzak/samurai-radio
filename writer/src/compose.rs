@@ -11,6 +11,7 @@
 
 use crate::news::{self, Byline, Gen, Made, Origin};
 use crate::prompts;
+use crate::script;
 use crate::sources::{Item, ItemsFile};
 use crate::when::Clock;
 use anyhow::{Context, Result, bail};
@@ -322,11 +323,8 @@ pub fn write(
     origin: Origin,
     fallback_reason: Option<String>,
 ) -> Result<Made> {
-    crate::progress::check_cancel();
     let base = v["id"].as_str().unwrap_or("script").to_string();
-    crate::progress::stage("write", &base);
-    std::fs::create_dir_all(out_dir)?;
-    let id = news::fresh_id(&base, out_dir, home);
+    let id = script::fresh_slot(out_dir, home, &base)?;
     v["id"] = json!(id);
     v["origin"] = json!(origin.as_str());
     let mut srcs: Vec<Value> = v["sources"]
@@ -335,10 +333,10 @@ pub fn write(
         .unwrap_or_default()
         .into_iter()
         .filter(|s| {
-            !(s["type"] == "station"
-                && s["title"]
-                    .as_str()
-                    .is_some_and(|t| t.starts_with(news::WORDS_NOTE)))
+            !script::is_words_note(
+                s["type"].as_str().unwrap_or(""),
+                s["title"].as_str().unwrap_or(""),
+            )
         })
         .collect();
     srcs.push(
@@ -353,28 +351,20 @@ pub fn write(
     if let Some(h) = &headline {
         v["title"] = json!(h);
     }
-    let path = out_dir.join(format!("{id}.script.json"));
-    let mut t = serde_json::to_string_pretty(&crate::util::sorted_keys(v.clone()))?;
-    t.push('\n');
-    crate::util::write_atomic(&path, t.as_bytes())?;
-    let text = v["text"].as_str().unwrap_or("");
-    let words = text.split_whitespace().count();
-    Ok(Made {
-        path,
-        id,
-        kind: v["kind"].as_str().unwrap_or("").to_string(),
-        routine: v["routine"].as_str().map(String::from),
-        origin: origin.as_str(),
-        fallback_reason: if origin == Origin::Template {
-            fallback_reason
-        } else {
-            None
+    let path = script::write_json(out_dir, &id, &crate::util::sorted_keys(v.clone()))?;
+    Ok(Made::new(
+        script::Wrote {
+            path,
+            id,
+            kind: v["kind"].as_str().unwrap_or(""),
+            routine: v["routine"].as_str(),
+            text: v["text"].as_str().unwrap_or(""),
+            target_seconds: v["target_seconds"].as_f64().unwrap_or(0.0),
+            title: headline,
         },
-        words,
-        title: headline,
-        seconds: crate::length::seconds_for(words),
-        target_seconds: v["target_seconds"].as_f64().unwrap_or(0.0),
-    })
+        origin,
+        fallback_reason,
+    ))
 }
 
 fn expires(kind: &str, now: DateTime<Utc>) -> DateTime<Utc> {
@@ -460,8 +450,7 @@ pub fn free_version_id(id: &str, out_dir: &Path, home: &Path) -> String {
 
 /// Where a script id lives: `<out_dir>/<id>.script.json`.
 pub fn script_path(out_dir: &Path, id: &str) -> PathBuf {
-    let id = id.trim_end_matches(".script.json");
-    out_dir.join(format!("{id}.script.json"))
+    script::path(out_dir, id.trim_end_matches(".script.json"))
 }
 
 /// The old script's inbox items (from the cache; ids no longer there are skipped).
