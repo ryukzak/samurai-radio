@@ -1,0 +1,115 @@
+{
+  "program": [
+    {
+      "name": "2h focus",
+      "start": "now",
+      "length": "2h",
+      "mode": "manual",
+      "sign_on": true,
+      "sign_off": true,
+      "news_every": 30,
+      "news_style": "brief",
+      "top_of_hour": true,
+      "weather_every": 0,
+      "talk_cap_min_per_hour": 3,
+      "merge_news": true,
+      "meetings": "silence",
+      "end_with": "none"
+    },
+    {
+      "name": "4h half day",
+      "start": "now",
+      "length": "4h",
+      "mode": "manual",
+      "news_at": [
+        "15",
+        "45"
+      ],
+      "news_style": "brief",
+      "top_of_hour": true,
+      "weather_at": [
+        "+0:05",
+        "+2:05"
+      ],
+      "talk_cap_min_per_hour": 4,
+      "meetings": "silence",
+      "end_with": "day_retro",
+      "end_with_at": "-0:15"
+    },
+    {
+      "name": "6h",
+      "start": "now",
+      "length": "6h",
+      "mode": "manual",
+      "news_at": [
+        "15",
+        "45"
+      ],
+      "news_style": "brief",
+      "top_of_hour": true,
+      "weather_every": 2,
+      "tease_at": [
+        "+2:30"
+      ],
+      "talk_cap_min_per_hour": 4,
+      "meetings": "silence",
+      "end_with": "day_retro",
+      "end_with_at": "-0:15"
+    },
+    {
+      "name": "Workday",
+      "start": "09:00",
+      "end": "18:00",
+      "days": [
+        "mon",
+        "tue",
+        "wed",
+        "thu",
+        "fri"
+      ],
+      "mode": "manual",
+      "sign_on": true,
+      "sign_off": true,
+      "news_every": 30,
+      "news_style": "brief",
+      "top_of_hour": true,
+      "talk_cap_min_per_hour": 4,
+      "merge_news": true,
+      "meetings": "silence",
+      "meeting_before_minutes": 5,
+      "meeting_after": true,
+      "end_with": "week_retro_fri",
+      "hosts": "one",
+      "daypart": [
+        {
+          "name": "Morning show",
+          "from": "09:00",
+          "to": "12:30",
+          "news_every": 30
+        },
+        {
+          "name": "Lunch",
+          "from": "12:30",
+          "to": "13:30",
+          "quiet": true
+        },
+        {
+          "name": "Afternoon",
+          "from": "13:30",
+          "to": "17:00",
+          "news_every": 60,
+          "weather_at": [
+            "15:00"
+          ]
+        },
+        {
+          "name": "Wrap-up",
+          "from": "17:00",
+          "to": "18:00",
+          "news_every": 30,
+          "retro_at": "17:30"
+        }
+      ]
+    }
+  ]
+}

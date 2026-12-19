@@ -30,8 +30,11 @@ BY_PATH = [
     # Program clock (slots v1): the day files and the [schedule] table shown as JSON.
     ("state", re.compile(r"^slots-[0-9]{4}-[0-9]{2}-[0-9]{2}\.json$"), "slots.v1.schema.json", "day_file", None),
     ("config", re.compile(r"^schedule\.clock\.json$"), "slots.v1.schema.json", "clock_config", None),
+    # Programs (rundown): [[program]] tables shown as JSON (config/programs*.json).
+    ("config", re.compile(r"^programs(\.[a-z0-9_-]+)?\.json$"), "slots.v1.schema.json", "programs_config", None),
 ]
-# config/*.toml: the [schedule] table is checked against slots v1 when a TOML reader is available
+PRESETS = {"focus-2h", "half-day-4h", "long-6h", "workday"}
+# config/*.toml: the [schedule] table and the [[program]] tables are checked against slots v1 when a TOML reader is available
 # (Python 3.11 tomllib, or the tomli package); otherwise the TOML files are skipped with a note.
 try:
     import tomllib as _toml
@@ -93,6 +96,78 @@ def day_file_problems(path, doc):
     keys = [(s.get("at", ""), s.get("id", "")) for s in doc["slots"] if isinstance(s, dict)]
     if keys != sorted(keys):
         out.append("slots are not sorted by at, then id")
+    out += rundown_problems(doc, stamp)
+    return out
+
+
+def rundown_problems(doc, stamp):
+    """Programs (rundown): blocks, block links, dayparts."""
+    out = []
+    blocks = [b for b in doc.get("blocks", []) if isinstance(b, dict)]
+    bids = [b.get("id") for b in blocks]
+    dup = sorted({i for i in bids if bids.count(i) > 1})
+    if dup:
+        out.append(f"duplicate block ids: {dup}")
+    out += [f"block {i} is not dated {stamp}" for i in bids if isinstance(i, str) and not i.startswith(stamp)]
+    keys = [(b.get("starts_at", ""), b.get("id", "")) for b in blocks]
+    if keys != sorted(keys):
+        out.append("blocks are not sorted by starts_at, then id")
+    out += [f"block {b.get('id')} ends before it starts" for b in blocks
+            if b.get("ends_at", "") <= b.get("starts_at", "")]
+    prog = doc.get("program")
+    parts = set()
+    if isinstance(prog, dict):
+        if prog.get("ends_at", "") <= prog.get("started_at", ""):
+            out.append("program ends before it starts")
+        dps = [d for d in prog.get("dayparts", []) if isinstance(d, dict)]
+        parts = {d.get("name") for d in dps}
+        for a, b in zip(dps, dps[1:]):
+            if b.get("from", "") < a.get("to", ""):
+                out.append(f"dayparts {a.get('name')} and {b.get('name')} overlap or are not in order")
+    for s in doc["slots"]:
+        if not isinstance(s, dict):
+            continue
+        if s.get("block_id") and s["block_id"] not in bids:
+            out.append(f"slot {s.get('id')}: block_id {s['block_id']} is not in blocks")
+        if s.get("daypart") and s["daypart"] not in parts:
+            out.append(f"slot {s.get('id')}: daypart {s['daypart']} is not in program.dayparts")
+        if s.get("program") and (not isinstance(prog, dict) or s["program"] != prog.get("name")):
+            out.append(f"slot {s.get('id')}: program {s['program']} is not the day's program")
+    for b in blocks:
+        if b.get("daypart") and b["daypart"] not in parts:
+            out.append(f"block {b.get('id')}: daypart {b['daypart']} is not in program.dayparts")
+    return out
+
+
+def programs_problems(doc):
+    """Checks the schema cannot express across [[program]] tables."""
+    out = []
+    progs = [p for p in doc.get("program", []) if isinstance(p, dict)] if isinstance(doc, dict) else []
+    names = [p.get("name") for p in progs]
+    dup = sorted({n for n in names if names.count(n) > 1})
+    if dup:
+        out.append(f"duplicate program names: {dup}")
+    auto = [p.get("name") for p in progs if p.get("auto")]
+    if len(auto) > 1:
+        out.append(f"more than one program has auto = true: {auto}")
+    for p in progs:
+        n = p.get("name")
+        if p.get("auto") and p.get("start", "now" if "preset" not in p else "") == "now":
+            out.append(f"program {n}: auto = true needs start = \"HH:MM\" (or a preset with one)")
+        if "preset" not in p and "length" not in p and "end" not in p:
+            out.append(f"program {n}: needs length or end (or a preset)")
+        dps = [d for d in p.get("daypart", []) if isinstance(d, dict)]
+        dn = [d.get("name") for d in dps]
+        if len(set(dn)) != len(dn):
+            out.append(f"program {n}: duplicate daypart names")
+        absolute = [d for d in dps if not str(d.get("from", "+")).startswith(("+", "-"))
+                    and not str(d.get("to", "+")).startswith(("+", "-"))]
+        for d in absolute:
+            if d["to"] <= d["from"]:
+                out.append(f"program {n}: daypart {d.get('name')} ends before it starts")
+        for a, b in zip(absolute, absolute[1:]):
+            if b["from"] < a["to"]:
+                out.append(f"program {n}: dayparts {a.get('name')} and {b.get('name')} overlap or are not in order")
     return out
 
 
@@ -101,9 +176,16 @@ def toml_schedule(path, vs):
     if _toml is None:
         return None
     doc = _toml.loads(path.read_text())
-    if "schedule" not in doc:
+    if "schedule" not in doc and "program" not in doc:
         return None
-    return [e.message for e in vs[("slots.v1.schema.json", "clock_config")].iter_errors(doc["schedule"])]
+    out = []
+    if "schedule" in doc:
+        out += [f"[schedule] {e.message}" for e in vs[("slots.v1.schema.json", "clock_config")].iter_errors(doc["schedule"])]
+    if "program" in doc:
+        sub = {"program": doc["program"]}
+        out += [f"[[program]] {e.message}" for e in vs[("slots.v1.schema.json", "programs_config")].iter_errors(sub)]
+        out += [f"[[program]] {p}" for p in programs_problems(sub)]
+    return out
 
 
 def main(dirs):
@@ -121,7 +203,7 @@ def main(dirs):
             checked += 1
             for p in problems:
                 errors += 1
-                print(f"FAIL {path}: [schedule] {p}")
+                print(f"FAIL {path}: {p}")
         for path in sorted(pathlib.Path(d).rglob("*.json")):
             suffix = pick(path)
             if suffix is None:
@@ -136,6 +218,8 @@ def main(dirs):
             problems = [e.message for e in vs[suffix].iter_errors(doc)]
             if suffix == ("slots.v1.schema.json", "day_file"):
                 problems += day_file_problems(path, doc)
+            if suffix == ("slots.v1.schema.json", "programs_config"):
+                problems += programs_problems(doc)
             if suffix == ".segment.json" and not (path.parent / doc.get("audio", "")).is_file():
                 problems.append(f"audio file missing: {doc.get('audio')}")
             for p in problems:

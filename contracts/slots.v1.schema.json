@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "samurai-radio/slots.v1",
-  "title": "Program clock and day slots v1",
-  "description": "The station's program clock. `$defs/clock_config` is the [schedule] table of $RADIO_HOME/config.toml (shown as JSON; TOML maps 1:1). `$defs/day_file` is $RADIO_HOME/state/slots-YYYY-MM-DD.json (one file per local date): the clock template expanded into slots plus one-off slots, shared by the writer (fills) and the player (airs, user edits). Every write takes the day file's lock (slots-YYYY-MM-DD.json.lock, flock), re-reads, changes only the writer's own fields, writes tmp + rename. See contracts/README.md 'Program clock and slots' and docs/slots-design.md.",
+  "title": "Program clock, programs and day rundown v1",
+  "description": "The station's program clock. `$defs/clock_config` is the [schedule] table of $RADIO_HOME/config.toml (shown as JSON; TOML maps 1:1). `$defs/day_file` is $RADIO_HOME/state/slots-YYYY-MM-DD.json (one file per local date): the clock template expanded into slots plus one-off slots, shared by the writer (fills) and the player (airs, user edits). Every write takes the day file's lock (slots-YYYY-MM-DD.json.lock, flock), re-reads, changes only the writer's own fields, writes tmp + rename. See contracts/README.md 'Program clock and slots' and docs/rundown-design.md. Programs (additive, docs/rundown-design.md): `$defs/program` is one [[program]] table of config.toml (`$defs/programs_config`), the day file gains `program` (the active program, dayparts) and `blocks` (meeting and quiet blocks), slots gain `program`, `daypart`, `block_id`, `seconds`.",
   "$ref": "#/$defs/day_file",
   "$defs": {
     "kind": {
@@ -21,9 +21,14 @@
         "station_id",
         "weather",
         "time_check",
-        "reminder"
+        "reminder",
+        "sign_on",
+        "sign_off",
+        "tease",
+        "meeting_before",
+        "meeting_after"
       ],
-      "description": "For kind=routine: which piece of station furniture (script v1 `routine`)."
+      "description": "For kind=routine: which piece of station furniture (script v1 `routine`). Programs (rundown, additive) add: sign_on (a program's opening; may name today's meetings from the calendar), sign_off (its closing), tease (\"what's on later\", from the calendar and the rundown), meeting_before (the calendar reminder a few minutes before a meeting block), meeting_after (\"welcome back, nice to see you again\" when a meeting block ends). Readers that do not know a value treat it as a routine without a name."
     },
     "hardness": {
       "enum": [
@@ -38,7 +43,7 @@
         "if_news",
         "if_due"
       ],
-      "description": "How the writer fills the slot. always: always write (routines; the template is the fallback). if_news: write only when there are inbox items not yet aired or covered by an earlier slot today, otherwise skip with reason `nothing_new` (news). if_due: write only when the routine has something to say (weather: CI or repo state changed since the last weather slot), otherwise skip with `nothing_changed`."
+      "description": "How the writer fills the slot. always: always write (routines; the template is the fallback). if_news: write only when there are inbox items not yet aired or covered by an earlier slot today, otherwise skip with reason `nothing_new` (news). if_due: write only when the routine has something to say (weather: CI or repo state changed since the last weather slot), otherwise skip with `nothing_changed`. Programs map news_every to if_news slots and weather_every / weather_at to if_due slots."
     },
     "clock_entry": {
       "type": "object",
@@ -231,9 +236,12 @@
         "failed",
         "expired",
         "superseded",
-        "off_hours"
+        "off_hours",
+        "meeting",
+        "quiet",
+        "talk_cap"
       ],
-      "description": "Why a slot is skipped or missed. nothing_new / nothing_changed: the writer's policy check. news_gap / news_cap: the news rules. user: the user skipped it. folded: its stories went into a later slot. late: its window (soft) or time (hard) passed before it was ready or could air. failed: writing or voicing failed (see `note`). expired: its segment expired before it aired. superseded: the template changed and the slot is no longer in it. off_hours: outside [schedule] hours or days."
+      "description": "Why a slot is skipped or missed. nothing_new / nothing_changed: the writer's policy check. news_gap / news_cap: the news rules. user: the user skipped it. folded: its stories went into a later slot. late: its window (soft) or time (hard) passed before it was ready or could air. failed: writing or voicing failed (see `note`). expired: its segment expired before it aired. superseded: the template changed and the slot is no longer in it. off_hours: outside [schedule] hours or days. meeting: the slot's window lies inside a meeting block (planned silence); its stories fold into the next news slot. quiet: inside a quiet block (music only). talk_cap: airing it would take the hour's talk over the program's talk_cap_min_per_hour (the lowest-priority talk is dropped first; docs/rundown-design.md)."
     },
     "anchor": {
       "type": "object",
@@ -364,6 +372,27 @@
           "type": "string",
           "format": "date-time",
           "description": "state=aired: when it went on air (the aired/ record has the details)."
+        },
+        "program": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "The program that made the slot (clock slots of a program)."
+        },
+        "daypart": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "The daypart the slot falls in (its settings applied)."
+        },
+        "block_id": {
+          "type": "string",
+          "pattern": "^[0-9]{8}-[0-9]{4}-(meeting|quiet)-[A-Za-z0-9_]+$",
+          "description": "meeting_before / meeting_after: the meeting block. Slots held by a block (reason meeting or quiet) may name it too."
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 600,
+          "description": "Talk length for the talk cap: the writer's estimate (script target_seconds) until the player sets the segment's duration."
         }
       },
       "allOf": [
@@ -445,6 +474,32 @@
               "reason"
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "routine": {
+                "enum": [
+                  "meeting_before",
+                  "meeting_after"
+                ]
+              }
+            },
+            "required": [
+              "routine"
+            ]
+          },
+          "then": {
+            "required": [
+              "block_id",
+              "event_uid"
+            ],
+            "properties": {
+              "origin": {
+                "const": "reminder"
+              }
+            }
+          }
         }
       ]
     },
@@ -485,8 +540,603 @@
             "$ref": "#/$defs/slot"
           },
           "description": "Sorted by `at`, then id."
+        },
+        "program": {
+          "$ref": "#/$defs/day_program"
+        },
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/block"
+          },
+          "description": "Meeting and quiet blocks, sorted by starts_at, then id. Absent = none."
         }
       }
+    },
+    "weekday": {
+      "enum": [
+        "mon",
+        "tue",
+        "wed",
+        "thu",
+        "fri",
+        "sat",
+        "sun"
+      ]
+    },
+    "time_spec": {
+      "type": "string",
+      "pattern": "^(([01][0-9]|2[0-3]):[0-5][0-9]|[+-][0-9]{1,2}:[0-5][0-9])$",
+      "description": "A time inside a program. \"HH:MM\": local wall-clock time. \"+H:MM\": this long after the program starts (presets that start \"now\" use it). \"-H:MM\": this long before the program ends."
+    },
+    "span": {
+      "type": "object",
+      "required": [
+        "from",
+        "to"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/time_spec"
+        },
+        "to": {
+          "$ref": "#/$defs/time_spec"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Shown on the RUNDOWN row (\"Lunch\")."
+        }
+      },
+      "description": "A quiet block: music only from `from` to `to`. Holds every jingle except hard calendar reminders (meeting_before)."
+    },
+    "daypart": {
+      "type": "object",
+      "required": [
+        "name",
+        "from",
+        "to"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Shown in the RUNDOWN header (\"Morning show\")."
+        },
+        "from": {
+          "$ref": "#/$defs/time_spec"
+        },
+        "to": {
+          "$ref": "#/$defs/time_spec"
+        },
+        "quiet": {
+          "type": "boolean",
+          "description": "The whole daypart is a quiet block (music only)."
+        },
+        "retro_at": {
+          "$ref": "#/$defs/time_spec",
+          "description": "The program's end_with retro airs at this time instead of end_with_at."
+        },
+        "news_every": {
+          "enum": [
+            0,
+            15,
+            30,
+            60
+          ],
+          "description": "Minutes between news slots (policy if_news: skipped when nothing is new). 30 = :15 and :45; 60 = :30; 15 = :15, :30, :45 (the :00 belongs to the top of the hour); 0 = no clock news (merge and breaking news still air). Default 30."
+        },
+        "news_at": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-5][0-9]$"
+          },
+          "uniqueItems": true,
+          "description": "Explicit news minutes (\"MM\"), overrides news_every."
+        },
+        "news_style": {
+          "enum": [
+            "brief",
+            "roundup"
+          ],
+          "description": "brief: one or two stories, ~15 s. roundup: up to five, ~45 s. Default brief."
+        },
+        "top_of_hour": {
+          "type": "boolean",
+          "description": "Station id + time check at :00 of every whole hour inside the program. Default true."
+        },
+        "weather_every": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12,
+          "description": "Hours between repo & CI weather slots (policy if_due), counted from the program (or daypart) start + 0:05; 0 = none. Ignored when weather_at is set. Default 0."
+        },
+        "weather_at": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/time_spec"
+          },
+          "uniqueItems": true,
+          "description": "Explicit weather times."
+        },
+        "tease_at": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/time_spec"
+          },
+          "uniqueItems": true,
+          "description": "\"What's on later\" teases (calendar + the rest of the rundown); skipped (nothing_new) when nothing is later."
+        },
+        "talk_cap_min_per_hour": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 10,
+          "description": "Most minutes of talk (all jingles) in a clock hour. When a slot would go over, the lowest-priority talk is dropped (reason talk_cap). The TUI offers 3 to 5. Default 4."
+        },
+        "merge_news": {
+          "type": "boolean",
+          "description": "Air the news about merges to master by itself (hard slot, also in MANUAL). Default true."
+        },
+        "host": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Host (cast) name for this program or daypart; used when hosts = by_daypart. No effect until the cast step."
+        }
+      },
+      "description": "A part of the program with its own settings (any program setting may be overridden). Dayparts do not overlap; time outside every daypart uses the program's settings."
+    },
+    "program": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Unique among [[program]] tables; shown in the picker and the RUNDOWN header."
+        },
+        "preset": {
+          "enum": [
+            "focus-2h",
+            "half-day-4h",
+            "long-6h",
+            "workday"
+          ],
+          "description": "Start from this built-in preset (contracts/fixtures/config/programs.toml); the keys in this table override it (lists replace, they do not merge)."
+        },
+        "auto": {
+          "type": "boolean",
+          "description": "Starts by itself at `start` on `days` (start must be HH:MM). At most one program has auto = true. Default false: it starts from the Programs picker."
+        },
+        "start": {
+          "type": "string",
+          "pattern": "^(now|([01][0-9]|2[0-3]):[0-5][0-9])$",
+          "description": "\"now\" (when picked) or a local time. Default \"now\"."
+        },
+        "length": {
+          "type": "string",
+          "pattern": "^([1-9]|1[0-9]|2[0-4])h([0-5][0-9]m)?$",
+          "description": "How long it runs (\"2h\", \"4h30m\"). Exactly one of length and end."
+        },
+        "end": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+          "description": "Local end time (\"18:00\"). Exactly one of length and end."
+        },
+        "days": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/weekday"
+          },
+          "uniqueItems": true,
+          "description": "Weekdays it may run (auto start, and the picker warns outside them). Default every day."
+        },
+        "mode": {
+          "enum": [
+            "manual",
+            "auto"
+          ],
+          "description": "Air mode while it runs (sets [player] air_mode at its start; A still toggles). Absent: keep the current mode. The picker default is manual."
+        },
+        "sign_on": {
+          "type": "boolean",
+          "description": "Opening jingle at the start (may name today's meetings). Default true."
+        },
+        "sign_off": {
+          "type": "boolean",
+          "description": "Closing jingle at the end. Default true."
+        },
+        "end_with": {
+          "enum": [
+            "none",
+            "day_retro",
+            "week_retro_fri"
+          ],
+          "description": "A retro before the sign-off: day_retro every day; week_retro_fri: day retro Monday to Thursday, week retro on Friday. Default none."
+        },
+        "end_with_at": {
+          "$ref": "#/$defs/time_spec",
+          "description": "When the end_with retro airs. Default \"-0:30\" (30 min before the end)."
+        },
+        "after_end": {
+          "enum": [
+            "music",
+            "stop"
+          ],
+          "description": "After the sign-off: music keeps playing (no jingles from the clock) or the player pauses. Default music."
+        },
+        "meetings": {
+          "enum": [
+            "silence",
+            "remind",
+            "ignore"
+          ],
+          "description": "Calendar events inside the program. silence (default): a MEETING block of planned silence (music fades out at its start and resumes at its end; every jingle is held), with a meeting_before reminder and a meeting_after welcome back. remind: only the meeting_before reminder; music plays on. ignore: nothing."
+        },
+        "meeting_before_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30,
+          "description": "The reminder airs this many minutes before the start. Default 5."
+        },
+        "meeting_after": {
+          "type": "boolean",
+          "description": "\"Welcome back\" jingle when a meeting block ends. Default true."
+        },
+        "meeting_fade_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30,
+          "description": "Music fade out at a meeting start and fade in after the welcome back. Default 6."
+        },
+        "meeting_join_gap_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "description": "Two meetings closer than this become one silence: no welcome back for the first, no reminder for the second. Default 10."
+        },
+        "hosts": {
+          "enum": [
+            "one",
+            "alternate",
+            "by_daypart"
+          ],
+          "description": "Who announces (the cast step comes later; today always one). Default one."
+        },
+        "quiet": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/span"
+          },
+          "description": "Quiet blocks (music only), e.g. lunch."
+        },
+        "daypart": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/daypart"
+          },
+          "description": "[[program.daypart]] tables, in time order."
+        },
+        "news_every": {
+          "enum": [
+            0,
+            15,
+            30,
+            60
+          ],
+          "description": "Minutes between news slots (policy if_news: skipped when nothing is new). 30 = :15 and :45; 60 = :30; 15 = :15, :30, :45 (the :00 belongs to the top of the hour); 0 = no clock news (merge and breaking news still air). Default 30."
+        },
+        "news_at": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-5][0-9]$"
+          },
+          "uniqueItems": true,
+          "description": "Explicit news minutes (\"MM\"), overrides news_every."
+        },
+        "news_style": {
+          "enum": [
+            "brief",
+            "roundup"
+          ],
+          "description": "brief: one or two stories, ~15 s. roundup: up to five, ~45 s. Default brief."
+        },
+        "top_of_hour": {
+          "type": "boolean",
+          "description": "Station id + time check at :00 of every whole hour inside the program. Default true."
+        },
+        "weather_every": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12,
+          "description": "Hours between repo & CI weather slots (policy if_due), counted from the program (or daypart) start + 0:05; 0 = none. Ignored when weather_at is set. Default 0."
+        },
+        "weather_at": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/time_spec"
+          },
+          "uniqueItems": true,
+          "description": "Explicit weather times."
+        },
+        "tease_at": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/time_spec"
+          },
+          "uniqueItems": true,
+          "description": "\"What's on later\" teases (calendar + the rest of the rundown); skipped (nothing_new) when nothing is later."
+        },
+        "talk_cap_min_per_hour": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 10,
+          "description": "Most minutes of talk (all jingles) in a clock hour. When a slot would go over, the lowest-priority talk is dropped (reason talk_cap). The TUI offers 3 to 5. Default 4."
+        },
+        "merge_news": {
+          "type": "boolean",
+          "description": "Air the news about merges to master by itself (hard slot, also in MANUAL). Default true."
+        },
+        "host": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Host (cast) name for this program or daypart; used when hosts = by_daypart. No effect until the cast step."
+        }
+      },
+      "not": {
+        "required": [
+          "length",
+          "end"
+        ]
+      },
+      "description": "One [[program]] table of config.toml: a named plan that generates the day's rundown. Missing keys come from `preset`, then from the defaults in the descriptions. See docs/rundown-design.md."
+    },
+    "programs_config": {
+      "type": "object",
+      "description": "The program part of config.toml (shown as JSON; TOML maps 1:1): the [[program]] array. Other tables are not checked here.",
+      "properties": {
+        "program": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/program"
+          }
+        }
+      },
+      "required": [
+        "program"
+      ]
+    },
+    "day_program": {
+      "type": "object",
+      "required": [
+        "name",
+        "started_at",
+        "ends_at",
+        "started_by",
+        "hash",
+        "dayparts"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "The [[program]] name (or a preset's name)."
+        },
+        "preset": {
+          "enum": [
+            "focus-2h",
+            "half-day-4h",
+            "long-6h",
+            "workday"
+          ]
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When it started (UTC). Relative times (+H:MM) count from here."
+        },
+        "ends_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When it ends (UTC). May be on a later date: each day file carries the same program."
+        },
+        "stopped_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Set when the user stopped or switched it before ends_at."
+        },
+        "started_by": {
+          "enum": [
+            "auto",
+            "user"
+          ],
+          "description": "auto: its auto start; user: the Programs picker."
+        },
+        "mode": {
+          "enum": [
+            "manual",
+            "auto"
+          ],
+          "description": "The air mode it set at its start (absent: unchanged)."
+        },
+        "hash": {
+          "type": "string",
+          "description": "Hash of the resolved program settings (preset + overrides); a different hash makes the next writer re-expand the future (same rule as clock_hash)."
+        },
+        "dayparts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "from",
+              "to"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "from": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "to": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "quiet": {
+                "type": "boolean"
+              },
+              "host": {
+                "type": "string",
+                "maxLength": 40
+              }
+            }
+          },
+          "description": "Resolved dayparts (UTC), for the header (\"Morning show · until 12:30\"). Empty: the program has none."
+        }
+      },
+      "description": "The active program of this day. One program at a time; absent = no program (the [schedule] clock, if enabled, as before)."
+    },
+    "block": {
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "starts_at",
+        "ends_at",
+        "action",
+        "state"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9]{8}-[0-9]{4}-(meeting|quiet)-[A-Za-z0-9_]+$",
+          "description": "YYYYMMDD-HHMM-meeting-<hash8 of uid+start> or YYYYMMDD-HHMM-quiet-<slug>. Stable; a moved meeting gets a new block (the old one is cancelled)."
+        },
+        "type": {
+          "enum": [
+            "meeting",
+            "quiet"
+          ]
+        },
+        "starts_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "ends_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "action": {
+          "enum": [
+            "silence",
+            "music_only"
+          ],
+          "description": "silence (meeting): the music fades out at starts_at and resumes at ends_at; no jingle airs inside. music_only (quiet): music plays; only hard calendar reminders air."
+        },
+        "state": {
+          "enum": [
+            "upcoming",
+            "active",
+            "done",
+            "cancelled"
+          ],
+          "description": "upcoming → active (the player, at starts_at) → done (the player, at ends_at). cancelled: the event moved or was deleted (writer), or the user cancelled the silence (player)."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Meeting title as shown and read on air: present only when [writer.calendar] read_titles is on and it has no deny word."
+        },
+        "title_hidden": {
+          "enum": [
+            "read_titles_off",
+            "deny_word",
+            "no_title"
+          ],
+          "description": "Why the title is absent (the row then says \"a meeting\")."
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Quiet blocks: the span's label (\"Lunch\")."
+        },
+        "event_uid": {
+          "type": "string",
+          "description": "Meeting blocks: the calendar event's uid."
+        },
+        "daypart": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "meeting"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "event_uid"
+            ],
+            "properties": {
+              "action": {
+                "const": "silence"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "action": {
+                "const": "music_only"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "event_uid"
+                  ]
+                },
+                {
+                  "required": [
+                    "title"
+                  ]
+                },
+                {
+                  "required": [
+                    "title_hidden"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "description": "A span of the rundown that is not a jingle: a meeting from the calendar (planned silence) or a quiet block (music only)."
     }
   }
 }
