@@ -8,14 +8,19 @@ Shell glue that joins the tracks through their CLIs and spool files. Not part of
   Renders are cached in `out/jingles/`; FRESH=1 re-renders.
 - `make demo-news` (after the writer merge): local git history -> writer scripts -> voice -> radio news.
 
-Voice models and the blind takes come from the voice worktree's gitignored `spike/` until V2 fixes the voice.
+All rendering is `radio-voice` (Rust): `radio-voice jingle` for one jingle, `radio-voice library` for the
+jingle shelf (`make radio` / `make station` run it in the background: `jingles/*.txt` ->
+`$RADIO_HOME/segments/library/lib-<name>-<VOICE>.wav` + segment, skipped when up to date; log
+`$RADIO_HOME/logs/library.log`). The station voice is `voice/ref/station-<VOICE>.wav`. The voice model is
+radio-voice's own lookup (`radio-voice model-dir`: `RADIO_VOICE_MODELS`, else `voice/models`, which may be a
+symlink, else `$RADIO_HOME/models`, else `~/.samurai-radio/models`). No python in any of this.
 
 ## Live station (G3): `make station`
 
 `make station` is `make radio` that stays on air across merges (contract: `contracts/README.md`, "Live station").
 
 - Starts like `make radio` (same env, shared through `lib_env.sh`: `RADIO_HOME`, `VOICE`, `NO_RENDER`,
-  `RADIO_VOICE_MODELS` fallback), plus `radio-voice watch` in the background, so scripts get voiced.
+  the jingle library through `radio-voice library`), plus `radio-voice watch` in the background, so scripts get voiced.
   `radio-writer watch` is not started (the station is manual first).
 - The player TUI runs in a loop: exit code 75 = restart with the new build; any other code stops the station
   and its workers (voice worker, watcher, a running build, merge news).

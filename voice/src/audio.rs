@@ -1,14 +1,7 @@
 //! Sample-level helpers: trim, fade, join chunks with pauses, write WAV atomically.
 
 use anyhow::Result;
-use std::path::{Path, PathBuf};
-
-/// `out.wav` -> `out.wav.tmp` (same folder, so the rename is atomic).
-pub fn tmp_path(p: &Path) -> PathBuf {
-    let mut s = p.as_os_str().to_owned();
-    s.push(".tmp");
-    PathBuf::from(s)
-}
+use std::path::Path;
 
 fn ms_to_samples(ms: u32, rate: u32) -> usize {
     (ms as u64 * rate as u64 / 1000) as usize
@@ -84,12 +77,9 @@ pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
     }
 }
 
-/// Write mono 16-bit PCM WAV via `<path>.tmp` + rename.
+/// Write mono 16-bit PCM WAV atomically (a per-process tmp name + rename, see `fsutil`).
 pub fn write_wav(path: &Path, samples: &[f32], rate: u32) -> Result<()> {
-    let tmp = tmp_path(path);
-    write_wav_direct(&tmp, samples, rate)?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    crate::fsutil::replace_with(path, |tmp| write_wav_direct(tmp, samples, rate))
 }
 
 /// Length of a WAV file in seconds.
@@ -120,14 +110,6 @@ pub fn write_wav_direct(tmp: &Path, samples: &[f32], rate: u32) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tmp_path_appends_suffix() {
-        assert_eq!(
-            tmp_path(Path::new("/a/b/out.wav")),
-            PathBuf::from("/a/b/out.wav.tmp")
-        );
-    }
 
     #[test]
     fn trim_keeps_margin() {
@@ -189,7 +171,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("t.wav");
         write_wav(&p, &[0.0, 0.5, -0.5, 1.5], 24000).unwrap();
-        assert!(!tmp_path(&p).exists());
+        let left = std::fs::read_dir(&dir).unwrap().count();
+        assert_eq!(left, 1, "only t.wav, no tmp file left");
         let r = hound::WavReader::open(&p).unwrap();
         assert_eq!(r.spec().sample_rate, 24000);
         let v: Vec<i16> = r.into_samples::<i16>().map(|x| x.unwrap()).collect();

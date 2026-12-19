@@ -192,13 +192,7 @@ pub fn ensure(home: &Path) -> anyhow::Result<Ensured> {
 /// linked to the final name, which fails when someone else got there first. Returns whether
 /// this call created it.
 pub fn publish_new(path: &Path, text: &str) -> std::io::Result<bool> {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = path.with_file_name(format!(
-        "{}.{}.{n}.tmp",
-        path.file_name().unwrap_or_default().to_string_lossy(),
-        std::process::id()
-    ));
+    let tmp = crate::fsutil::tmp_path(path);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }

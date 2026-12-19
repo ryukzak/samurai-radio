@@ -4,7 +4,9 @@
 mod audio;
 mod cfgfile;
 mod config;
+mod fsutil;
 mod lang;
+mod library;
 mod radio;
 mod render;
 mod script;
@@ -91,6 +93,51 @@ enum Cmd {
         #[arg(long, default_value = "auto")]
         device: String,
     },
+    /// Render the jingle library: each JINGLES/<name>.txt (`# sting: chime|flash|none` + text)
+    /// into OUT_DIR/lib-<name>-<voice>.wav + .segment.json (station voice, stings, baked am_1930s
+    /// sound). Jingles whose segment is newer than their text are skipped.
+    Library {
+        /// Folder of jingle texts (default: integration/jingles of this checkout).
+        #[arg(long)]
+        jingles: Option<PathBuf>,
+        /// Output folder (default: $RADIO_HOME/segments/library).
+        #[arg(long)]
+        out_dir: Option<PathBuf>,
+        /// Station voice (B or D).
+        #[arg(long, default_value = "B")]
+        voice: String,
+        #[arg(long, default_value_t = library::TEMPO)]
+        tempo: f64,
+        /// Re-render even when up to date.
+        #[arg(long)]
+        force: bool,
+        /// Only these jingles (names without .txt); default all.
+        #[arg(long)]
+        only: Vec<String>,
+        #[arg(long, default_value = "auto")]
+        device: String,
+    },
+    /// Render one jingle like the library does (voice, stings, baked am_1930s sound) into OUT.wav:
+    /// any text, a jingle file (its `# sting:` line), or the text of a script v1.
+    Jingle {
+        #[command(flatten)]
+        source: JingleSource,
+        /// chime | flash | none (default: the jingle file's, else chime).
+        #[arg(long)]
+        sting: Option<String>,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value = "B")]
+        voice: String,
+        #[arg(long, default_value_t = library::TEMPO)]
+        tempo: f64,
+        #[arg(long, default_value = "auto")]
+        device: String,
+    },
+    /// Print the voice models folder in use; exit 1 when the clone model is not there.
+    /// Lookup: $RADIO_VOICE_MODELS, else voice/models of the build checkout, $RADIO_HOME/models,
+    /// ~/.samurai-radio/models (the first that has the model).
+    ModelDir,
     /// Print the settings v1 descriptor (--schema) or the effective settings.
     Settings {
         #[arg(long)]
@@ -136,6 +183,41 @@ impl TextArg {
             }
             (None, None) => unreachable!("clap enforces one of --text/--text-file"),
         }
+    }
+}
+
+#[derive(Args)]
+#[group(required = true, multiple = false)]
+struct JingleSource {
+    #[arg(long)]
+    text: Option<String>,
+    /// A jingle file (`# sting: ...` + text).
+    #[arg(long)]
+    file: Option<PathBuf>,
+    /// A script v1 JSON: its text is spoken.
+    #[arg(long)]
+    script: Option<PathBuf>,
+}
+
+impl JingleSource {
+    fn load(&self) -> Result<library::Jingle> {
+        Ok(match (&self.text, &self.file, &self.script) {
+            (Some(t), _, _) => library::Jingle {
+                name: "custom".into(),
+                sting: stings::Choice::Chime,
+                text: t.clone(),
+            },
+            (None, Some(f), _) => library::Jingle::load(f)?,
+            (None, None, Some(p)) => {
+                let s = script::Script::load(p)?;
+                library::Jingle {
+                    name: s.id,
+                    sting: stings::Choice::Chime,
+                    text: s.text,
+                }
+            }
+            _ => unreachable!("clap enforces one of --text/--file/--script"),
+        })
     }
 }
 
@@ -260,6 +342,54 @@ fn main() -> Result<()> {
                 device,
             },
         ),
+        Cmd::Library {
+            jingles,
+            out_dir,
+            voice,
+            tempo,
+            force,
+            only,
+            device,
+        } => library::run_library(&library::LibraryOpts {
+            jingles: jingles.unwrap_or_else(library::default_jingles_dir),
+            out_dir: out_dir
+                .unwrap_or_else(|| cfgfile::radio_home().join("segments").join("library")),
+            voice,
+            tempo,
+            force,
+            only,
+            device,
+        }),
+        Cmd::Jingle {
+            source,
+            sting,
+            out,
+            voice,
+            tempo,
+            device,
+        } => {
+            let mut j = source.load()?;
+            if let Some(s) = sting {
+                j.sting = stings::Choice::parse(&s).with_context(|| {
+                    format!("--sting {s}: expected one of {:?}", stings::Choice::ALL)
+                })?;
+            }
+            library::run_one(&j, &voice, tempo, &device, &out)?;
+            println!("{}", out.display());
+            Ok(())
+        }
+        Cmd::ModelDir => {
+            let d = tts::default_models_dir();
+            println!("{}", d.display());
+            if !tts::models_present(&d) {
+                bail!(
+                    "no voice model in {} (need {}/ and speech_tokenizer/)",
+                    d.display(),
+                    tts::CLONE_MODEL
+                );
+            }
+            Ok(())
+        }
         Cmd::Settings { schema } => {
             if schema {
                 println!(

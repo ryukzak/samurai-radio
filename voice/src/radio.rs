@@ -1,28 +1,10 @@
 //! The `am_1930s` ffmpeg chain from docs/voice-research.md section 3, verbatim.
 
-use anyhow::{Context, Result, bail};
+use crate::{fsutil, signals};
+use anyhow::{Result, bail};
 use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Duration;
-
-/// Last termination signal received while ffmpeg runs (0 = none).
-static SIGNAL: AtomicI32 = AtomicI32::new(0);
-
-extern "C" fn on_signal(sig: libc::c_int) {
-    // Only an atomic store: async-signal-safe.
-    SIGNAL.store(sig, Ordering::SeqCst);
-}
-
-/// Catch SIGINT/SIGTERM/SIGHUP so an interrupted run can stop ffmpeg and remove its `.tmp`
-/// (a Ctrl-C reaches the whole process group; a `kill` may reach only this process).
-fn catch_signals() {
-    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
-        let handler: extern "C" fn(libc::c_int) = on_signal;
-        // SAFETY: the handler only performs an atomic store.
-        unsafe { libc::signal(sig, handler as libc::sighandler_t) };
-    }
-}
 
 /// Pink hiss bed (input 1).
 pub const HISS_SRC: &str = "anoisesrc=color=pink:amplitude=0.02:sample_rate=22050:seed=7";
@@ -81,43 +63,31 @@ pub fn ffmpeg_args_graph(input: &Path, output: &Path, graph: String) -> Result<V
     Ok(a)
 }
 
-/// Run the chain: `input` -> `output` (atomic: writes `<output>.tmp`, then renames).
+/// Run the chain: `input` -> `output` (atomic: a per-process tmp name, then a rename). A
+/// SIGINT/SIGTERM/SIGHUP stops ffmpeg, removes the tmp file and exits 128+signal (`signals`).
 pub fn apply(input: &Path, output: &Path, tempo: Option<f64>) -> Result<()> {
     if !input.exists() {
         bail!("input not found: {}", input.display());
     }
-    let tmp = crate::audio::tmp_path(output);
+    let tmp = fsutil::tmp_path(output);
     let args = ffmpeg_args(input, &tmp, tempo)?;
-    catch_signals();
-    let mut child = Command::new("ffmpeg")
-        .args(&args)
-        .spawn()
-        .context("failed to start ffmpeg (is it on PATH?)")?;
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if SIGNAL.load(Ordering::SeqCst) != 0 {
-            let _ = child.kill();
-            break child.wait()?;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let sig = SIGNAL.load(Ordering::SeqCst);
-    if sig != 0 {
+    let (on_stop_tmp, shown) = (tmp.clone(), output.display().to_string());
+    signals::guard(
+        Duration::from_secs(3600),
+        || {},
+        move |sig| {
+            let _ = std::fs::remove_file(&on_stop_tmp);
+            eprintln!("radio: interrupted by signal {sig}; {shown} not written");
+        },
+        |sig| 128 + sig,
+    );
+    let r = signals::run(Command::new("ffmpeg").args(&args))
+        .and_then(|out| signals::check(&out, "ffmpeg"))
+        .and_then(|_| Ok(std::fs::rename(&tmp, output)?));
+    if r.is_err() {
         let _ = std::fs::remove_file(&tmp);
-        eprintln!(
-            "radio: interrupted by signal {sig}; {} not written",
-            output.display()
-        );
-        std::process::exit(128 + sig);
     }
-    if !status.success() {
-        let _ = std::fs::remove_file(&tmp);
-        bail!("ffmpeg failed with {status}");
-    }
-    std::fs::rename(&tmp, output)?;
-    Ok(())
+    r
 }
 
 #[cfg(test)]
