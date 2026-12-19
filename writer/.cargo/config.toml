@@ -1,0 +1,5 @@
+# L1 (local-llm): mistral.rs precompiles its Metal kernels with `xcrun metal`, which needs the
+# full Xcode; with the Command Line Tools only it fails. 0 = compile them at runtime instead
+# (at the model's first load), so the writer builds on any Mac.
+[env]
+MISTRALRS_METAL_PRECOMPILE = "0"

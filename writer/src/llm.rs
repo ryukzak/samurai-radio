@@ -2,15 +2,17 @@
 //!
 //! - [`ClaudeCli`]: the signed-in Claude Code CLI (`claude -p ... --output-format json`), with
 //!   minimal overhead: custom system prompt, no tools, no MCP, no settings, one turn, no session.
-//! - [`Local`]: an in-process local model (L1; a stub that errors until then).
+//! - [`Local`]: an in-process local model (L1: mistral.rs, GGUF on Metal, feature `local-llm`).
 //! - [`Fake`]: canned replies, for tests.
 //!
 //! The template is not an [`Llm`]: it is the no-LLM path ([`crate::news::Gen`] with no backends).
 //! `[writer.llm]` in config.toml picks the backend and its fallbacks ([`config`]).
 
 pub mod config;
+pub mod local;
 
 pub use config::{Backend, LlmCfg};
+pub use local::Local;
 
 use anyhow::{Context, Result, bail};
 use std::io::Read;
@@ -55,6 +57,48 @@ pub trait Llm: Send + Sync {
     /// envelope) is an error; callers fall back to the next backend, then a template. A model
     /// that answered with an error is a [`ClaudeReported`]; an unreadable envelope a [`BadReply`].
     fn complete(&self, system: &str, prompt: &str, cancel: Option<&AtomicBool>) -> Result<String>;
+    /// One reply of this JSON shape. Backends that can constrain their output (the local model)
+    /// use it; the rest ask in the prompt alone (the default: [`Llm::complete`]).
+    fn complete_as(
+        &self,
+        shape: Reply,
+        system: &str,
+        prompt: &str,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<String> {
+        let _ = shape;
+        self.complete(system, prompt, cancel)
+    }
+}
+
+/// The JSON object a prompt asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reply {
+    /// `{"text", "title"}`: a jingle's words and headline ([`SYSTEM_PROMPT`]).
+    Words,
+    /// `{"text", "title", "notes"}`: a polished draft ([`crate::polish`]).
+    Polish,
+}
+
+impl Reply {
+    /// Its JSON schema (for constrained generation).
+    pub fn schema(self) -> serde_json::Value {
+        let mut props = serde_json::json!({
+            "text": {"type": "string", "minLength": 1},
+            "title": {"type": "string", "minLength": 1, "maxLength": 60}
+        });
+        let mut required = vec!["text", "title"];
+        if self == Reply::Polish {
+            props["notes"] = serde_json::json!({"type": "string"});
+            required.push("notes");
+        }
+        serde_json::json!({
+            "type": "object",
+            "properties": props,
+            "required": required,
+            "additionalProperties": false
+        })
+    }
 }
 
 /// The backends in the order they are tried.
@@ -108,28 +152,6 @@ pub fn ask_claude_with(
     cancel: Option<&AtomicBool>,
 ) -> Result<String> {
     ClaudeCli::new(bin, timeout).complete(SYSTEM_PROMPT, prompt, cancel)
-}
-
-/// L1's in-process local model. Not built yet: every call is an error (so a fallback or the
-/// template takes over).
-#[derive(Debug, Clone)]
-pub struct Local {
-    pub cfg: LlmCfg,
-}
-
-impl Llm for Local {
-    fn name(&self) -> &str {
-        "local"
-    }
-    fn origin(&self) -> Origin {
-        Origin::Local
-    }
-    fn timeout(&self) -> Duration {
-        self.cfg.timeout()
-    }
-    fn complete(&self, _: &str, _: &str, _: Option<&AtomicBool>) -> Result<String> {
-        bail!("the local model is not built yet (L1)")
-    }
 }
 
 /// One prompt a [`Fake`] was asked.

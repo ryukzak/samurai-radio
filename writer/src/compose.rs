@@ -349,7 +349,7 @@ pub fn write(
         v["title"] = json!(h);
     }
     let path = out_dir.join(format!("{id}.script.json"));
-    let mut t = serde_json::to_string_pretty(&v)?;
+    let mut t = serde_json::to_string_pretty(&crate::util::sorted_keys(v.clone()))?;
     t.push('\n');
     crate::util::write_atomic(&path, t.as_bytes())?;
     let text = v["text"].as_str().unwrap_or("");

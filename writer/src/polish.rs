@@ -320,19 +320,21 @@ pub fn polish_with(
         name,
         &format!("asking {name} (timeout {} s)", m.timeout().as_secs()),
     );
-    let result = m.complete(&system_prompt(), &p, cancel).map_err(|e| {
-        if let Some(c) = e.downcast_ref::<llm::ClaudeReported>() {
-            return PolishError::Claude(c.clone());
-        }
-        match e.downcast_ref::<llm::BadReply>() {
-            Some(llm::BadReply::NotJson { raw, .. }) => PolishError::Malformed(format!(
-                "claude output is not JSON: {:?}",
-                crate::util::truncate(&crate::util::one_line(raw), 80)
-            )),
-            Some(b @ llm::BadReply::NoResult) => PolishError::Malformed(b.to_string()),
-            None => PolishError::NoClaude(format!("{e:#}")),
-        }
-    })?;
+    let result = m
+        .complete_as(llm::Reply::Polish, &system_prompt(), &p, cancel)
+        .map_err(|e| {
+            if let Some(c) = e.downcast_ref::<llm::ClaudeReported>() {
+                return PolishError::Claude(c.clone());
+            }
+            match e.downcast_ref::<llm::BadReply>() {
+                Some(llm::BadReply::NotJson { raw, .. }) => PolishError::Malformed(format!(
+                    "claude output is not JSON: {:?}",
+                    crate::util::truncate(&crate::util::one_line(raw), 80)
+                )),
+                Some(b @ llm::BadReply::NoResult) => PolishError::Malformed(b.to_string()),
+                None => PolishError::NoClaude(format!("{e:#}")),
+            }
+        })?;
     crate::progress::stage("check", &format!("checking {name}'s reply"));
     let (text, mut notes, title) = parse_reply(&result)?;
     let title = title

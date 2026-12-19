@@ -210,11 +210,11 @@ pub fn descriptor_entries() -> Vec<Value> {
     let g = "Words";
     vec![
         json!({ "key": "llm.backend", "label": "Words by", "group": g, "type": "choice", "default": "claude",
-            "choices": BACKENDS, "live": false, "help": "Who writes the words: claude = the signed-in Claude Code CLI; local = a model on this Mac (not built yet); template = the built-in templates (no model, no network). Set here, it wins over the old use_claude switch." }),
+            "choices": BACKENDS, "live": false, "help": "Who writes the words: claude = the signed-in Claude Code CLI; local = a model on this Mac (dev only, see writer/scripts/fetch_llm.sh); template = the built-in templates (no model, no network). Set here, it wins over the old use_claude switch." }),
         json!({ "key": "llm.fallback", "label": "Then try", "group": g, "type": "text", "default": "",
             "live": false, "help": "Comma separated backends tried in order when the first one fails (an error, a timeout, an unusable reply), e.g. claude. The templates come last anyway. Empty = straight to the templates." }),
         json!({ "key": "llm.model", "label": "Local model", "group": g, "type": "text", "default": d.model,
-            "live": false, "help": "The local backend's model. Empty = the recommended one. Claude ignores it." }),
+            "live": false, "help": "The local backend's model: a name (qwen3-1.7b) in $RADIO_HOME/models/llm/, or a path to a .gguf. Empty = the recommended one. Claude ignores it." }),
         json!({ "key": "llm.timeout_secs", "label": "Reply timeout", "group": g, "type": "number", "default": d.timeout_secs,
             "min": 10, "max": 600, "step": 10, "unit": "s", "live": false, "help": "How long one reply may take; then the next backend (or the template) writes the words." }),
         json!({ "key": "llm.max_tokens", "label": "Local reply length", "group": g, "type": "number", "default": d.max_tokens,
