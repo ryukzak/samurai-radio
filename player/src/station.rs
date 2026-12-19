@@ -1758,6 +1758,9 @@ pub fn jingle_graph(sound: Option<String>, gain_db: f64) -> Option<String> {
 }
 
 #[cfg(test)]
+mod trace;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::tests::episodes;
@@ -3104,6 +3107,64 @@ mod tests {
         assert!(aired_after >= Duration::from_secs(9), "{aired_after:?}");
         music_untouched(&before);
         assert!(jingles::find(&s.dirs, &j.key).is_some_and(|x| x.voiced()));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod history_file_tests {
+    use super::*;
+
+    /// A player-history.json as older builds wrote it: every item type, a
+    /// jingle with no `how` (before it existed) and one per `how`.
+    const OLD: &str = r#"[{"type":"music","number":3,"label":"Episode 03: Artist 3","from":0.0,"to":3847.0,"started":"2026-12-18T13:00:00+01:00"},{"type":"jingle","at":"2026-12-18T13:01:00+01:00","id":"fx-001-breaking","kind":"breaking","title":"fx-001-breaking","seconds":10.7,"completed":true},{"type":"jingle","at":"2026-12-18T13:02:00+01:00","id":"a","kind":"news","title":"A","seconds":3.5,"completed":true,"how":"air now"},{"type":"jingle","at":"2026-12-18T13:03:00+01:00","id":"b","kind":"news","title":"B","seconds":2.0,"completed":false,"how":"scheduled"},{"type":"jingle","at":"2026-12-18T13:04:00+01:00","id":"c","kind":"station_id","title":"C","seconds":2.95,"completed":true,"how":"after track"},{"type":"jingle","at":"2026-12-18T13:05:00+01:00","id":"d","kind":"breaking","title":"D","seconds":9.0,"completed":true,"how":"auto"},{"type":"pause","at":"2026-12-18T13:06:00+01:00","seconds":12.5}]"#;
+
+    #[test]
+    fn an_old_history_file_loads_and_is_written_back_the_same() {
+        let dir = crate::settings::tests::temp_dir("old-history");
+        let path = dir.join("player-history.json");
+        std::fs::write(&path, OLD).unwrap();
+        let t0 = Instant::now();
+        let s = Station::new(
+            App::new(crate::app::tests::episodes(1), 0, String::new(), 80),
+            PlayerSettings::default(),
+            Spool {
+                segments: dir.join("segments"),
+                aired: dir.join("aired"),
+            },
+            t0,
+        )
+        .with_history(path.clone());
+        assert_eq!(s.history.len(), 7, "{:?}", s.history);
+        let hows: Vec<Option<String>> = s
+            .history
+            .iter()
+            .filter_map(|p| match p {
+                Past::Jingle { how, .. } => Some(
+                    serde_json::to_value(how)
+                        .unwrap()
+                        .as_str()
+                        .map(str::to_string),
+                ),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            hows,
+            [
+                None,
+                Some("air now".into()),
+                Some("scheduled".into()),
+                Some("after track".into()),
+                Some("auto".into())
+            ]
+        );
+        // Written back: the same JSON (a missing how stays null-free on
+        // read, and the rest round-trips).
+        let back: Value = serde_json::to_value(&s.history).unwrap();
+        let mut old: Value = serde_json::from_str(OLD).unwrap();
+        old[1]["how"] = Value::Null;
+        assert_eq!(back, old);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
