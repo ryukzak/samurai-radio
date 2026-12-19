@@ -1,7 +1,7 @@
 # Samurai Radio, track 1: the player.
 CARGO ?= cargo
 
-.PHONY: demo-programs-player demo-programs-tui demo-placeholder demo-slots-player demo-slots-tui build test demo-r6demo-r7 demo-r8 demo-r9 demo-roll demo-pfx demo-pfx-headless demo-p2-headless demo-p3-headless demo-p3b-headless demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
+.PHONY: demo-programs-player demo-programs-tui demo-placeholder demo-slots-player demo-slots-tui build test demo-r6 demo-r7 demo-r8 demo-r9 demo-roll demo-pfx demo-pfx-headless demo-p2-headless demo-p3-headless demo-p3b-headless demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
 
 build:
 	$(CARGO) build --release
