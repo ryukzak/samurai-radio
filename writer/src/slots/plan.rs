@@ -500,8 +500,22 @@ impl Planner<'_> {
             if !self.opts.slots.is_empty() {
                 return self.opts.slots.contains(&s.id);
             }
-            s.at_utc()
-                .is_some_and(|a| a + s.window() >= now && a <= until)
+            s.at_utc().is_some_and(|a| {
+                // A meeting reminder written late (the meeting showed up, or the program
+                // started, less than its lead before the meeting) still airs until the
+                // meeting starts: the player airs a late hard slot at once.
+                let last = match s.routine.as_deref() {
+                    Some("meeting_before") => s
+                        .block_id
+                        .as_deref()
+                        .and_then(|b| d.block(b))
+                        .and_then(|b| b.start())
+                        .filter(|bs| *bs > a)
+                        .unwrap_or(a + s.window()),
+                    _ => a + s.window(),
+                };
+                last >= now && a <= until
+            })
         };
         let ids: Vec<String> = d
             .slots
@@ -1510,7 +1524,8 @@ impl Planner<'_> {
                             .map(|e| e.place.spoken())
                     })
                     .unwrap_or_default();
-                let mins = ((bs - at).num_seconds() as f64 / 60.0).round() as i64;
+                // The real lead: a reminder written late says "in three minutes", not five.
+                let mins = ((bs - at.max(self.now())).num_seconds() as f64 / 60.0).round() as i64;
                 let fold = r
                     .as_ref()
                     .is_some_and(|r| r.prog.sign_off && be >= r.ends_at)

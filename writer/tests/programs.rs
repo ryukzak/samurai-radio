@@ -502,3 +502,125 @@ fn programs_list_and_documented_toml() {
     }
     assert!(t.contains("# unique; shown in the Programs picker"));
 }
+
+/// The block id's last 8 characters: the reminder ids' key.
+fn meeting_key(d: &Value, title: &str) -> String {
+    let b = d["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["type"] == "meeting" && b["title"] == title)
+        .unwrap_or_else(|| panic!("no meeting block {title}"));
+    let id = b["id"].as_str().unwrap();
+    id[id.len() - 8..].to_string()
+}
+
+fn script_text(h: &Path, id: &str) -> String {
+    let p = h.join(format!("scripts/slot-{id}.script.json"));
+    let v: Value = serde_json::from_str(
+        &std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display())),
+    )
+    .unwrap();
+    v["text"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn a_meeting_less_than_five_minutes_away_still_gets_its_reminder() {
+    // (a) A Workday on air; a meeting at 10:16 shows up at 10:13: its 10:11 reminder is due
+    // now, written by the next plan, and says the real lead and the exact time.
+    let h = home("short-notice");
+    start(&h, "Workday", "2026-12-14T08:00:00Z");
+    plan(&h, "2026-12-14T08:00:00Z");
+    calendar(
+        &h,
+        &[event(
+            "sync",
+            "Quick sync",
+            "2026-12-14T09:16:00Z",
+            "2026-12-14T09:30:00Z",
+        )],
+    );
+    plan(&h, "2026-12-14T09:13:20Z");
+    let d = day(&h, "2026-12-14");
+    let key = meeting_key(&d, "Quick sync");
+    let id = format!("20261214-1011-reminder-{key}");
+    let s = slot(&d, &id);
+    assert_eq!(s["routine"], "meeting_before");
+    assert_eq!(s["at"], "2026-12-14T09:13:20Z", "due now, not in the past");
+    assert_eq!(st(&d, &id).0, "voicing", "written at once");
+    let t = script_text(&h, &id);
+    assert!(
+        t.contains("Quick sync begins in three minutes, at sixteen minutes past ten"),
+        "{t}"
+    );
+    let after = format!("20261214-1030-reminder-{key}-after");
+    assert_eq!(slot(&d, &after)["routine"], "meeting_after");
+
+    // (b) The reminder existed already but was not written in time (no plan ran): a plan
+    // after its time and before the meeting still writes it.
+    let h = home("short-notice-late-plan");
+    calendar(
+        &h,
+        &[event(
+            "sync",
+            "Quick sync",
+            "2026-12-14T09:16:00Z",
+            "2026-12-14T09:30:00Z",
+        )],
+    );
+    start(&h, "Workday", "2026-12-14T08:00:00Z");
+    let d = day(&h, "2026-12-14");
+    let key = meeting_key(&d, "Quick sync");
+    let id = format!("20261214-1011-reminder-{key}");
+    assert_eq!(st(&d, &id).0, "empty");
+    plan(&h, "2026-12-14T09:14:00Z");
+    let d = day(&h, "2026-12-14");
+    assert_eq!(st(&d, &id).0, "voicing", "still due before the meeting");
+    let t = script_text(&h, &id);
+    assert!(
+        t.contains("in two minutes, at sixteen minutes past ten"),
+        "{t}"
+    );
+    // Once the meeting has started it is no longer written.
+    let h2 = home("short-notice-too-late");
+    calendar(
+        &h2,
+        &[event(
+            "sync",
+            "Quick sync",
+            "2026-12-14T09:16:00Z",
+            "2026-12-14T09:30:00Z",
+        )],
+    );
+    start(&h2, "Workday", "2026-12-14T08:00:00Z");
+    plan(&h2, "2026-12-14T09:17:00Z");
+    let d = day(&h2, "2026-12-14");
+    assert_eq!(
+        st(&d, &id.replace(&key, &meeting_key(&d, "Quick sync"))).0,
+        "empty"
+    );
+
+    // (c) A program started 3 minutes before a meeting: the reminder at the start is written.
+    let h = home("short-notice-start");
+    calendar(
+        &h,
+        &[event(
+            "sync",
+            "Quick sync",
+            "2026-12-14T09:26:00Z",
+            "2026-12-14T09:28:00Z",
+        )],
+    );
+    start(&h, "2h focus", "2026-12-14T09:23:00Z");
+    plan(&h, "2026-12-14T09:23:40Z");
+    let d = day(&h, "2026-12-14");
+    let key = meeting_key(&d, "Quick sync");
+    let id = format!("20261214-1023-reminder-{key}");
+    assert_eq!(slot(&d, &id)["routine"], "meeting_before");
+    assert_eq!(st(&d, &id).0, "voicing");
+    let t = script_text(&h, &id);
+    assert!(
+        t.contains("Quick sync begins in two minutes, at twenty-six minutes past ten"),
+        "{t}"
+    );
+}

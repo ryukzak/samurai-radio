@@ -668,13 +668,16 @@ fn meeting_slots<Tz: TimeZone>(
                     s
                 };
                 let at_start = g.start <= r.started_at;
-                if bs > r.started_at && p.meeting_before_minutes > 0 && !at_start {
+                if bs > r.started_at && bs > now && p.meeting_before_minutes > 0 && !at_start {
                     let at =
                         (bs - Duration::minutes(p.meeting_before_minutes as i64)).max(r.started_at);
+                    // The id keeps the planned time (stable across runs); a reminder first
+                    // planned after that time is due now (short notice: it still airs).
                     let id = before_id(tz, at, key);
+                    let due = if at < now { now } else { at };
                     want.insert(
                         id.clone(),
-                        (mk(id, at, "meeting_before", "meeting reminder"), i > 0),
+                        (mk(id, due, "meeting_before", "meeting reminder"), i > 0),
                     );
                 }
                 if p.meeting_after && !at_start && g.end < r.ends_at {

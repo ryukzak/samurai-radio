@@ -30,9 +30,23 @@ fn cap(s: &str) -> String {
     }
 }
 
-/// "two o'clock" from a local time.
+/// "two o'clock" from a local time; exact to the minute ("sixteen minutes past ten"), so a
+/// meeting at 10:16 is never announced as "a quarter past ten".
 pub fn clock(t: NaiveDateTime) -> String {
-    spoken_time(t.hour(), t.minute())
+    let (h, m) = (t.hour(), t.minute());
+    if m % 5 == 0 {
+        return spoken_time(h, m);
+    }
+    let hour = |h: u32| crate::routine::HOURS[(h % 12) as usize];
+    let minutes = |n: u32| match n {
+        1 => "one minute".to_string(),
+        n => format!("{} minutes", cardinal(n as u64)),
+    };
+    if m < 30 {
+        format!("{} past {}", minutes(m), hour(h))
+    } else {
+        format!("{} to {}", minutes(60 - m), hour(h + 1))
+    }
 }
 
 /// "A, B and C".
