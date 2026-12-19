@@ -282,11 +282,24 @@ impl Ui {
         for r in &rewrite {
             self.fill_slot(r, true);
         }
-        self.station.say(if times.is_empty() {
+        let mut said = if times.is_empty() {
             format!("{who} will read {at} (chosen by you)")
         } else {
             format!("{who} will read {at}; rewriting {}", times.join(" and "))
-        });
+        };
+        // Both ends of a hand-off now share a speaker: the link went.
+        let unlinked: Vec<String> = swap
+            .unlinked
+            .iter()
+            .filter_map(|u| self.station.slots.as_ref()?.slot(u).map(|x| hm_local(x.at)))
+            .collect();
+        if !unlinked.is_empty() {
+            said += &format!(
+                "; no hand-off from {} now (same speaker)",
+                unlinked.join(" or ")
+            );
+        }
+        self.station.say(said);
         self.station.slots_soon();
     }
 

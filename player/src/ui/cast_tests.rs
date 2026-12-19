@@ -187,6 +187,43 @@ impl Rig {
         v
     }
 
+    /// The day file on disk passes the contract: its cast rules in Rust
+    /// (cohost is not the speaker; a hand-off goes to a later slot of the
+    /// file read by the other host), and contracts/validate.py when
+    /// python3 + jsonschema are there.
+    fn valid(&self) {
+        let path = self.ui.station.slots.as_ref().unwrap().path.clone();
+        let d = crate::slots::store::read(&path).unwrap().unwrap();
+        for s in &d.slots {
+            if s.cohost.is_some() {
+                assert_ne!(s.cohost, s.speaker, "slot {}: cohost equals speaker", s.id);
+            }
+            let Some(h) = &s.handoff_to else { continue };
+            let t = d
+                .get(h)
+                .unwrap_or_else(|| panic!("slot {}: handoff_to {h} is not in the file", s.id));
+            assert!(t.at > s.at, "slot {}: handoff_to {h} is not later", s.id);
+            assert_ne!(
+                t.speaker, s.speaker,
+                "slot {}: handoff_to {h} has the same speaker",
+                s.id
+            );
+        }
+        let validate =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../contracts/validate.py");
+        if let Ok(out) = std::process::Command::new("python3")
+            .arg(&validate)
+            .arg(path.parent().unwrap())
+            .output()
+        {
+            let text = String::from_utf8_lossy(&out.stdout).to_string()
+                + &String::from_utf8_lossy(&out.stderr);
+            if !text.contains("No module named") {
+                assert!(out.status.success(), "{text}");
+            }
+        }
+    }
+
     fn said(&self) -> String {
         self.ui
             .station
@@ -325,6 +362,7 @@ fn h_on_an_empty_slot_pins_the_other_speaker_and_writes_nothing() {
     // Again: back to Buster, still pinned.
     r.h_on(NEWS_1015);
     assert_eq!(r.slot(NEWS_1015).speaker.as_deref(), Some("buster"));
+    r.valid();
     r.done();
 }
 
@@ -337,11 +375,15 @@ fn h_on_a_written_slot_rewrites_it_and_its_hand_off_source() {
     assert_eq!(s.speaker_pinned, Some(true));
     assert_eq!(
         r.said(),
-        "Buster will read 10:00; rewriting 10:00 and 09:45"
+        "Buster will read 10:00; rewriting 10:00 and 09:45; no hand-off from 09:45 now (same speaker)"
     );
+    // 09:45 (Buster) handed off to 10:00: both Buster now, the link goes.
+    assert_eq!(r.slot(NEWS_0945).handoff_to, None);
+    r.valid();
     println!("H on 10:00 (voicing, Viola; 09:45 hands off to it):");
     println!("  LOG: {}", r.said());
-    println!("  day file: 10:00 speaker = buster, speaker_pinned = true");
+    println!("  day file: 10:00 speaker = buster, speaker_pinned = true; 09:45 handoff_to dropped");
+    println!("  contracts/validate.py on the day file: ok");
     let s = r.screen(170, 60);
     println!(
         "  10:00 row: {}",
@@ -366,6 +408,45 @@ fn h_on_a_written_slot_rewrites_it_and_its_hand_off_source() {
 }
 
 #[test]
+fn h_on_a_hand_off_source_drops_the_link_when_both_ends_share_a_speaker() {
+    // 09:45 (Buster) hands off to 10:00 (Viola): H on 09:45 makes it
+    // Viola too, so the hand-off goes; the file still passes the contract
+    // and the rows no longer draw the arrows.
+    let mut r = rig("h-source", t(9, 40), |_| {});
+    r.valid();
+    r.h_on(NEWS_0945);
+    let s = r.slot(NEWS_0945);
+    assert_eq!(s.speaker.as_deref(), Some("viola"));
+    assert_eq!(s.handoff_to, None);
+    assert_eq!(r.slot(TIME_1000).speaker.as_deref(), Some("viola"));
+    assert!(
+        r.said()
+            .ends_with("; no hand-off from 09:45 now (same speaker)"),
+        "{}",
+        r.said()
+    );
+    r.valid();
+    let screen = r.screen(170, 60);
+    assert!(
+        !row(&screen, "09:45").contains('→'),
+        "{}",
+        row(&screen, "09:45")
+    );
+    assert!(
+        !row(&screen, "10:00").contains('→'),
+        "{}",
+        row(&screen, "10:00")
+    );
+    // H again: Buster -> Viola, different speakers, but the link stays
+    // gone (the writer plans hand-offs; the player only drops them).
+    r.h_on(NEWS_0945);
+    assert_eq!(r.slot(NEWS_0945).speaker.as_deref(), Some("buster"));
+    assert_eq!(r.slot(NEWS_0945).handoff_to, None);
+    r.valid();
+    r.done();
+}
+
+#[test]
 fn h_on_a_duet_swaps_lead_and_cohost() {
     let mut r = rig("h-duet", t(10, 5), |_| {});
     r.h_on(RETRO);
@@ -377,6 +458,7 @@ fn h_on_a_duet_swaps_lead_and_cohost() {
         "Viola (with Buster) will read 17:30 (chosen by you)"
     );
     assert!(row(&r.screen(170, 60), "17:30").contains("•Vio+Bus"));
+    r.valid();
     r.done();
 }
 
@@ -404,6 +486,7 @@ fn h_on_a_locked_slot_asks_first() {
     r.key(KeyCode::Char('H'));
     assert_eq!(r.slot(TIME_1000).speaker.as_deref(), Some("buster"));
     assert_eq!(r.plans(2).len(), 2);
+    r.valid();
     r.done();
 }
 

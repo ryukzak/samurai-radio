@@ -878,12 +878,34 @@ impl Desk {
             s.cohost = cohost.clone();
             s.speaker_pinned = Some(true);
             s.updated_at = Some(utc);
+            // A hand-off goes to the other host (the contract): a link
+            // whose two ends now share a speaker is dropped, on either
+            // side, whatever its state: an aired source's file must pass
+            // too (the open neighbours are written again anyway).
+            let speaker_of = |d: &DayFile, x: &str| d.get(x).and_then(|x| x.speaker.clone());
+            let mut unlinked = vec![];
+            for i in 0..d.slots.len() {
+                let x = &d.slots[i];
+                let Some(target) = x.handoff_to.clone() else {
+                    continue;
+                };
+                if x.id != id && target != id {
+                    continue;
+                }
+                if x.speaker == speaker_of(d, &target) {
+                    let x = &mut d.slots[i];
+                    x.handoff_to = None;
+                    x.updated_at = Some(utc);
+                    unlinked.push(x.id.clone());
+                }
+            }
             out = Ok(Swap {
                 from,
                 to,
                 cohost,
                 regenerate: written,
                 neighbours,
+                unlinked,
             });
             true
         });
@@ -1050,6 +1072,9 @@ pub struct Swap {
     pub regenerate: bool,
     /// Hand-off neighbours with a script that names the old speaker.
     pub neighbours: Vec<String>,
+    /// Hand-off sources whose link was dropped: the swap gave both
+    /// ends the same speaker (a hand-off goes to the other host).
+    pub unlinked: Vec<String>,
 }
 
 /// The next slot that may still air: the first open one whose deadline

@@ -49,9 +49,11 @@ The screen commit (`79537c8`) adds:
 | Slot | What `H` does |
 |---|---|
 | Empty or planned | The next cast member takes the slot and it is pinned. A duet swaps lead and cohost. No writer runs. |
-| Written (writing, voicing or ready) | Swaps and pins, then runs `plan --slot ID --regenerate` for the slot and for its hand-off neighbours that have a script. The LOG says "Buster will read 10:00; rewriting 10:00 and 09:45". |
+| Written (writing, voicing or ready) | Swaps and pins, then runs `plan --slot ID --regenerate` for the slot and for its hand-off neighbours that have a script. The LOG says "Buster will read 10:00; rewriting 10:00 and 09:45; no hand-off from 09:45 now (same speaker)". |
 | Locked | Asks first: a second `H` swaps and rewrites; any other key keeps it. |
 | Aired, skipped or missed | Refused. |
+
+A hand-off always goes to the other host (contracts/validate.py rejects a same-speaker `handoff_to`). When a swap gives both ends of a hand-off the same speaker, `Desk::swap_speaker` clears `handoff_to` on the source, whichever end was swapped, and the LOG names it. A later swap back does not restore the link: the writer plans hand-offs, the player only drops them. Every `H` test now checks the day file against the cast rules in Rust and runs `contracts/validate.py` on it when python3 and jsonschema are installed.
 
 **Dangling take** (section 6.3)
 - `Ui::retake_dangling` runs every tick. It covers this case: a hand-off source was skipped or missed, and its target is voicing or ready, unlocked, and at least 3 minutes away.
@@ -99,10 +101,12 @@ NOW during the fx-014 duet at 0:17:
     JINGLE · RETRO · Buster Hale, with Viola · 0:17 / 0:25 ·…  █████░░░
    BUSTER & VIOLA · Well, Viola, that's the week! Twelve merges, a bran
 H on 10:00 (voicing, Viola; 09:45 hands off to it):
-  LOG: Buster will read 10:00; rewriting 10:00 and 09:45
+  LOG: Buster will read 10:00; rewriting 10:00 and 09:45; no hand-off from 09:45 now (same speaker)
+  day file: 10:00 speaker = buster, speaker_pinned = true; 09:45 handoff_to dropped
+  contracts/validate.py on the day file: ok
   the writer was asked: radio-writer plan --slot 20270111-0945-news --json-progress --regenerate
   the writer was asked: radio-writer plan --slot 20270111-1000-routine-time_check --json-progress --regenerate
-test result: ok. 16 passed; 0 failed
+test result: ok. 17 passed; 0 failed
 ```
 
 ## Decisions and notes
