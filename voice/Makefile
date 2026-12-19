@@ -2,7 +2,7 @@
 # SILENT=1 makes every demo decode audio through mpv --ao=null instead of playing it.
 BIN := ./target/release/radio-voice
 
-.PHONY: build test models-design models-base spike spike-design spike-blind \
+.PHONY: build test fmt clippy demo-cast-voice models-design models-base spike spike-design spike-blind \
         demo-v1 demo-v2c demo-v2d demo-v2e demo-r11 preview clean-spike \
         spike-female spike-female-2 spike-female-3 listen-female demo-vf
 
@@ -13,6 +13,18 @@ build:
 # absent). Release profile shares the build. Silent: nothing is played.
 test:
 	cargo test --release
+
+fmt:
+	cargo fmt --check
+
+clippy:
+	cargo clippy --release --all-targets -- -D warnings
+
+# C3: the cast. Renders a 3-line Buster/Viola dialogue, one jingle each and the fx-014 retro duet
+# (default cast, baked sound), prints speakers and line times, validates, saves the audio to
+# ~/.samurai-radio/cast-demo/ (OUT=...) and plays it (SILENT=1: mpv --ao=null).
+demo-cast-voice: build
+	scripts/demo_cast_voice.sh
 
 models-design:   # Qwen3-TTS 1.7B VoiceDesign + speech tokenizer, 4.52 GB
 	scripts/fetch_models.sh design

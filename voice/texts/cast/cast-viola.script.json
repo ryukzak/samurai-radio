@@ -1,0 +1,20 @@
+{
+  "v": 1,
+  "priority": 40,
+  "created_at": "2026-12-19T20:00:00Z",
+  "expires_at": "2030-01-01T00:00:00Z",
+  "origin": "template",
+  "id": "cast-viola",
+  "kind": "routine",
+  "routine": "station_id",
+  "target_seconds": 10,
+  "text": "Good evening. This is Viola Brandt, keeping you company on Samurai Radio. Pour yourself something warm, and let's see what the night brings.",
+  "speaker": "viola",
+  "voice": "G",
+  "sources": [
+    {
+      "type": "station",
+      "title": "cast demo"
+    }
+  ]
+}
