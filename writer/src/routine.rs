@@ -165,7 +165,7 @@ pub fn station_id(g: &Gen, now: DateTime<Utc>) -> (Script, Byline) {
 
 // ---------------------------------------------------------------- time check
 
-const HOURS: [&str; 12] = [
+pub(crate) const HOURS: [&str; 12] = [
     "twelve", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
     "eleven",
 ];

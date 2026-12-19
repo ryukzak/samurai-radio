@@ -60,13 +60,27 @@ pub struct Slot {
     pub updated_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aired_at: Option<String>,
+    /// Programs (docs/rundown-design.md P5): the program and daypart the slot was made with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daypart: Option<String>,
+    /// meeting_before / meeting_after: their meeting block; held slots: the block holding them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_id: Option<String>,
+    /// Talk length: the writer's estimate, then the segment's real duration (player).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<f64>,
+    /// Fields this writer does not know (a newer contract): kept on every rewrite.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 pub fn ts(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-fn parse(t: &str) -> Option<DateTime<Utc>> {
+pub fn parse(t: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(t)
         .ok()
         .map(|d| d.with_timezone(&Utc))
@@ -98,6 +112,11 @@ impl Slot {
             anchor: None,
             updated_at: None,
             aired_at: None,
+            program: None,
+            daypart: None,
+            block_id: None,
+            seconds: None,
+            extra: Default::default(),
         }
     }
 
@@ -155,7 +174,113 @@ pub struct DayFile {
     pub rev: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock_hash: Option<String>,
+    /// The program on air (docs/rundown-design.md P5); absent = the [schedule] clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<DayProgram>,
+    /// Meeting and quiet blocks, sorted by `starts_at`, then id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<Block>,
     pub slots: Vec<Slot>,
+    /// Fields this writer does not know: kept on every rewrite.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// The day file's `program` (slots v1 `$defs/day_program`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DayProgram {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+    pub started_at: String,
+    pub ends_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_at: Option<String>,
+    pub started_by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    pub hash: String,
+    #[serde(default)]
+    pub dayparts: Vec<DayPart>,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DayPart {
+    pub name: String,
+    pub from: String,
+    pub to: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl DayProgram {
+    pub fn started(&self) -> Option<DateTime<Utc>> {
+        parse(&self.started_at)
+    }
+    pub fn ends(&self) -> Option<DateTime<Utc>> {
+        parse(&self.ends_at)
+    }
+    pub fn stopped(&self) -> Option<DateTime<Utc>> {
+        self.stopped_at.as_deref().and_then(parse)
+    }
+    /// Where it stops making jingles: `stopped_at`, else `ends_at`.
+    pub fn effective_end(&self) -> Option<DateTime<Utc>> {
+        match (self.stopped(), self.ends()) {
+            (Some(s), Some(e)) => Some(s.min(e)),
+            (s, e) => s.or(e),
+        }
+    }
+    /// On air at `t`: started, not stopped, not over.
+    pub fn on_air(&self, t: DateTime<Utc>) -> bool {
+        self.started().is_some_and(|s| s <= t) && self.effective_end().is_some_and(|e| t < e)
+    }
+}
+
+/// A meeting or quiet block (slots v1 `$defs/block`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Block {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub starts_at: String,
+    pub ends_at: String,
+    pub action: String,
+    pub state: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_hidden: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_uid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daypart: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Block {
+    pub fn start(&self) -> Option<DateTime<Utc>> {
+        parse(&self.starts_at)
+    }
+    pub fn end(&self) -> Option<DateTime<Utc>> {
+        parse(&self.ends_at)
+    }
+    /// Upcoming or active: it holds jingles.
+    pub fn live(&self) -> bool {
+        matches!(self.state.as_str(), "upcoming" | "active")
+    }
 }
 
 impl DayFile {
@@ -163,6 +288,12 @@ impl DayFile {
     pub fn sort(&mut self) {
         self.slots
             .sort_by(|a, b| a.at_utc().cmp(&b.at_utc()).then(a.id.cmp(&b.id)));
+        self.blocks
+            .sort_by(|a, b| a.start().cmp(&b.start()).then(a.id.cmp(&b.id)));
+    }
+
+    pub fn block(&self, id: &str) -> Option<&Block> {
+        self.blocks.iter().find(|b| b.id == id)
     }
 
     pub fn slot(&self, id: &str) -> Option<&Slot> {
@@ -296,6 +427,12 @@ pub fn update(
         let old = base.slots.iter().find(|b| b.id == s.id);
         if old.is_none_or(|o| o != s) && (old.is_some() || s.origin != "clock") {
             s.updated_at = Some(stamp.clone());
+        }
+    }
+    for b in day.blocks.iter_mut() {
+        let old = base.blocks.iter().find(|x| x.id == b.id);
+        if old.is_none_or(|o| o != b) {
+            b.updated_at = Some(stamp.clone());
         }
     }
     day.rev = before.as_ref().map(|b| b.rev).unwrap_or(0).max(day.rev) + 1;

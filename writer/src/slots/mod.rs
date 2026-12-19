@@ -8,11 +8,19 @@
 //! - [`plan`]: `radio-writer plan`: fill the slots due soon (policies, news rules, fold), write
 //!   their scripts for the voice.
 //! - [`oneoff`]: the writer's one-off hard slots (calendar reminders, breaking news).
+//! - [`program`]: programs (docs/rundown-design.md Part A): `[[program]]`, the presets,
+//!   resolving, dayparts, the expansion of a running program.
+//! - [`rundown`]: the pass that keeps a day in step with its program, the calendar (meeting
+//!   blocks, before / after jingles) and the talk cap; start and stop.
+//! - [`view`]: the rundown as text (`radio-writer program rundown`, the demo).
 
 pub mod clock;
 pub mod day;
 pub mod oneoff;
 pub mod plan;
+pub mod program;
+pub mod rundown;
+pub mod view;
 
 pub use clock::Schedule;
 pub use day::{DayFile, Slot};

@@ -13,6 +13,8 @@
 
 use super::clock::Schedule;
 use super::day::{self, DayFile, Flock, Slot};
+use super::program::{Programs, Running};
+use super::rundown::{self, MeetingEv};
 use crate::news::{self, Gen};
 use crate::sources::Item;
 use anyhow::{Context, Result};
@@ -176,10 +178,20 @@ pub fn run(home: &Path, opts: &Opts, sink: &mut dyn FnMut(&Value)) -> Result<Sum
     if live_other && !opts.dry_run {
         return Err(Busy.into());
     }
+    let programs = match Programs::load(home) {
+        Ok(p) => Some(p),
+        Err(e) => {
+            eprintln!("plan: [[program]]: {e:#}; programs are off until it is fixed");
+            None
+        }
+    };
     let mut p = Planner {
         home: home.to_path_buf(),
         opts,
         sched,
+        programs,
+        events: None,
+        cur_day: None,
         live_other,
         gen_cache: None,
         pool: None,
@@ -201,6 +213,13 @@ struct Planner<'a> {
     home: PathBuf,
     opts: &'a Opts,
     sched: Schedule,
+    /// The presets and the user's `[[program]]` tables (`None`: a bad table; programs off).
+    programs: Option<Programs>,
+    /// The calendar's meetings over the program's span, read once per run (`Some(None)`: read,
+    /// but the calendar could not be read).
+    events: Option<Option<Vec<MeetingEv>>>,
+    /// The day file the slot being written belongs to (the program routines read it).
+    cur_day: Option<DayFile>,
     /// A dry run while another plan runs: its planned/writing slots are live, not leftovers.
     live_other: bool,
     gen_cache: Option<Gen>,
@@ -332,12 +351,34 @@ impl Planner<'_> {
 
     /// Open the day (re-expand on a new clock, recover a dead run's leftovers); in a dry run
     /// all of it in memory.
-    fn open_day(&self, date: NaiveDate) -> Result<DayFile> {
+    fn open_day(&mut self, date: NaiveDate) -> Result<DayFile> {
         let now = self.now();
         let sched = self.sched.clone();
         let recover = !self.live_other;
+        let peek = day::read(&self.home, date)?;
+        self.load_events(peek.as_ref(), date);
+        let programs = self.programs.clone();
+        let events = self.events.clone().flatten();
+        let today = local_date(now) == date;
         let fix = |d: &mut DayFile| {
-            sched.reexpand(d, &Local, now);
+            match &programs {
+                Some(ps) => {
+                    if today && let Some(r) = rundown::auto_start(d, ps, now, &Local) {
+                        d.program = Some(r.day_program("auto"));
+                    }
+                    let ctx = rundown::Ctx {
+                        sched: &sched,
+                        programs: ps,
+                        tz: &Local,
+                        now,
+                        events: events.as_deref(),
+                    };
+                    rundown::refresh(d, &ctx);
+                }
+                None => {
+                    sched.reexpand(d, &Local, now);
+                }
+            }
             if recover {
                 for s in d.slots.iter_mut() {
                     if matches!(s.state.as_str(), day::PLANNED | day::WRITING) && !s.locked {
@@ -355,6 +396,78 @@ impl Planner<'_> {
             let (d, _) = day::update(&self.home, date, now, || sched.new_day(date, &Local), fix)?;
             Ok(d)
         }
+    }
+
+    /// The calendar's meetings over the span of the day's program (or the auto program about
+    /// to start), once per run; only when it plans meeting silences.
+    fn load_events(&mut self, peek: Option<&DayFile>, date: NaiveDate) {
+        if self.events.is_some() {
+            return;
+        }
+        let Some(ps) = &self.programs else { return };
+        let now = self.now();
+        let fresh;
+        let d = match peek {
+            Some(d) => d,
+            None => {
+                fresh = self.sched.new_day(date, &Local);
+                &fresh
+            }
+        };
+        let r =
+            rundown::running_of(d, ps, &Local).or_else(|| rundown::auto_start(d, ps, now, &Local));
+        let Some(r) = r else { return };
+        if r.prog.meetings != "silence" {
+            return;
+        }
+        let cfg = read_cfg(&self.home).calendar;
+        self.events = Some(rundown::read_meetings(
+            &cfg,
+            r.started_at - Duration::hours(1),
+            r.end(),
+        ));
+    }
+
+    /// The running program of a day file.
+    fn running(&self, d: &DayFile) -> Option<Running> {
+        rundown::running_of(d, self.programs.as_ref()?, &Local)
+    }
+
+    /// P6.4 at plan time: the hour of `slot` with its estimate added fits its cap, else the
+    /// lowest-priority talk is dropped (others are written to the day file at once). Returns
+    /// the skip for the slot itself when it is the one dropped.
+    fn talk_cap(&mut self, date: NaiveDate, slot: &Slot, d: &DayFile) -> Result<Option<String>> {
+        let Some(r) = self.running(d) else {
+            return Ok(None);
+        };
+        let Some(at) = slot.at_utc() else {
+            return Ok(None);
+        };
+        if slot.program.is_none() || !r.inside(at) {
+            return Ok(None);
+        }
+        let h = rundown::hour_of(&Local, at);
+        let mut probe = d.clone();
+        let dropped = rundown::fit_hour(&mut probe, &r, &Local, h, self.opts.now, Some(slot));
+        if dropped {
+            let cap = r.talk_cap_seconds(at);
+            let talk = rundown::hour_talk(d, &r, &Local, h);
+            return Ok(Some(format!(
+                "the hour has {}:{:02} of {}:{:02} talk",
+                talk as i64 / 60,
+                talk as i64 % 60,
+                cap as i64 / 60,
+                cap as i64 % 60
+            )));
+        }
+        if probe != *d && !self.opts.dry_run {
+            let slot = slot.clone();
+            let now = self.opts.now;
+            self.update(date, |dd| {
+                rundown::fit_hour(dd, &r, &Local, h, now, Some(&slot));
+            })?;
+        }
+        Ok(None)
     }
 
     fn is_candidate(&self, s: &Slot) -> bool {
@@ -387,8 +500,22 @@ impl Planner<'_> {
             if !self.opts.slots.is_empty() {
                 return self.opts.slots.contains(&s.id);
             }
-            s.at_utc()
-                .is_some_and(|a| a + s.window() >= now && a <= until)
+            s.at_utc().is_some_and(|a| {
+                // A meeting reminder written late (the meeting showed up, or the program
+                // started, less than its lead before the meeting) still airs until the
+                // meeting starts: the player airs a late hard slot at once.
+                let last = match s.routine.as_deref() {
+                    Some("meeting_before") => s
+                        .block_id
+                        .as_deref()
+                        .and_then(|b| d.block(b))
+                        .and_then(|b| b.start())
+                        .filter(|bs| *bs > a)
+                        .unwrap_or(a + s.window()),
+                    _ => a + s.window(),
+                };
+                last >= now && a <= until
+            })
         };
         let ids: Vec<String> = d
             .slots
@@ -434,13 +561,21 @@ impl Planner<'_> {
                 self.sum.unchanged += 1;
                 continue;
             }
-            let decision = match self.decide(&slot, &d) {
+            let mut decision = match self.decide(&slot, &d) {
                 Ok(x) => x,
                 Err(e) => Decision::Skip(
                     "failed",
                     Some(crate::util::truncate(&format!("{e:#}"), 300)),
                 ),
             };
+            if matches!(decision, Decision::Fill { .. })
+                && !self.opts.regenerate
+                && self.opts.slots.is_empty()
+                && let Some(note) = self.talk_cap(date, &slot, &d)?
+            {
+                decision = Decision::Skip("talk_cap", Some(note));
+            }
+            self.cur_day = Some(d.clone());
             match decision {
                 Decision::Wait(why) => {
                     self.sum.waiting += 1;
@@ -559,6 +694,47 @@ impl Planner<'_> {
                 Some("reminder slots come from the calendar; nothing to write".into()),
             ));
         }
+        match s.routine.as_deref() {
+            // The welcome back says what waited and the next news: decided close to the end.
+            Some("meeting_after")
+                if !asked && now < at - Duration::minutes(LATE_DECIDE_MINUTES) =>
+            {
+                return Ok(Decision::Wait(format!(
+                    "decides at {}",
+                    hm(at - Duration::minutes(LATE_DECIDE_MINUTES))
+                )));
+            }
+            Some("tease") => {
+                let items = self.tease_items(s, d);
+                if items.is_empty() {
+                    let decide = at - Duration::minutes(NEWS_DECIDE_MINUTES);
+                    if now < decide && !asked {
+                        return Ok(Decision::Wait(format!(
+                            "decides at {}: nothing later yet",
+                            hm(decide)
+                        )));
+                    }
+                    return Ok(Decision::Skip("nothing_new", Some("nothing later".into())));
+                }
+                return Ok(Decision::Fill {
+                    items: vec![],
+                    headline: crate::util::truncate(
+                        &format!(
+                            "later: {}",
+                            items
+                                .iter()
+                                .map(|l| format!("{} {}", l.what, l.at.format("%H:%M")))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                        160,
+                    ),
+                    note: None,
+                    weather_fp: None,
+                });
+            }
+            _ => {}
+        }
         let policy = s.policy();
         let late_kind = s.kind == "retro" || policy == "if_due";
         if late_kind && !asked && now < at - Duration::minutes(LATE_DECIDE_MINUTES) {
@@ -569,7 +745,8 @@ impl Planner<'_> {
         }
         match policy.as_str() {
             "if_news" => {
-                let (items, folded) = self.pool_for(d);
+                let max = self.max_items(s, d);
+                let (items, folded) = self.pool_for(d, max);
                 if items.is_empty() {
                     let decide = at - Duration::minutes(NEWS_DECIDE_MINUTES);
                     if now < decide && !asked {
@@ -621,6 +798,8 @@ impl Planner<'_> {
                     .filter(|x| {
                         x.routine.as_deref() == Some("weather")
                             && x.id != s.id
+                            // A program's first weather always fills.
+                            && (s.program.is_none() || x.program == s.program)
                             && matches!(x.state.as_str(), day::VOICING | day::READY | day::AIRED)
                             && x.at_utc() < s.at_utc()
                     })
@@ -653,7 +832,8 @@ impl Planner<'_> {
             items = crate::compose::pick(&cache, &s.source_ids).unwrap_or_default();
         }
         if items.is_empty() && s.policy() == "if_news" && s.brief.is_none() {
-            items = self.pool_for(d).0;
+            let max = self.max_items(s, d);
+            items = self.pool_for(d, max).0;
             if items.is_empty() {
                 return Ok(Decision::Skip(
                     "nothing_new",
@@ -690,6 +870,84 @@ impl Planner<'_> {
         })
     }
 
+    /// The news style of a program slot (`brief` / `roundup`), `None` outside a program.
+    fn news_style(&self, s: &Slot, d: &DayFile) -> Option<String> {
+        s.program.as_ref()?;
+        let r = self.running(d)?;
+        let at = s.at_utc()?;
+        r.inside(at).then(|| r.part_at(at).s.news_style.clone())
+    }
+
+    /// Stories in one news slot: brief 2, roundup 5, else [`MAX_ITEMS`].
+    fn max_items(&self, s: &Slot, d: &DayFile) -> usize {
+        match self.news_style(s, d).as_deref() {
+            Some("brief") => 2,
+            Some("roundup") => 5,
+            _ => MAX_ITEMS,
+        }
+    }
+
+    /// The talk estimate of a slot (P6.4).
+    fn estimate(&self, s: &Slot) -> f64 {
+        let style = self
+            .cur_day
+            .as_ref()
+            .and_then(|d| self.news_style(s, d))
+            .unwrap_or_else(|| "brief".into());
+        rundown::estimate(s, &style)
+    }
+
+    /// "What's on later" (P6.3): the live meetings and the notable slots (weather, retro) in
+    /// the next 3 hours after the tease, inside the program.
+    fn tease_items(&self, s: &Slot, d: &DayFile) -> Vec<crate::progwords::Later> {
+        use crate::progwords::Later;
+        let Some(at) = s.at_utc() else { return vec![] };
+        let until = at + Duration::hours(3);
+        let end = self.running(d).map(|r| r.end()).unwrap_or(until);
+        let until = until.min(end + Duration::minutes(1));
+        let local = |t: DateTime<Utc>| t.with_timezone(&Local).naive_local();
+        let mut v: Vec<(DateTime<Utc>, Later)> = vec![];
+        for b in d.blocks.iter().filter(|b| b.kind == "meeting" && b.live()) {
+            let Some(bs) = b.start() else { continue };
+            if bs > at && bs < until {
+                let what = match &b.title {
+                    Some(t) => format!("your {t}"),
+                    None => "a meeting".into(),
+                };
+                v.push((
+                    bs,
+                    Later {
+                        what,
+                        at: local(bs),
+                    },
+                ));
+            }
+        }
+        for x in &d.slots {
+            let Some(xa) = x.at_utc() else { continue };
+            if xa <= at || xa >= until || matches!(x.state.as_str(), "skipped" | "missed") {
+                continue;
+            }
+            let what = match (x.kind.as_str(), x.routine.as_deref()) {
+                ("routine", Some("weather")) => "the repo weather".to_string(),
+                ("retro", _) => format!(
+                    "the {} retro",
+                    x.label.as_deref().unwrap_or("end of day").replace(' ', "-")
+                ),
+                _ => continue,
+            };
+            v.push((
+                xa,
+                Later {
+                    what,
+                    at: local(xa),
+                },
+            ));
+        }
+        v.sort_by_key(|a| a.0);
+        v.into_iter().map(|(_, l)| l).take(4).collect()
+    }
+
     fn plain_headline(&self, s: &Slot) -> String {
         if let Some(b) = &s.brief {
             return crate::util::truncate(b, 160);
@@ -707,7 +965,7 @@ impl Planner<'_> {
     /// The pool for a news slot of day `d`: items not in any slot of the day that is
     /// planned..aired. Also the times of the skipped / missed slots whose items it takes (the
     /// fold).
-    fn pool_for(&mut self, d: &DayFile) -> (Vec<Item>, Vec<String>) {
+    fn pool_for(&mut self, d: &DayFile, max: usize) -> (Vec<Item>, Vec<String>) {
         let pool = self.pool().clone();
         let taken: BTreeSet<&str> = d
             .slots
@@ -718,7 +976,7 @@ impl Planner<'_> {
         let items: Vec<Item> = pool
             .into_iter()
             .filter(|i| !taken.contains(i.id.as_str()))
-            .take(MAX_ITEMS)
+            .take(max)
             .collect();
         let mut folded: Vec<String> = d
             .slots
@@ -928,6 +1186,7 @@ impl Planner<'_> {
         let regen = self.opts.regenerate;
         let srcs: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
         let was = slot.state.clone();
+        let est = self.estimate(slot);
         if !regen {
             // planned, then writing (two writes: a reader sees each step).
             let mut ok = false;
@@ -941,6 +1200,9 @@ impl Planner<'_> {
                     s.source_ids = srcs.clone();
                     s.headline = Some(headline.clone());
                     s.note = note.clone();
+                    if s.program.is_some() {
+                        s.seconds = Some(est);
+                    }
                     ok = true;
                 }
             })?;
@@ -1098,9 +1360,14 @@ impl Planner<'_> {
                 let b = brief.clone().unwrap_or_else(|| "station news".into());
                 return Ok(self.brief_words(&kind, None, &b, at));
             }
+            let target = match self.cur_day.as_ref().and_then(|d| self.news_style(slot, d)) {
+                Some(st) if st == "roundup" => 45.0,
+                Some(_) => 15.0,
+                None => target_news,
+            };
             let ask = crate::compose::Ask {
                 kind: Some(kind.clone()),
-                target_seconds: Some(target_news),
+                target_seconds: Some(target),
                 note: brief,
                 ..Default::default()
             };
@@ -1118,14 +1385,25 @@ impl Planner<'_> {
                 let repo = self
                     .retro_repo()
                     .context("no repo for the retro: add [[writer.repos]]")?;
+                let period = if slot.label.as_deref() == Some("end of week") {
+                    crate::retro::Period::Week
+                } else {
+                    crate::retro::Period::Day
+                };
                 let g = self.generator();
-                let (s, by, _) = crate::retro::retro(g, &repo, crate::retro::Period::Day, at)?;
+                let (s, by, _) = crate::retro::retro(g, &repo, period, at)?;
                 (s, by)
             }
             ("routine", Some("weather")) => {
                 let w = self.weather_now().map_err(anyhow::Error::msg)?;
                 let g = self.generator();
                 crate::weather::script(g, &w.ws, w.hours, w.from, at)
+            }
+            (
+                "routine",
+                Some(r @ ("sign_on" | "sign_off" | "tease" | "meeting_before" | "meeting_after")),
+            ) => {
+                return self.program_words(slot, r, at);
             }
             ("routine", Some(r)) => {
                 let which = match r {
@@ -1141,6 +1419,211 @@ impl Planner<'_> {
             (k, r) => anyhow::bail!("cannot write kind {k} routine {r:?}"),
         };
         Ok((serde_json::to_value(&s)?, by))
+    }
+
+    /// The program routines' words (docs/rundown-design.md P6.7, [`crate::progwords`]).
+    fn program_words(
+        &mut self,
+        slot: &Slot,
+        routine: &str,
+        at: DateTime<Utc>,
+    ) -> Result<(Value, news::Byline)> {
+        use crate::progwords as pw;
+        let d = self.cur_day.clone().context("no day file")?;
+        let r = self.running(&d);
+        let local = |t: DateTime<Utc>| t.with_timezone(&Local).naive_local();
+        let program = slot
+            .program
+            .clone()
+            .or_else(|| d.program.as_ref().map(|p| p.name.clone()))
+            .unwrap_or_else(|| "program".into());
+        let block = slot.block_id.as_deref().and_then(|b| d.block(b)).cloned();
+        let mut event = None;
+        let mut source = ("station", program.clone());
+        let (prompt, template, required, target, title): (
+            String,
+            String,
+            Vec<String>,
+            f64,
+            String,
+        ) = match routine {
+            "sign_on" => {
+                let end = r
+                    .as_ref()
+                    .map(|r| r.end())
+                    .unwrap_or(at + Duration::hours(12));
+                let meetings: Vec<pw::Meeting> = d
+                    .blocks
+                    .iter()
+                    .filter(|b| b.kind == "meeting" && b.live())
+                    .filter(|b| {
+                        b.start()
+                            .is_some_and(|s| s >= at - Duration::minutes(1) && s < end)
+                    })
+                    .map(|b| pw::Meeting {
+                        title: b.title.clone(),
+                        starts: local(b.start().unwrap_or(at)),
+                    })
+                    .collect();
+                if !meetings.is_empty() {
+                    source = ("calendar", format!("{program}: today's meetings"));
+                }
+                let w = pw::SignOn {
+                    id: &slot.id,
+                    program: &program,
+                    at: local(at),
+                    meetings,
+                };
+                (
+                    w.prompt(),
+                    w.template(),
+                    w.required(),
+                    pw::SIGN_ON_SECONDS,
+                    format!("Sign-on: {program}"),
+                )
+            }
+            "sign_off" => {
+                use chrono::Datelike;
+                let w = pw::SignOff {
+                    id: &slot.id,
+                    program: &program,
+                    weekday: local(at).weekday(),
+                    music_stops: r.as_ref().is_some_and(|r| r.prog.after_end == "stop"),
+                };
+                (
+                    w.prompt(),
+                    w.template(),
+                    vec![],
+                    pw::SIGN_OFF_SECONDS,
+                    format!("Sign-off: {program}"),
+                )
+            }
+            "tease" => {
+                let w = pw::Tease {
+                    id: &slot.id,
+                    items: self.tease_items(slot, &d),
+                };
+                (
+                    w.prompt(),
+                    w.template(),
+                    w.required(),
+                    pw::TEASE_SECONDS,
+                    "Coming up later".into(),
+                )
+            }
+            "meeting_before" => {
+                let b = block.clone().context("meeting_before without its block")?;
+                let (bs, be) = (b.start().unwrap_or(at), b.end().unwrap_or(at));
+                let place = self
+                    .events
+                    .clone()
+                    .flatten()
+                    .and_then(|ev| {
+                        ev.into_iter()
+                            .find(|e| Some(&e.uid) == b.event_uid.as_ref())
+                            .map(|e| e.place.spoken())
+                    })
+                    .unwrap_or_default();
+                // The real lead: a reminder written late says "in three minutes", not five.
+                let mins = ((bs - at.max(self.now())).num_seconds() as f64 / 60.0).round() as i64;
+                let fold = r
+                    .as_ref()
+                    .is_some_and(|r| r.prog.sign_off && be >= r.ends_at)
+                    .then(|| program.clone());
+                let w = pw::Before {
+                    id: &slot.id,
+                    title: b.title.clone(),
+                    when: crate::reminder::in_minutes(mins),
+                    starts: local(bs),
+                    place,
+                    sign_off: fold,
+                };
+                event = Some(
+                    json!({"starts_at": b.starts_at, "ends_at": b.ends_at, "uid": b.event_uid,
+                                        "title": b.title}),
+                );
+                source = (
+                    "calendar",
+                    b.title.clone().unwrap_or_else(|| "Calendar event".into()),
+                );
+                let t = format!("Reminder: {}", b.title.as_deref().unwrap_or("a meeting"));
+                (
+                    w.prompt(),
+                    w.template(),
+                    w.required(),
+                    pw::BEFORE_SECONDS,
+                    t,
+                )
+            }
+            _ => {
+                // meeting_after: what waited (hard jingles held by the silence), the next news.
+                let b = block.clone().context("meeting_after without its block")?;
+                let held: Vec<&Slot> = d
+                    .slots
+                    .iter()
+                    .filter(|x| {
+                        x.hardness == "hard" && x.origin != "reminder" && x.origin != "clock"
+                    })
+                    .filter(|x| {
+                        x.block_id
+                            .as_deref()
+                            .and_then(|b| d.block(b))
+                            .is_some_and(|b| b.kind == "meeting")
+                            && x.note.as_deref().is_some_and(|n| n.starts_with("held:"))
+                    })
+                    .filter(|x| !matches!(x.state.as_str(), "aired" | "skipped" | "missed"))
+                    .filter(|x| x.at_utc().is_some_and(|a| a <= at))
+                    .collect();
+                let next_news = d
+                    .slots
+                    .iter()
+                    .filter(|x| x.kind == "news" && x.origin == "clock")
+                    .filter(|x| !matches!(x.state.as_str(), "skipped" | "missed" | "aired"))
+                    .filter_map(|x| x.at_utc())
+                    .find(|a| *a > at)
+                    .map(local);
+                let w = pw::After {
+                    id: &slot.id,
+                    waited_merges: held.iter().filter(|x| x.origin == "merge").count(),
+                    waited_other: held.iter().filter(|x| x.origin != "merge").count(),
+                    next_news,
+                };
+                event = Some(
+                    json!({"starts_at": b.starts_at, "ends_at": b.ends_at, "uid": b.event_uid}),
+                );
+                source = ("calendar", "Welcome back".into());
+                (
+                    w.prompt(),
+                    w.template(),
+                    w.required(),
+                    pw::AFTER_SECONDS,
+                    "Welcome back".into(),
+                )
+            }
+        };
+        let req: Vec<&str> = required.iter().map(String::as_str).collect();
+        let g = self.generator();
+        let w = g.text(&prompt, target, template, None, &req);
+        let priority = if routine.starts_with("meeting") {
+            crate::reminder::PRIORITY_REMINDER
+        } else {
+            crate::compose::priority_of("routine")
+        };
+        let mut v = json!({
+            "v": 1, "id": "slot", "kind": "routine", "routine": routine,
+            "priority": priority,
+            "created_at": day::ts(at), "expires_at": day::ts(at + Duration::hours(12)),
+            "target_seconds": target, "text": news::no_flash(w.text.clone()),
+            "sources": [{"type": source.0, "title": source.1}],
+            "title": title,
+        });
+        if let Some(mut e) = event {
+            if let Some(o) = e.as_object_mut() {
+                o.retain(|_, x| !x.is_null());
+            }
+            v["event"] = e;
+        }
+        Ok((v, w.byline()))
     }
 
     /// A user slot's brief, said by the announcer (the brief itself is the template).

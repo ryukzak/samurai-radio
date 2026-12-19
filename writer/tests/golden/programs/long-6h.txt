@@ -1,0 +1,31 @@
+started 6h 09:00-15:00 (manual)
+
+RUNDOWN · Mon 14 Dec · 6h 09:00–15:00 · talk cap 4 min/h · MANUAL
+ON AIR: 6h · until 15:00
+  ▲───────────────────────────────────────────────────────────────────────
+  09          10          11          12          13          14
+
+  09:00  sign-on              empty
+  09:05  weather              empty
+  09:15  news                 empty
+  09:45  news                 empty
+  10:00  station id + time    empty
+  10:15  news                 empty
+  10:45  news                 empty
+  11:00  station id + time    empty
+  11:05  weather              empty
+  11:15  news                 empty
+  11:30  what's on later      empty
+  11:45  news                 empty
+  12:00  station id + time    empty
+  12:15  news                 empty
+  12:45  news                 empty
+  13:00  station id + time    empty
+  13:05  weather              empty
+  13:15  news                 empty
+  13:45  news                 empty
+  14:00  station id + time    empty
+  14:15  news                 empty
+  14:45  news                 empty
+  14:45  retro (end of day)   empty
+  15:00  sign-off             empty
