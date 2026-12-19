@@ -28,6 +28,7 @@ pub mod schedule;
 pub mod segments;
 pub mod settings;
 pub mod settings_view;
+pub mod slots;
 pub mod state;
 pub mod station;
 pub mod status;

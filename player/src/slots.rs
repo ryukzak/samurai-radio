@@ -1,0 +1,757 @@
+//! The program clock and the day's slots (contracts/slots.v1.schema.json,
+//! docs/slots-design.md). The [schedule] table of config.toml is the
+//! template ([`clock`]); each local day it is expanded into
+//! `$RADIO_HOME/state/slots-YYYY-MM-DD.json` ([`store`]), which the writer
+//! fills and the player airs. Both programs write that file, so every
+//! write is a locked read-modify-write ([`store::update`]).
+//!
+//! This module has no station and no screen: the station's driver
+//! (`station/slotting.rs`) decides what airs, the SCHEDULE panel draws
+//! [`DayFile`]s, and the UI's slot keys call the [`Desk`] edits here.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use chrono::{DateTime, Local, NaiveDate, TimeDelta, Utc};
+use serde::{Deserialize, Serialize};
+
+pub mod clock;
+pub mod migrate;
+pub mod rules;
+pub mod store;
+
+pub use clock::ClockConfig;
+
+/// The slot's state (who moves it: docs/slots-design.md section 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SlotState {
+    Empty,
+    Planned,
+    Writing,
+    Voicing,
+    Ready,
+    Aired,
+    Skipped,
+    Missed,
+}
+
+impl SlotState {
+    /// The row's glyph: ✓ aired, ● ready, ◐ writing/voicing, ○ planned,
+    /// · empty, – skipped, ✗ missed.
+    pub fn glyph(self) -> &'static str {
+        match self {
+            SlotState::Aired => "✓",
+            SlotState::Ready => "●",
+            SlotState::Writing | SlotState::Voicing => "◐",
+            SlotState::Planned => "○",
+            SlotState::Empty => "·",
+            SlotState::Skipped => "–",
+            SlotState::Missed => "✗",
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            SlotState::Empty => "empty",
+            SlotState::Planned => "planned",
+            SlotState::Writing => "writing",
+            SlotState::Voicing => "voicing",
+            SlotState::Ready => "ready",
+            SlotState::Aired => "aired",
+            SlotState::Skipped => "skipped",
+            SlotState::Missed => "missed",
+        }
+    }
+
+    /// Done with: it will not air any more.
+    pub fn closed(self) -> bool {
+        matches!(
+            self,
+            SlotState::Aired | SlotState::Skipped | SlotState::Missed
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Hardness {
+    Soft,
+    Hard,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Policy {
+    Always,
+    IfNews,
+    IfDue,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    Clock,
+    Reminder,
+    Merge,
+    Breaking,
+    User,
+    Migrated,
+}
+
+impl Origin {
+    pub fn word(self) -> &'static str {
+        match self {
+            Origin::Clock => "clock",
+            Origin::Reminder => "reminder",
+            Origin::Merge => "merge",
+            Origin::Breaking => "breaking",
+            Origin::User => "user",
+            Origin::Migrated => "migrated",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    NothingNew,
+    NothingChanged,
+    NewsGap,
+    NewsCap,
+    User,
+    Folded,
+    Late,
+    Failed,
+    Expired,
+    Superseded,
+    OffHours,
+}
+
+impl Reason {
+    pub fn text(self) -> &'static str {
+        match self {
+            Reason::NothingNew => "nothing new",
+            Reason::NothingChanged => "nothing changed",
+            Reason::NewsGap => "news gap",
+            Reason::NewsCap => "news cap",
+            Reason::User => "by you",
+            Reason::Folded => "folded",
+            Reason::Late => "late",
+            Reason::Failed => "failed",
+            Reason::Expired => "expired",
+            Reason::Superseded => "superseded",
+            Reason::OffHours => "off hours",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnchorKind {
+    AfterTrack,
+    BeforeEpisode,
+}
+
+/// A user slot tied to a track boundary.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Anchor {
+    #[serde(rename = "type")]
+    pub kind: AnchorKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// RFC 3339 in UTC, to the second ("2026-12-18T12:00:00Z").
+pub mod utc_secs {
+    use chrono::{DateTime, SecondsFormat, Utc};
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn text(t: &DateTime<Utc>) -> String {
+        t.to_rfc3339_opts(SecondsFormat::Secs, true)
+    }
+
+    pub fn serialize<S: Serializer>(t: &DateTime<Utc>, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&text(t))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<DateTime<Utc>, D::Error> {
+        let s = String::deserialize(d)?;
+        DateTime::parse_from_rfc3339(&s)
+            .map(|t| t.with_timezone(&Utc))
+            .map_err(serde::de::Error::custom)
+    }
+
+    pub mod opt {
+        use super::*;
+
+        pub fn serialize<S: Serializer>(
+            t: &Option<DateTime<Utc>>,
+            s: S,
+        ) -> Result<S::Ok, S::Error> {
+            match t {
+                Some(t) => s.serialize_str(&text(t)),
+                None => s.serialize_none(),
+            }
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>>(
+            d: D,
+        ) -> Result<Option<DateTime<Utc>>, D::Error> {
+            let s = Option::<String>::deserialize(d)?;
+            s.map(|s| {
+                DateTime::parse_from_rfc3339(&s)
+                    .map(|t| t.with_timezone(&Utc))
+                    .map_err(serde::de::Error::custom)
+            })
+            .transpose()
+        }
+    }
+}
+
+/// One planned airing (slot v1). Field order follows the schema.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Slot {
+    pub id: String,
+    #[serde(with = "utc_secs")]
+    pub at: DateTime<Utc>,
+    /// routine | news | breaking | retro.
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routine: Option<String>,
+    pub hardness: Hardness,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_minutes: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<Policy>,
+    pub origin: Origin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    pub state: SlotState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub segment_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headline: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<String>,
+    pub locked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Reason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub source_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_uid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<Anchor>,
+    #[serde(
+        default,
+        with = "utc_secs::opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub updated_at: Option<DateTime<Utc>>,
+    #[serde(
+        default,
+        with = "utc_secs::opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub aired_at: Option<DateTime<Utc>>,
+}
+
+/// A soft slot's window when the file has none.
+pub const DEFAULT_WINDOW: u32 = 15;
+/// A hard slot whose time passed this long ago without airing is missed
+/// (merge news excepted: it always airs).
+pub const HARD_GRACE: TimeDelta = TimeDelta::minutes(30);
+
+impl Slot {
+    /// A new slot, empty, unlocked.
+    pub fn new(
+        id: String,
+        at: DateTime<Utc>,
+        kind: &str,
+        hardness: Hardness,
+        origin: Origin,
+    ) -> Self {
+        Self {
+            id,
+            at,
+            kind: kind.into(),
+            routine: None,
+            hardness,
+            window_minutes: None,
+            policy: None,
+            origin,
+            label: None,
+            state: SlotState::Empty,
+            script_id: None,
+            segment_id: None,
+            headline: None,
+            brief: None,
+            locked: false,
+            reason: None,
+            note: None,
+            source_ids: vec![],
+            event_uid: None,
+            anchor: None,
+            updated_at: None,
+            aired_at: None,
+        }
+    }
+
+    pub fn window(&self) -> TimeDelta {
+        TimeDelta::minutes(i64::from(self.window_minutes.unwrap_or(DEFAULT_WINDOW)))
+    }
+
+    pub fn hard(&self) -> bool {
+        self.hardness == Hardness::Hard
+    }
+
+    /// The last moment it may still go on air.
+    pub fn deadline(&self) -> DateTime<Utc> {
+        match (self.hardness, self.origin) {
+            _ if self.anchor.is_some() => DateTime::<Utc>::MAX_UTC,
+            (Hardness::Hard, Origin::Merge) => DateTime::<Utc>::MAX_UTC,
+            (Hardness::Hard, _) => self.at + HARD_GRACE,
+            (Hardness::Soft, _) => self.at + self.window(),
+        }
+    }
+
+    /// News for the news rules: kind news, not breaking.
+    pub fn counts_as_news(&self) -> bool {
+        self.kind == "news" && self.origin != Origin::Breaking
+    }
+
+    /// "NEWS", "ROUTINE·time_check", "RETRO", "BREAKING".
+    pub fn badge(&self) -> String {
+        let k = self.kind.to_uppercase();
+        match &self.routine {
+            Some(r) => format!("{k}·{r}"),
+            None => k,
+        }
+    }
+
+    /// What the row says after the badge: the headline, a label, the
+    /// reason.
+    pub fn summary(&self) -> String {
+        if let Some(r) = self.reason
+            && self.state.closed()
+        {
+            let mut s = format!("{}: {}", self.state.word(), r.text());
+            if let Some(n) = &self.note {
+                s.push_str(&format!(" ({n})"));
+            }
+            return s;
+        }
+        let what = self
+            .headline
+            .clone()
+            .or_else(|| self.label.clone())
+            .or_else(|| self.brief.clone())
+            .unwrap_or_default();
+        if what.is_empty() {
+            self.state.word().to_string()
+        } else {
+            format!("{} · {what}", self.state.word())
+        }
+    }
+}
+
+/// `state/slots-YYYY-MM-DD.json` (day_file v1).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DayFile {
+    pub v: u32,
+    pub date: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tz: Option<String>,
+    pub rev: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock_hash: Option<String>,
+    pub slots: Vec<Slot>,
+}
+
+impl DayFile {
+    pub fn get(&self, id: &str) -> Option<&Slot> {
+        self.slots.iter().find(|s| s.id == id)
+    }
+
+    pub fn get_mut(&mut self, id: &str) -> Option<&mut Slot> {
+        self.slots.iter_mut().find(|s| s.id == id)
+    }
+
+    /// Sorted by `at`, then id (the contract's order).
+    pub fn sort(&mut self) {
+        self.slots
+            .sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.id.cmp(&b.id)));
+    }
+
+    /// A one-off slot id that is free: `<YYYYMMDD-HHMM>-<origin>-<key>`,
+    /// with `-2`, `-3` if taken.
+    pub fn free_id(&self, at: DateTime<Utc>, origin: &str, key: &str) -> String {
+        let stamp = at.with_timezone(&Local).format("%Y%m%d-%H%M");
+        let base = format!("{stamp}-{origin}-{}", clean_key(key));
+        let mut id = base.clone();
+        let mut n = 2;
+        while self.get(&id).is_some() {
+            id = format!("{base}-{n}");
+            n += 1;
+        }
+        id
+    }
+
+    /// The next free user number (`...-user-<n>`).
+    pub fn next_user_n(&self) -> u32 {
+        self.slots
+            .iter()
+            .filter_map(|s| s.id.rsplit_once("-user-").and_then(|(_, n)| n.parse().ok()))
+            .max()
+            .unwrap_or(0)
+            + 1
+    }
+}
+
+/// Only `[A-Za-z0-9_]` (slot id parts).
+pub fn clean_key(key: &str) -> String {
+    let k: String = key
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if k.is_empty() { "x".into() } else { k }
+}
+
+/// The local date of a moment.
+pub fn local_date(t: DateTime<Utc>) -> NaiveDate {
+    t.with_timezone(&Local).date_naive()
+}
+
+/// The player's view of the day file: the config, the file as last read,
+/// and what the station armed for it. Every change goes through
+/// [`Desk::edit`] (the locked read-modify-write).
+#[derive(Debug)]
+pub struct Desk {
+    /// `$RADIO_HOME/state`.
+    pub dir: PathBuf,
+    pub config: ClockConfig,
+    /// Today's file as last read (None until the first refresh).
+    pub day: Option<DayFile>,
+    pub path: PathBuf,
+    seen: Option<(SystemTime, u64)>,
+    /// Schedule entry n -> the slot it airs (armed by the station).
+    pub links: HashMap<u64, String>,
+    /// Slots the user asked to air now (exempt from the news rules and the
+    /// mode): they air as soon as they are ready.
+    pub air_soon: HashSet<String>,
+    /// The last read or write error, for the LOG.
+    pub error: Option<String>,
+}
+
+impl Desk {
+    pub fn new(dir: PathBuf, config: ClockConfig) -> Self {
+        Self {
+            dir,
+            config,
+            day: None,
+            path: PathBuf::new(),
+            seen: None,
+            links: HashMap::new(),
+            air_soon: HashSet::new(),
+            error: None,
+        }
+    }
+
+    /// `$RADIO_HOME/state` with the [schedule] table of config.toml.
+    pub fn default_desk() -> Self {
+        let config = ClockConfig::load(&crate::config::path());
+        Self::new(crate::home::radio_home().join("state"), config)
+    }
+
+    /// The day file for this local date.
+    pub fn path_for(&self, date: NaiveDate) -> PathBuf {
+        store::path(&self.dir, date)
+    }
+
+    /// Reads the file for `utc`'s local date when it changed (making it
+    /// from the clock when it is missing). True when the day changed.
+    pub fn refresh(&mut self, utc: DateTime<Utc>) -> bool {
+        let date = local_date(utc);
+        let path = self.path_for(date);
+        if path != self.path {
+            self.path = path.clone();
+            self.seen = None;
+            self.day = None;
+        }
+        if !path.exists() {
+            let config = self.config.clone();
+            match store::update(&path, || config.expand(date), |_| false) {
+                Ok(day) => {
+                    self.day = Some(day);
+                    self.seen = stamp(&path);
+                    self.error = None;
+                    return true;
+                }
+                Err(e) => {
+                    self.error = Some(format!("{e:#}"));
+                    return false;
+                }
+            }
+        }
+        let now_seen = stamp(&path);
+        if now_seen.is_some() && now_seen == self.seen && self.day.is_some() {
+            return false;
+        }
+        match store::read(&path) {
+            Ok(Some(day)) => {
+                let changed = self.day.as_ref() != Some(&day);
+                self.day = Some(day);
+                self.seen = now_seen;
+                self.error = None;
+                changed
+            }
+            Ok(None) => false,
+            Err(e) => {
+                self.error = Some(format!("{e:#}"));
+                false
+            }
+        }
+    }
+
+    /// A locked read-modify-write of today's file: `f` changes the day and
+    /// says whether it did. The cached day is the result.
+    pub fn edit(&mut self, f: impl FnOnce(&mut DayFile) -> bool) -> bool {
+        if self.path.as_os_str().is_empty() {
+            return false;
+        }
+        let date = self
+            .day
+            .as_ref()
+            .and_then(|d| NaiveDate::parse_from_str(&d.date, "%Y-%m-%d").ok())
+            .unwrap_or_else(|| Local::now().date_naive());
+        let config = self.config.clone();
+        let mut changed = false;
+        match store::update(
+            &self.path,
+            || config.expand(date),
+            |d| {
+                changed = f(d);
+                changed
+            },
+        ) {
+            Ok(day) => {
+                self.day = Some(day);
+                self.seen = stamp(&self.path);
+                self.error = None;
+            }
+            Err(e) => self.error = Some(format!("{e:#}")),
+        }
+        changed
+    }
+
+    pub fn slot(&self, id: &str) -> Option<&Slot> {
+        self.day.as_ref()?.get(id)
+    }
+
+    pub fn slots(&self) -> &[Slot] {
+        self.day.as_ref().map(|d| d.slots.as_slice()).unwrap_or(&[])
+    }
+
+    /// The schedule entry armed for this slot, if any.
+    pub fn entry_of(&self, id: &str) -> Option<u64> {
+        self.links
+            .iter()
+            .find(|(_, s)| s.as_str() == id)
+            .map(|(n, _)| *n)
+    }
+
+    /// L: lock / unlock. Returns the new value.
+    pub fn toggle_lock(&mut self, id: &str, utc: DateTime<Utc>) -> Option<bool> {
+        let mut to = None;
+        self.edit(|d| {
+            let Some(s) = d.get_mut(id) else { return false };
+            s.locked = !s.locked;
+            s.updated_at = Some(utc);
+            to = Some(s.locked);
+            true
+        });
+        to
+    }
+
+    /// X: skip (reason user) / un-skip (back to what it was: ready when
+    /// its segment is known, else empty). A user or migrated slot is
+    /// deleted instead. Returns what happened.
+    pub fn skip(&mut self, id: &str, utc: DateTime<Utc>) -> Option<&'static str> {
+        let mut did = None;
+        self.edit(|d| {
+            let Some(i) = d.slots.iter().position(|s| s.id == id) else {
+                return false;
+            };
+            let s = &mut d.slots[i];
+            if matches!(s.origin, Origin::User | Origin::Migrated) && s.state != SlotState::Aired {
+                d.slots.remove(i);
+                did = Some("deleted");
+                return true;
+            }
+            match s.state {
+                SlotState::Aired => return false,
+                SlotState::Skipped if s.reason == Some(Reason::User) => {
+                    s.state = if s.segment_id.is_some() {
+                        SlotState::Ready
+                    } else if s.script_id.is_some() {
+                        SlotState::Voicing
+                    } else {
+                        SlotState::Empty
+                    };
+                    s.reason = None;
+                    s.note = None;
+                    did = Some("un-skipped");
+                }
+                _ => {
+                    s.state = SlotState::Skipped;
+                    s.reason = Some(Reason::User);
+                    s.note = None;
+                    did = Some("skipped");
+                }
+            }
+            s.updated_at = Some(utc);
+            true
+        });
+        did
+    }
+
+    /// m: moves the slot by `minutes` (its id stays).
+    pub fn move_by(&mut self, id: &str, minutes: i64, utc: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        self.set_at(id, None, minutes, utc)
+    }
+
+    /// Sets the slot's time (`to`, else its time + `minutes`); a slot
+    /// that was missed for lateness and now lies ahead can air again.
+    pub fn set_at(
+        &mut self,
+        id: &str,
+        to: Option<DateTime<Utc>>,
+        minutes: i64,
+        utc: DateTime<Utc>,
+    ) -> Option<DateTime<Utc>> {
+        let mut at = None;
+        self.edit(|d| {
+            let Some(s) = d.get_mut(id) else { return false };
+            if s.state == SlotState::Aired {
+                return false;
+            }
+            s.at = to.unwrap_or(s.at + TimeDelta::minutes(minutes));
+            if s.state == SlotState::Missed && s.reason == Some(Reason::Late) && s.deadline() > utc
+            {
+                s.state = if s.segment_id.is_some() {
+                    SlotState::Ready
+                } else if s.script_id.is_some() {
+                    SlotState::Voicing
+                } else {
+                    SlotState::Empty
+                };
+                s.reason = None;
+            }
+            s.updated_at = Some(utc);
+            at = Some(s.at);
+            d.sort();
+            true
+        });
+        at
+    }
+
+    /// a: a one-off user slot. `segment` puts a voiced jingle in it (ready,
+    /// locked); else the writer fills it (from `brief`, if any).
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_user(
+        &mut self,
+        at: DateTime<Utc>,
+        kind: &str,
+        routine: Option<&str>,
+        hardness: Hardness,
+        brief: Option<&str>,
+        jingle: Option<(&str, Option<&str>, &str)>,
+        utc: DateTime<Utc>,
+    ) -> Option<String> {
+        let mut made = None;
+        self.edit(|d| {
+            let n = d.next_user_n();
+            let id = d.free_id(at, "user", &n.to_string());
+            let mut s = Slot::new(id.clone(), at, kind, hardness, Origin::User);
+            s.routine = routine.map(str::to_string);
+            if hardness == Hardness::Soft {
+                s.window_minutes = Some(DEFAULT_WINDOW);
+            }
+            s.policy = Some(Policy::Always);
+            s.brief = brief.map(str::to_string);
+            if let Some((segment, script, title)) = jingle {
+                s.segment_id = Some(segment.to_string());
+                s.script_id = script.map(str::to_string);
+                s.headline = Some(cut(title, 160));
+                s.state = SlotState::Ready;
+                s.locked = true;
+            }
+            s.updated_at = Some(utc);
+            d.slots.push(s);
+            d.sort();
+            made = Some(id);
+            true
+        });
+        made
+    }
+
+    /// Back to empty so the writer fills it again (fill now on a skipped
+    /// or missed slot).
+    pub fn reopen(&mut self, id: &str, utc: DateTime<Utc>) -> bool {
+        self.edit(|d| {
+            let Some(s) = d.get_mut(id) else { return false };
+            if !matches!(s.state, SlotState::Skipped | SlotState::Missed) {
+                return false;
+            }
+            s.state = SlotState::Empty;
+            s.reason = None;
+            s.note = None;
+            s.script_id = None;
+            s.segment_id = None;
+            s.updated_at = Some(utc);
+            true
+        })
+    }
+
+    /// e: the user edits the slot's text: it is theirs now.
+    pub fn lock(&mut self, id: &str, utc: DateTime<Utc>) -> bool {
+        self.edit(|d| {
+            let Some(s) = d.get_mut(id) else { return false };
+            if s.locked {
+                return false;
+            }
+            s.locked = true;
+            s.updated_at = Some(utc);
+            true
+        })
+    }
+}
+
+/// At most `n` characters.
+pub fn cut(text: &str, n: usize) -> String {
+    text.chars().take(n).collect()
+}
+
+fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+#[cfg(test)]
+pub(crate) mod tests;
