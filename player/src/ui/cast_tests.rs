@@ -256,6 +256,14 @@ fn the_rundown_shows_speakers_hand_offs_pins_and_duets() {
     let mut r = rig("snap", t(10, 5), |_| {});
     let s = r.screen(170, 60);
     golden("ui-cast-170x60", &s);
+    // `make demo-cast-player` shows the header and the RUNDOWN panel.
+    println!("{}", s.lines().nth(1).unwrap_or_default());
+    for l in s
+        .lines()
+        .filter(|l| l.starts_with('┏') || l.starts_with('┃'))
+    {
+        println!("{}", l.split('│').next().unwrap_or(l));
+    }
     // The header: the program, the daypart, its hosts (alternate).
     assert!(
         s.contains("ON AIR: Workday · Morning show (Buster & Viola) · until 12:30"),
@@ -331,8 +339,24 @@ fn h_on_a_written_slot_rewrites_it_and_its_hand_off_source() {
         r.said(),
         "Buster will read 10:00; rewriting 10:00 and 09:45"
     );
+    println!("H on 10:00 (voicing, Viola; 09:45 hands off to it):");
+    println!("  LOG: {}", r.said());
+    println!("  day file: 10:00 speaker = buster, speaker_pinned = true");
+    let s = r.screen(170, 60);
+    println!(
+        "  10:00 row: {}",
+        row(&s, "10:00")
+            .split("┃│")
+            .next()
+            .unwrap_or_default()
+            .trim_matches('┃')
+    );
+    let plans = r.plans(2);
+    for p in &plans {
+        println!("  the writer was asked: radio-writer {p}");
+    }
     assert_eq!(
-        r.plans(2),
+        plans,
         vec![
             format!("plan --slot {NEWS_0945} --json-progress --regenerate"),
             format!("plan --slot {TIME_1000} --json-progress --regenerate"),
@@ -440,7 +464,14 @@ fn now_names_the_speaker_and_follows_a_duets_line_times() {
     )
     .unwrap();
     let mut at = |pos: f64| {
-        crate::studio_view::tests::put_on_air(&mut r.ui.station, "retro", None, "x", pos, 25.1);
+        crate::studio_view::tests::put_on_air(
+            &mut r.ui.station,
+            "retro",
+            None,
+            &seg.transcript,
+            pos,
+            25.1,
+        );
         if let crate::station::Air::Airing { item, .. } = &mut r.ui.station.air {
             item.ready.as_mut().unwrap().segment = seg.clone();
         }
@@ -472,6 +503,13 @@ fn now_names_the_speaker_and_follows_a_duets_line_times() {
         s.contains("JINGLE · RETRO · Buster Hale, with Viola · 0:17 / 0:25"),
         "{s}"
     );
+    println!("NOW during the fx-014 duet at 0:17:");
+    for l in s
+        .lines()
+        .filter(|l| l.contains("JINGLE ·") || l.contains("BUSTER &"))
+    {
+        println!("  {}", l.split('│').nth(1).unwrap_or(l).trim_end());
+    }
     // A single-voice segment: just the name.
     let one: crate::segments::Segment = serde_json::from_slice(
         &std::fs::read(pending("segments/fx-013-handoff-news.segment.json")).unwrap(),

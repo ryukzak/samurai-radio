@@ -1,10 +1,26 @@
 # Samurai Radio, track 1: the player.
 CARGO ?= cargo
 
-.PHONY: demo-programs-player demo-programs-tui demo-placeholder demo-slots-player demo-slots-tui build test demo-r6 demo-r7 demo-r8 demo-r9 demo-roll demo-pfx demo-pfx-headless demo-p2-headless demo-p3-headless demo-p3b-headless demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
+.PHONY: demo-cast-player demo-programs-player demo-programs-tui demo-placeholder demo-slots-player demo-slots-tui build test demo-r6 demo-r7 demo-r8 demo-r9 demo-roll demo-pfx demo-pfx-headless demo-p2-headless demo-p3-headless demo-p3b-headless demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
 
 build:
 	$(CARGO) build --release
+
+# C4 cast in the player (docs/cast-design.md 9): the contract's pending cast
+# day (Mon 2027-01-11, Workday by_daypart, 10:05) drawn at 170x60: speaker
+# chips (tentative dim, hand-off arrows, the pin, duets), the header's hosts;
+# NOW during the fx-014 duet; H on 10:00 rewrites it and 09:45 (a stand-in
+# writer records the plan commands); then every cast test. Silent, offline
+# (~15 s).
+demo-cast-player:
+	@echo "== the RUNDOWN with speakers (cast fixture day, 10:05)"
+	@$(CARGO) test --locked -q --lib ui::cast_tests::the_rundown_shows -- --nocapture 2>&1 | grep -E "^(║|┏|┃)"
+	@echo "== NOW: who speaks follows the duet's line times"
+	@$(CARGO) test --locked -q --lib ui::cast_tests::now_names -- --nocapture 2>&1 | grep -E "^(NOW|  )"
+	@echo "== H: swap the speaker of 10:00"
+	@$(CARGO) test --locked -q --lib ui::cast_tests::h_on_a_written -- --nocapture 2>&1 | grep -E "^(H on|  )"
+	@echo "== every cast test (H on each slot state, the dangling take, the picker's hosts, strict readers)"
+	@$(CARGO) test --locked -q --lib cast -- --test-threads=4 2>&1 | grep "test result"
 
 # Unit tests (RSS fixture, decoder, list/seek/volume rules, state file, TUI
 # screens at 80 and 170 columns, settings form, segment spool, station,
