@@ -692,7 +692,7 @@ mod tests {
         );
         assert_eq!(
             comment_for(&by("voice")),
-            "# Station voice: Which station reference to clone: B (station voice), D (alternative), or any other station-<NAME> pair in voice/ref/ (B / D, default \"B\")."
+            "# Station voice: Which station reference to clone: B (station voice), G (second station voice, female), D (alternative), or any other station-<NAME> pair in voice/ref/ (B / D / G, default \"B\")."
         );
         assert!(comment_for(&by("stings")).ends_with("(default true)."));
     }

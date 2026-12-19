@@ -5,7 +5,7 @@
 use std::path::Path;
 
 /// Shipped voices, used when the reference folder cannot be read (so the descriptor stays valid).
-pub const FALLBACK: &[&str] = &["B", "D"];
+pub const FALLBACK: &[&str] = &["B", "D", "G"];
 
 /// The default station voice.
 pub const DEFAULT: &str = "B";
@@ -87,7 +87,10 @@ mod tests {
     fn shipped_refs_are_found() {
         let found = scan(&Path::new(env!("CARGO_MANIFEST_DIR")).join("ref"));
         assert_eq!(found[0], DEFAULT);
-        assert!(found.iter().any(|v| v == "D"), "{found:?}");
+        assert!(
+            found.iter().any(|v| v == "D") && found.iter().any(|v| v == "G"),
+            "{found:?}"
+        );
     }
 
     #[test]
