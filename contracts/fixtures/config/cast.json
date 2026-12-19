@@ -1,0 +1,39 @@
+{
+  "speakers": [
+    {
+      "id": "buster",
+      "name": "Buster Hale",
+      "call": "Buster",
+      "names": {
+        "ru": "Бастер Хейл"
+      },
+      "voice": "B",
+      "gender": "male",
+      "style": "Excited, high-energy newsreel barker; quick patter, big exclamations, loves a drumroll.",
+      "speed": 1.08
+    },
+    {
+      "id": "viola",
+      "name": "Viola Brandt",
+      "call": "Viola",
+      "names": {
+        "ru": "Виола Брандт"
+      },
+      "voice": "G",
+      "gender": "female",
+      "style": "Warm, husky late-evening voice with dry humor; teases Buster gently, never shouts.",
+      "speed": 1.0
+    }
+  ],
+  "hosts": "alternate",
+  "host": "buster",
+  "duets": [
+    "sign_on",
+    "sign_off",
+    "retro",
+    "roundup"
+  ],
+  "handoff": true,
+  "handoff_max_gap_minutes": 20,
+  "handoff_max_per_hour": 2
+}
