@@ -210,7 +210,7 @@ pub fn descriptor_entries() -> Vec<Value> {
     let g = "Words";
     vec![
         json!({ "key": "llm.backend", "label": "Words by", "group": g, "type": "choice", "default": "claude",
-            "choices": BACKENDS, "live": false, "help": "Who writes the words: claude = the signed-in Claude Code CLI; local = a model on this Mac (dev only, see writer/scripts/fetch_llm.sh); template = the built-in templates (no model, no network). Set here, it wins over the old use_claude switch." }),
+            "choices": BACKENDS, "live": false, "help": "Who writes the words: claude = the signed-in Claude Code CLI; local = a model on this Mac (get it: radio-writer models download); template = the built-in templates (no model, no network). Set here, it wins over the old use_claude switch." }),
         json!({ "key": "llm.fallback", "label": "Then try", "group": g, "type": "text", "default": "",
             "live": false, "help": "Comma separated backends tried in order when the first one fails (an error, a timeout, an unusable reply), e.g. claude. The templates come last anyway. Empty = straight to the templates." }),
         json!({ "key": "llm.model", "label": "Local model", "group": g, "type": "text", "default": d.model,

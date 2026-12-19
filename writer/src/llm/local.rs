@@ -1,7 +1,7 @@
 //! L1/L2: the `local` backend, a model on this Mac (mistral.rs, GGUF on Metal).
 //!
 //! - **Which model:** `[writer.llm] model`: empty or a known name = a file in
-//!   `$RADIO_HOME/models/llm/` (downloaded by `scripts/fetch_llm.sh`); a path to a `.gguf` = that
+//!   `$RADIO_HOME/models/llm/` (downloaded by `radio-writer models download`); a path to a `.gguf` = that
 //!   file. The model directory follows `$RADIO_HOME` (not `--home`): models are big and shared.
 //! - **In a short-lived child process (L2):** the writer runs `radio-writer llm-serve`, which
 //!   loads the model on its first request and exits after `idle_unload_secs` without one (0:
@@ -30,10 +30,13 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+/// Whether this build has the local model (feature `local-llm` on macOS).
+pub const BUILT: bool = imp::BUILT;
+
 /// The recommended model (L2 eval: Qwen3-4B passes the pass bar, 1.7B does not).
 pub const DEFAULT_MODEL: &str = "qwen3-4b";
 
-/// Known model names and their files in `$RADIO_HOME/models/llm/` (`scripts/fetch_llm.sh NAME`).
+/// Known model names and their files in `$RADIO_HOME/models/llm/` (`radio-writer models download NAME`).
 pub const MODELS: &[(&str, &str)] = &[
     ("qwen3-1.7b", "Qwen3-1.7B-Q8_0.gguf"),
     ("qwen3-4b", "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"),
@@ -609,7 +612,7 @@ mod imp {
     ) -> Result<(Arc<Model>, Arc<tokio::runtime::Runtime>)> {
         if !path.is_file() {
             bail!(
-                "the local model file is missing: {} (run writer/scripts/fetch_llm.sh)",
+                "the local model file is missing: {} (run: radio-writer models download)",
                 path.display()
             );
         }

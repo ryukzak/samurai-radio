@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use chrono::Utc;
-use clap::Args;
+use clap::{Args, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Args)]
@@ -106,4 +106,146 @@ pub fn eval_cmd(f: EvalFlags) -> Result<()> {
         json.display()
     );
     Ok(())
+}
+
+#[derive(Subcommand)]
+pub enum ModelsCmd {
+    /// Each known model: size, pinned source, present, sha256 (from the stamp; `verify` hashes).
+    List,
+    /// Hash the model files now (all present ones, or NAME).
+    Verify { name: Option<String> },
+    /// Download NAME (qwen3-4b, qwen3-1.7b) at its pinned revision and check its sha256.
+    Download { name: String },
+}
+
+/// `radio-writer models`.
+pub fn models_cmd(c: Option<ModelsCmd>) -> Result<()> {
+    use radio_writer::llm::models;
+    let dir = models::dir();
+    match c.unwrap_or(ModelsCmd::List) {
+        ModelsCmd::List => {
+            println!(
+                "models in {} (disk free {}):",
+                radio_writer::cfgfile::tilde(&dir),
+                models::gib(models::free_bytes(&dir).unwrap_or(0))
+            );
+            for p in models::PINS {
+                println!(
+                    "  {:<11} {:<28} {}\n              {}; {}",
+                    p.name,
+                    models::state(p, false).describe(),
+                    p.note,
+                    p.size_line(),
+                    p.file
+                );
+            }
+            Ok(())
+        }
+        ModelsCmd::Verify { name } => {
+            let mut bad = false;
+            for p in models::PINS.iter().filter(|p| {
+                name.as_deref()
+                    .is_none_or(|n| p.name.eq_ignore_ascii_case(n))
+            }) {
+                let s = models::state(p, true);
+                if s == models::State::Missing && name.is_none() {
+                    continue;
+                }
+                bad |= !s.ok();
+                println!("{:<11} {}", p.name, s.describe());
+            }
+            if bad {
+                anyhow::bail!("a model file is not the pinned one");
+            }
+            Ok(())
+        }
+        ModelsCmd::Download { name } => {
+            let p = models::pin(&name).with_context(|| {
+                let known: Vec<&str> = models::PINS.iter().map(|p| p.name).collect();
+                format!("unknown model {name:?}: want one of {}", known.join(", "))
+            })?;
+            models::download(p, &dir, &mut |l| println!("{l}"))?;
+            Ok(())
+        }
+    }
+}
+
+/// `radio-writer doctor`: one line per thing the writer needs.
+pub fn doctor(home: &std::path::Path) -> Result<()> {
+    let mut bad = false;
+    let mut line = |ok: bool, what: &str, text: &str| {
+        println!(
+            "  {:<5} {:<14} {}",
+            if ok { "ok" } else { "FAIL" },
+            what,
+            text
+        );
+        bad |= !ok;
+    };
+    println!("radio-writer {} doctor", env!("CARGO_PKG_VERSION"));
+    let cfg_path = radio_writer::cfgfile::path(home);
+    let s = match radio_writer::cfgfile::load(home) {
+        Ok(l) => {
+            line(true, "config", &radio_writer::cfgfile::tilde(&cfg_path));
+            l.cfg.settings
+        }
+        Err(e) => {
+            line(false, "config", &format!("{}: {e:#}", cfg_path.display()));
+            radio_writer::settings::load(home)
+        }
+    };
+    let backend = s.backend();
+    let chain: Vec<&str> = std::iter::once(backend.as_str())
+        .chain(s.llm.fallback.iter().map(|b| b.as_str()))
+        .collect();
+    line(
+        true,
+        "words by",
+        &format!("{} (then the templates)", chain.join(", ")),
+    );
+    let claude_used = chain.contains(&"claude");
+    let bin = std::env::var("RADIO_WRITER_CLAUDE").unwrap_or_else(|_| "claude".into());
+    let found = which(&bin);
+    line(
+        found.is_some() || !claude_used,
+        "claude",
+        &match (&found, claude_used) {
+            (Some(p), _) => format!("{} (must be signed in)", p.display()),
+            (None, true) => format!("{bin} not found: the words fall back"),
+            (None, false) => format!("{bin} not found (not used)"),
+        },
+    );
+    let (ok, t) = radio_writer::llm::models::doctor_line(&s.llm, backend, true);
+    line(ok, "local model", &t);
+    match std::fs::read_to_string(radio_writer::status::status_path(home))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+    {
+        Some(v) => line(
+            true,
+            "watch",
+            &format!(
+                "{} {}",
+                v["state"].as_str().unwrap_or("?"),
+                radio_writer::util::truncate(v["message"].as_str().unwrap_or(""), 80)
+            ),
+        ),
+        None => line(true, "watch", "no status yet (not started)"),
+    }
+    if bad {
+        anyhow::bail!("doctor found a problem");
+    }
+    Ok(())
+}
+
+fn which(bin: &str) -> Option<PathBuf> {
+    if bin.contains('/') {
+        let p = PathBuf::from(bin);
+        return p.exists().then_some(p);
+    }
+    std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|d| d.join(bin))
+            .find(|p| p.is_file())
+    })
 }

@@ -11,6 +11,7 @@
 
 pub mod config;
 pub mod local;
+pub mod models;
 
 pub use config::{Backend, LlmCfg};
 pub use local::Local;

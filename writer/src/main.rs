@@ -104,8 +104,18 @@ enum Cmd {
     /// and without ru/es phrases, polish), each run --seeds times, judged by the station's own
     /// checks (sanitize, meta talk, required strings, headline, phrase, lost facts), with latency
     /// and memory. Writes a markdown report and prints the summary. Needs the models
-    /// (scripts/fetch_llm.sh) and, for claude, the signed-in CLI. The default backend is untouched.
+    /// (radio-writer models download) and, for claude, the signed-in CLI. The default backend is untouched.
     Eval(cmd::llm::EvalFlags),
+    /// L3: the local writer models in $RADIO_HOME/models/llm: list (size, present, sha256),
+    /// `verify [NAME]` (hash now), `download NAME` (pinned revision, size line, refuses to leave
+    /// under 12 GB free, resumes, checks sha256 before moving into place).
+    Models {
+        #[command(subcommand)]
+        cmd: Option<cmd::llm::ModelsCmd>,
+    },
+    /// L3: is the writer ready: config, words backend, claude CLI, the local model (present,
+    /// sha256), the watch worker's status. One line each; exit 1 when something needed is missing.
+    Doctor,
     /// (Internal) the local model's process, started by the writer: one JSON request per stdin
     /// line, one JSON answer per stdout line; exits after --idle-secs without a request.
     #[command(hide = true)]
@@ -224,6 +234,8 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Preview(f) => cmd::collectors::preview(home, f),
         Cmd::DumpFixtures(f) => cmd::collectors::dump_fixtures(home, f),
         Cmd::Eval(f) => cmd::llm::eval_cmd(f),
+        Cmd::Models { cmd: c } => cmd::llm::models_cmd(c),
+        Cmd::Doctor => cmd::llm::doctor(home),
         Cmd::LlmServe { idle_secs } => cmd::llm::llm_serve(idle_secs),
     }
 }
