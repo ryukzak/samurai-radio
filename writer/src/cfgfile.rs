@@ -787,8 +787,12 @@ fn unique_tmp(p: &Path) -> PathBuf {
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
+    // SystemTime has only microsecond resolution on macOS, so threads of one
+    // process could get the same name; a per-process counter keeps them apart.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let k = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut s = p.as_os_str().to_owned();
-    s.push(format!(".{}.{n}.tmp", std::process::id()));
+    s.push(format!(".{}.{n}.{k}.tmp", std::process::id()));
     PathBuf::from(s)
 }
 
