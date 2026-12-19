@@ -1056,7 +1056,11 @@
             "done",
             "cancelled"
           ],
-          "description": "upcoming → active (the player, at starts_at) → done (the player, at ends_at). cancelled: the event moved or was deleted (writer), or the user cancelled the silence (player)."
+          "description": "upcoming → active (the player, at starts_at) → done (the player, at ends_at). cancelled: the event moved, was declined or deleted (writer), or the user cancelled the silence (player, locked). The writer's calendar sync changes only upcoming, unlocked blocks."
+        },
+        "locked": {
+          "type": "boolean",
+          "description": "true: the user changed the block in the TUI (end now, extend, cancel the silence); the writer's calendar sync no longer changes its times or state. Absent = false."
         },
         "title": {
           "type": "string",

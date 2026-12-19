@@ -9,12 +9,13 @@
 - `settings.v1.schema.json` — `<binary> settings --schema` descriptor
 - `restart.v1.schema.json` — station supervisor → player, `control/restart.json`
 - `station.v1.schema.json` — station supervisor (player reads), `state/station.json`
-- `slots.v1.schema.json` — program clock: `config.toml` [schedule] + day file `state/slots-YYYY-MM-DD.json` (writer and player, locked read-modify-write)
+- `slots.v1.schema.json` — program clock and programs (the RUNDOWN): `config.toml` [schedule] and [[program]] + day file `state/slots-YYYY-MM-DD.json` (writer and player, locked read-modify-write)
 
 `fixtures/` holds samples for standalone tests. `fx-004-expired` has `expires_at` in the past and
 must never air. Fixture audio is placeholder macOS `say` output, not the station voice.
 
-Validate: `python3 contracts/validate.py [DIR ...]` (needs `jsonschema`).
+Validate: `python3 contracts/validate.py [DIR ...]` (needs `jsonschema`). Self-test of the validator (broken
+fixture copies must fail): `python3 contracts/selftest.py`.
 A contract change needs the user's approval and bumps `v` (additive changes the user approved keep v1).
 
 ## Atomic writes (all tracks)
@@ -200,7 +201,7 @@ segment reuses the fx-011 placeholder audio).
 `slots.v1.schema.json`. The station runs on a program clock instead of a free timeline: a template of
 slots in `config.toml` [schedule], expanded per day into `$RADIO_HOME/state/slots-YYYY-MM-DD.json` (local
 date), which the writer fills ahead of time and the player airs. Approved by the user (2026-12-19, "replace
-timeline by schedule with slots for jingles"). Design, CLI, TUI and test plan: `docs/slots-design.md`.
+timeline by schedule with slots for jingles"). Design, CLI, TUI and test plan: `docs/rundown-design.md` (Part B; it was `docs/slots-design.md`).
 
 **Config** (`$defs/clock_config`, the [schedule] table; absent = the default clock below):
 
@@ -281,3 +282,45 @@ Fixtures: `fixtures/config/schedule.clock.json` (the default clock as JSON) and 
 (the same as TOML; checked when Python has `tomllib`/`tomli`), `fixtures/state/slots-2026-12-18.json` (an
 excerpt of a day: every state, every origin, a locked edit, a migrated anchor). `validate.py` also checks that
 a day file's `date` matches its name, ids are unique and dated that day, and slots are sorted.
+
+## Programs (rundown, v1 additive)
+
+Approved by the user (2026-12-19: "RUNDOWN - nice for me. Let's design presets (2, 4, 6 hour programs, and
+working day program)", then: Workday 09:00-18:00 with a quiet lunch, a talk cap of 3-5 min/hour, meetings from
+the calendar planned as silence with an announcement 5 minutes before and a "nice to see you again" after).
+Additive to `slots.v1.schema.json`; design, generation rules, TUI and test plan: `docs/rundown-design.md` Part A.
+
+**Config**: `[[program]]` tables in `config.toml` (`$defs/program`, `$defs/programs_config`): `name`, `preset`
+(focus-2h | half-day-4h | long-6h | workday), `auto`, `start` (now | HH:MM), `length` | `end`, `days`, `mode`,
+`sign_on`, `sign_off`, `news_every` (0 | 15 | 30 | 60) or `news_at`, `news_style` (brief | roundup),
+`top_of_hour`, `weather_every` or `weather_at`, `tease_at`, `end_with` (none | day_retro | week_retro_fri),
+`end_with_at`, `after_end` (music | stop), `talk_cap_min_per_hour` (default 4), `merge_news`, `meetings`
+(silence | remind | ignore), `meeting_before_minutes` (5), `meeting_after`, `meeting_fade_seconds`,
+`meeting_join_gap_minutes`, `hosts`, `host`, `quiet` ([{from, to, label}]), `[[program.daypart]]` (name, from,
+to, quiet, retro_at, + the per-part settings). Times: "HH:MM" local, "+H:MM" from the start, "-H:MM" before
+the end. The four presets: `fixtures/config/programs.toml` (= `programs.json`); a user override example:
+`fixtures/config/programs.user.toml`.
+
+**Day file**: optional `program` (the one on air: name, preset, started_at, ends_at, stopped_at, started_by,
+mode, hash, resolved dayparts) and `blocks[]` (meeting: planned silence, from the calendar, with `event_uid`
+and the title only when it may be read; quiet: music only). Slots gain `program`, `daypart`, `block_id`,
+`seconds`. Routines gain `sign_on`, `sign_off`, `tease`, `meeting_before`, `meeting_after` (also in script v1
+and segment v1); meeting_before / meeting_after are hard `reminder`-origin slots tied to their block, and the
+meeting_before keeps the calendar reminder's slot id. Reasons gain `meeting`, `quiet`, `talk_cap`.
+
+**Ownership**: the writer makes meeting blocks and their before/after slots from the calendar and changes only
+`upcoming`, unlocked blocks; the player moves blocks upcoming → active → done and applies the user's end now /
+extend / cancel (`locked`). Program start / stop: the Programs picker (player); auto start: whoever is first
+(same expansion).
+
+**Rollout**: today's player rejects unknown day-file fields and reasons, and today's writer drops unknown
+fields when it rewrites the file, so the writer and player milestones must accept and keep `program`,
+`blocks` and the new slot fields before anything writes them. Nothing writes them until a program is started.
+The voice parses the five new routines as unknown (voices the script, does not copy `routine` to the segment)
+until it learns them.
+
+Fixtures: `fixtures/state/slots-2027-01-08.json` (a Friday Workday at 14:12 inside a meeting: quiet lunch done,
+an active meeting holding a merge news, a hidden-title meeting later, a cancelled one, a talk_cap skip).
+`validate.py` also checks: blocks sorted / unique / dated / not ending before they start, `block_id`, `daypart`
+and `program` of slots exist in the file, dayparts in order; in config: unique names, at most one `auto`,
+`auto` needs an HH:MM start, length or end present, dayparts in order.

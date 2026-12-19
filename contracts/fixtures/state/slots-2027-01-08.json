@@ -9,7 +9,7 @@
     "preset": "workday",
     "started_at": "2027-01-08T08:00:00Z",
     "ends_at": "2027-01-08T17:00:00Z",
-    "started_by": "auto",
+    "started_by": "user",
     "mode": "manual",
     "hash": "4f0c9d22",
     "dayparts": [
