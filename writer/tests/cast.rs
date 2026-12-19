@@ -644,6 +644,52 @@ fn one_speaker_no_duets_no_handoffs() {
     validate(&[h.join("state"), h.join("scripts")]);
 }
 
+/// Scripts written outside `plan` (the intro, the desk, the watch) get the speaker the rundown
+/// gives their time.
+#[test]
+fn every_spool_script_gets_a_speaker() {
+    let h = home("intro", true);
+    morning(&h, 15);
+    let out = ok(&mut rw(
+        &h,
+        &[
+            "intro",
+            "--offline",
+            "--out-dir",
+            h.join("scripts").to_str().unwrap(),
+        ],
+    ));
+    let p = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .last()
+        .unwrap()
+        .trim()
+        .to_string();
+    let sc: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+    assert!(
+        matches!(sc["speaker"].as_str(), Some("buster" | "viola")),
+        "{sc}"
+    );
+    assert_eq!(
+        sc["voice"],
+        if sc["speaker"] == "buster" { "B" } else { "G" }
+    );
+    // Elsewhere than a spool's scripts/ (a test dir): written as before.
+    let other = h.join("elsewhere");
+    let out = ok(&mut rw(
+        &h,
+        &["intro", "--offline", "--out-dir", other.to_str().unwrap()],
+    ));
+    let p = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .last()
+        .unwrap()
+        .trim()
+        .to_string();
+    assert!(!std::fs::read_to_string(&p).unwrap().contains("\"speaker\""));
+    validate(&[h.join("scripts")]);
+}
+
 /// Every new slot and program field survives a read-modify-write by this writer.
 #[test]
 fn the_fixture_day_file_survives_a_rewrite() {

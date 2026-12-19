@@ -137,6 +137,62 @@ pub fn assign(d: &mut DayFile, st: &Station, roundup: &dyn Fn(&Slot) -> bool) ->
     d.slots != before
 }
 
+/// Who reads a jingle that airs at `at` without a slot of its own yet (breaking news, a
+/// reminder, the watch's and the desk's scripts): the speaker the pass would give a talk slot
+/// there; no day file: the station host.
+pub fn speaker_at(home: &std::path::Path, st: &Station, at: DateTime<Utc>) -> Speaker {
+    let date = at.with_timezone(&chrono::Local).date_naive();
+    let Ok(Some(mut d)) = day::read(home, date) else {
+        return st.host().clone();
+    };
+    let mut probe = Slot::new("~probe".into(), at, "news", "breaking");
+    probe.policy = Some("always".into());
+    if d.program.as_ref().is_some_and(|p| p.on_air(at)) {
+        probe.program = d.program.as_ref().map(|p| p.name.clone());
+    }
+    d.slots.push(probe);
+    assign(&mut d, st, &|_| false);
+    d.slot("~probe")
+        .and_then(|s| s.speaker.as_deref())
+        .and_then(|id| st.speaker(id))
+        .unwrap_or(st.host())
+        .clone()
+}
+
+/// `[writer] cast_emit` of the home a scripts dir belongs to, and its cast.
+pub fn station_of_scripts_dir(dir: &std::path::Path) -> Option<(std::path::PathBuf, Station)> {
+    if dir.file_name()? != "scripts" {
+        return None;
+    }
+    let home = dir.parent()?.to_path_buf();
+    super::plan::read_cfg(&home)
+        .settings
+        .cast_emit
+        .then(|| (home.clone(), Station::load_or_default(&home)))
+}
+
+/// A script about to be written to `dir`, with `speaker` / `voice` added when the cast is on
+/// and it has none (`None`: write it as it is).
+pub fn stamp<T: serde::Serialize + ?Sized>(
+    dir: &std::path::Path,
+    s: &T,
+) -> Option<serde_json::Value> {
+    let (home, st) = station_of_scripts_dir(dir)?;
+    let mut v = serde_json::to_value(s).ok()?;
+    if v.get("speaker").is_some() || v.get("text").is_none() {
+        return None;
+    }
+    let at = v["air_hint"]["at"]
+        .as_str()
+        .or(v["created_at"].as_str())
+        .and_then(day::parse)
+        .unwrap_or_else(Utc::now);
+    let sp = speaker_at(&home, &st, at);
+    v["speaker"] = serde_json::json!(sp.id);
+    v["voice"] = serde_json::json!(sp.voice);
+    Some(v)
+}
+
 /// The next talk slot after `a` (time order), if any.
 pub fn next_talk<'a>(d: &'a DayFile, a: &Slot) -> Option<&'a Slot> {
     let at = a.at_utc()?;

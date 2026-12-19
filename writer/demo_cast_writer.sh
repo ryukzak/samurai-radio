@@ -129,7 +129,7 @@ f=$(ls -t "$H"/scripts/slot-20270111-1215-news-r*.script.json | head -1)
 python3 -c "import json,sys; s=json.load(open('$f')); print('    ', s['id'], 'speaker', s['speaker'], 'voice', s['voice'], 'replaces', s['replaces']); print('     text kept:', s['text'][:90])"
 if [ -n "$ONLINE" ]; then
 	echo
-	echo "== ONLINE: the real claude writes the 17:30 retro duet's neighbour, the 13:45 news (Viola) and the 18:00 sign-off duet"
+	echo "== ONLINE: the real signed-in claude writes the 18:00 sign-off duet (JSON lines, checked)"
 	unset RADIO_WRITER_CLAUDE
 	rw plan --no-refresh --slot 20270111-1800-routine-sign_off --now 2027-01-11T16:50:00Z 2>&1 | grep -E "voicing|skipped" | sed 's/^/    /'
 	f="$H/scripts/slot-20270111-1800-routine-sign_off.script.json"

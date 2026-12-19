@@ -27,7 +27,13 @@ fn one_off_id(at: DateTime<Utc>, origin: &str, key: &str) -> String {
 }
 
 /// Add (or refresh) the slot of a one-off: same id = the same slot, never a second one.
-fn put(home: &Path, slot: Slot, now: DateTime<Utc>) -> Result<String> {
+fn put(home: &Path, mut slot: Slot, now: DateTime<Utc>) -> Result<String> {
+    // Cast: the slot is read by its script's speaker (final: the script is written).
+    slot.speaker = slot.script_id.as_deref().and_then(|sid| {
+        let p = crate::compose::script_path(&home.join("scripts"), sid);
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
+        v["speaker"].as_str().map(String::from)
+    });
     let at = slot.at_utc().unwrap_or(now);
     let date = at.with_timezone(&Local).date_naive();
     let sched = Schedule::load(home).unwrap_or_default();
@@ -46,10 +52,12 @@ fn put(home: &Path, slot: Slot, now: DateTime<Utc>) -> Result<String> {
                 s.note = None;
                 s.script_id = slot.script_id.clone();
                 s.headline = slot.headline.clone();
+                s.speaker = slot.speaker.clone();
             }
             Some(s) if s.state == day::VOICING => {
                 s.script_id = slot.script_id.clone();
                 s.headline = slot.headline.clone();
+                s.speaker = slot.speaker.clone();
             }
             Some(_) => {}
             None => d.slots.push(slot),
