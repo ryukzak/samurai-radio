@@ -60,39 +60,9 @@ pub struct ReminderScript {
     pub origin: &'static str,
 }
 
-const NUMBERS: [&str; 20] = [
-    "zero",
-    "one",
-    "two",
-    "three",
-    "four",
-    "five",
-    "six",
-    "seven",
-    "eight",
-    "nine",
-    "ten",
-    "eleven",
-    "twelve",
-    "thirteen",
-    "fourteen",
-    "fifteen",
-    "sixteen",
-    "seventeen",
-    "eighteen",
-    "nineteen",
-];
-const TENS: [&str; 10] = [
-    "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
-];
-
+/// L3: one number-words helper for the writer ([`crate::numbers`]).
 fn number(n: u32) -> String {
-    match n {
-        0..=19 => NUMBERS[n as usize].into(),
-        20..=99 if n.is_multiple_of(10) => TENS[(n / 10) as usize].into(),
-        20..=99 => format!("{}-{}", TENS[(n / 10) as usize], NUMBERS[(n % 10) as usize]),
-        _ => n.to_string(),
-    }
+    crate::numbers::cardinal(n as u64)
 }
 
 /// "in five minutes", "in a quarter of an hour", "any moment now".

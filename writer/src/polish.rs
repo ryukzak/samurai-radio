@@ -321,6 +321,14 @@ pub fn polish_with(
         })?;
     crate::progress::stage("check", &format!("checking {name}'s reply"));
     let (text, mut notes, title) = parse_reply(&result)?;
+    // L3: numbers in words and single punctuation; the draft's names and links stay as written.
+    let keep = facts(&r.draft);
+    let keep: Vec<&str> = keep
+        .iter()
+        .map(String::as_str)
+        .filter(|f| !f.starts_with(|c: char| c.is_ascii_digit()))
+        .collect();
+    let text = crate::numbers::tidy_punct(&crate::numbers::spell_digits(&text, &keep));
     let title = title
         .or_else(|| crate::headline::from_text(&text))
         .unwrap_or_else(|| "Samurai Radio".into());
