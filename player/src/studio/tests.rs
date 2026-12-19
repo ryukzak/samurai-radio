@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use ratatui::crossterm::event::KeyCode;
 use serde_json::{Value, json};
 
 use super::*;
@@ -14,6 +15,7 @@ use crate::app::App;
 use crate::app::tests::episodes;
 use crate::mpv::Event;
 use crate::player_settings::{AirMode, PlayerSettings};
+use crate::schedule;
 use crate::segments::tests::{at, fixtures};
 use crate::settings::tests::temp_dir;
 use crate::station::Spool;
