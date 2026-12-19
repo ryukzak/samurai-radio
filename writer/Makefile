@@ -10,7 +10,7 @@ FIXTURE_REPOS := HealthSamurai/hyper-fhir-studio,HealthSamurai/aidbox-docs,Healt
 # worktree too).
 NEWS_REPO ?= $(abspath $(shell git rev-parse --path-format=absolute --git-common-dir)/..)
 
-.PHONY: build test demo-l0 demo-l1 demo-l3 llm-ab demo-llm-eval test-local demo-r4 demo-t3e demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b fixtures clean demo-cal demo-w3
+.PHONY: build test demo-slots-writer demo-l0 demo-l1 demo-l3 llm-ab demo-llm-eval test-local demo-r4 demo-t3e demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b fixtures clean demo-cal demo-w3
 build:
 	cargo build --release --quiet
 	@# CAL: bind the embedded Info.plist (calendar usage text) to an ad-hoc signature (macOS).
@@ -27,7 +27,8 @@ test: build
 	python3 ../contracts/validate.py target/test-watch
 	python3 ../contracts/validate.py target/test-t3/routine target/test-t3/retro target/test-t3b/weather-out
 	python3 ../contracts/validate.py target/test-t3c/singles/out target/test-t3c/roundup/out target/test-t3c/when/out
-	python3 ../contracts/validate.py target/test-cal/reminder/scripts target/test-cal/watch/scripts
+	python3 ../contracts/validate.py target/test-cal/reminder/scripts target/test-cal/watch/scripts target/test-cal/watch/state
+	for d in target/test-slots/*/; do python3 ../contracts/validate.py $$d/state $$d/scripts || exit 1; done
 	python3 ../contracts/validate.py target/test-t3d/config/scripts target/test-t3d/templates/singles target/test-t3d/templates/merged target/test-t3d/prompt/merged
 	python3 ../contracts/validate.py target/test-t3e/every/scripts target/test-t3e/every/merged target/test-t3e/claude/with-title/scripts target/test-t3e/claude/messy-title/scripts target/test-t3e/claude/no-title/scripts target/test-t3e/claude/plain-text/scripts
 	python3 ../contracts/validate.py target/test-w1/twice/scripts target/test-w1/fresh/scripts target/test-w1/fallback/scripts target/test-w1/settings/scripts
@@ -101,6 +102,13 @@ demo-t3e: build
 # the next meetings and one reminder script (words by claude; OFFLINE=1: templates). Throwaway
 # RADIO_HOME; never touches ~/.samurai-radio.
 REAL ?= 0
+# S2: `radio-writer plan` fills the day's program-clock slots (fake clock, the contract's inbox
+# fixture, template words, throwaway home): the plan before (dry run), the run, idempotent again,
+# a missed slot folding into the next news, lock + regenerate, the news gap after merge news,
+# validate.py. Silent, offline, ~5 s. CLAUDE=1: step 2 with words by the configured model.
+demo-slots-writer: build
+	./demo_slots_writer.sh $(abspath $(BIN)) $(CLAUDE)
+
 demo-cal: build
 	./demo_cal.sh $(abspath $(BIN)) $(REAL) $(OFFLINE)
 

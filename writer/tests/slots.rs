@@ -18,11 +18,13 @@ const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../contracts/fixtur
 fn home(name: &str) -> PathBuf {
     let h = out_dir("test-slots", name);
     std::fs::create_dir_all(h.join("inbox")).unwrap();
-    std::fs::copy(
-        Path::new(FIXTURES).join("inbox/items.json"),
-        h.join("inbox/items.json"),
-    )
-    .unwrap();
+    for f in ["items.json", "state.json"] {
+        std::fs::copy(
+            Path::new(FIXTURES).join("inbox").join(f),
+            h.join("inbox").join(f),
+        )
+        .unwrap();
+    }
     h
 }
 
@@ -168,7 +170,11 @@ fn fills_the_lead_window_and_is_idempotent() {
     let n = slot(&h, "20261218-1545-news");
     assert_eq!(n["state"], "voicing");
     assert_eq!(n["script_id"], "slot-20261218-1545-news");
-    assert_eq!(n["source_ids"].as_array().unwrap().len(), 3);
+    // The archived item (inbox/state.json) is never news.
+    assert_eq!(
+        n["source_ids"],
+        serde_json::json!(["ci:HealthSamurai/codegen:run:8812", "gh:HealthSamurai/codegen:pr:233"])
+    );
     let t = slot(&h, "20261218-1600-routine-time_check");
     assert_eq!(t["state"], "voicing");
     let ts: Value = serde_json::from_str(
