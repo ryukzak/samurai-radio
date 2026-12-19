@@ -157,20 +157,32 @@ pub fn run(home: &Path, opts: Opts) -> Result<()> {
                 "off"
             },
             next.priority,
-            c.voice,
+            match (&next.lines, &next.speaker) {
+                (Some(l), _) => format!("duet of {} lines", l.len()),
+                (None, Some(sp)) => format!("of speaker {sp}"),
+                (None, None) => c.voice.clone(),
+            },
             waiting
         ));
         let t = Instant::now();
         let result = render::render_script(&mut engine, &next, &c, &segments);
         let wall = t.elapsed().as_secs_f64();
         match result {
-            Ok(seg) => {
+            Ok(render::Rendered {
+                segment: seg,
+                notes,
+            }) => {
                 crate::log(&format!(
-                    "wrote {} ({:.1} s audio, {} LUFS, effect {}) in {wall:.1} s",
+                    "wrote {} ({:.1} s audio, {} LUFS, effect {}) in {wall:.1} s{}",
                     script::segment_path(&segments, &seg.id).display(),
                     seg.duration_seconds,
                     seg.loudness_lufs,
-                    seg.effect.as_deref().unwrap_or("none (baked)")
+                    seg.effect.as_deref().unwrap_or("none (baked)"),
+                    if notes.is_empty() {
+                        String::new()
+                    } else {
+                        format!("; note: {}", notes.join("; "))
+                    }
                 ));
                 failed.remove(&next.id);
                 status.update(|s| {

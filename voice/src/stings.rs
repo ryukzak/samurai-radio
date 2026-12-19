@@ -140,6 +140,12 @@ pub fn render_at(s: Sting, rate: u32, gain_db: f64) -> Vec<f32> {
     render(s, rate).into_iter().map(|x| x * g).collect()
 }
 
+/// Where the voice starts in `assemble`'s output, in samples.
+pub fn voice_offset(rate: u32, pre: Option<Sting>, intro_s: f64) -> usize {
+    silence(intro_s, rate).len()
+        + pre.map_or(0, |s| render(s, rate).len() + silence(GAP_S, rate).len())
+}
+
 /// Lay out a jingle: intro silence, [sting, gap], voice, [gap, sting], outro silence.
 /// Stings are played at `sting_gain_db` (see [`sting_gain_db`]).
 pub fn assemble(
