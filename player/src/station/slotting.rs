@@ -24,8 +24,11 @@ use chrono::TimeDelta;
 use super::*;
 use crate::schedule::When;
 use crate::slots::migrate::{self, jingle_for, segment_ref, slot_for_jingle};
+use crate::slots::program::{self, ModeName};
 use crate::slots::rules::{self, News};
 use crate::slots::{AnchorKind, Desk, Hardness, Origin, Reason, Slot, SlotState};
+
+use super::blocks;
 
 /// How long before a soft slot's window closes it stops waiting for a
 /// track end and airs over the music: room for the break-in to start
@@ -101,7 +104,7 @@ impl Station {
     }
 
     /// Once a second: read the day file, keep it true, arm what may air.
-    pub(super) fn slots_tick(&mut self, utc: DateTime<Utc>, out: &mut Vec<Out>) {
+    pub(super) fn slots_tick(&mut self, utc: DateTime<Utc>, now: Instant, out: &mut Vec<Out>) {
         let Some(mut desk) = self.slots.take() else {
             return;
         };
@@ -111,7 +114,16 @@ impl Station {
             .map(|s| (s.id.clone(), s.state))
             .collect();
         desk.refresh(utc);
+        if let Some(p) = desk.auto_start(utc) {
+            self.program_started(&p, out);
+        }
+        self.blocks_tick(&mut desk, utc, now, out);
         let list = jingles::list(&self.dirs);
+        let blocks_now = desk
+            .day
+            .as_ref()
+            .map(|d| d.blocks.clone())
+            .unwrap_or_default();
         let mut notes = vec![];
         self.adopt_rows(&mut desk, &list, utc, &mut notes);
         let on_air_entry = self.on_air().and_then(|i| i.entry);
@@ -141,6 +153,11 @@ impl Station {
                     {
                         s.state = SlotState::Ready;
                         s.segment_id = j.and_then(segment_ref);
+                        // Its real length, for the talk cap.
+                        s.seconds = j
+                            .and_then(|j| j.ready.as_ref())
+                            .map(|r| (r.segment.duration_seconds * 10.).round() / 10.)
+                            .or(s.seconds);
                     }
                     SlotState::Ready if !j.is_some_and(|j| j.voiced()) => {
                         // Edited (its old voice moved aside) or deleted.
@@ -165,9 +182,23 @@ impl Station {
                     && (s.hard()
                         || s.anchor.is_some()
                         || on_air_slot.as_deref() == Some(s.id.as_str()));
-                if !s.state.closed() && s.deadline() < utc && !held {
-                    s.state = SlotState::Missed;
-                    s.reason = Some(Reason::Late);
+                if !s.state.closed() && blocks::deadline(s, &blocks_now) < utc && !held {
+                    // A soft slot whose window ended inside a block was
+                    // held there, not missed.
+                    match blocks::soft_hold(s, &blocks_now) {
+                        Some(b) => {
+                            s.state = SlotState::Skipped;
+                            s.reason = Some(match b.kind {
+                                program::BlockKind::Meeting => Reason::Meeting,
+                                program::BlockKind::Quiet => Reason::Quiet,
+                            });
+                            s.block_id = Some(b.id.clone());
+                        }
+                        None => {
+                            s.state = SlotState::Missed;
+                            s.reason = Some(Reason::Late);
+                        }
+                    }
                 }
                 if s.state != was {
                     s.updated_at = Some(utc);
@@ -317,7 +348,11 @@ impl Station {
                 Some(s)
                     if s.state.closed()
                         || s.state != SlotState::Ready && !desk.air_soon.contains(&s.id)
-                        || !may_air(&s, auto, desk.air_soon.contains(&s.id)) =>
+                        || !may_air(&s, auto, desk.air_soon.contains(&s.id))
+                        || !desk.air_soon.contains(&s.id)
+                            && desk.day.as_ref().is_some_and(|d| {
+                                blocks::held(d, self.silence.as_ref(), &s, utc).is_some()
+                            }) =>
                 {
                     if s.state != SlotState::Aired {
                         self.schedule.remove(n);
@@ -364,9 +399,50 @@ impl Station {
             if !may_air(&s, auto, soon) {
                 continue;
             }
+            let day = desk.day.as_ref().expect("a day");
+            if !soon && blocks::held(day, self.silence.as_ref(), &s, utc).is_some() {
+                continue;
+            }
             let Some(j) = jingle_for(&s, list).filter(|j| j.voiced()) else {
                 continue;
             };
+            // The talk cap at airing time (P7.3): a soft clock slot that
+            // would take the hour over it is dropped (priority 3 and
+            // lower; sign-on, sign-off and the rest always air).
+            if !soon
+                && s.hardness == Hardness::Soft
+                && s.origin == Origin::Clock
+                && s.at <= utc
+                && program::priority(&s) >= 3
+                && let Some(part) = desk.part_at(s.at, utc)
+            {
+                let cap = part.talk_cap_seconds();
+                let had = program::aired_talk(day, utc);
+                let this = j
+                    .ready
+                    .as_ref()
+                    .map(|r| r.segment.duration_seconds)
+                    .unwrap_or_else(|| program::estimate(&s));
+                if had + this > cap {
+                    let note = format!(
+                        "the hour had {} of {} talk; this one is {}",
+                        program::mmss(had),
+                        program::mmss(cap),
+                        program::mmss(this)
+                    );
+                    desk.edit(|d| {
+                        let Some(x) = d.get_mut(&s.id) else {
+                            return false;
+                        };
+                        x.state = SlotState::Skipped;
+                        x.reason = Some(Reason::TalkCap);
+                        x.note = Some(note.clone());
+                        x.updated_at = Some(utc);
+                        true
+                    });
+                    continue;
+                }
+            }
             let when = if soon {
                 Some(When::At { at: utc })
             } else if let Some(a) = &s.anchor {
@@ -557,5 +633,108 @@ impl Station {
 /// MANUAL only merge news, the user's own slots, migrated rows and those
 /// asked for now (air now). An armed slot MANUAL does not allow is taken back.
 fn may_air(s: &Slot, auto: bool, soon: bool) -> bool {
-    soon || auto || matches!(s.origin, Origin::Merge | Origin::User | Origin::Migrated)
+    soon || auto
+        || matches!(s.origin, Origin::Merge | Origin::User | Origin::Migrated)
+        // The meeting reminder and the welcome back act by themselves in
+        // MANUAL too (docs/rundown-design.md P7.1, P12.2).
+        || program::meeting_routine(s)
+}
+
+impl Station {
+    /// A program started (the picker, or its auto start): its air mode,
+    /// the LOG.
+    pub fn program_started(&mut self, p: &program::DayProgram, out: &mut Vec<Out>) {
+        if let Some(m) = p.mode {
+            self.settings.air_mode = match m {
+                ModeName::Manual => AirMode::Manual,
+                ModeName::Auto => AirMode::Auto,
+            };
+        }
+        let text = format!(
+            "program {} on air until {} ({})",
+            p.name,
+            program::hm(p.ends_at),
+            match p.started_by {
+                program::StartedBy::Auto => "auto start",
+                program::StartedBy::User => "started by you",
+            }
+        );
+        self.log(
+            out,
+            text,
+            json!({"event": "program_start", "name": p.name, "ends_at": crate::slots::utc_secs::text(&p.ends_at), "by": p.started_by}),
+        );
+        self.next_asap = Instant::now();
+    }
+
+    /// The program on air stops (the picker's x).
+    pub fn stop_program(&mut self, utc: DateTime<Utc>) -> Vec<Out> {
+        let mut out = vec![];
+        let Some(name) = self.slots.as_mut().and_then(|d| d.stop_program(utc)) else {
+            self.say("no program on air");
+            return out;
+        };
+        self.log(
+            &mut out,
+            format!("program {name} stopped: the [schedule] clock is back"),
+            json!({"event": "program_stop", "name": name}),
+        );
+        if self.silence.is_some() {
+            self.silence_off("program stopped", 2, Instant::now(), &mut out);
+        }
+        self.next_asap = Instant::now();
+        out
+    }
+
+    /// Starts a program now (the picker's Enter).
+    pub fn start_program(&mut self, name: &str, utc: DateTime<Utc>) -> Vec<Out> {
+        let mut out = vec![];
+        let Some(desk) = self.slots.as_mut() else {
+            self.say("the program clock is off (RADIO_SLOTS=0)");
+            return out;
+        };
+        match desk.start_program(name, program::StartedBy::User, utc) {
+            Ok(p) => self.program_started(&p, &mut out),
+            Err(e) => self.say(format!("cannot start {name}: {e}")),
+        }
+        out
+    }
+
+    /// E / > / C on a meeting (`what`: end, extend, cancel). The LOG says
+    /// what happened.
+    pub fn meeting_key(&mut self, what: char, near: Option<&str>, utc: DateTime<Utc>) -> Vec<Out> {
+        let mut out = vec![];
+        let Some(desk) = self.slots.as_mut() else {
+            return out;
+        };
+        let Some(b) = desk.meeting_for(near, utc).cloned() else {
+            self.say("no meeting ahead");
+            return out;
+        };
+        let (ok, text) = match what {
+            'E' => (
+                desk.edit(|d| d.end_meeting(&b.id, utc)),
+                format!("meeting {} ends now: welcome back", b.name()),
+            ),
+            '>' => (
+                desk.edit(|d| d.extend_meeting(&b.id, 5, utc)),
+                format!("meeting {} runs 5 more minutes", b.name()),
+            ),
+            _ => (
+                desk.edit(|d| d.cancel_silence(&b.id, utc)),
+                format!("meeting {}: no silence, the music plays on", b.name()),
+            ),
+        };
+        if ok {
+            self.log(
+                &mut out,
+                text,
+                json!({"event": "meeting_edit", "block": b.id, "key": what.to_string()}),
+            );
+            self.next_asap = Instant::now();
+        } else {
+            self.say(format!("meeting {}: nothing to change", b.name()));
+        }
+        out
+    }
 }

@@ -497,6 +497,8 @@ pub struct Desk {
     pub air_soon: HashSet<String>,
     /// The last read or write error, for the LOG.
     pub error: Option<String>,
+    /// The programs: the presets and the user's `[[program]]` tables.
+    pub programs: program::Catalog,
 }
 
 impl Desk {
@@ -510,13 +512,17 @@ impl Desk {
             links: HashMap::new(),
             air_soon: HashSet::new(),
             error: None,
+            programs: program::Catalog::builtin(),
         }
     }
 
     /// `$RADIO_HOME/state` with the [schedule] table of config.toml.
     pub fn default_desk() -> Self {
-        let config = ClockConfig::load(&crate::config::path());
-        Self::new(crate::home::radio_home().join("state"), config)
+        let path = crate::config::path();
+        let config = ClockConfig::load(&path);
+        let mut desk = Self::new(crate::home::radio_home().join("state"), config);
+        desk.programs = program::Catalog::load(&path);
+        desk
     }
 
     /// The day file for this local date.
@@ -780,6 +786,81 @@ impl Desk {
             s.updated_at = Some(utc);
             true
         })
+    }
+}
+
+impl Desk {
+    /// The program on air at `utc` (from today's file).
+    pub fn program_on_air(&self, utc: DateTime<Utc>) -> Option<&program::DayProgram> {
+        program::on_air(self.day.as_ref()?, utc)
+    }
+
+    /// The catalog's program behind the one on air (None: none on air,
+    /// or its table is gone).
+    pub fn running(&self, utc: DateTime<Utc>) -> Option<&program::Program> {
+        let p = self.program_on_air(utc)?;
+        self.programs
+            .find(&p.name)
+            .or_else(|| self.programs.preset(p.preset.as_deref()?))
+    }
+
+    /// The settings of the program on air at `t` (its daypart's).
+    pub fn part_at(&self, t: DateTime<Utc>, utc: DateTime<Utc>) -> Option<program::Part> {
+        let p = self.program_on_air(utc)?;
+        let dp = p.daypart_at(t).map(|d| d.name.clone());
+        Some(self.running(utc)?.part(dp.as_deref()))
+    }
+
+    /// Starts program `name` now (a switch when one is on air). Returns
+    /// the day program, or why not.
+    pub fn start_program(
+        &mut self,
+        name: &str,
+        by: program::StartedBy,
+        utc: DateTime<Utc>,
+    ) -> Result<program::DayProgram, String> {
+        let p = self
+            .programs
+            .find(name)
+            .cloned()
+            .ok_or_else(|| format!("no program called {name}"))?;
+        let exp = p.expand(utc, by);
+        let date = local_date(utc);
+        let clock = self.config.expand(date);
+        if self.path.as_os_str().is_empty() {
+            self.refresh(utc);
+        }
+        let ok = self.edit(|d| {
+            d.start_program(&exp, &clock, utc);
+            true
+        });
+        if !ok {
+            return Err(self.error.clone().unwrap_or_else(|| "cannot write".into()));
+        }
+        Ok(exp.program)
+    }
+
+    /// Stops the program on air. Its name, if one was.
+    pub fn stop_program(&mut self, utc: DateTime<Utc>) -> Option<String> {
+        let name = self.program_on_air(utc)?.name.clone();
+        let clock = self.config.expand(local_date(utc));
+        self.edit(|d| d.stop_program(&clock, utc)).then_some(name)
+    }
+
+    /// The `auto` program starts by itself when it is due and today's
+    /// file has no program yet (a program the user stopped stays off).
+    pub fn auto_start(&mut self, utc: DateTime<Utc>) -> Option<program::DayProgram> {
+        if self.day.as_ref().is_none_or(|d| d.program.is_some()) {
+            return None;
+        }
+        let name = self.programs.auto_due(utc)?.name().to_string();
+        self.start_program(&name, program::StartedBy::Auto, utc)
+            .ok()
+    }
+
+    /// The meeting a user key acts on (see [`DayFile::meeting_for`]).
+    pub fn meeting_for(&self, near: Option<&str>, utc: DateTime<Utc>) -> Option<&program::Block> {
+        self.day.as_ref()?.meeting_for(near, utc)
     }
 }
 

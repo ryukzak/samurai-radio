@@ -27,6 +27,7 @@ use crate::transition::{Curve, factor};
 
 mod air;
 mod airing;
+pub mod blocks;
 mod slotting;
 pub use air::{Air, Break, How, OnAir};
 
@@ -248,6 +249,8 @@ pub struct Station {
     start_paused: bool,
     /// The program clock's day file (None: the old free schedule).
     pub slots: Option<crate::slots::Desk>,
+    /// A meeting's planned silence, while it lasts (P7.1).
+    silence: Option<blocks::Silence>,
 }
 
 /// A played stretch shorter than this, closed by a seek, is not kept.
@@ -318,6 +321,7 @@ impl Station {
             banner: None,
             start_paused: false,
             slots: None,
+            silence: None,
         }
     }
 
@@ -534,9 +538,11 @@ impl Station {
         self.duck.done(now) && self.fade.done(now)
     }
 
-    /// The listener paused (or a pause fade runs): nothing new airs.
+    /// The listener paused (or a pause fade runs): nothing new airs. A
+    /// meeting's pause is not the listener's (its welcome back airs).
     pub fn user_paused(&self) -> bool {
-        self.app.paused || self.pause_at.is_some()
+        (self.app.paused || self.pause_at.is_some())
+            && !self.silence.as_ref().is_some_and(|s| s.music_held)
     }
 
     pub fn on_air(&self) -> Option<&OnAir> {
@@ -893,6 +899,7 @@ impl Station {
     /// Space: fade out then pause, or resume and fade in.
     fn play_pause(&mut self, now: Instant) -> Vec<Out> {
         let mut out = vec![];
+        self.silence_hands_back();
         let length = self.fade_length();
         let seconds = round2(length.as_secs_f64());
         let airing = matches!(self.air, Air::Airing { .. });
@@ -1024,6 +1031,8 @@ pub fn jingle_graph(sound: Option<String>, gain_db: f64) -> Option<String> {
 #[cfg(test)]
 mod trace;
 
+#[cfg(test)]
+mod block_tests;
 #[cfg(test)]
 mod slot_tests;
 #[cfg(test)]

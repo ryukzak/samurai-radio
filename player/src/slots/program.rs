@@ -1217,7 +1217,7 @@ impl DayFile {
         true
     }
 
-    /// >: the meeting runs `minutes` longer (`locked`); the welcome back
+    /// `>`: the meeting runs `minutes` longer (`locked`); the welcome back
     /// moves with it.
     pub fn extend_meeting(&mut self, id: &str, minutes: i64, utc: DateTime<Utc>) -> bool {
         let Some(b) = self.block_mut(id).filter(|b| b.silence()) else {
