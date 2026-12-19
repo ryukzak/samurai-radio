@@ -38,6 +38,23 @@ fn mask(s: &str, root: &Path) -> String {
     clock.replace_all(&s, "it is now <NOW>").into_owned()
 }
 
+/// Masks the retro's period name. It is measured against the real clock, not `--now`: the
+/// script airs now, so the fixed Friday is "today" on 18 December and "on Friday" after it,
+/// and its week is "this week", then "last week", then "the week of December 14" (a longer
+/// name, so the 60-character headline may keep fewer counts: those are masked too).
+fn mask_period(name: &str, s: &str) -> String {
+    let re = match name {
+        "retro-day" => r"\b(on Friday|Friday|today|Today)\b",
+        "retro-week" => r"\b([Tt]his week|[Ll]ast week|[Tt]he week of December 14)\b",
+        _ => return s.to_string(),
+    };
+    let s = Regex::new(re).unwrap().replace_all(s, "<PERIOD>");
+    let counts = Regex::new(r#""title": "<PERIOD> in review: [^"]*""#).unwrap();
+    counts
+        .replace_all(&s, r#""title": "<PERIOD> in review: <COUNTS>""#)
+        .into_owned()
+}
+
 /// The cases whose `expires_at` follows the real clock, not `--now`: masked too.
 const REAL_CLOCK_EXPIRY: &[&str] = &["routine-weather", "retro-day", "retro-week"];
 
@@ -480,7 +497,7 @@ fn prompts_match_their_golden_files() {
         let text = got
             .iter()
             .enumerate()
-            .map(|(i, a)| format!("=== call {}\n{}", i + 1, mask(a, &t)))
+            .map(|(i, a)| format!("=== call {}\n{}", i + 1, mask_period(c.name, &mask(a, &t))))
             .collect::<String>();
         bad.extend(check(&format!("prompts/{}.txt", c.name), &text));
     }
@@ -547,7 +564,10 @@ fn offline_scripts_match_their_golden_files() {
                 .into_owned();
         }
         assert!(!got.is_empty(), "{}: no script", c.name);
-        bad.extend(check(&format!("offline/{}.txt", c.name), &got));
+        bad.extend(check(
+            &format!("offline/{}.txt", c.name),
+            &mask_period(c.name, &got),
+        ));
     }
     assert!(bad.is_empty(), "{}", bad.join("\n\n"));
 }

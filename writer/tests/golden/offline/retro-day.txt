@@ -6,11 +6,11 @@
   "created_at": "<NOW>",
   "expires_at": "<NOW+>",
   "target_seconds": 30.0,
-  "text": "And now, a look back at today on Samurai Radio! In the Samurai workshop: one merge into the main line, one release, one commit, and one new branch. ... The headlines: the enums feature came in with emit enums for bound value sets and version 1 point 0 point 0 was released. ... At the workbench: Alice. A fine day's work! Back to the music.\n\nВперёд, команда!",
+  "text": "And now, a look back at <PERIOD> on Samurai Radio! In the Samurai workshop: one merge into the main line, one release, one commit, and one new branch. ... The headlines: the enums feature came in with emit enums for bound value sets and version 1 point 0 point 0 was released. ... At the workbench: Alice. A fine day's work! Back to the music.\n\nВперёд, команда!",
   "sources": [
     {
       "type": "git",
-      "title": "today summary: one merge into the main line, one release, one commit, and one new branch"
+      "title": "<PERIOD> summary: one merge into the main line, one release, one commit, and one new branch"
     },
     {
       "type": "git",
@@ -28,8 +28,8 @@
   "covers": {
     "from": "2026-12-18T00:00:00Z",
     "to": "2026-12-18T14:30:00Z",
-    "label": "today"
+    "label": "<PERIOD>"
   },
   "origin": "template",
-  "title": "Today in review: 1 merge, 1 release, 1 commit, 1 new branch"
+  "title": "<PERIOD> in review: <COUNTS>"
 }
