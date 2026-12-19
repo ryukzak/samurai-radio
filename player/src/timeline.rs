@@ -173,7 +173,7 @@ fn length_of(j: Option<&Jingle>) -> f64 {
 }
 
 /// The first `n` words of a text, with "…" when there are more.
-pub fn first_words(text: &str, n: usize) -> String {
+pub fn first_n_words(text: &str, n: usize) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
     let mut s = words.iter().take(n).copied().collect::<Vec<_>>().join(" ");
     if words.len() > n {
@@ -319,7 +319,7 @@ pub fn plan(input: &Input) -> Plan {
             Tone::Past,
             format!(
                 "“{}” · {}",
-                first_words(&a.transcript, 4),
+                first_n_words(&a.transcript, 4),
                 how_aired(a, input.history),
             ),
         );

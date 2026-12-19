@@ -1,4 +1,4 @@
-//! T3: jingle kinds. Every routine (the repo weather is in t3b.rs), retro day/week on a
+//! T3: jingle kinds. Every routine (the repo weather is in config_weather.rs), retro day/week on a
 //! throwaway repo with fixed dates. Offline: never calls claude or the network. Outputs stay in
 //! target/test-t3 and are checked with contracts/validate.py (here when jsonschema is installed,
 //! always by `make test`).

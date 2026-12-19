@@ -18,32 +18,43 @@ What is on the air, what is being finished, and what comes next. For how the pro
   the music, live or baked AM sound.
 - **Settings:** one `~/.samurai-radio/config.toml`, self-documented, reloaded every second.
 - **Tooling:** contracts and validator, CI on GitHub Actions, an end-to-end test of
-  merge → news on air, release scripts and a Homebrew formula (not published yet).
+  merge → news on air, release scripts and a Homebrew formula (v0.0.1).
 
-## Being finished now
+## Released
+
+**v0.0.1** (tagged 2026-12-18 on `4ddebbf`): `scripts/release.sh 0.0.1`, and the Homebrew tap formula
+points at it. Since the first roadmap these went into master as well:
 
 | Item | What it gives |
 | --- | --- |
-| Stabilization pass | Bug hunt over master by area (TUI, airing, station, writer, tests/CI), fixes with regression tests |
+| Stabilization pass | 25 fixes from a bug hunt over master by area (TUI, airing, station, writer, tests/CI), each with a regression test |
 | Music-stop hotfix | Preparing a jingle at the current position never stops the music; it airs once voiced |
 | Rolling headline | One position line in NOW; while a jingle airs, its headline scrolls there |
 | Small TUI fixes | Volume slider with drag, double-click a timeline row to play it, visible voicing queue |
 | Timeline controls (P3d) | Generate, regenerate and move jingles right in the timeline; played-jingle marks; jingle times |
-
-## Ready, waiting for the freeze to end
-
-| Item | What it gives |
-| --- | --- |
 | Headlines | A short headline for every jingle (for the rolling line) |
 | Calendar reminders | A reminder jingle 5 minutes before events from the work calendar only; private titles hidden |
 | News inbox | All sources in one list: merges across repos, GitHub PRs and releases, CI red and green |
-| Release 0.0.1 | `scripts/release.sh 0.0.1`, then the Homebrew tap formula points at it |
+
+## Being done now: refactor, then a local LLM
+
+No behaviour change in the refactor; each phase is checked against goldens and snapshots.
+
+| Item | What it gives |
+| --- | --- |
+| Safety net and flake fixes (R0, R1) | Player and writer goldens, TUI snapshots, g3 and e2e in CI, deterministic tests instead of loosened timings |
+| Housekeeping (R2) | Dead code and broken spike targets removed, test files named by feature, this roadmap and `ci/KNOWN_ISSUES.md` brought up to date |
+| Writer (R3-R5) | An `Llm` seam with Claude behind it, one place for prompts and scripts, `main.rs` split into commands |
+| Player (R6-R9) | Smaller modules, the studio and views split, the airing state as one state machine |
+| Voice and config (R10, R11) | The jingle library rendered in Rust (no Python in the product), one atomic-write helper per crate |
+| Local LLM (L0-L4) | The writer on a local model (mistral.rs, Qwen3-4B) with Claude and the templates as fallbacks; switched on only after an eval and a blind A/B |
 
 ## Next: the Writer desk
 
 A Writer tab in the TUI that makes writing jingles easy, from sources or by hand:
 
-1. **Inbox:** every story worth a jingle with its score, age and whether it was already used or aired.
+1. **Inbox:** every story worth a jingle with its score, age and whether it was already used or aired
+   (the writer side is in master: `radio-writer sources`; the TUI tab is next).
 2. **Drafts:** tick stories and press `w`; Claude writes a draft that is never voiced until you send it.
 3. **Editor:** a real editor with a live "~23 s of 20 s" length gauge and an "ask Claude" line
    ("shorter", "more 1930s", "add the author").

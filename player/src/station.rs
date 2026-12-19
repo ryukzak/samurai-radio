@@ -116,7 +116,7 @@ pub fn headline(item: &OnAir) -> String {
             return t;
         }
     }
-    first_words(&item.transcript, 60)
+    first_words_within(&item.transcript, 60)
 }
 
 /// Drops git's repeated merge wording from a title: "Merge track/writer into
@@ -138,15 +138,15 @@ pub fn tidy_title(t: &str) -> String {
     t.to_string()
 }
 
-/// The first whole words of `text` that fit in `max` characters ("…"
+/// The first whole words of `text` that fit in `max_chars` characters ("…"
 /// when cut).
-pub fn first_words(text: &str, max: usize) -> String {
+pub fn first_words_within(text: &str, max_chars: usize) -> String {
     let mut out = String::new();
     for word in text.split_whitespace() {
         let len = out.chars().count() + usize::from(!out.is_empty()) + word.chars().count();
-        if len > max {
+        if len > max_chars {
             if out.is_empty() {
-                out = word.chars().take(max).collect();
+                out = word.chars().take(max_chars).collect();
             }
             out.push('…');
             return out;
@@ -2526,8 +2526,8 @@ mod tests {
             h,
             "Good evening, ladies and gentlemen, this is Samurai Radio…"
         );
-        assert_eq!(first_words("Добрый вечер", 60), "Добрый вечер");
-        assert_eq!(first_words("Supercalifragilistic", 5), "Super…");
+        assert_eq!(first_words_within("Добрый вечер", 60), "Добрый вечер");
+        assert_eq!(first_words_within("Supercalifragilistic", 5), "Super…");
     }
 
     #[test]

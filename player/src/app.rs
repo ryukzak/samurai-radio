@@ -173,10 +173,6 @@ impl App {
         label(self.episode(), self.single_url)
     }
 
-    pub fn label_of(&self, index: usize) -> String {
-        label(&self.episodes[index], self.single_url)
-    }
-
     /// 1-based place of the current episode in the list, and the list's
     /// length: (3, 80) for "3 of 80".
     pub fn place(&self) -> (usize, usize) {

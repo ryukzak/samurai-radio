@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -410,12 +410,8 @@ pub fn bin_env(track: &str) -> String {
 }
 
 /// A track's binary: `$RADIO_<TRACK>_BIN`, else `radio-<track>` on PATH,
-/// else `<git top level>/<track>/target/release/radio-<track>`.
-pub fn find_binary(track: &str) -> Option<PathBuf> {
-    locate(track).ok()
-}
-
-/// Like [`find_binary`], but says why nothing was found. A
+/// else `<git top level>/<track>/target/release/radio-<track>`, or why
+/// nothing was found. A
 /// `$RADIO_<TRACK>_BIN` that is set but does not name an executable file
 /// is an error of its own (it is not silently skipped).
 pub fn locate(track: &str) -> Result<PathBuf, String> {
@@ -512,31 +508,6 @@ pub fn run_captured(program: &Path, args: &[&str], timeout: Duration) -> Result<
         bail!("{} failed ({status}) {why}", program.display());
     }
     Ok(out)
-}
-
-/// Notices when a file changes (by modification time and size).
-#[derive(Debug, Default)]
-pub struct FileWatch {
-    seen: Option<(SystemTime, u64)>,
-}
-
-impl FileWatch {
-    pub fn new(path: &Path) -> Self {
-        Self { seen: stamp(path) }
-    }
-
-    /// True once each time the file differs from the last look.
-    pub fn changed(&mut self, path: &Path) -> bool {
-        let now = stamp(path);
-        let changed = now != self.seen;
-        self.seen = now;
-        changed
-    }
-}
-
-fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
-    let m = std::fs::metadata(path).ok()?;
-    Some((m.modified().ok()?, m.len()))
 }
 
 #[cfg(test)]

@@ -1,10 +1,9 @@
-# Samurai Radio, voice track. Run from voice/ (or `make demo-v1` from the repo root).
+# Samurai Radio, voice track. Run from voice/ (or `make demo-v2d` from the repo root).
 # SILENT=1 makes every demo decode audio through mpv --ao=null instead of playing it.
 BIN := ./target/release/radio-voice
-LINE ?= Good evening, ladies and gentlemen! This is Samurai Radio, and the news is hot off the wire.
 
-.PHONY: build test models-design models-base spike spike-design spike-s5 spike-blind \
-        demo-v1 demo-v1-radio demo-v2 demo-v2b demo-v2c demo-v2d demo-v2e preview pick-ref clean-spike
+.PHONY: build test models-design models-base spike spike-design spike-blind \
+        demo-v1 demo-v2c demo-v2d demo-v2e preview clean-spike
 
 build:
 	cargo build --release
@@ -25,43 +24,12 @@ spike: spike-design spike-blind
 spike-design: build
 	scripts/spike_design.sh
 
-# S5 (~160 words) rendered by cloning spike/ref/announcer.wav, timed into spike/timings.csv.
-# Gate: <= 180 s. Until the user picks a take (make pick-ref), the reference is a provisional
-# pick recorded only in spike/blind/.key.csv.
-spike-s5: build
-	@test -f spike/ref/announcer.wav || { echo "no reference yet: make pick-ref TAKE=<letter>"; exit 1; }
-	scripts/timed.sh clone_S5_announcer-ref_sentence clone --ref spike/ref/announcer.wav \
-	  --ref-text "$$(cat spike/ref/announcer.txt)" --text-file texts/s5_roundup.txt \
-	  --split sentence --seed 7 --out spike/s5_clone.wav
-	$(BIN) radio spike/s5_clone.wav spike/s5_clone_radio.wav
-
 spike-blind: build
 	scripts/make_blind.sh
 
+# Listen to the blind set of `make spike`, one take at a time (SILENT=1: no prompts, no sound).
 demo-v1:
 	scripts/demo_v1.sh
-
-# One short line in the announcer voice (clone of spike/ref/announcer.wav), through the chain.
-demo-v1-radio: build
-	@mkdir -p spike/demo
-	@if [ -f spike/ref/announcer.wav ]; then \
-	  $(BIN) clone --ref spike/ref/announcer.wav --ref-text "$$(cat spike/ref/announcer.txt)" \
-	    --text "$(LINE)" --out spike/demo/line.wav; \
-	else \
-	  $(BIN) design --desc "$$(cat texts/v3.desc)" --text "$(LINE)" --out spike/demo/line.wav; \
-	fi
-	$(BIN) radio spike/demo/line.wav spike/demo/line_radio.wav
-	@echo "dry:   spike/demo/line.wav"; scripts/play.sh spike/demo/line.wav
-	@echo "radio: spike/demo/line_radio.wav"; scripts/play.sh spike/demo/line_radio.wav
-
-# V2: the voice worker on a temp RADIO_HOME (fx-001/002/005 rendered, fx-004 expired and skipped).
-demo-v2: build
-	scripts/demo_v2.sh
-
-# V2b: an English/Russian/Spanish line rendered dry and baked into a temp dir; prints the
-# language of each sentence and plays the baked render (SILENT=1 for mpv --ao=null).
-demo-v2b: build
-	scripts/demo_v2b.sh
 
 # Language check: English lines with Spanish-looking names, the writer's es/ru phrases, one mixed
 # line (no model); then renders the mixed line baked and plays it. NO_RENDER=1 skips the audio.
@@ -82,9 +50,6 @@ demo-v2e: build
 # always with the am_1930s chain baked in; prints the audio path.
 preview: build
 	@f=$$($(BIN) preview) && echo "$$f" && scripts/play.sh "$$f"
-
-pick-ref:
-	scripts/pick_ref.sh $(TAKE)
 
 clean-spike:
 	rm -rf spike/takes spike/blind spike/demo spike/logs spike/*.wav
