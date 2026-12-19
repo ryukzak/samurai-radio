@@ -786,6 +786,51 @@ mod words_tests {
 
     const REPLY: &str = r#"{"text": "Flash! The writer track landed. Back to the music!", "title": "Writer lands"}"#;
 
+    /// Cast: the persona preamble reaches every backend (claude and the local model alike),
+    /// and a duet asks for lines from either and keeps them.
+    #[test]
+    fn cast_preamble_and_duet_reach_claude_and_local() {
+        let st = crate::cast::Station::default();
+        let duet = crate::duet::Duet {
+            lead: st.speakers[1].clone(),
+            cohost: st.speakers[0].clone(),
+            occasion: "retro".into(),
+            langs: vec![],
+        };
+        for origin in [Origin::Claude, Origin::Local] {
+            let fake = Arc::new(Fake::always(REPLY).named("m", origin));
+            let mut g = gen_with(vec![fake.clone()]);
+            g.preamble = Some("You are writing for VIOLA BRANDT, a female announcer.".into());
+            let w = g.text("Write it.", 20.0, "Template.".into(), None, &[]);
+            assert_eq!(w.origin, origin);
+            let p = &fake.prompts()[0].prompt;
+            assert!(p.starts_with("You are writing for VIOLA BRANDT"), "{p}");
+            assert!(p.contains("Write it."), "{p}");
+            // A duet: the lines JSON, Viola first.
+            let lines = r#"{"lines": [{"speaker": "viola", "text": "Twelve merges this week, Buster."},
+                {"speaker": "buster", "text": "And not one red build, Viola!"}], "title": "A fine week"}"#;
+            let fake = Arc::new(Fake::always(lines).named("m", origin));
+            let mut g = gen_with(vec![fake.clone()]);
+            g.duet = Some(duet.clone());
+            let w = g.text(
+                "Write the retro.",
+                30.0,
+                "Twelve merges. No red builds.".into(),
+                None,
+                &[],
+            );
+            assert_eq!(w.origin, origin);
+            assert_eq!(
+                w.text,
+                "Twelve merges this week, Buster.\n\nAnd not one red build, Viola!"
+            );
+            let kept = g.lines_out.lock().unwrap().clone().unwrap();
+            assert_eq!(kept[0].speaker, "viola");
+            assert!(fake.prompts()[0].system.contains("\"lines\""));
+            assert!(fake.prompts()[0].prompt.contains("TWO-VOICE"));
+        }
+    }
+
     #[test]
     fn default_gen_is_offline_and_asks_nobody() {
         let fake = Arc::new(Fake::always(REPLY));

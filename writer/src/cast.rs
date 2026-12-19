@@ -202,7 +202,9 @@ fn speaker_of(v: &toml::Value, n: usize) -> Result<Speaker, String> {
     }
     let voice = need("voice")?;
     if !voice_ok(&voice) {
-        return Err(format!("{at}: voice {voice:?}: want a reference NAME like B or G"));
+        return Err(format!(
+            "{at}: voice {voice:?}: want a reference NAME like B or G"
+        ));
     }
     let gender = match need("gender")?.as_str() {
         "male" => Gender::Male,
@@ -311,10 +313,7 @@ impl Station {
             for x in a {
                 let s = x.as_str().unwrap_or("");
                 if !OCCASIONS.contains(&s) {
-                    return Err(format!(
-                        "station.duets: {x}: want {}",
-                        OCCASIONS.join(", ")
-                    ));
+                    return Err(format!("station.duets: {x}: want {}", OCCASIONS.join(", ")));
                 }
                 if !d.iter().any(|y: &String| y == s) {
                     d.push(s.to_string());
@@ -508,7 +507,10 @@ pub fn ru_glad(g: Gender) -> &'static str {
 pub fn glad(l: Lang, g: Gender) -> String {
     match l {
         Lang::Ru => format!("Я {} быть с вами!", g.pick("рад", "рада")),
-        Lang::Es => format!("¡{} de estar con ustedes!", g.pick("Encantado", "Encantada")),
+        Lang::Es => format!(
+            "¡{} de estar con ustedes!",
+            g.pick("Encantado", "Encantada")
+        ),
     }
 }
 
@@ -534,7 +536,11 @@ pub fn colleague(l: Lang, co: &Speaker) -> String {
     let g = co.gender;
     match l {
         Lang::Ru => format!("{} {}", g.pick("мой коллега", "моя коллега"), co.call_in(l)),
-        Lang::Es => format!("{} {}", g.pick("mi compañero", "mi compañera"), co.call_in(l)),
+        Lang::Es => format!(
+            "{} {}",
+            g.pick("mi compañero", "mi compañera"),
+            co.call_in(l)
+        ),
     }
 }
 
@@ -624,7 +630,10 @@ mod tests {
     fn bad_tables_are_errors() {
         for (t, want) in [
             ("[station]\nhost = \"nobody\"\n", "not a speaker id"),
-            ("[station]\nhosts = \"by_daypart\"\n", "want one or alternate"),
+            (
+                "[station]\nhosts = \"by_daypart\"\n",
+                "want one or alternate",
+            ),
             ("[station]\nduets = [\"lunch\"]\n", "station.duets"),
             ("[station]\nfoo = 1\n", "unknown key"),
             (
@@ -676,7 +685,10 @@ mod tests {
         assert_eq!(glad(Lang::Es, b.gender), "¡Encantado de estar con ustedes!");
         assert_eq!(glad(Lang::Es, v.gender), "¡Encantada de estar con ustedes!");
         assert_eq!(hello(Lang::Ru, b), "Бастер Хейл в эфире, рад вас слышать!");
-        assert_eq!(hello(Lang::Ru, v), "Виола Брандт в эфире, рада вас слышать!");
+        assert_eq!(
+            hello(Lang::Ru, v),
+            "Виола Брандт в эфире, рада вас слышать!"
+        );
         assert_eq!(
             hello(Lang::Es, v),
             "¡Viola Brandt al micrófono, encantada de estar con ustedes!"
@@ -685,8 +697,14 @@ mod tests {
         assert_eq!(colleague(Lang::Ru, b), "мой коллега Бастер");
         assert_eq!(colleague(Lang::Es, v), "mi compañera Viola");
         assert_eq!(colleague(Lang::Es, b), "mi compañero Buster");
-        assert_eq!(colleague_ready(Lang::Ru, v), "Моя коллега Виола уже готова!");
-        assert_eq!(colleague_ready(Lang::Es, b), "¡Mi compañero Buster ya está listo!");
+        assert_eq!(
+            colleague_ready(Lang::Ru, v),
+            "Моя коллега Виола уже готова!"
+        );
+        assert_eq!(
+            colleague_ready(Lang::Es, b),
+            "¡Mi compañero Buster ya está listo!"
+        );
         assert_eq!(handoff_in(Lang::Ru, v), "Виола, тебе слово!");
         assert_eq!(take_in(Lang::Ru, b), "Спасибо, Бастер!");
         assert_eq!(take_in(Lang::Es, b), "¡Gracias, Buster!");

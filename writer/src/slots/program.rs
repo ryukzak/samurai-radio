@@ -1398,7 +1398,10 @@ pub const KEY_DOCS: &[(&str, &str)] = &[
         "hosts",
         "one, alternate or by_daypart: who reads the jingles ([station] speakers; a daypart may set hosts = one or alternate)",
     ),
-    ("host", "speaker id of the host (program or daypart; default the first [station] speaker)"),
+    (
+        "host",
+        "speaker id of the host (program or daypart; default the first [station] speaker)",
+    ),
     (
         "quiet",
         "quiet blocks, music only: [{ from = \"HH:MM\", to = \"HH:MM\", label = \"Tea\" }]",

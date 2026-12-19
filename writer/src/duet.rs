@@ -54,7 +54,11 @@ plain text. Never invent facts beyond the ones given; you may leave details out.
 impl Duet {
     /// The lines' order: lead, co-host, lead, co-host.
     pub fn speaker_at(&self, i: usize) -> &Speaker {
-        if i % 2 == 0 { &self.lead } else { &self.cohost }
+        if i.is_multiple_of(2) {
+            &self.lead
+        } else {
+            &self.cohost
+        }
     }
 
     /// What the prompt adds for a duet.
@@ -82,9 +86,20 @@ impl Duet {
     /// verbatim); a one-sentence template gets the occasion's answer.
     pub fn template(&self, text: &str) -> Vec<Line> {
         let sents = sentences(text);
+        // A "..." pause at the cut belongs to neither line.
         let (a, b) = if sents.len() >= 2 {
             let h = sents.len().div_ceil(2);
-            (sents[..h].join(" "), sents[h..].join(" "))
+            let a = sents[..h].join(" ");
+            let a = match a.trim_end().strip_suffix("...") {
+                Some(x) => x.trim_end().to_string(),
+                None => a,
+            };
+            let b = sents[h..].join(" ");
+            let b = match b.trim_start().strip_prefix("...") {
+                Some(x) => x.trim_start().to_string(),
+                None => b,
+            };
+            (a, b)
         } else {
             (text.trim().to_string(), String::new())
         };
@@ -191,7 +206,10 @@ pub fn check(
         _ => return Err("duet reply has no JSON object".into()),
     };
     if !(2..=MAX_LINES).contains(&r.lines.len()) {
-        return Err(format!("duet has {} lines, want 2 to {MAX_LINES}", r.lines.len()));
+        return Err(format!(
+            "duet has {} lines, want 2 to {MAX_LINES}",
+            r.lines.len()
+        ));
     }
     let mut lines = vec![];
     for (i, l) in r.lines.iter().enumerate() {
@@ -229,7 +247,9 @@ pub fn check(
 fn clean_line(raw: &str) -> Option<String> {
     let t = raw.replace("\n\n", " ");
     let t: String = t.split_whitespace().collect::<Vec<_>>().join(" ");
-    let t = t.trim_matches(|c| c == '"' || c == '\u{201c}' || c == '\u{201d}').trim();
+    let t = t
+        .trim_matches(|c| c == '"' || c == '\u{201c}' || c == '\u{201d}')
+        .trim();
     match crate::speak::sanitize(t, 60.0) {
         Some(s) => Some(s.replace("\n\n", " ")),
         // Shorter than the bulletin minimum ("Not one, Buster?"): kept when it has letters.
@@ -263,18 +283,36 @@ mod tests {
     fn sentences_split() {
         assert_eq!(
             sentences("Hello there. Twelve merges... and a release! Good?\n\nBye now."),
-            vec!["Hello there.", "Twelve merges... and a release!", "Good?", "Bye now."]
+            vec![
+                "Hello there.",
+                "Twelve merges... and a release!",
+                "Good?",
+                "Bye now."
+            ]
         );
     }
 
     #[test]
     fn template_is_two_alternating_lines_with_the_facts() {
         let d = duet("retro", vec![]);
-        let l = d.template("Twelve merges today. One release. The build is green. Have a good night.");
+        let l =
+            d.template("Twelve merges today. One release. The build is green. Have a good night.");
         assert_eq!(l.len(), 2);
-        assert_eq!((l[0].speaker.as_str(), l[1].speaker.as_str()), ("buster", "viola"));
+        assert_eq!(
+            (l[0].speaker.as_str(), l[1].speaker.as_str()),
+            ("buster", "viola")
+        );
         assert_eq!(l[0].text, "Twelve merges today. One release.");
-        assert_eq!(l[1].text, "Right you are, Buster! The build is green. Have a good night.");
+        assert_eq!(
+            l[1].text,
+            "Right you are, Buster! The build is green. Have a good night."
+        );
+        let l = d.template("Word from the workshop ... At sansara, a merge. ... At codegen, a fix. ... Back to the music!");
+        assert_eq!(l[0].text, "Word from the workshop ... At sansara, a merge.");
+        assert_eq!(
+            l[1].text,
+            "Right you are, Buster! At codegen, a fix. ... Back to the music!"
+        );
         let d = duet("sign_on", vec![Lang::Ru]);
         let l = d.template("Good morning, this is Samurai Radio.");
         assert_eq!(
@@ -290,7 +328,11 @@ mod tests {
             langs: vec![Lang::Es],
         };
         let l = d.template("Good morning.");
-        assert!(l[1].text.ends_with("¡Encantado de estar con ustedes!"), "{}", l[1].text);
+        assert!(
+            l[1].text.ends_with("¡Encantado de estar con ustedes!"),
+            "{}",
+            l[1].text
+        );
         assert_eq!(l[0].speaker, "viola");
     }
 
@@ -318,12 +360,20 @@ mod tests {
         );
         assert!(check(&five, &d, 35.0, &[]).is_err());
         let wrong_lead = r#"{"lines":[{"speaker":"viola","text":"Me first, Buster."},{"speaker":"buster","text":"Fine by me, Viola."}]}"#;
-        assert!(check(wrong_lead, &d, 35.0, &[]).unwrap_err().contains("buster"));
+        assert!(
+            check(wrong_lead, &d, 35.0, &[])
+                .unwrap_err()
+                .contains("buster")
+        );
         let same = r#"{"lines":[{"speaker":"buster","text":"Me first."},{"speaker":"buster","text":"Me again."}]}"#;
         assert!(check(same, &d, 35.0, &[]).is_err());
         let stranger = r#"{"lines":[{"speaker":"buster","text":"Hello there."},{"speaker":"zed","text":"Hi there."}]}"#;
         assert!(check(stranger, &d, 35.0, &[]).is_err());
         assert!(check("not json", &d, 35.0, &[]).is_err());
-        assert!(check(good, &d, 35.0, &["sansara"]).unwrap_err().contains("sansara"));
+        assert!(
+            check(good, &d, 35.0, &["sansara"])
+                .unwrap_err()
+                .contains("sansara")
+        );
     }
 }

@@ -208,7 +208,11 @@ pub fn speaker_col(day: &DayFile, s: &Slot, cast: Option<&crate::cast::Station>)
     format!(
         "{}{}{}{}",
         if into { "→ " } else { "" },
-        if s.speaker_pinned == Some(true) { "•" } else { "" },
+        if s.speaker_pinned == Some(true) {
+            "•"
+        } else {
+            ""
+        },
         name,
         if s.handoff_to.is_some() { " →" } else { "" }
     )

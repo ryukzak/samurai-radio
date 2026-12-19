@@ -1365,7 +1365,13 @@ impl Planner<'_> {
             });
             let (mut v, by) = r?;
             if let Some((t, _, duet)) = &turn {
-                self.apply_cast(&mut v, slot, t, duet.is_some().then_some(lines).flatten(), by.origin);
+                self.apply_cast(
+                    &mut v,
+                    slot,
+                    t,
+                    duet.is_some().then_some(lines).flatten(),
+                    by.origin,
+                );
             }
             (v, by)
         };
@@ -1501,7 +1507,8 @@ impl Planner<'_> {
                     .iter()
                     .map(|l| {
                         let mut o = json!({"speaker": l.speaker, "text": l.text});
-                        if let Some(vc) = self.station.as_ref().and_then(|s| s.voice_of(&l.speaker)) {
+                        if let Some(vc) = self.station.as_ref().and_then(|s| s.voice_of(&l.speaker))
+                        {
                             o["voice"] = json!(vc);
                         }
                         o
@@ -1509,7 +1516,13 @@ impl Planner<'_> {
                     .collect(),
             );
         } else {
-            v["text"] = json!(lines.into_iter().map(|l| l.text).collect::<Vec<_>>().join("\n\n"));
+            v["text"] = json!(
+                lines
+                    .into_iter()
+                    .map(|l| l.text)
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            );
         }
     }
 

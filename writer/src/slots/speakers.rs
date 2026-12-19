@@ -143,7 +143,10 @@ pub fn next_talk<'a>(d: &'a DayFile, a: &Slot) -> Option<&'a Slot> {
     d.slots
         .iter()
         .filter(|s| s.id != a.id && is_talk(s))
-        .filter(|s| s.at_utc().is_some_and(|x| x > at || (x == at && s.id > a.id)))
+        .filter(|s| {
+            s.at_utc()
+                .is_some_and(|x| x > at || (x == at && s.id > a.id))
+        })
         .min_by(|x, y| x.at_utc().cmp(&y.at_utc()).then(x.id.cmp(&y.id)))
 }
 
@@ -153,7 +156,10 @@ pub fn prev_talk<'a>(d: &'a DayFile, b: &Slot) -> Option<&'a Slot> {
     d.slots
         .iter()
         .filter(|s| s.id != b.id && is_talk(s))
-        .filter(|s| s.at_utc().is_some_and(|x| x < at || (x == at && s.id < b.id)))
+        .filter(|s| {
+            s.at_utc()
+                .is_some_and(|x| x < at || (x == at && s.id < b.id))
+        })
         .max_by(|x, y| x.at_utc().cmp(&y.at_utc()).then(x.id.cmp(&y.id)))
 }
 
@@ -226,9 +232,10 @@ pub fn handoff(
     if b_at - a_at > Duration::minutes(st.handoff_max_gap_minutes as i64) {
         return Err(NoHandoff::TooFar);
     }
-    if d.blocks.iter().any(|x| {
-        x.state != "cancelled" && x.start().is_some_and(|bs| bs > a_at && bs <= b_at)
-    }) {
+    if d.blocks
+        .iter()
+        .any(|x| x.state != "cancelled" && x.start().is_some_and(|bs| bs > a_at && bs <= b_at))
+    {
         return Err(NoHandoff::BlockBetween);
     }
     // 4.
@@ -357,13 +364,7 @@ pub fn turn(
 
 /// The RUNDOWN block of the prompt (design 4.3): the previous and next talk slots and the
 /// blocks between, who reads them, and the hand-off in and out.
-pub fn context<Tz: TimeZone>(
-    d: &DayFile,
-    st: &Station,
-    s: &Slot,
-    t: &Turn,
-    tz: &Tz,
-) -> String {
+pub fn context<Tz: TimeZone>(d: &DayFile, st: &Station, s: &Slot, t: &Turn, tz: &Tz) -> String {
     let at = s.at_utc().unwrap_or_default();
     let mut rows: Vec<(DateTime<Utc>, String)> = vec![];
     let row = |x: &Slot, mark: &str, state: &str, tail: &str| -> String {
@@ -557,7 +558,10 @@ mod tests {
         let st = Station::default();
         let mut d = morning(5);
         assign(&mut d, &st, &|_| false);
-        assert_eq!(speakers(&d), ["buster", "viola", "buster", "viola", "buster"]);
+        assert_eq!(
+            speakers(&d),
+            ["buster", "viola", "buster", "viola", "buster"]
+        );
         // A skipped slot does not count: the turns stay even.
         let mut d = morning(5);
         d.slots[1].state = day::SKIPPED.into();
@@ -583,7 +587,8 @@ mod tests {
     fn by_daypart_resets_at_the_daypart_start() {
         let st = Station::default();
         let mut d = fixture();
-        d.slots.retain(|s| s.id.contains("1730") || s.id.contains("1800"));
+        d.slots
+            .retain(|s| s.id.contains("1730") || s.id.contains("1800"));
         for s in d.slots.iter_mut() {
             s.speaker = None;
             s.cohost = None;

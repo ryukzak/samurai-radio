@@ -219,7 +219,16 @@ fn show(
         "preview (started {}; meetings from the calendar are added when it starts):\n",
         s.with_timezone(&Local).format("%H:%M")
     );
-    print!("{}", view::render_cast(&d, Some(&r), now, &Local, Some(&radio_writer::cast::Station::load_or_default(home))));
+    print!(
+        "{}",
+        view::render_cast(
+            &d,
+            Some(&r),
+            now,
+            &Local,
+            Some(&radio_writer::cast::Station::load_or_default(home))
+        )
+    );
     Ok(())
 }
 
@@ -271,7 +280,16 @@ fn start(home: &Path, f: StartFlags) -> Result<()> {
     if !f.quiet {
         for d in &days {
             println!();
-            print!("{}", view::render_cast(d, Some(&r), now, &Local, Some(&radio_writer::cast::Station::load_or_default(home))));
+            print!(
+                "{}",
+                view::render_cast(
+                    d,
+                    Some(&r),
+                    now,
+                    &Local,
+                    Some(&radio_writer::cast::Station::load_or_default(home))
+                )
+            );
         }
     }
     Ok(())
@@ -306,6 +324,15 @@ fn rundown_cmd(home: &Path, date: NaiveDate, json: bool, now: DateTime<Utc>) -> 
         return Ok(());
     }
     let r = rundown::running_of(&d, &ps, &Local);
-    print!("{}", view::render_cast(&d, r.as_ref(), now, &Local, Some(&radio_writer::cast::Station::load_or_default(home))));
+    print!(
+        "{}",
+        view::render_cast(
+            &d,
+            r.as_ref(),
+            now,
+            &Local,
+            Some(&radio_writer::cast::Station::load_or_default(home))
+        )
+    );
     Ok(())
 }

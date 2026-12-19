@@ -10,7 +10,7 @@ FIXTURE_REPOS := HealthSamurai/hyper-fhir-studio,HealthSamurai/aidbox-docs,Healt
 # worktree too).
 NEWS_REPO ?= $(abspath $(shell git rev-parse --path-format=absolute --git-common-dir)/..)
 
-.PHONY: build test demo-programs-writer demo-prog-plan demo-slots-writer demo-l0 demo-l1 demo-l3 llm-ab demo-llm-eval test-local demo-r4 demo-t3e demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b fixtures clean demo-cal demo-w3
+.PHONY: build test demo-cast-writer demo-programs-writer demo-prog-plan demo-slots-writer demo-l0 demo-l1 demo-l3 llm-ab demo-llm-eval test-local demo-r4 demo-t3e demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b fixtures clean demo-cal demo-w3
 build:
 	cargo build --release --quiet
 	@# CAL: bind the embedded Info.plist (calendar usage text) to an ad-hoc signature (macOS).
@@ -30,12 +30,23 @@ test: build
 	python3 ../contracts/validate.py target/test-cal/reminder/scripts target/test-cal/watch/scripts target/test-cal/watch/state
 	for d in target/test-slots/*/; do [ -d $$d/state ] || [ -d $$d/scripts ] || continue; python3 ../contracts/validate.py $$d/state $$d/scripts || exit 1; done
 	for d in target/test-programs/*/; do [ -d $$d/state ] || continue; python3 ../contracts/validate.py $$d/state $$( [ -d $$d/scripts ] && echo $$d/scripts ) || exit 1; done
+	for d in target/test-cast/*/; do [ -d $$d/state ] || continue; python3 ../contracts/validate.py $$d/state $$( [ -d $$d/scripts ] && echo $$d/scripts ) || exit 1; done
 	python3 ../contracts/validate.py target/test-t3d/config/scripts target/test-t3d/templates/singles target/test-t3d/templates/merged target/test-t3d/prompt/merged
 	python3 ../contracts/validate.py target/test-t3e/every/scripts target/test-t3e/every/merged target/test-t3e/claude/with-title/scripts target/test-t3e/claude/messy-title/scripts target/test-t3e/claude/no-title/scripts target/test-t3e/claude/plain-text/scripts
 	python3 ../contracts/validate.py target/test-w1/twice/scripts target/test-w1/fresh/scripts target/test-w1/fallback/scripts target/test-w1/settings/scripts
 	python3 ../contracts/validate.py target/test-w3/refresh/home/inbox target/test-w3/mark/home/inbox target/test-w3/used/home/inbox target/test-w3/from/home/inbox target/test-w3/from/home/scripts
 	$(BIN) --home target/test-home retro --period week --repo .. --out-dir target/test-news --offline >/dev/null
 	python3 ../contracts/validate.py target/test-news
+
+# C2: the cast on the writer side (docs/cast-design.md): [writer] cast_emit = true, the default
+# cast (Buster Hale, Viola Brandt) and the fixture's "Cast workday" (by_daypart): the speakers of
+# the whole day, a morning planned every 5 minutes with a stand-in player (alternation, hand-offs
+# and takes, a duet sign-on, a meeting), the rundown with speakers, the words line by line, the
+# persona + rundown blocks claude gets, an H swap with --keep-text, validate. Fake clock,
+# template words, throwaway RADIO_HOME, silent; a few seconds after the build. ONLINE=1: one
+# more fill by the real signed-in claude (the sign-off duet).
+demo-cast-writer: build
+	./demo_cast_writer.sh $(abspath $(BIN)) "$(ONLINE)"
 
 # P2: programs on the writer side (docs/rundown-design.md Part A): the presets, a commented
 # [[program]] table, a Friday Workday with two meetings from a fake calendar (silence blocks,
