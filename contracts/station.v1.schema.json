@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "samurai-radio/station.v1",
+  "title": "Station state v1 (station supervisor)",
+  "description": "$RADIO_HOME/state/station.json, written (tmp + rename) only by the `make station` supervisor (integration/station.sh) on each start. The player reads it (read-only) to show 'merge news: writing / voicing' on its timeline. No `v` field today: the file predates the schema, so `v` is optional and, when present, 1.",
+  "type": "object",
+  "required": [
+    "last_commit",
+    "last_start"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "last_commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{7,64}$",
+      "description": "The master commit at the last start. Merge news covers last_commit..master on the next start; a writer that fails puts the older commit back so the next start asks again."
+    },
+    "last_start": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the station last started (UTC)."
+    },
+    "news_since": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{7,64}$",
+      "description": "Present while merge news is on its way: the commit the writer was asked for news since (`radio-writer git-news --since-commit <news_since> --air-asap`). Kept across a start without new merges within 10 minutes of last_start; absent otherwise."
+    }
+  }
+}

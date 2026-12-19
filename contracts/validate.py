@@ -18,12 +18,15 @@ SCHEMAS = {
     ".settings.json": "settings.v1.schema.json",
     ".status.json": "status.v1.schema.json",
 }
-# Writer-owned desk files, picked by path: (parent dir, file-name regex, schema, $defs entry, grandparent dir).
+# Files picked by path (writer desk, station supervisor): (parent dir, file-name regex, schema, $defs entry, grandparent dir).
 BY_PATH = [
     (None, re.compile(r"^draft\.json$"), "draft.v1.schema.json", "draft", "drafts"),
     (None, re.compile(r"^v[1-9][0-9]*\.json$"), "draft.v1.schema.json", "version", "drafts"),
     ("inbox", re.compile(r"^items\.json$"), "inbox.v1.schema.json", "items_file", None),
     ("inbox", re.compile(r"^state\.json$"), "inbox.v1.schema.json", "state_file", None),
+    # Station supervisor files (whole schema, no $defs entry).
+    ("control", re.compile(r"^restart\.json$"), "restart.v1.schema.json", None, None),
+    ("state", re.compile(r"^station\.json$"), "station.v1.schema.json", None, None),
 ]
 
 
@@ -34,6 +37,9 @@ def validators():
         out[suffix] = Draft202012Validator(schema, format_checker=FormatChecker())
     for _, _, name, ref, _ in BY_PATH:
         schema = json.loads((ROOT / name).read_text())
+        if ref is None:
+            out[(name, ref)] = Draft202012Validator(schema, format_checker=FormatChecker())
+            continue
         sub = {**schema, "$ref": f"#/$defs/{ref}"}
         for k in ("if", "then", "else"):
             sub.pop(k, None)
