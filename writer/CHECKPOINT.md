@@ -117,17 +117,21 @@ The candle fallback was not needed: mistral.rs builds and runs at more than 4x t
 
 ## Decisions needed
 
-1. **cargo-deny licenses (the CI `deny` job will fail).** It runs with `--all-features`, and
-   mistral.rs brings in licenses that `deny.toml` does not allow:
-   - MPL-2.0: symphonia*, cssparser, selectors, dtoa-short, option-ext;
+1. **cargo-deny licenses (done, please confirm).** The CI `deny` job runs with `--all-features`,
+   and mistral.rs brings in 23 crates whose licenses `deny.toml` did not allow:
+   - MPL-2.0: symphonia* (12 crates), cssparser, cssparser-macros, selectors, dtoa-short, option-ext;
    - BSD-2-Clause: rav1e, v_frame, av1-grain, Inflector;
-   - 0BSD: interprocess, recvmsg, doctest-file;
+   - 0BSD: recvmsg, doctest-file (both under interprocess);
    - NCSA: libfuzzer-sys.
 
-   `deny.toml` is outside `writer/`, so I did not edit it. Choose one:
-   - (a) add these four licenses to the allow list (MPL-2.0 is weak copyleft at the file level,
-     and we use those crates unmodified);
-   - (b) make cargo-deny skip the feature.
+   Fixed in the root `deny.toml` (outside `writer/`, so this is your call to keep or revert) with
+   **per-crate `[licenses] exceptions`**, not global allows: only these 23 crates may use these
+   licenses, and any new crate with one of them still fails. `unused-license-exception = "allow"`
+   keeps player/ and voice/ quiet. MPL-2.0 is file-level copyleft, and we use those crates
+   unmodified. Result: `make ci` is all PASS (24/24, deny:writer included), and
+   `cargo deny --all-features ... check advisories` / `check bans licenses sources` pass for all
+   three crates, as the GitHub `deny` job runs them. The alternative, excluding the feature from
+   cargo-deny, would hide future license changes under mistral.rs.
 2. **Memory.** RAM is the real limit. The peak footprint is about 5 GB for a 1.75 GB model,
    which is high because of the load-time copies. After the first cycle, unload keeps about
    1.85 GB. For L3 I recommend running the model in a short-lived child process

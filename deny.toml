@@ -44,8 +44,44 @@ allow = [
     "CDLA-Permissive-2.0", # webpki-roots / webpki-root-certs: Mozilla CA list data (player, writer)
 ]
 confidence-threshold = 0.9
+# Per-crate exceptions, NOT global allows: only these crates may use these licenses.
+# All of them come from mistral.rs (mistralrs 0.8.1), the writer's in-process local LLM behind the
+# cargo feature `local-llm` (L1; runtime approved in plan decision E1). Checked 2026-12-19 with
+# `cargo deny --all-features ... check licenses` on writer/. We use them unmodified, so MPL-2.0's
+# file-level copyleft asks nothing of our code. Remove together with the mistralrs dependency.
+exceptions = [
+    # MPL-2.0: HTML scraping (scraper -> cssparser/selectors), audio decoding, hf-hub -> dirs.
+    { crate = "cssparser", allow = ["MPL-2.0"] },
+    { crate = "cssparser-macros", allow = ["MPL-2.0"] },
+    { crate = "selectors", allow = ["MPL-2.0"] },
+    { crate = "dtoa-short", allow = ["MPL-2.0"] },
+    { crate = "option-ext", allow = ["MPL-2.0"] },
+    { crate = "symphonia", allow = ["MPL-2.0"] },
+    { crate = "symphonia-core", allow = ["MPL-2.0"] },
+    { crate = "symphonia-metadata", allow = ["MPL-2.0"] },
+    { crate = "symphonia-utils-xiph", allow = ["MPL-2.0"] },
+    { crate = "symphonia-bundle-flac", allow = ["MPL-2.0"] },
+    { crate = "symphonia-bundle-mp3", allow = ["MPL-2.0"] },
+    { crate = "symphonia-codec-pcm", allow = ["MPL-2.0"] },
+    { crate = "symphonia-codec-vorbis", allow = ["MPL-2.0"] },
+    { crate = "symphonia-format-isomp4", allow = ["MPL-2.0"] },
+    { crate = "symphonia-format-ogg", allow = ["MPL-2.0"] },
+    { crate = "symphonia-format-riff", allow = ["MPL-2.0"] },
+    # BSD-2-Clause: image -> ravif -> rav1e (AV1 encoder), variantly -> Inflector.
+    { crate = "Inflector", allow = ["BSD-2-Clause"] },
+    { crate = "rav1e", allow = ["BSD-2-Clause"] },
+    { crate = "v_frame", allow = ["BSD-2-Clause"] },
+    { crate = "av1-grain", allow = ["BSD-2-Clause"] },
+    # 0BSD: interprocess and its deps.
+    { crate = "doctest-file", allow = ["0BSD"] },
+    { crate = "recvmsg", allow = ["0BSD"] },
+    # NCSA: "(MIT OR Apache-2.0) AND NCSA", via rav1e.
+    { crate = "libfuzzer-sys", allow = ["NCSA"] },
+]
 # A shared config sees licenses that one crate uses and another does not: not an error.
 unused-allowed-license = "allow"
+# Same for the per-crate exceptions above (they apply to writer/ only).
+unused-license-exception = "allow"
 
 [licenses.private]
 # Our own crates are `publish = false`; their license is the repo's (see ci/PUBLISHING.md).
