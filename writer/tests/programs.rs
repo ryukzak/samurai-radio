@@ -29,7 +29,11 @@ fn calendar(h: &Path, events: &[Value]) {
         "calendars": [{"id": "work", "title": "me@health-samurai.io"}],
         "events": events,
     });
-    std::fs::write(h.join("cal.json"), serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+    std::fs::write(
+        h.join("cal.json"),
+        serde_json::to_string_pretty(&doc).unwrap(),
+    )
+    .unwrap();
 }
 
 fn event(uid: &str, title: &str, from: &str, to: &str) -> Value {
@@ -69,13 +73,18 @@ fn start(h: &Path, name: &str, now: &str) -> String {
 }
 
 fn plan(h: &Path, now: &str) -> Output {
-    ok(&mut rw(h, &["plan", "--no-llm", "--no-refresh", "--now", now]))
+    ok(&mut rw(
+        h,
+        &["plan", "--no-llm", "--no-refresh", "--now", now],
+    ))
 }
 
 fn day(h: &Path, date: &str) -> Value {
     let p = h.join(format!("state/slots-{date}.json"));
-    serde_json::from_str(&std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display())))
-        .unwrap()
+    serde_json::from_str(
+        &std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display())),
+    )
+    .unwrap()
 }
 
 fn slot(d: &Value, id: &str) -> Value {
@@ -112,7 +121,12 @@ fn golden(name: &str, got: &str) {
     }
     let want = std::fs::read_to_string(&p)
         .unwrap_or_else(|e| panic!("{}: {e} (UPDATE_GOLDEN=1 writes it)", p.display()));
-    assert_eq!(got, want, "{} differs (UPDATE_GOLDEN=1 rewrites it)", p.display());
+    assert_eq!(
+        got,
+        want,
+        "{} differs (UPDATE_GOLDEN=1 rewrites it)",
+        p.display()
+    );
 }
 
 /// 14 Dec 2026 is a Monday, 8 Jan 2027 a Friday, 19 Dec 2026 a Saturday.
@@ -169,8 +183,18 @@ fn friday(h: &Path) {
     calendar(
         h,
         &[
-            event("sprint", "Sprint review", "2027-01-08T13:00:00Z", "2027-01-08T13:45:00Z"),
-            event("doc", "Doctor (private)", "2027-01-08T15:30:00Z", "2027-01-08T15:50:00Z"),
+            event(
+                "sprint",
+                "Sprint review",
+                "2027-01-08T13:00:00Z",
+                "2027-01-08T13:45:00Z",
+            ),
+            event(
+                "doc",
+                "Doctor (private)",
+                "2027-01-08T15:30:00Z",
+                "2027-01-08T15:50:00Z",
+            ),
         ],
     );
 }
@@ -194,19 +218,32 @@ fn friday_workday_with_two_meetings() {
     assert!(meet[1].get("title").is_none());
     assert_eq!(meet[1]["title_hidden"], "deny_word");
     let raw = std::fs::read_to_string(h.join("state/slots-2027-01-08.json")).unwrap();
-    assert!(!raw.contains("Doctor") && !raw.contains("private"), "hidden title in the day file");
+    assert!(
+        !raw.contains("Doctor") && !raw.contains("private"),
+        "hidden title in the day file"
+    );
     assert!(!raw.contains("Kyoto"), "a location in the day file");
     let bid = meet[0]["id"].as_str().unwrap();
     let key = &bid[bid.len() - 8..];
     let before = slot(&d, &format!("20270108-1355-reminder-{key}"));
     assert_eq!(
-        (before["routine"].as_str(), before["hardness"].as_str(), before["block_id"].as_str()),
+        (
+            before["routine"].as_str(),
+            before["hardness"].as_str(),
+            before["block_id"].as_str()
+        ),
         (Some("meeting_before"), Some("hard"), Some(bid))
     );
     let after = slot(&d, &format!("20270108-1445-reminder-{key}-after"));
     assert_eq!(after["routine"], "meeting_after");
-    assert_eq!(st(&d, "20270108-1400-routine-time_check"), ("skipped".into(), "meeting".into()));
-    assert_eq!(st(&d, "20270108-1430-news"), ("skipped".into(), "meeting".into()));
+    assert_eq!(
+        st(&d, "20270108-1400-routine-time_check"),
+        ("skipped".into(), "meeting".into())
+    );
+    assert_eq!(
+        st(&d, "20270108-1430-news"),
+        ("skipped".into(), "meeting".into())
+    );
     assert_eq!(slot(&d, "20270108-1730-retro")["label"], "end of week");
 
     // Through the day with template words; a stub claude logs every prompt for the privacy
@@ -227,15 +264,30 @@ fn friday_workday_with_two_meetings() {
         v["text"].as_str().unwrap().to_string()
     };
     let on = text("20270108-0900-routine-sign_on");
-    assert!(on.contains("Sprint review at two o'clock") && on.contains("one more at half past four"), "{on}");
+    assert!(
+        on.contains("Sprint review at two o'clock") && on.contains("one more at half past four"),
+        "{on}"
+    );
     let b = text(&format!("20270108-1355-reminder-{key}"));
-    assert!(b.contains("Sprint review begins in five minutes, at two o'clock"), "{b}");
+    assert!(
+        b.contains("Sprint review begins in five minutes, at two o'clock"),
+        "{b}"
+    );
     let a = text(&format!("20270108-1445-reminder-{key}-after"));
-    assert!(a.to_lowercase().contains("again") || a.contains("back"), "{a}");
-    assert!(!a.contains("Sprint"), "the welcome back never names the meeting: {a}");
+    assert!(
+        a.to_lowercase().contains("again") || a.contains("back"),
+        "{a}"
+    );
+    assert!(
+        !a.contains("Sprint"),
+        "the welcome back never names the meeting: {a}"
+    );
     let k2 = &meet[1]["id"].as_str().unwrap()[meet[1]["id"].as_str().unwrap().len() - 8..];
     let b2 = text(&format!("20270108-1625-reminder-{k2}"));
-    assert!(b2.contains("Your next meeting") && !b2.contains("Doctor"), "{b2}");
+    assert!(
+        b2.contains("Your next meeting") && !b2.contains("Doctor"),
+        "{b2}"
+    );
     let off = text("20270108-1800-routine-sign_off");
     assert!(off.contains("Monday"), "{off}");
     // Idempotent: nothing new at the same time, the day file is byte-identical.
@@ -261,13 +313,23 @@ fn a_hidden_title_never_reaches_claude() {
         ),
     );
     start(&h, "Workday", "2027-01-08T08:00:00Z");
-    for now in ["2027-01-08T08:00:00Z", "2027-01-08T15:20:00Z", "2027-01-08T15:45:00Z"] {
+    for now in [
+        "2027-01-08T08:00:00Z",
+        "2027-01-08T15:20:00Z",
+        "2027-01-08T15:45:00Z",
+    ] {
         ok(rw(&h, &["plan", "--no-refresh", "--now", now]).env("RADIO_WRITER_CLAUDE", &claude));
     }
     let asked = std::fs::read_to_string(&log).unwrap();
-    assert!(asked.contains("Sprint review"), "the readable title is asked about");
+    assert!(
+        asked.contains("Sprint review"),
+        "the readable title is asked about"
+    );
     assert!(asked.contains("a meeting"));
-    assert!(!asked.contains("Doctor") && !asked.to_lowercase().contains("private"), "{asked}");
+    assert!(
+        !asked.contains("Doctor") && !asked.to_lowercase().contains("private"),
+        "{asked}"
+    );
     for f in std::fs::read_dir(h.join("scripts")).unwrap() {
         let t = std::fs::read_to_string(f.unwrap().path()).unwrap();
         assert!(!t.contains("Doctor"), "{t}");
@@ -280,8 +342,18 @@ fn moved_and_declined_meetings_cancel_and_remake() {
     friday(&h);
     start(&h, "Workday", "2027-01-08T08:00:00Z");
     // The review moves to 15:30-16:00; the private one is declined.
-    let mut moved = event("sprint", "Sprint review", "2027-01-08T14:30:00Z", "2027-01-08T15:00:00Z");
-    let mut declined = event("doc", "Doctor (private)", "2027-01-08T15:30:00Z", "2027-01-08T15:50:00Z");
+    let mut moved = event(
+        "sprint",
+        "Sprint review",
+        "2027-01-08T14:30:00Z",
+        "2027-01-08T15:00:00Z",
+    );
+    let mut declined = event(
+        "doc",
+        "Doctor (private)",
+        "2027-01-08T15:30:00Z",
+        "2027-01-08T15:50:00Z",
+    );
     declined["declined"] = Value::Bool(true);
     moved["location"] = Value::from("Kyoto room");
     calendar(&h, &[moved, declined]);
@@ -292,7 +364,12 @@ fn moved_and_declined_meetings_cancel_and_remake() {
         .unwrap()
         .iter()
         .filter(|b| b["type"] == "meeting")
-        .map(|b| (b["id"].as_str().unwrap()[9..13].to_string(), b["state"].as_str().unwrap().to_string()))
+        .map(|b| {
+            (
+                b["id"].as_str().unwrap()[9..13].to_string(),
+                b["state"].as_str().unwrap().to_string(),
+            )
+        })
         .collect();
     assert_eq!(
         states,
@@ -305,7 +382,10 @@ fn moved_and_declined_meetings_cancel_and_remake() {
     // The held slots are back; the new silence holds 15:30 news.
     assert_eq!(st(&d, "20270108-1400-routine-time_check").0, "empty");
     assert_eq!(st(&d, "20270108-1630-news").0, "empty");
-    assert_eq!(st(&d, "20270108-1530-news"), ("skipped".into(), "meeting".into()));
+    assert_eq!(
+        st(&d, "20270108-1530-news"),
+        ("skipped".into(), "meeting".into())
+    );
     let befores: Vec<(String, String, String)> = d["slots"]
         .as_array()
         .unwrap()
@@ -349,16 +429,31 @@ fn auto_start_on_weekdays_only_and_stop() {
     assert_eq!(d["program"]["started_at"], "2026-12-14T08:00:00Z");
     assert_eq!(st(&d, "20261214-0900-routine-sign_on").0, "voicing");
     // Picked by hand on a Saturday: it starts, with a note.
-    let out = ok(&mut rw(&h, &["program", "start", "2h focus", "--now", "2026-12-19T10:00:00Z"]));
+    let out = ok(&mut rw(
+        &h,
+        &[
+            "program",
+            "start",
+            "2h focus",
+            "--now",
+            "2026-12-19T10:00:00Z",
+        ],
+    ));
     assert!(stdout(&out).starts_with("started 2h focus 11:00-13:00"));
     // Stop on Monday at 11:00: future jingles go, the clock comes back, no auto restart.
-    let out = ok(&mut rw(&h, &["program", "stop", "--now", "2026-12-14T10:00:00Z"]));
+    let out = ok(&mut rw(
+        &h,
+        &["program", "stop", "--now", "2026-12-14T10:00:00Z"],
+    ));
     assert_eq!(stdout(&out), "stopped My workday at 11:00\n");
     plan(&h, "2026-12-14T10:01:00Z");
     let d = day(&h, "2026-12-14");
     assert_eq!(d["program"]["stopped_at"], "2026-12-14T10:00:00Z");
     assert!(!has(&d, "20261214-1800-routine-sign_off"));
-    assert!(has(&d, "20261214-1130-routine-weather"), "the [schedule] clock's weather");
+    assert!(
+        has(&d, "20261214-1130-routine-weather"),
+        "the [schedule] clock's weather"
+    );
     assert_eq!(d["program"]["name"], "My workday");
 }
 
@@ -391,8 +486,16 @@ fn programs_list_and_documented_toml() {
     let again = stdout(&ok(&mut rw(&h, &["program", "list", "--json"])));
     let v: Value = serde_json::from_str(&again).unwrap();
     assert_eq!(v.as_array().unwrap().len(), 4);
-    assert!(v.as_array().unwrap().iter().all(|e| e["origin"] == "config"));
-    let base = stdout(&ok(&mut rw(&home("list-base"), &["program", "list", "--json"])));
+    assert!(
+        v.as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["origin"] == "config")
+    );
+    let base = stdout(&ok(&mut rw(
+        &home("list-base"),
+        &["program", "list", "--json"],
+    )));
     let base: Value = serde_json::from_str(&base).unwrap();
     for (x, y) in v.as_array().unwrap().iter().zip(base.as_array().unwrap()) {
         assert_eq!(x["program"], y["program"]);

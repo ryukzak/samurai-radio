@@ -414,8 +414,8 @@ impl Planner<'_> {
                 &fresh
             }
         };
-        let r = rundown::running_of(d, ps, &Local)
-            .or_else(|| rundown::auto_start(d, ps, now, &Local));
+        let r =
+            rundown::running_of(d, ps, &Local).or_else(|| rundown::auto_start(d, ps, now, &Local));
         let Some(r) = r else { return };
         if r.prog.meetings != "silence" {
             return;
@@ -448,7 +448,7 @@ impl Planner<'_> {
         }
         let h = rundown::hour_of(&Local, at);
         let mut probe = d.clone();
-        let dropped = rundown::fit_hour(&mut probe, &r, &Local, h, Some(slot));
+        let dropped = rundown::fit_hour(&mut probe, &r, &Local, h, self.opts.now, Some(slot));
         if dropped {
             let cap = r.talk_cap_seconds(at);
             let talk = rundown::hour_talk(d, &r, &Local, h);
@@ -462,8 +462,9 @@ impl Planner<'_> {
         }
         if probe != *d && !self.opts.dry_run {
             let slot = slot.clone();
+            let now = self.opts.now;
             self.update(date, |dd| {
-                rundown::fit_hour(dd, &r, &Local, h, Some(&slot));
+                rundown::fit_hour(dd, &r, &Local, h, now, Some(&slot));
             })?;
         }
         Ok(None)
@@ -681,7 +682,9 @@ impl Planner<'_> {
         }
         match s.routine.as_deref() {
             // The welcome back says what waited and the next news: decided close to the end.
-            Some("meeting_after") if !asked && now < at - Duration::minutes(LATE_DECIDE_MINUTES) => {
+            Some("meeting_after")
+                if !asked && now < at - Duration::minutes(LATE_DECIDE_MINUTES) =>
+            {
                 return Ok(Decision::Wait(format!(
                     "decides at {}",
                     hm(at - Duration::minutes(LATE_DECIDE_MINUTES))
@@ -897,7 +900,13 @@ impl Planner<'_> {
                     Some(t) => format!("your {t}"),
                     None => "a meeting".into(),
                 };
-                v.push((bs, Later { what, at: local(bs) }));
+                v.push((
+                    bs,
+                    Later {
+                        what,
+                        at: local(bs),
+                    },
+                ));
             }
         }
         for x in &d.slots {
@@ -913,9 +922,15 @@ impl Planner<'_> {
                 ),
                 _ => continue,
             };
-            v.push((xa, Later { what, at: local(xa) }));
+            v.push((
+                xa,
+                Later {
+                    what,
+                    at: local(xa),
+                },
+            ));
         }
-        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v.sort_by_key(|a| a.0);
         v.into_iter().map(|(_, l)| l).take(4).collect()
     }
 
@@ -1370,7 +1385,10 @@ impl Planner<'_> {
                 let g = self.generator();
                 crate::weather::script(g, &w.ws, w.hours, w.from, at)
             }
-            ("routine", Some(r @ ("sign_on" | "sign_off" | "tease" | "meeting_before" | "meeting_after"))) => {
+            (
+                "routine",
+                Some(r @ ("sign_on" | "sign_off" | "tease" | "meeting_before" | "meeting_after")),
+            ) => {
                 return self.program_words(slot, r, at);
             }
             ("routine", Some(r)) => {
@@ -1408,113 +1426,166 @@ impl Planner<'_> {
         let block = slot.block_id.as_deref().and_then(|b| d.block(b)).cloned();
         let mut event = None;
         let mut source = ("station", program.clone());
-        let (prompt, template, required, target, title): (String, String, Vec<String>, f64, String) =
-            match routine {
-                "sign_on" => {
-                    let end = r.as_ref().map(|r| r.end()).unwrap_or(at + Duration::hours(12));
-                    let meetings: Vec<pw::Meeting> = d
-                        .blocks
-                        .iter()
-                        .filter(|b| b.kind == "meeting" && b.live())
-                        .filter(|b| b.start().is_some_and(|s| s >= at - Duration::minutes(1) && s < end))
-                        .map(|b| pw::Meeting {
-                            title: b.title.clone(),
-                            starts: local(b.start().unwrap_or(at)),
-                        })
-                        .collect();
-                    if !meetings.is_empty() {
-                        source = ("calendar", format!("{program}: today's meetings"));
-                    }
-                    let w = pw::SignOn {
-                        id: &slot.id,
-                        program: &program,
-                        at: local(at),
-                        meetings,
-                    };
-                    (w.prompt(), w.template(), w.required(), pw::SIGN_ON_SECONDS, format!("Sign-on: {program}"))
-                }
-                "sign_off" => {
-                    use chrono::Datelike;
-                    let w = pw::SignOff {
-                        id: &slot.id,
-                        program: &program,
-                        weekday: local(at).weekday(),
-                        music_stops: r.as_ref().is_some_and(|r| r.prog.after_end == "stop"),
-                    };
-                    (w.prompt(), w.template(), vec![], pw::SIGN_OFF_SECONDS, format!("Sign-off: {program}"))
-                }
-                "tease" => {
-                    let w = pw::Tease {
-                        id: &slot.id,
-                        items: self.tease_items(slot, &d),
-                    };
-                    (w.prompt(), w.template(), w.required(), pw::TEASE_SECONDS, "Coming up later".into())
-                }
-                "meeting_before" => {
-                    let b = block.clone().context("meeting_before without its block")?;
-                    let (bs, be) = (b.start().unwrap_or(at), b.end().unwrap_or(at));
-                    let place = self
-                        .events
-                        .clone()
-                        .flatten()
-                        .and_then(|ev| {
-                            ev.into_iter()
-                                .find(|e| Some(&e.uid) == b.event_uid.as_ref())
-                                .map(|e| e.place.spoken())
-                        })
-                        .unwrap_or_default();
-                    let mins = ((bs - at).num_seconds() as f64 / 60.0).round() as i64;
-                    let fold = r
-                        .as_ref()
-                        .is_some_and(|r| r.prog.sign_off && be >= r.ends_at)
-                        .then(|| program.clone());
-                    let w = pw::Before {
-                        id: &slot.id,
+        let (prompt, template, required, target, title): (
+            String,
+            String,
+            Vec<String>,
+            f64,
+            String,
+        ) = match routine {
+            "sign_on" => {
+                let end = r
+                    .as_ref()
+                    .map(|r| r.end())
+                    .unwrap_or(at + Duration::hours(12));
+                let meetings: Vec<pw::Meeting> = d
+                    .blocks
+                    .iter()
+                    .filter(|b| b.kind == "meeting" && b.live())
+                    .filter(|b| {
+                        b.start()
+                            .is_some_and(|s| s >= at - Duration::minutes(1) && s < end)
+                    })
+                    .map(|b| pw::Meeting {
                         title: b.title.clone(),
-                        when: crate::reminder::in_minutes(mins),
-                        starts: local(bs),
-                        place,
-                        sign_off: fold,
-                    };
-                    event = Some(json!({"starts_at": b.starts_at, "ends_at": b.ends_at, "uid": b.event_uid,
-                                        "title": b.title}));
-                    source = ("calendar", b.title.clone().unwrap_or_else(|| "Calendar event".into()));
-                    let t = format!("Reminder: {}", b.title.as_deref().unwrap_or("a meeting"));
-                    (w.prompt(), w.template(), w.required(), pw::BEFORE_SECONDS, t)
+                        starts: local(b.start().unwrap_or(at)),
+                    })
+                    .collect();
+                if !meetings.is_empty() {
+                    source = ("calendar", format!("{program}: today's meetings"));
                 }
-                _ => {
-                    // meeting_after: what waited (hard jingles held by the silence), the next news.
-                    let b = block.clone().context("meeting_after without its block")?;
-                    let held: Vec<&Slot> = d
-                        .slots
-                        .iter()
-                        .filter(|x| x.hardness == "hard" && x.origin != "reminder" && x.origin != "clock")
-                        .filter(|x| {
-                            x.block_id.as_deref().and_then(|b| d.block(b)).is_some_and(|b| b.kind == "meeting")
-                                && x.note.as_deref().is_some_and(|n| n.starts_with("held:"))
-                        })
-                        .filter(|x| !matches!(x.state.as_str(), "aired" | "skipped" | "missed"))
-                        .filter(|x| x.at_utc().is_some_and(|a| a <= at))
-                        .collect();
-                    let next_news = d
-                        .slots
-                        .iter()
-                        .filter(|x| x.kind == "news" && x.origin == "clock")
-                        .filter(|x| !matches!(x.state.as_str(), "skipped" | "missed" | "aired"))
-                        .filter_map(|x| x.at_utc())
-                        .find(|a| *a > at)
-                        .map(local);
-                    let w = pw::After {
-                        id: &slot.id,
-                        waited_merges: held.iter().filter(|x| x.origin == "merge").count(),
-                        waited_other: held.iter().filter(|x| x.origin != "merge").count(),
-                        next_news,
-                    };
-                    event = Some(json!({"starts_at": b.starts_at, "ends_at": b.ends_at, "uid": b.event_uid}));
-                    source = ("calendar", "Welcome back".into());
-                    (w.prompt(), w.template(), w.required(), pw::AFTER_SECONDS, "Welcome back".into())
-                }
-            };
+                let w = pw::SignOn {
+                    id: &slot.id,
+                    program: &program,
+                    at: local(at),
+                    meetings,
+                };
+                (
+                    w.prompt(),
+                    w.template(),
+                    w.required(),
+                    pw::SIGN_ON_SECONDS,
+                    format!("Sign-on: {program}"),
+                )
+            }
+            "sign_off" => {
+                use chrono::Datelike;
+                let w = pw::SignOff {
+                    id: &slot.id,
+                    program: &program,
+                    weekday: local(at).weekday(),
+                    music_stops: r.as_ref().is_some_and(|r| r.prog.after_end == "stop"),
+                };
+                (
+                    w.prompt(),
+                    w.template(),
+                    vec![],
+                    pw::SIGN_OFF_SECONDS,
+                    format!("Sign-off: {program}"),
+                )
+            }
+            "tease" => {
+                let w = pw::Tease {
+                    id: &slot.id,
+                    items: self.tease_items(slot, &d),
+                };
+                (
+                    w.prompt(),
+                    w.template(),
+                    w.required(),
+                    pw::TEASE_SECONDS,
+                    "Coming up later".into(),
+                )
+            }
+            "meeting_before" => {
+                let b = block.clone().context("meeting_before without its block")?;
+                let (bs, be) = (b.start().unwrap_or(at), b.end().unwrap_or(at));
+                let place = self
+                    .events
+                    .clone()
+                    .flatten()
+                    .and_then(|ev| {
+                        ev.into_iter()
+                            .find(|e| Some(&e.uid) == b.event_uid.as_ref())
+                            .map(|e| e.place.spoken())
+                    })
+                    .unwrap_or_default();
+                let mins = ((bs - at).num_seconds() as f64 / 60.0).round() as i64;
+                let fold = r
+                    .as_ref()
+                    .is_some_and(|r| r.prog.sign_off && be >= r.ends_at)
+                    .then(|| program.clone());
+                let w = pw::Before {
+                    id: &slot.id,
+                    title: b.title.clone(),
+                    when: crate::reminder::in_minutes(mins),
+                    starts: local(bs),
+                    place,
+                    sign_off: fold,
+                };
+                event = Some(
+                    json!({"starts_at": b.starts_at, "ends_at": b.ends_at, "uid": b.event_uid,
+                                        "title": b.title}),
+                );
+                source = (
+                    "calendar",
+                    b.title.clone().unwrap_or_else(|| "Calendar event".into()),
+                );
+                let t = format!("Reminder: {}", b.title.as_deref().unwrap_or("a meeting"));
+                (
+                    w.prompt(),
+                    w.template(),
+                    w.required(),
+                    pw::BEFORE_SECONDS,
+                    t,
+                )
+            }
+            _ => {
+                // meeting_after: what waited (hard jingles held by the silence), the next news.
+                let b = block.clone().context("meeting_after without its block")?;
+                let held: Vec<&Slot> = d
+                    .slots
+                    .iter()
+                    .filter(|x| {
+                        x.hardness == "hard" && x.origin != "reminder" && x.origin != "clock"
+                    })
+                    .filter(|x| {
+                        x.block_id
+                            .as_deref()
+                            .and_then(|b| d.block(b))
+                            .is_some_and(|b| b.kind == "meeting")
+                            && x.note.as_deref().is_some_and(|n| n.starts_with("held:"))
+                    })
+                    .filter(|x| !matches!(x.state.as_str(), "aired" | "skipped" | "missed"))
+                    .filter(|x| x.at_utc().is_some_and(|a| a <= at))
+                    .collect();
+                let next_news = d
+                    .slots
+                    .iter()
+                    .filter(|x| x.kind == "news" && x.origin == "clock")
+                    .filter(|x| !matches!(x.state.as_str(), "skipped" | "missed" | "aired"))
+                    .filter_map(|x| x.at_utc())
+                    .find(|a| *a > at)
+                    .map(local);
+                let w = pw::After {
+                    id: &slot.id,
+                    waited_merges: held.iter().filter(|x| x.origin == "merge").count(),
+                    waited_other: held.iter().filter(|x| x.origin != "merge").count(),
+                    next_news,
+                };
+                event = Some(
+                    json!({"starts_at": b.starts_at, "ends_at": b.ends_at, "uid": b.event_uid}),
+                );
+                source = ("calendar", "Welcome back".into());
+                (
+                    w.prompt(),
+                    w.template(),
+                    w.required(),
+                    pw::AFTER_SECONDS,
+                    "Welcome back".into(),
+                )
+            }
+        };
         let req: Vec<&str> = required.iter().map(String::as_str).collect();
         let g = self.generator();
         let w = g.text(&prompt, target, template, None, &req);

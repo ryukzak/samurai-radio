@@ -93,7 +93,11 @@ fn meetings_line(ms: &[Meeting]) -> String {
     match ms.len() {
         0 => "No meetings on the books, so settle in with the music.".into(),
         1 => format!("One meeting on the books: {}.", p[0]),
-        n => format!("{} meetings on the books: {}.", cap(&cardinal(n as u64)), list(&p)),
+        n => format!(
+            "{} meetings on the books: {}.",
+            cap(&cardinal(n as u64)),
+            list(&p)
+        ),
     }
 }
 
@@ -353,10 +357,7 @@ impl After<'_> {
                 "{} came in while you were away",
                 n(m, "merge", "merges")
             )),
-            (0, o) => Some(format!(
-                "{} waited for you",
-                n(o, "bulletin", "bulletins")
-            )),
+            (0, o) => Some(format!("{} waited for you", n(o, "bulletin", "bulletins"))),
             (m, o) => Some(format!(
                 "{} and {} waited for you",
                 n(m, "merge", "merges"),
@@ -479,7 +480,13 @@ mod tests {
             sign_off: Some("Workday".into()),
         };
         let w = b.template();
-        assert!(w.contains("Your next meeting begins in five minutes, at ten to six."), "{w}");
-        assert!(w.contains("That's the Workday on Samurai Radio for today"), "{w}");
+        assert!(
+            w.contains("Your next meeting begins in five minutes, at ten to six."),
+            "{w}"
+        );
+        assert!(
+            w.contains("That's the Workday on Samurai Radio for today"),
+            "{w}"
+        );
     }
 }

@@ -9,7 +9,10 @@ use super::program::Running;
 use chrono::{DateTime, Duration, TimeZone, Timelike, Utc};
 
 fn hm<Tz: TimeZone>(tz: &Tz, t: DateTime<Utc>) -> String {
-    t.with_timezone(tz).naive_local().format("%H:%M").to_string()
+    t.with_timezone(tz)
+        .naive_local()
+        .format("%H:%M")
+        .to_string()
 }
 
 fn what(s: &Slot) -> String {
@@ -52,7 +55,11 @@ fn part_summary<Tz: TimeZone>(r: &Running, i: usize, tz: &Tz) -> String {
     }
     let mut v = vec![];
     if !p.s.news_minutes.is_empty() {
-        let m: Vec<String> = p.s.news_minutes.iter().map(|m| format!(":{m:02}")).collect();
+        let m: Vec<String> =
+            p.s.news_minutes
+                .iter()
+                .map(|m| format!(":{m:02}"))
+                .collect();
         v.push(format!("news {}", m.join(" ")));
     }
     let weather: Vec<String> = r
@@ -103,6 +110,11 @@ pub fn header<Tz: TimeZone>(
             "NEXT: {} at {}",
             dp.name,
             hm(tz, dp.started().unwrap_or(now))
+        ),
+        (_, Some(dp)) if dp.stopped().is_some() => format!(
+            "OFF AIR: {} stopped at {}",
+            dp.name,
+            hm(tz, dp.stopped().unwrap_or(now))
         ),
         (_, Some(dp)) => format!("OFF AIR: {} is over", dp.name),
         _ => "ON AIR · the [schedule] clock (no program)".into(),
@@ -179,11 +191,7 @@ pub fn render<Tz: TimeZone>(
                 hm(tz, r.started_at),
                 hm(tz, r.ends_at),
                 r.prog.base.talk_cap_min_per_hour,
-                r.prog
-                    .mode
-                    .as_deref()
-                    .unwrap_or("mode kept")
-                    .to_uppercase()
+                r.prog.mode.as_deref().unwrap_or("mode kept").to_uppercase()
             ));
         }
         None => o.push_str(&format!("RUNDOWN · {date} · [schedule] clock\n")),
@@ -272,10 +280,12 @@ pub fn render<Tz: TimeZone>(
             (Some(b), _) if b.state != "cancelled" => "│ ",
             _ => "  ",
         };
-        let extra = s
-            .headline
-            .clone()
-            .or_else(|| s.note.clone())
+        let extra = if s.state == "skipped" || s.state == "missed" {
+            s.note.clone().or_else(|| s.headline.clone())
+        } else {
+            s.headline.clone().or_else(|| s.note.clone())
+        };
+        let extra = extra
             .map(|x| format!("  {}", crate::util::truncate(&x, 60)))
             .unwrap_or_default();
         let lock = if s.locked { " [locked]" } else { "" };

@@ -62,22 +62,50 @@ fn ids(d: &DayFile) -> Vec<String> {
 }
 
 fn state(d: &DayFile, id: &str) -> (String, Option<String>) {
-    let s = d.slot(id).unwrap_or_else(|| panic!("no slot {id} in {:#?}", ids(d)));
+    let s = d
+        .slot(id)
+        .unwrap_or_else(|| panic!("no slot {id} in {:#?}", ids(d)));
     (s.state.clone(), s.reason.clone())
 }
 
 #[test]
 fn workday_monday_is_the_27_slots_of_p4() {
     let ps = presets();
-    let (d, _) = started(&ps, "Workday", "2026-12-14", "2026-12-14T08:00:00Z", Some(&[]));
+    let (d, _) = started(
+        &ps,
+        "Workday",
+        "2026-12-14",
+        "2026-12-14T08:00:00Z",
+        Some(&[]),
+    );
     let want = [
-        "0900-routine-sign_on", "0915-news", "0945-news", "1000-routine-time_check", "1015-news",
-        "1045-news", "1100-routine-time_check", "1115-news", "1145-news",
-        "1200-routine-time_check", "1215-news", "1245-news", "1300-routine-time_check",
-        "1315-news", "1330-news", "1400-routine-time_check", "1430-news",
-        "1500-routine-time_check", "1500-routine-weather", "1530-news",
-        "1600-routine-time_check", "1630-news", "1700-routine-time_check", "1715-news",
-        "1730-retro", "1745-news", "1800-routine-sign_off",
+        "0900-routine-sign_on",
+        "0915-news",
+        "0945-news",
+        "1000-routine-time_check",
+        "1015-news",
+        "1045-news",
+        "1100-routine-time_check",
+        "1115-news",
+        "1145-news",
+        "1200-routine-time_check",
+        "1215-news",
+        "1245-news",
+        "1300-routine-time_check",
+        "1315-news",
+        "1330-news",
+        "1400-routine-time_check",
+        "1430-news",
+        "1500-routine-time_check",
+        "1500-routine-weather",
+        "1530-news",
+        "1600-routine-time_check",
+        "1630-news",
+        "1700-routine-time_check",
+        "1715-news",
+        "1730-retro",
+        "1745-news",
+        "1800-routine-sign_off",
     ];
     let want: Vec<String> = want.iter().map(|w| format!("20261214-{w}")).collect();
     assert_eq!(ids(&d), want);
@@ -89,10 +117,21 @@ fn workday_monday_is_the_27_slots_of_p4() {
         .collect();
     assert_eq!(
         held,
-        ["20261214-1245-news", "20261214-1300-routine-time_check", "20261214-1315-news"]
+        [
+            "20261214-1245-news",
+            "20261214-1300-routine-time_check",
+            "20261214-1315-news"
+        ]
     );
-    assert!(d.slots.iter().all(|s| s.program.as_deref() == Some("Workday")));
-    assert_eq!(d.slot("20261214-1730-retro").unwrap().label.as_deref(), Some("end of day"));
+    assert!(
+        d.slots
+            .iter()
+            .all(|s| s.program.as_deref() == Some("Workday"))
+    );
+    assert_eq!(
+        d.slot("20261214-1730-retro").unwrap().label.as_deref(),
+        Some("end of day")
+    );
     assert_eq!(d.blocks.len(), 1);
     assert_eq!(d.blocks[0].id, "20261214-1230-quiet-lunch");
     assert_eq!(
@@ -107,14 +146,29 @@ fn workday_monday_is_the_27_slots_of_p4() {
 #[test]
 fn friday_workday_ends_with_the_week_retro() {
     let ps = presets();
-    let (d, _) = started(&ps, "Workday", "2026-12-18", "2026-12-18T08:00:00Z", Some(&[]));
-    assert_eq!(d.slot("20261218-1730-retro").unwrap().label.as_deref(), Some("end of week"));
+    let (d, _) = started(
+        &ps,
+        "Workday",
+        "2026-12-18",
+        "2026-12-18T08:00:00Z",
+        Some(&[]),
+    );
+    assert_eq!(
+        d.slot("20261218-1730-retro").unwrap().label.as_deref(),
+        Some("end of week")
+    );
 }
 
 #[test]
 fn focus_2h_at_14_07() {
     let ps = presets();
-    let (d, _) = started(&ps, "2h focus", "2026-12-14", "2026-12-14T13:07:00Z", Some(&[]));
+    let (d, _) = started(
+        &ps,
+        "2h focus",
+        "2026-12-14",
+        "2026-12-14T13:07:00Z",
+        Some(&[]),
+    );
     let prog: Vec<String> = d
         .slots
         .iter()
@@ -123,67 +177,170 @@ fn focus_2h_at_14_07() {
         .collect();
     assert_eq!(
         prog,
-        ["1407-routine-sign_on", "1415-news", "1445-news", "1500-routine-time_check", "1515-news", "1545-news", "1607-routine-sign_off"]
+        [
+            "1407-routine-sign_on",
+            "1415-news",
+            "1445-news",
+            "1500-routine-time_check",
+            "1515-news",
+            "1545-news",
+            "1607-routine-sign_off"
+        ]
     );
     // The [schedule] clock: before the start, and nothing after it for the rest of the day.
-    assert!(d.slot("20261214-1400-routine-time_check").is_none() || d.slot("20261214-1400-routine-time_check").unwrap().program.is_none());
+    assert!(
+        d.slot("20261214-1400-routine-time_check").is_none()
+            || d.slot("20261214-1400-routine-time_check")
+                .unwrap()
+                .program
+                .is_none()
+    );
     assert!(d.slot("20261214-1630-routine-weather").is_none());
-    assert!(d.slots.iter().all(|s| s.at_utc().unwrap() >= at("2026-12-14T13:07:00Z") || s.program.is_none()));
+    assert!(
+        d.slots
+            .iter()
+            .all(|s| s.at_utc().unwrap() >= at("2026-12-14T13:07:00Z") || s.program.is_none())
+    );
 }
 
 #[test]
 fn half_day_and_six_hours() {
     let ps = presets();
-    let (d, _) = started(&ps, "4h half day", "2026-12-14", "2026-12-14T09:00:00Z", Some(&[]));
-    for id in ["1005-routine-weather", "1205-routine-weather", "1345-retro", "1400-routine-sign_off"] {
-        assert!(d.slot(&format!("20261214-{id}")).is_some(), "{id}: {:?}", ids(&d));
+    let (d, _) = started(
+        &ps,
+        "4h half day",
+        "2026-12-14",
+        "2026-12-14T09:00:00Z",
+        Some(&[]),
+    );
+    for id in [
+        "1005-routine-weather",
+        "1205-routine-weather",
+        "1345-retro",
+        "1400-routine-sign_off",
+    ] {
+        assert!(
+            d.slot(&format!("20261214-{id}")).is_some(),
+            "{id}: {:?}",
+            ids(&d)
+        );
     }
     assert!(d.slot("20261214-1405-routine-weather").is_none());
     let (d, _) = started(&ps, "6h", "2026-12-14", "2026-12-14T08:00:00Z", Some(&[]));
-    for id in ["0905-routine-weather", "1105-routine-weather", "1305-routine-weather", "1130-routine-tease", "1445-retro", "1500-routine-sign_off"] {
-        assert!(d.slot(&format!("20261214-{id}")).is_some(), "{id}: {:?}", ids(&d));
+    for id in [
+        "0905-routine-weather",
+        "1105-routine-weather",
+        "1305-routine-weather",
+        "1130-routine-tease",
+        "1445-retro",
+        "1500-routine-sign_off",
+    ] {
+        assert!(
+            d.slot(&format!("20261214-{id}")).is_some(),
+            "{id}: {:?}",
+            ids(&d)
+        );
     }
 }
 
 #[test]
 fn meeting_block_before_after_and_held() {
     let ps = presets();
-    let evs = [ev("sprint", "Sprint review", "2026-12-14T13:00:00Z", "2026-12-14T13:45:00Z")];
-    let (d, _) = started(&ps, "Workday", "2026-12-14", "2026-12-14T08:00:00Z", Some(&evs));
+    let evs = [ev(
+        "sprint",
+        "Sprint review",
+        "2026-12-14T13:00:00Z",
+        "2026-12-14T13:45:00Z",
+    )];
+    let (d, _) = started(
+        &ps,
+        "Workday",
+        "2026-12-14",
+        "2026-12-14T08:00:00Z",
+        Some(&evs),
+    );
     let key = key8("sprint", at("2026-12-14T13:00:00Z"));
     let bid = format!("20261214-1400-meeting-{key}");
     let b = d.block(&bid).unwrap();
-    assert_eq!((b.state.as_str(), b.title.as_deref(), b.daypart.as_deref()), ("upcoming", Some("Sprint review"), Some("Afternoon")));
+    assert_eq!(
+        (b.state.as_str(), b.title.as_deref(), b.daypart.as_deref()),
+        ("upcoming", Some("Sprint review"), Some("Afternoon"))
+    );
     let before = d.slot(&format!("20261214-1355-reminder-{key}")).unwrap();
     assert_eq!(before.routine.as_deref(), Some("meeting_before"));
     assert_eq!(before.hardness, "hard");
     assert_eq!(before.block_id.as_deref(), Some(bid.as_str()));
-    let after = d.slot(&format!("20261214-1445-reminder-{key}-after")).unwrap();
+    let after = d
+        .slot(&format!("20261214-1445-reminder-{key}-after"))
+        .unwrap();
     assert_eq!(after.routine.as_deref(), Some("meeting_after"));
-    assert_eq!(state(&d, "20261214-1400-routine-time_check"), ("skipped".into(), Some("meeting".into())));
-    assert_eq!(state(&d, "20261214-1430-news"), ("skipped".into(), Some("meeting".into())));
+    assert_eq!(
+        state(&d, "20261214-1400-routine-time_check"),
+        ("skipped".into(), Some("meeting".into()))
+    );
+    assert_eq!(
+        state(&d, "20261214-1430-news"),
+        ("skipped".into(), Some("meeting".into()))
+    );
     assert_eq!(state(&d, "20261214-1500-routine-time_check").0, "empty");
     // Idempotent.
     let mut again = d.clone();
     let sched = Schedule::default();
-    let ctx = Ctx { sched: &sched, programs: &ps, tz: &cet(), now: at("2026-12-14T08:00:00Z"), events: Some(&evs) };
+    let ctx = Ctx {
+        sched: &sched,
+        programs: &ps,
+        tz: &cet(),
+        now: at("2026-12-14T08:00:00Z"),
+        events: Some(&evs),
+    };
     assert!(!refresh(&mut again, &ctx));
     // The meeting moves to 15:00: the old block cancelled, its slots superseded, the held
     // slots back; a new block with new slots.
-    let moved = [ev("sprint", "Sprint review", "2026-12-14T14:00:00Z", "2026-12-14T14:30:00Z")];
-    let ctx = Ctx { events: Some(&moved), ..ctx };
+    let moved = [ev(
+        "sprint",
+        "Sprint review",
+        "2026-12-14T14:00:00Z",
+        "2026-12-14T14:30:00Z",
+    )];
+    let ctx = Ctx {
+        events: Some(&moved),
+        ..ctx
+    };
     assert!(refresh(&mut again, &ctx));
     assert_eq!(again.block(&bid).unwrap().state, "cancelled");
-    assert_eq!(state(&again, &format!("20261214-1355-reminder-{key}")), ("skipped".into(), Some("superseded".into())));
+    assert_eq!(
+        state(&again, &format!("20261214-1355-reminder-{key}")),
+        ("skipped".into(), Some("superseded".into()))
+    );
     assert_eq!(state(&again, "20261214-1400-routine-time_check").0, "empty");
-    assert_eq!(state(&again, "20261214-1500-routine-time_check"), ("skipped".into(), Some("meeting".into())));
+    assert_eq!(
+        state(&again, "20261214-1500-routine-time_check"),
+        ("skipped".into(), Some("meeting".into()))
+    );
     let k2 = key8("sprint", at("2026-12-14T14:00:00Z"));
-    assert!(again.slot(&format!("20261214-1455-reminder-{k2}")).is_some());
-    assert!(again.slot(&format!("20261214-1530-reminder-{k2}-after")).is_some());
+    assert!(
+        again
+            .slot(&format!("20261214-1455-reminder-{k2}"))
+            .is_some()
+    );
+    assert!(
+        again
+            .slot(&format!("20261214-1530-reminder-{k2}-after"))
+            .is_some()
+    );
     // Deleted: cancelled too.
-    let ctx = Ctx { events: Some(&[]), ..ctx };
+    let ctx = Ctx {
+        events: Some(&[]),
+        ..ctx
+    };
     refresh(&mut again, &ctx);
-    assert!(again.blocks.iter().filter(|b| b.kind == "meeting").all(|b| b.state == "cancelled"));
+    assert!(
+        again
+            .blocks
+            .iter()
+            .filter(|b| b.kind == "meeting")
+            .all(|b| b.state == "cancelled")
+    );
     assert_eq!(state(&again, "20261214-1500-routine-time_check").0, "empty");
 }
 
@@ -191,35 +348,94 @@ fn meeting_block_before_after_and_held() {
 fn joined_meetings_share_one_silence() {
     let ps = presets();
     let evs = [
-        ev("a", "Planning", "2026-12-14T13:00:00Z", "2026-12-14T13:30:00Z"),
+        ev(
+            "a",
+            "Planning",
+            "2026-12-14T13:00:00Z",
+            "2026-12-14T13:30:00Z",
+        ),
         ev("b", "", "2026-12-14T13:35:00Z", "2026-12-14T14:00:00Z"),
     ];
-    let (d, _) = started(&ps, "Workday", "2026-12-14", "2026-12-14T08:00:00Z", Some(&evs));
-    let (ka, kb) = (key8("a", at("2026-12-14T13:00:00Z")), key8("b", at("2026-12-14T13:35:00Z")));
-    assert_eq!(state(&d, &format!("20261214-1355-reminder-{ka}")).0, "empty");
-    assert_eq!(state(&d, &format!("20261214-1430-reminder-{ka}-after")), ("skipped".into(), Some("meeting".into())));
-    assert_eq!(state(&d, &format!("20261214-1430-reminder-{kb}")), ("skipped".into(), Some("meeting".into())));
-    assert_eq!(state(&d, &format!("20261214-1500-reminder-{kb}-after")).0, "empty");
+    let (d, _) = started(
+        &ps,
+        "Workday",
+        "2026-12-14",
+        "2026-12-14T08:00:00Z",
+        Some(&evs),
+    );
+    let (ka, kb) = (
+        key8("a", at("2026-12-14T13:00:00Z")),
+        key8("b", at("2026-12-14T13:35:00Z")),
+    );
+    assert_eq!(
+        state(&d, &format!("20261214-1355-reminder-{ka}")).0,
+        "empty"
+    );
+    assert_eq!(
+        state(&d, &format!("20261214-1430-reminder-{ka}-after")),
+        ("skipped".into(), Some("meeting".into()))
+    );
+    assert_eq!(
+        state(&d, &format!("20261214-1430-reminder-{kb}")),
+        ("skipped".into(), Some("meeting".into()))
+    );
+    assert_eq!(
+        state(&d, &format!("20261214-1500-reminder-{kb}-after")).0,
+        "empty"
+    );
     let b = d.block(&format!("20261214-1435-meeting-{kb}")).unwrap();
-    assert_eq!((b.title.as_deref(), b.title_hidden.as_deref()), (None, Some("deny_word")));
+    assert_eq!(
+        (b.title.as_deref(), b.title_hidden.as_deref()),
+        (None, Some("deny_word"))
+    );
 }
 
 #[test]
 fn meeting_at_the_start_moves_the_sign_on_and_over_the_end_folds_the_sign_off() {
     let ps = presets();
     let evs = [
-        ev("early", "Standup", "2026-12-14T13:00:00Z", "2026-12-14T13:20:00Z"),
-        ev("late", "Long call", "2026-12-14T14:50:00Z", "2026-12-14T15:30:00Z"),
+        ev(
+            "early",
+            "Standup",
+            "2026-12-14T13:00:00Z",
+            "2026-12-14T13:20:00Z",
+        ),
+        ev(
+            "late",
+            "Long call",
+            "2026-12-14T14:50:00Z",
+            "2026-12-14T15:30:00Z",
+        ),
     ];
-    let (d, _) = started(&ps, "2h focus", "2026-12-14", "2026-12-14T13:07:00Z", Some(&evs));
+    let (d, _) = started(
+        &ps,
+        "2h focus",
+        "2026-12-14",
+        "2026-12-14T13:07:00Z",
+        Some(&evs),
+    );
     assert!(d.slot("20261214-1407-routine-sign_on").is_none());
     assert_eq!(state(&d, "20261214-1420-routine-sign_on").0, "empty");
     let ke = key8("early", at("2026-12-14T13:00:00Z"));
-    assert!(!d.slots.iter().any(|s| s.id.contains(&ke)), "no reminder, no welcome back: {:?}", ids(&d));
+    assert!(
+        !d.slots.iter().any(|s| s.id.contains(&ke)),
+        "no reminder, no welcome back: {:?}",
+        ids(&d)
+    );
     let kl = key8("late", at("2026-12-14T14:50:00Z"));
-    assert_eq!(state(&d, &format!("20261214-1545-reminder-{kl}")).0, "empty");
-    assert!(!d.slots.iter().any(|s| s.id.ends_with(&format!("{kl}-after"))));
-    assert_eq!(state(&d, "20261214-1607-routine-sign_off"), ("skipped".into(), Some("meeting".into())));
+    assert_eq!(
+        state(&d, &format!("20261214-1545-reminder-{kl}")).0,
+        "empty"
+    );
+    assert!(
+        !d.slots
+            .iter()
+            .any(|s| s.id.ends_with(&format!("{kl}-after")))
+    );
+    assert_eq!(
+        state(&d, "20261214-1607-routine-sign_off"),
+        ("skipped".into(), Some("meeting".into()))
+    );
     // The late block is clipped to the program's end.
     let b = d.block(&format!("20261214-1550-meeting-{kl}")).unwrap();
     assert_eq!(b.ends_at, "2026-12-14T15:07:00Z");
@@ -231,7 +447,10 @@ fn quiet_holds_lunch_and_a_user_quiet_span() {
     let ps = Programs::from_doc(&t.parse().unwrap()).unwrap();
     let (d, _) = started(&ps, "Mine", "2026-12-14", "2026-12-14T08:00:00Z", Some(&[]));
     assert!(d.block("20261214-1600-quiet-tea").is_some());
-    assert_eq!(state(&d, "20261214-1600-routine-time_check"), ("skipped".into(), Some("quiet".into())));
+    assert_eq!(
+        state(&d, "20261214-1600-routine-time_check"),
+        ("skipped".into(), Some("quiet".into()))
+    );
     assert_eq!(state(&d, "20261214-1630-news").0, "empty");
 }
 
@@ -256,34 +475,67 @@ fn talk_cap_drops_tease_then_weather_then_station_id_never_the_reminder() {
     // station id and a weather at 10:05? No: weather at 09:05, 11:05. Use a program of our own.
     let t = "[[program]]\nname = \"Cap\"\nlength = \"3h\"\nweather_at = [\"+1:05\"]\ntease_at = [\"+1:30\"]\nnews_every = 0\ntalk_cap_min_per_hour = 3\n";
     let ps = Programs::from_doc(&t.parse().unwrap()).unwrap();
-    let evs = [ev("m", "Retro", "2026-12-14T10:00:00Z", "2026-12-14T10:30:00Z")];
+    let evs = [ev(
+        "m",
+        "Retro",
+        "2026-12-14T10:00:00Z",
+        "2026-12-14T10:30:00Z",
+    )];
     let (mut d, _) = started(&ps, "Cap", "2026-12-14", "2026-12-14T08:00:00Z", Some(&evs));
     // The 10:00 local hour: station id 10:00, weather 10:05, tease 10:30, the reminder 10:55.
-    for id in ["20261214-1000-routine-time_check", "20261214-1005-routine-weather", "20261214-1030-routine-tease"] {
+    for id in [
+        "20261214-1000-routine-time_check",
+        "20261214-1005-routine-weather",
+        "20261214-1030-routine-tease",
+    ] {
         fill(&mut d, id);
     }
     let k = key8("m", at("2026-12-14T10:00:00Z"));
     fill(&mut d, &format!("20261214-1055-reminder-{k}"));
     let sched = Schedule::default();
-    let mut ctx = Ctx { sched: &sched, programs: &ps, tz: &cet(), now: at("2026-12-14T08:01:00Z"), events: Some(&evs) };
+    let mut ctx = Ctx {
+        sched: &sched,
+        programs: &ps,
+        tz: &cet(),
+        now: at("2026-12-14T08:01:00Z"),
+        events: Some(&evs),
+    };
     assert!(!refresh(&mut d, &ctx), "8 + 20 + 15 + 12 s fits in 3 min");
     // Three merges of 50 s: 205 s > 180 s: the tease goes (205 - 15 = 190 > 180: the weather too).
     for (i, m) in ["1010", "1015", "1020"].iter().enumerate() {
-        d.slots.push(merge(&format!("20261214-{m}-merge-{i}"), &format!("2026-12-14T09:{}:00Z", &m[2..]), 50.0));
+        d.slots.push(merge(
+            &format!("20261214-{m}-merge-{i}"),
+            &format!("2026-12-14T09:{}:00Z", &m[2..]),
+            50.0,
+        ));
     }
     d.sort();
     refresh(&mut d, &ctx);
-    assert_eq!(state(&d, "20261214-1030-routine-tease"), ("skipped".into(), Some("talk_cap".into())));
-    assert_eq!(state(&d, "20261214-1005-routine-weather"), ("skipped".into(), Some("talk_cap".into())));
+    assert_eq!(
+        state(&d, "20261214-1030-routine-tease"),
+        ("skipped".into(), Some("talk_cap".into()))
+    );
+    assert_eq!(
+        state(&d, "20261214-1005-routine-weather"),
+        ("skipped".into(), Some("talk_cap".into()))
+    );
     assert_eq!(state(&d, "20261214-1000-routine-time_check").0, "voicing");
     // A fourth merge: the station id goes, never the reminder.
-    d.slots.push(merge("20261214-1025-merge-3", "2026-12-14T09:25:00Z", 50.0));
+    d.slots
+        .push(merge("20261214-1025-merge-3", "2026-12-14T09:25:00Z", 50.0));
     d.sort();
     refresh(&mut d, &ctx);
-    assert_eq!(state(&d, "20261214-1000-routine-time_check"), ("skipped".into(), Some("talk_cap".into())));
-    assert_eq!(state(&d, &format!("20261214-1055-reminder-{k}")).0, "voicing");
+    assert_eq!(
+        state(&d, "20261214-1000-routine-time_check"),
+        ("skipped".into(), Some("talk_cap".into()))
+    );
+    assert_eq!(
+        state(&d, &format!("20261214-1055-reminder-{k}")).0,
+        "voicing"
+    );
     // Room again (two merges gone): the station id comes back first, then the weather.
-    d.slots.retain(|s| !s.id.ends_with("merge-3") && !s.id.ends_with("merge-2"));
+    d.slots
+        .retain(|s| !s.id.ends_with("merge-3") && !s.id.ends_with("merge-2"));
     ctx.now = at("2026-12-14T08:02:00Z");
     refresh(&mut d, &ctx);
     assert_eq!(state(&d, "20261214-1000-routine-time_check").0, "empty");
@@ -294,54 +546,132 @@ fn talk_cap_drops_tease_then_weather_then_station_id_never_the_reminder() {
 #[test]
 fn talk_cap_3_vs_5_at_plan_time() {
     let ps = presets();
-    let (mut d, r) = started(&ps, "4h half day", "2026-12-14", "2026-12-14T09:00:00Z", Some(&[]));
-    d.slots.push(merge("20261214-1110-merge-a", "2026-12-14T10:10:00Z", 200.0));
+    let (mut d, r) = started(
+        &ps,
+        "4h half day",
+        "2026-12-14",
+        "2026-12-14T09:00:00Z",
+        Some(&[]),
+    );
+    d.slots.push(merge(
+        "20261214-1110-merge-a",
+        "2026-12-14T10:10:00Z",
+        200.0,
+    ));
     d.sort();
     let w = d.slot("20261214-1100-routine-time_check").unwrap().clone();
     let h = hour_of(&cet(), w.at_utc().unwrap());
     // Cap 4 min: 200 + 8 fits; 200 + 8 + 15 (news) fits; +15 more does not.
-    assert!(!fit_hour(&mut d.clone(), &r, &cet(), h, Some(&w)));
-    let n = d.slot("20261214-1115-news").unwrap().clone();
+    assert!(!fit_hour(
+        &mut d.clone(),
+        &r,
+        &cet(),
+        h,
+        at("2026-12-14T09:00:00Z"),
+        Some(&w)
+    ));
     fill(&mut d, "20261214-1100-routine-time_check");
     fill(&mut d, "20261214-1115-news");
     let n2 = d.slot("20261214-1145-news").unwrap().clone();
-    assert!(fit_hour(&mut d.clone(), &r, &cet(), h, Some(&n2)) == false || n.id != n2.id);
+    // Cap 4: 200 + 8 + 15 + 15 = 238 s fits.
+    assert!(!fit_hour(
+        &mut d.clone(),
+        &r,
+        &cet(),
+        h,
+        at("2026-12-14T09:00:00Z"),
+        Some(&n2)
+    ));
     let mut tight = r.clone();
     for p in tight.parts.iter_mut() {
         p.s.talk_cap_min_per_hour = 3.0;
     }
-    assert!(fit_hour(&mut d.clone(), &tight, &cet(), h, Some(&n2)), "cap 3: 200 + 8 + 15 + 15 > 180");
+    assert!(
+        fit_hour(
+            &mut d.clone(),
+            &tight,
+            &cet(),
+            h,
+            at("2026-12-14T09:00:00Z"),
+            Some(&n2)
+        ),
+        "cap 3: 200 + 8 + 15 + 15 > 180"
+    );
     let mut loose = r.clone();
     for p in loose.parts.iter_mut() {
         p.s.talk_cap_min_per_hour = 5.0;
     }
-    assert!(!fit_hour(&mut d.clone(), &loose, &cet(), h, Some(&n2)));
+    assert!(!fit_hour(
+        &mut d.clone(),
+        &loose,
+        &cet(),
+        h,
+        at("2026-12-14T09:00:00Z"),
+        Some(&n2)
+    ));
 }
 
 #[test]
 fn stop_cancels_future_blocks_and_gives_the_clock_back() {
     let ps = presets();
-    let evs = [ev("m", "Sync", "2026-12-14T14:00:00Z", "2026-12-14T14:30:00Z")];
-    let (mut d, _) = started(&ps, "Workday", "2026-12-14", "2026-12-14T08:00:00Z", Some(&evs));
+    let evs = [ev(
+        "m",
+        "Sync",
+        "2026-12-14T14:00:00Z",
+        "2026-12-14T14:30:00Z",
+    )];
+    let (mut d, _) = started(
+        &ps,
+        "Workday",
+        "2026-12-14",
+        "2026-12-14T08:00:00Z",
+        Some(&evs),
+    );
     if let Some(p) = d.program.as_mut() {
         p.stopped_at = Some("2026-12-14T11:00:00Z".into());
     }
     let sched = Schedule::default();
-    let ctx = Ctx { sched: &sched, programs: &ps, tz: &cet(), now: at("2026-12-14T11:00:00Z"), events: Some(&evs) };
+    let ctx = Ctx {
+        sched: &sched,
+        programs: &ps,
+        tz: &cet(),
+        now: at("2026-12-14T11:00:00Z"),
+        events: Some(&evs),
+    };
     refresh(&mut d, &ctx);
-    assert!(d.blocks.iter().filter(|b| b.kind == "meeting").all(|b| b.state == "cancelled"));
-    assert!(d.blocks.iter().filter(|b| b.kind == "quiet" && b.start().unwrap() > ctx.now).all(|b| b.state == "cancelled"));
+    assert!(
+        d.blocks
+            .iter()
+            .filter(|b| b.kind == "meeting")
+            .all(|b| b.state == "cancelled")
+    );
+    assert!(
+        d.blocks
+            .iter()
+            .filter(|b| b.kind == "quiet" && b.start().unwrap() > ctx.now)
+            .all(|b| b.state == "cancelled")
+    );
     let k = key8("m", at("2026-12-14T14:00:00Z"));
-    assert!(d.slot(&format!("20261214-1455-reminder-{k}")).is_none(), "an empty meeting_before goes");
+    assert!(
+        d.slot(&format!("20261214-1455-reminder-{k}")).is_none(),
+        "an empty meeting_before goes"
+    );
     // The [schedule] clock is back from the stop: 15:30 weather.
     assert!(d.slot("20261214-1530-routine-weather").is_some());
     assert!(d.slot("20261214-1800-routine-sign_off").is_none());
-    assert!(d.slot("20261214-1100-routine-time_check").is_some(), "the past stays");
+    assert!(
+        d.slot("20261214-1100-routine-time_check").is_some(),
+        "the past stays"
+    );
 }
 
 #[test]
 fn auto_start_once() {
-    let t = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../contracts/fixtures/config/programs.user.toml")).unwrap();
+    let t = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../contracts/fixtures/config/programs.user.toml"
+    ))
+    .unwrap();
     let ps = Programs::from_doc(&t.parse().unwrap()).unwrap();
     let sched = Schedule::default();
     let d = sched.new_day(date("2026-12-14"), &cet());

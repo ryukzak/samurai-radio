@@ -453,10 +453,35 @@ impl ProgramCfg {
             ($($f:ident),*) => { ProgramCfg { $($f: self.$f.clone().or(base.$f.clone()),)* ..ProgramCfg::default() } };
         }
         let mut r = pick!(
-            preset, auto, start, length, end, days, mode, sign_on, sign_off, news_every, news_at,
-            news_style, top_of_hour, weather_every, weather_at, tease_at, end_with, end_with_at,
-            after_end, talk_cap_min_per_hour, merge_news, meetings, meeting_before_minutes,
-            meeting_after, meeting_fade_seconds, meeting_join_gap_minutes, hosts, host, quiet,
+            preset,
+            auto,
+            start,
+            length,
+            end,
+            days,
+            mode,
+            sign_on,
+            sign_off,
+            news_every,
+            news_at,
+            news_style,
+            top_of_hour,
+            weather_every,
+            weather_at,
+            tease_at,
+            end_with,
+            end_with_at,
+            after_end,
+            talk_cap_min_per_hour,
+            merge_news,
+            meetings,
+            meeting_before_minutes,
+            meeting_after,
+            meeting_fade_seconds,
+            meeting_join_gap_minutes,
+            hosts,
+            host,
+            quiet,
             daypart
         );
         r.name = self.name.clone();
@@ -737,10 +762,7 @@ impl Programs {
     }
 
     pub fn auto(&self) -> Option<&Program> {
-        self.list
-            .iter()
-            .map(|e| &e.program)
-            .find(|p| p.auto)
+        self.list.iter().map(|e| &e.program).find(|p| p.auto)
     }
 }
 
@@ -853,7 +875,10 @@ pub fn trunc_minute(t: DateTime<Utc>) -> DateTime<Utc> {
 }
 
 fn hm<Tz: TimeZone>(tz: &Tz, t: DateTime<Utc>) -> String {
-    t.with_timezone(tz).naive_local().format("%H:%M").to_string()
+    t.with_timezone(tz)
+        .naive_local()
+        .format("%H:%M")
+        .to_string()
 }
 
 // ---------------------------------------------------------------- running
@@ -1038,15 +1063,14 @@ impl Running {
 
     /// Every clock slot of the program (all dates), sorted. `sign_on_at`: the sign-on moved
     /// (a meeting at the program start: it airs when the meeting ends).
-    pub fn all_slots<Tz: TimeZone>(
-        &self,
-        tz: &Tz,
-        sign_on_at: Option<DateTime<Utc>>,
-    ) -> Vec<Slot> {
+    pub fn all_slots<Tz: TimeZone>(&self, tz: &Tz, sign_on_at: Option<DateTime<Utc>>) -> Vec<Slot> {
         let (s, e) = (self.started_at, self.ends_at);
         let name = &self.prog.name;
         let id = |t: DateTime<Utc>, tail: &str| {
-            format!("{}-{tail}", t.with_timezone(tz).naive_local().format("%Y%m%d-%H%M"))
+            format!(
+                "{}-{tail}",
+                t.with_timezone(tz).naive_local().format("%Y%m%d-%H%M")
+            )
         };
         let mut out: Vec<Slot> = vec![];
         let sign_on = self.prog.sign_on.then(|| sign_on_at.unwrap_or(s));
@@ -1064,7 +1088,8 @@ impl Running {
             let l = t.with_timezone(tz);
             let p = self.part_at(t);
             // Not next to the sign-on or the sign-off: they say the station and the time.
-            let near = |x: Option<DateTime<Utc>>| x.is_some_and(|x| (t - x).abs() < Duration::minutes(10));
+            let near =
+                |x: Option<DateTime<Utc>>| x.is_some_and(|x| (t - x).abs() < Duration::minutes(10));
             if l.minute() == 0
                 && t != s
                 && !near(sign_on)
@@ -1112,7 +1137,8 @@ impl Running {
         }
         if let Some(r) = self.retro_at(tz) {
             let mut sl = slot_of(id(r, "retro"), r, "retro", None);
-            if self.prog.end_with == "week_retro_fri" && r.with_timezone(tz).weekday() == Weekday::Fri
+            if self.prog.end_with == "week_retro_fri"
+                && r.with_timezone(tz).weekday() == Weekday::Fri
             {
                 sl.label = Some("end of week".into());
             }
@@ -1170,7 +1196,11 @@ impl Running {
             spans.push((f, t, q.label.clone().unwrap_or_else(|| "Quiet".into())));
         }
         for p in self.parts.iter().filter(|p| p.quiet) {
-            spans.push((p.from, p.to, p.name.clone().unwrap_or_else(|| "Quiet".into())));
+            spans.push((
+                p.from,
+                p.to,
+                p.name.clone().unwrap_or_else(|| "Quiet".into()),
+            ));
         }
         let mut out: Vec<Block> = vec![];
         for (f, t, label) in spans {
@@ -1257,36 +1287,111 @@ impl Running {
 
 /// Every `[[program]]` key with its one-line meaning (docs/rundown-design.md P3).
 pub const KEY_DOCS: &[(&str, &str)] = &[
-    ("name", "unique; shown in the Programs picker and the RUNDOWN header"),
-    ("preset", "start from a preset (focus-2h, half-day-4h, long-6h, workday); the keys here override it, lists replace"),
-    ("auto", "starts by itself at `start` on `days` (start must be HH:MM); at most one program"),
+    (
+        "name",
+        "unique; shown in the Programs picker and the RUNDOWN header",
+    ),
+    (
+        "preset",
+        "start from a preset (focus-2h, half-day-4h, long-6h, workday); the keys here override it, lists replace",
+    ),
+    (
+        "auto",
+        "starts by itself at `start` on `days` (start must be HH:MM); at most one program",
+    ),
     ("start", "\"now\" (when picked) or \"HH:MM\""),
-    ("length", "how long: \"2h\", \"4h30m\" (give length or end, not both)"),
-    ("end", "until when: \"HH:MM\" (earlier than start = the next day)"),
-    ("days", "days it may run: mon..sun; auto start only on these"),
-    ("mode", "air mode it sets when it starts: manual or auto (absent: keep the current one)"),
-    ("sign_on", "opening jingle at the start; names today's meetings from the calendar"),
+    (
+        "length",
+        "how long: \"2h\", \"4h30m\" (give length or end, not both)",
+    ),
+    (
+        "end",
+        "until when: \"HH:MM\" (earlier than start = the next day)",
+    ),
+    (
+        "days",
+        "days it may run: mon..sun; auto start only on these",
+    ),
+    (
+        "mode",
+        "air mode it sets when it starts: manual or auto (absent: keep the current one)",
+    ),
+    (
+        "sign_on",
+        "opening jingle at the start; names today's meetings from the calendar",
+    ),
     ("sign_off", "closing jingle at the end"),
-    ("news_every", "0, 15, 30, 60 minutes: 30 = :15 :45, 60 = :30, 15 = :15 :30 :45; skipped when nothing is new"),
-    ("news_at", "explicit news minutes [\"MM\", ...]; overrides news_every"),
-    ("news_style", "brief (1-2 stories, ~15 s) or roundup (up to 5, ~45 s)"),
+    (
+        "news_every",
+        "0, 15, 30, 60 minutes: 30 = :15 :45, 60 = :30, 15 = :15 :30 :45; skipped when nothing is new",
+    ),
+    (
+        "news_at",
+        "explicit news minutes [\"MM\", ...]; overrides news_every",
+    ),
+    (
+        "news_style",
+        "brief (1-2 stories, ~15 s) or roundup (up to 5, ~45 s)",
+    ),
     ("top_of_hour", "station id + time check at every whole hour"),
-    ("weather_every", "repo & CI weather every N hours from start + 0:05 (0 = none)"),
-    ("weather_at", "explicit weather times [time spec]; overrides weather_every"),
-    ("tease_at", "\"what's on later\" teases [time spec]: the next meetings and the rest of the rundown"),
-    ("end_with", "none, day_retro, or week_retro_fri (week retro on Fridays, day retro otherwise)"),
-    ("end_with_at", "when the retro airs (time spec, default \"-0:30\"); a daypart's retro_at wins"),
-    ("after_end", "after the sign-off: music (plays on, no clock jingles) or stop (the player pauses)"),
-    ("talk_cap_min_per_hour", "most minutes of talk in a clock hour (default 4; the TUI offers 3 to 5)"),
+    (
+        "weather_every",
+        "repo & CI weather every N hours from start + 0:05 (0 = none)",
+    ),
+    (
+        "weather_at",
+        "explicit weather times [time spec]; overrides weather_every",
+    ),
+    (
+        "tease_at",
+        "\"what's on later\" teases [time spec]: the next meetings and the rest of the rundown",
+    ),
+    (
+        "end_with",
+        "none, day_retro, or week_retro_fri (week retro on Fridays, day retro otherwise)",
+    ),
+    (
+        "end_with_at",
+        "when the retro airs (time spec, default \"-0:30\"); a daypart's retro_at wins",
+    ),
+    (
+        "after_end",
+        "after the sign-off: music (plays on, no clock jingles) or stop (the player pauses)",
+    ),
+    (
+        "talk_cap_min_per_hour",
+        "most minutes of talk in a clock hour (default 4; the TUI offers 3 to 5)",
+    ),
     ("merge_news", "merge news airs by itself (hard)"),
-    ("meetings", "silence (a MEETING block: the music rests), remind (only the reminder) or ignore"),
-    ("meeting_before_minutes", "the reminder airs this long before a meeting (0 = none)"),
-    ("meeting_after", "a \"welcome back, nice to see you again\" jingle when a meeting ends"),
-    ("meeting_fade_seconds", "music fade out at the meeting start, fade in after the welcome back"),
-    ("meeting_join_gap_minutes", "meetings closer than this share one silence"),
-    ("hosts", "one, alternate or by_daypart (stored; acts in the cast step)"),
+    (
+        "meetings",
+        "silence (a MEETING block: the music rests), remind (only the reminder) or ignore",
+    ),
+    (
+        "meeting_before_minutes",
+        "the reminder airs this long before a meeting (0 = none)",
+    ),
+    (
+        "meeting_after",
+        "a \"welcome back, nice to see you again\" jingle when a meeting ends",
+    ),
+    (
+        "meeting_fade_seconds",
+        "music fade out at the meeting start, fade in after the welcome back",
+    ),
+    (
+        "meeting_join_gap_minutes",
+        "meetings closer than this share one silence",
+    ),
+    (
+        "hosts",
+        "one, alternate or by_daypart (stored; acts in the cast step)",
+    ),
     ("host", "the host's name (program or daypart)"),
-    ("quiet", "quiet blocks, music only: [{ from = \"HH:MM\", to = \"HH:MM\", label = \"Tea\" }]"),
+    (
+        "quiet",
+        "quiet blocks, music only: [{ from = \"HH:MM\", to = \"HH:MM\", label = \"Tea\" }]",
+    ),
 ];
 
 fn toml_value<T: Serialize>(v: &T) -> String {
@@ -1313,7 +1418,10 @@ pub fn documented_toml(p: &Program) -> String {
     let news_at: Vec<String> = b.news_minutes.iter().map(|m| format!("{m:02}")).collect();
     let mut kv: Vec<(&str, String)> = vec![
         ("name", toml_value(&p.name)),
-        ("start", toml_value(&p.start.clone().unwrap_or_else(|| "now".into()))),
+        (
+            "start",
+            toml_value(&p.start.clone().unwrap_or_else(|| "now".into())),
+        ),
     ];
     if let Some(x) = &p.preset {
         kv.insert(1, ("preset", toml_value(x)));
@@ -1340,7 +1448,10 @@ pub fn documented_toml(p: &Program) -> String {
     kv.extend([
         ("sign_on", p.sign_on.to_string()),
         ("sign_off", p.sign_off.to_string()),
-        match [0, 15, 30, 60].iter().find(|n| news_minutes(**n) == b.news_minutes) {
+        match [0, 15, 30, 60]
+            .iter()
+            .find(|n| news_minutes(**n) == b.news_minutes)
+        {
             Some(n) => ("news_every", n.to_string()),
             None => ("news_at", toml_value(&news_at)),
         },
@@ -1357,13 +1468,22 @@ pub fn documented_toml(p: &Program) -> String {
         ("end_with", toml_value(&p.end_with)),
         ("end_with_at", toml_value(&p.end_with_at)),
         ("after_end", toml_value(&p.after_end)),
-        ("talk_cap_min_per_hour", toml_value(&b.talk_cap_min_per_hour)),
+        (
+            "talk_cap_min_per_hour",
+            toml_value(&b.talk_cap_min_per_hour),
+        ),
         ("merge_news", b.merge_news.to_string()),
         ("meetings", toml_value(&p.meetings)),
-        ("meeting_before_minutes", p.meeting_before_minutes.to_string()),
+        (
+            "meeting_before_minutes",
+            p.meeting_before_minutes.to_string(),
+        ),
         ("meeting_after", p.meeting_after.to_string()),
         ("meeting_fade_seconds", p.meeting_fade_seconds.to_string()),
-        ("meeting_join_gap_minutes", p.meeting_join_gap_minutes.to_string()),
+        (
+            "meeting_join_gap_minutes",
+            p.meeting_join_gap_minutes.to_string(),
+        ),
         ("hosts", toml_value(&p.hosts)),
     ]);
     if let Some(h) = &b.host {
@@ -1409,11 +1529,13 @@ pub fn documented_toml(p: &Program) -> String {
         }
         let s = &d.s;
         if s.news_minutes != b.news_minutes {
-            match [0, 15, 30, 60].iter().find(|n| news_minutes(**n) == s.news_minutes) {
+            match [0, 15, 30, 60]
+                .iter()
+                .find(|n| news_minutes(**n) == s.news_minutes)
+            {
                 Some(n) => o.push_str(&format!("news_every = {n}\n")),
                 None => {
-                    let a: Vec<String> =
-                        s.news_minutes.iter().map(|m| format!("{m:02}")).collect();
+                    let a: Vec<String> = s.news_minutes.iter().map(|m| format!("{m:02}")).collect();
                     o.push_str(&format!("news_at = {}\n", toml_value(&a)));
                 }
             }
@@ -1476,7 +1598,10 @@ mod tests {
         .unwrap();
         let a: toml::Value = t.parse().unwrap();
         let b: toml::Value = PRESETS_TOML.parse().unwrap();
-        assert_eq!(a, b, "writer/src/slots/presets.toml drifted from the contract");
+        assert_eq!(
+            a, b,
+            "writer/src/slots/presets.toml drifted from the contract"
+        );
         let ps = Programs::from_doc(&toml::Table::new()).unwrap();
         let names: Vec<&str> = ps.list.iter().map(|e| e.program.name.as_str()).collect();
         assert_eq!(names, ["2h focus", "4h half day", "6h", "Workday"]);
@@ -1557,9 +1682,15 @@ mod tests {
         let (s, e) = w
             .span_for_start(at("2026-12-14T09:40:30Z"), None, &cet())
             .unwrap();
-        assert_eq!((s, e), (at("2026-12-14T09:40:00Z"), at("2026-12-14T17:00:00Z")));
+        assert_eq!(
+            (s, e),
+            (at("2026-12-14T09:40:00Z"), at("2026-12-14T17:00:00Z"))
+        );
         // Picked at 19:00: over.
-        assert!(w.span_for_start(at("2026-12-14T18:00:00Z"), None, &cet()).is_err());
+        assert!(
+            w.span_for_start(at("2026-12-14T18:00:00Z"), None, &cet())
+                .is_err()
+        );
         let f = ps.find("2h focus").unwrap();
         let (s, e) = f
             .span_for_start(at("2026-12-14T13:07:00Z"), None, &cet())

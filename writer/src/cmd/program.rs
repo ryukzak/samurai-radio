@@ -78,7 +78,10 @@ pub struct StartFlags {
 
 fn at_time(s: &Option<String>) -> Result<Option<NaiveTime>> {
     s.as_deref()
-        .map(|a| NaiveTime::parse_from_str(a, "%H:%M").map_err(|_| anyhow::anyhow!("--at {a}: want HH:MM")))
+        .map(|a| {
+            NaiveTime::parse_from_str(a, "%H:%M")
+                .map_err(|_| anyhow::anyhow!("--at {a}: want HH:MM"))
+        })
         .transpose()
 }
 
@@ -89,9 +92,20 @@ fn load(home: &Path) -> Result<(Programs, Schedule)> {
 pub fn program_cmd(home: &Path, c: ProgramCmd) -> Result<()> {
     match c {
         ProgramCmd::List { json, toml, now } => list(home, json, toml, parse_now(now.as_deref())?),
-        ProgramCmd::Show { name, at, toml, json, now } => {
-            show(home, &name, at_time(&at)?, toml, json, parse_now(now.as_deref())?)
-        }
+        ProgramCmd::Show {
+            name,
+            at,
+            toml,
+            json,
+            now,
+        } => show(
+            home,
+            &name,
+            at_time(&at)?,
+            toml,
+            json,
+            parse_now(now.as_deref())?,
+        ),
         ProgramCmd::Start(f) => start(home, f),
         ProgramCmd::Stop { now } => stop(home, parse_now(now.as_deref())?),
         ProgramCmd::Rundown { date, json, now } => {
@@ -125,12 +139,16 @@ fn list(home: &Path, json: bool, toml: bool, now: DateTime<Utc>) -> Result<()> {
     }
     let air = on_air(home, now);
     println!(
-        "{:<2}{:<18} {:<13} {:<26} {:<8} {:<7} {}",
-        "", "NAME", "PRESET", "WHEN", "TALK", "AUTO", "FROM"
+        "  {:<18} {:<13} {:<26} {:<8} {:<7} FROM",
+        "NAME", "PRESET", "WHEN", "TALK", "AUTO"
     );
     for e in &ps.list {
         let p = &e.program;
-        let mark = if air.as_ref().is_some_and(|a| a.name == p.name) { "▶" } else { "" };
+        let mark = if air.as_ref().is_some_and(|a| a.name == p.name) {
+            "▶"
+        } else {
+            ""
+        };
         println!(
             "{:<2}{:<18} {:<13} {:<26} {:<8} {:<7} {}",
             mark,
@@ -146,7 +164,12 @@ fn list(home: &Path, json: bool, toml: bool, now: DateTime<Utc>) -> Result<()> {
         );
     }
     if let Some(a) = air {
-        println!("\non air: {} (started {} by {})", a.name, local_hm(&a.started_at), a.started_by);
+        println!(
+            "\non air: {} (started {} by {})",
+            a.name,
+            local_hm(&a.started_at),
+            a.started_by
+        );
     }
     Ok(())
 }
@@ -166,7 +189,9 @@ fn show(
     now: DateTime<Utc>,
 ) -> Result<()> {
     let (ps, sched) = load(home)?;
-    let p = ps.find(name).with_context(|| format!("no program {name:?} (see `radio-writer program list`)"))?;
+    let p = ps
+        .find(name)
+        .with_context(|| format!("no program {name:?} (see `radio-writer program list`)"))?;
     if toml {
         print!("{}", program::documented_toml(p));
         return Ok(());
@@ -182,9 +207,18 @@ fn show(
     let date = s.with_timezone(&Local).date_naive();
     let mut d = sched.new_day(date, &Local);
     d.program = Some(r.day_program("user"));
-    let ctx = Ctx { sched: &sched, programs: &ps, tz: &Local, now, events: None };
+    let ctx = Ctx {
+        sched: &sched,
+        programs: &ps,
+        tz: &Local,
+        now,
+        events: None,
+    };
     rundown::refresh(&mut d, &ctx);
-    println!("preview (started {}; meetings from the calendar are added when it starts):\n", s.with_timezone(&Local).format("%H:%M"));
+    println!(
+        "preview (started {}; meetings from the calendar are added when it starts):\n",
+        s.with_timezone(&Local).format("%H:%M")
+    );
     print!("{}", view::render(&d, Some(&r), now, &Local));
     Ok(())
 }
@@ -216,14 +250,23 @@ fn start(home: &Path, f: StartFlags) -> Result<()> {
     } else {
         None
     };
-    let ctx = Ctx { sched: &sched, programs: &ps, tz: &Local, now, events: events.as_deref() };
+    let ctx = Ctx {
+        sched: &sched,
+        programs: &ps,
+        tz: &Local,
+        now,
+        events: events.as_deref(),
+    };
     let days = rundown::start_program(home, &r, "user", &ctx)?;
     println!(
         "started {} {}-{}{}",
         p.name,
         s.with_timezone(&Local).format("%H:%M"),
         e.with_timezone(&Local).format("%H:%M"),
-        p.mode.as_ref().map(|m| format!(" ({m})")).unwrap_or_default()
+        p.mode
+            .as_ref()
+            .map(|m| format!(" ({m})"))
+            .unwrap_or_default()
     );
     if !f.quiet {
         for d in &days {
@@ -236,9 +279,18 @@ fn start(home: &Path, f: StartFlags) -> Result<()> {
 
 fn stop(home: &Path, now: DateTime<Utc>) -> Result<()> {
     let (ps, sched) = load(home)?;
-    let ctx = Ctx { sched: &sched, programs: &ps, tz: &Local, now, events: None };
+    let ctx = Ctx {
+        sched: &sched,
+        programs: &ps,
+        tz: &Local,
+        now,
+        events: None,
+    };
     match rundown::stop_program(home, &ctx)? {
-        Some(n) => println!("stopped {n} at {}", now.with_timezone(&Local).format("%H:%M")),
+        Some(n) => println!(
+            "stopped {n} at {}",
+            now.with_timezone(&Local).format("%H:%M")
+        ),
         None => bail!("no program on air"),
     }
     Ok(())

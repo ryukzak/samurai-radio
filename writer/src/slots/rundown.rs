@@ -89,7 +89,10 @@ pub fn key8(uid: &str, start: DateTime<Utc>) -> String {
 }
 
 fn lid<Tz: TimeZone>(tz: &Tz, t: DateTime<Utc>) -> String {
-    t.with_timezone(tz).naive_local().format("%Y%m%d-%H%M").to_string()
+    t.with_timezone(tz)
+        .naive_local()
+        .format("%Y%m%d-%H%M")
+        .to_string()
 }
 
 fn ldate<Tz: TimeZone>(tz: &Tz, t: DateTime<Utc>) -> NaiveDate {
@@ -97,7 +100,10 @@ fn ldate<Tz: TimeZone>(tz: &Tz, t: DateTime<Utc>) -> NaiveDate {
 }
 
 fn hm<Tz: TimeZone>(tz: &Tz, t: DateTime<Utc>) -> String {
-    t.with_timezone(tz).naive_local().format("%H:%M").to_string()
+    t.with_timezone(tz)
+        .naive_local()
+        .format("%H:%M")
+        .to_string()
 }
 
 /// The 8-hex key at the end of a meeting block id.
@@ -145,7 +151,10 @@ pub fn estimate(s: &Slot, news_style: &str) -> f64 {
 /// Priority, 1 (never dropped) to 7 (dropped first).
 pub fn priority(s: &Slot) -> u8 {
     if s.locked
-        || matches!(s.origin.as_str(), "merge" | "user" | "breaking" | "reminder")
+        || matches!(
+            s.origin.as_str(),
+            "merge" | "user" | "breaking" | "reminder"
+        )
         || s.kind == "breaking"
     {
         return 1;
@@ -199,16 +208,20 @@ fn mmss(x: f64) -> String {
 }
 
 /// Fit the hour of `h` under its cap (P6.4): drop, among the hour's voicing / ready slots that
-/// are not locked and not priority 1 (plus `adding`, the slot about to be planned, with its
+/// are not locked, not priority 1 and whose window is still open at `now` (plus `adding`, the slot about to be planned, with its
 /// estimate), the lowest priority, the latest at equal priority, until it fits. The others are
-/// set `skipped` (`talk_cap`) in `day`. Returns true when `adding` itself was dropped.
+/// set `skipped` (`talk_cap`) in `day`. Returns true when `adding` itself was dropped (also at
+/// once, dropping nothing else, when even every lower-priority slot gone would not make room).
 pub fn fit_hour<Tz: TimeZone>(
     day: &mut DayFile,
     r: &Running,
     tz: &Tz,
     h: DateTime<Utc>,
+    now: DateTime<Utc>,
     adding: Option<&Slot>,
 ) -> bool {
+    // Only talk that can still be dropped: not aired, its window still open.
+    let open = |s: &Slot| s.at_utc().is_some_and(|a| a + s.window() > now);
     if !r.inside(h) && !r.inside(h + Duration::minutes(59)) {
         return false;
     }
@@ -221,6 +234,22 @@ pub fn fit_hour<Tz: TimeZone>(
         return false;
     }
     let before = total;
+    // Dropping every lower-priority slot would not make room: the new one is dropped alone.
+    if let Some(a) = adding
+        && priority(a) > 1
+    {
+        let lower: f64 = day
+            .slots
+            .iter()
+            .filter(|s| matches!(s.state.as_str(), day::VOICING | day::READY))
+            .filter(|s| !s.locked && priority(s) > priority(a) && s.id != a.id && open(s))
+            .filter(|s| s.at_utc().is_some_and(|x| hour_of(tz, x) == h))
+            .map(|s| estimate(s, &style_at(r, s)))
+            .sum();
+        if total - lower > cap + 0.01 {
+            return true;
+        }
+    }
     loop {
         if total <= cap + 0.01 {
             return false;
@@ -229,26 +258,34 @@ pub fn fit_hour<Tz: TimeZone>(
             .slots
             .iter()
             .filter(|s| matches!(s.state.as_str(), day::VOICING | day::READY))
-            .filter(|s| !s.locked && priority(s) > 1)
+            .filter(|s| !s.locked && priority(s) > 1 && open(s))
             .filter(|s| s.at_utc().is_some_and(|a| hour_of(tz, a) == h))
             .filter(|s| adding.is_none_or(|a| a.id != s.id))
-            .map(|s| (priority(s), s.at_utc(), s.id.clone(), estimate(s, &style_at(r, s))))
+            .map(|s| {
+                (
+                    priority(s),
+                    s.at_utc(),
+                    s.id.clone(),
+                    estimate(s, &style_at(r, s)),
+                )
+            })
             .collect();
         if let Some(a) = adding
             && priority(a) > 1
         {
-            cands.push((priority(a), a.at_utc(), a.id.clone(), estimate(a, &style_at(r, a))));
+            cands.push((
+                priority(a),
+                a.at_utc(),
+                a.id.clone(),
+                estimate(a, &style_at(r, a)),
+            ));
         }
         cands.sort_by(|x, y| y.0.cmp(&x.0).then(y.1.cmp(&x.1)).then(y.2.cmp(&x.2)));
         let Some((_, _, id, est)) = cands.into_iter().next() else {
             return false; // only protected talk left: over the cap, it airs
         };
         total -= est;
-        let note = format!(
-            "the hour had {} of {} talk",
-            mmss(before),
-            mmss(cap)
-        );
+        let note = format!("the hour had {} of {} talk", mmss(before), mmss(cap));
         if adding.is_some_and(|a| a.id == id) {
             return true;
         }
@@ -608,10 +645,13 @@ fn meeting_slots<Tz: TimeZone>(
                 };
                 let at_start = g.start <= r.started_at;
                 if bs > r.started_at && p.meeting_before_minutes > 0 && !at_start {
-                    let at = (bs - Duration::minutes(p.meeting_before_minutes as i64))
-                        .max(r.started_at);
+                    let at =
+                        (bs - Duration::minutes(p.meeting_before_minutes as i64)).max(r.started_at);
                     let id = before_id(tz, at, key);
-                    want.insert(id.clone(), (mk(id, at, "meeting_before", "meeting reminder"), i > 0));
+                    want.insert(
+                        id.clone(),
+                        (mk(id, at, "meeting_before", "meeting reminder"), i > 0),
+                    );
                 }
                 if p.meeting_after && !at_start && g.end < r.ends_at {
                     let id = after_id(tz, be, key);
@@ -780,7 +820,8 @@ fn hold_pass<Tz: TimeZone>(day: &mut DayFile, _r: &Running, tz: &Tz, now: DateTi
             continue;
         }
         let Some(at) = s.at_utc() else { continue };
-        let inside = |b: &&&Block| b.start().is_some_and(|x| x <= at) && b.end().is_some_and(|x| at < x);
+        let inside =
+            |b: &&&Block| b.start().is_some_and(|x| x <= at) && b.end().is_some_and(|x| at < x);
         let by = meet
             .iter()
             .find(inside)
@@ -800,7 +841,7 @@ fn talk_cap<Tz: TimeZone>(day: &mut DayFile, r: &Running, tz: &Tz, now: DateTime
     // Hours of the program from now on.
     let mut h = hour_of(tz, now.max(r.started_at));
     while h < r.end() {
-        fit_hour(day, r, tz, h, None);
+        fit_hour(day, r, tz, h, now, None);
         // Room again: talk_cap skips come back (highest priority first).
         let cap = r.talk_cap_seconds(h.max(r.started_at));
         let mut total = hour_talk(day, r, tz, h);
@@ -809,12 +850,18 @@ fn talk_cap<Tz: TimeZone>(day: &mut DayFile, r: &Running, tz: &Tz, now: DateTime
             .iter()
             .filter(|s| s.state == day::SKIPPED && s.reason.as_deref() == Some("talk_cap"))
             .filter(|s| !s.locked)
-            .filter(|s| s.at_utc().is_some_and(|a| hour_of(tz, a) == h && a + s.window() > now))
+            .filter(|s| {
+                s.at_utc()
+                    .is_some_and(|a| hour_of(tz, a) == h && a + s.window() > now)
+            })
             .map(|s| (priority(s), s.at_utc(), s.id.clone()))
             .collect();
         back.sort();
         for (_, _, id) in back {
-            let est = day.slot(&id).map(|s| estimate(s, &style_at(r, s))).unwrap_or(0.0);
+            let est = day
+                .slot(&id)
+                .map(|s| estimate(s, &style_at(r, s)))
+                .unwrap_or(0.0);
             if total + est <= cap + 0.01
                 && let Some(s) = day.slot_mut(&id)
             {
@@ -893,9 +940,9 @@ pub fn covered_by_program(home: &Path, uid: &str, start: DateTime<Utc>) -> bool 
         return false;
     };
     d.program.is_some()
-        && d.blocks
-            .iter()
-            .any(|b| b.kind == "meeting" && b.state != "cancelled" && b.event_uid.as_deref() == Some(uid))
+        && d.blocks.iter().any(|b| {
+            b.kind == "meeting" && b.state != "cancelled" && b.event_uid.as_deref() == Some(uid)
+        })
 }
 
 #[cfg(test)]
