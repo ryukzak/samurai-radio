@@ -5,7 +5,7 @@
 
 use crate::lang::DayPart;
 use crate::news::{
-    self, Byline, Gen, KIND_ROUTINE, PRIORITY_ROUTINE, Script, Source, Words, ts, words_for,
+    self, Byline, Gen, KIND_ROUTINE, PRIORITY_ROUTINE, Script, Source, Words, words_for,
 };
 use crate::prompts::{self, NO_FLASH};
 use crate::speak;
@@ -50,25 +50,18 @@ fn routine_script(
     headline: &str,
 ) -> Script {
     let text = news::no_flash(w.text.clone());
-    Script {
-        v: 1,
+    Script::new(
         id,
-        kind: KIND_ROUTINE.into(),
-        priority: PRIORITY_ROUTINE,
-        created_at: ts(now),
-        expires_at: ts(now + expires),
-        target_seconds: target,
+        KIND_ROUTINE,
+        PRIORITY_ROUTINE,
+        now,
+        expires,
+        target,
         text,
-        sources: vec![Source {
-            kind: "station".into(),
-            title: title.into(),
-        }],
-        routine: Some(r.as_str().into()),
-        covers: None,
-        air_asap: false,
-        origin: None,
-        title: w.headline(headline),
-    }
+        vec![Source::new("station", title)],
+    )
+    .routine(r.as_str())
+    .title(w.headline(headline))
 }
 
 /// `routine-<what>-<local stamp>`: one per day (closing), hour (weather) or minute.

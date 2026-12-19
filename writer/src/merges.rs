@@ -14,7 +14,7 @@
 
 use crate::gitlog::{GitEvent, Repo};
 use crate::length;
-use crate::news::{self, Byline, Covers, Gen, KIND_NEWS, Origin, PRIORITY_NEWS, Script, Source};
+use crate::news::{self, Byline, Gen, KIND_NEWS, Origin, PRIORITY_NEWS, Script, Source};
 use crate::speak;
 use crate::util::write_atomic;
 use crate::when::Clock;
@@ -311,10 +311,7 @@ fn template_roundup_with(
 }
 
 fn source(e: &GitEvent) -> Source {
-    Source {
-        kind: "git".into(),
-        title: e.title.clone(),
-    }
+    Source::new("git", e.title.clone())
 }
 
 /// One merge or tag: a `news` script with the watch worker's id for the same item.
@@ -329,22 +326,18 @@ pub fn single(g: &Gen, e: &GitEvent, air_asap: bool, now: DateTime<Utc>) -> (Scr
         g.phrase_for(&e.id),
         &[],
     );
-    let s = Script {
-        v: 1,
-        id: e.id.clone(),
-        kind: KIND_NEWS.into(),
-        priority: priority(air_asap),
-        created_at: news::ts(now),
-        expires_at: news::ts(now + Duration::days(3)),
-        target_seconds: target,
-        text: w.text.clone(),
-        sources: vec![source(e)],
-        routine: None,
-        covers: None,
-        air_asap,
-        origin: None,
-        title: w.headline(&crate::headline::for_event(e, &who)),
-    };
+    let s = Script::new(
+        e.id.clone(),
+        KIND_NEWS,
+        priority(air_asap),
+        now,
+        Duration::days(3),
+        target,
+        w.text.clone(),
+        vec![source(e)],
+    )
+    .air_asap(air_asap)
+    .title(w.headline(&crate::headline::for_event(e, &who)));
     (s, w.byline())
 }
 
@@ -381,29 +374,26 @@ pub fn roundup(
     );
     let from = events.iter().map(|e| e.ts).min().unwrap_or(now);
     let to = events.iter().map(|e| e.ts).max().unwrap_or(now);
-    let s = Script {
-        v: 1,
+    let s = Script::new(
         id,
-        kind: KIND_NEWS.into(),
-        priority: priority(air_asap),
-        created_at: news::ts(now),
-        expires_at: news::ts(now + Duration::days(3)),
-        target_seconds: target,
-        text: w.text.clone(),
-        sources: events.iter().map(source).collect(),
-        routine: None,
-        covers: Some(Covers {
-            from: news::ts(from),
-            to: news::ts(to),
-            label: format!("the {} changes since the last restart", events.len()),
-        }),
-        air_asap,
-        origin: None,
-        title: w.headline(&crate::headline::for_roundup(
-            "Back on a fresh build",
-            events,
-            &crew,
-        )),
-    };
+        KIND_NEWS,
+        priority(air_asap),
+        now,
+        Duration::days(3),
+        target,
+        w.text.clone(),
+        events.iter().map(source).collect(),
+    )
+    .covers(
+        from,
+        to,
+        format!("the {} changes since the last restart", events.len()),
+    )
+    .air_asap(air_asap)
+    .title(w.headline(&crate::headline::for_roundup(
+        "Back on a fresh build",
+        events,
+        &crew,
+    )));
     (s, w.byline())
 }

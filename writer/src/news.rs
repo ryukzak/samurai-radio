@@ -338,30 +338,23 @@ pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Byline) 
         &greetings,
     );
     let text = no_flash(w.text.clone());
-    let s = Script {
-        v: 1,
-        id: "station-intro".into(),
-        kind: KIND_ROUTINE.into(),
+    let s = Script::new(
+        "station-intro",
+        KIND_ROUTINE,
         // Opens the programme: airs ahead of the news it introduces.
-        priority: PRIORITY_INTRO,
-        created_at: ts(now),
-        expires_at: ts(now + Duration::days(365)),
-        target_seconds: target,
+        PRIORITY_INTRO,
+        now,
+        Duration::days(365),
+        target,
         text,
-        sources: vec![Source {
-            kind: "station".into(),
-            title: "Station ident".into(),
-        }],
-        routine: Some("intro".into()),
-        covers: None,
-        air_asap: false,
-        origin: None,
-        title: w.headline(match part {
-            DayPart::Morning => "Good morning from Samurai Radio",
-            DayPart::Afternoon => "Good afternoon from Samurai Radio",
-            DayPart::Evening => "Good evening from Samurai Radio",
-        }),
-    };
+        vec![Source::new("station", "Station ident")],
+    )
+    .routine("intro")
+    .title(w.headline(match part {
+        DayPart::Morning => "Good morning from Samurai Radio",
+        DayPart::Afternoon => "Good afternoon from Samurai Radio",
+        DayPart::Evening => "Good evening from Samurai Radio",
+    }));
     (s, w.byline())
 }
 
@@ -431,25 +424,17 @@ pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Byline) {
         g.phrase_for(&e.id),
         &[],
     );
-    let s = Script {
-        v: 1,
-        id: e.id.clone(),
-        kind: kind.into(),
-        priority: priority_of(kind),
-        created_at: ts(now),
-        expires_at: ts(now + Duration::days(3)),
-        target_seconds: target,
-        text: w.text.clone(),
-        sources: vec![Source {
-            kind: "git".into(),
-            title: e.title.clone(),
-        }],
-        routine: None,
-        covers: None,
-        air_asap: false,
-        origin: None,
-        title: w.headline(&crate::headline::for_event(e, &who)),
-    };
+    let s = Script::new(
+        e.id.clone(),
+        kind,
+        priority_of(kind),
+        now,
+        Duration::days(3),
+        target,
+        w.text.clone(),
+        vec![Source::new("git", e.title.clone())],
+    )
+    .title(w.headline(&crate::headline::for_event(e, &who)));
     (s, w.byline())
 }
 
@@ -514,32 +499,24 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Byl
         g.phrase_for(&id),
         &[],
     );
-    let s = Script {
-        v: 1,
+    let s = Script::new(
         id,
-        kind: KIND_NEWS.into(),
-        priority: PRIORITY_NEWS,
-        created_at: ts(now),
-        expires_at: ts(now + Duration::days(3)),
-        target_seconds: target,
-        text: w.text.clone(),
-        sources: events
+        KIND_NEWS,
+        PRIORITY_NEWS,
+        now,
+        Duration::days(3),
+        target,
+        w.text.clone(),
+        events
             .iter()
-            .map(|e| Source {
-                kind: "git".into(),
-                title: e.title.clone(),
-            })
+            .map(|e| Source::new("git", e.title.clone()))
             .collect(),
-        routine: None,
-        covers: None,
-        air_asap: false,
-        origin: None,
-        title: w.headline(&crate::headline::for_roundup(
-            "Workshop roundup",
-            events,
-            &crew,
-        )),
-    };
+    )
+    .title(w.headline(&crate::headline::for_roundup(
+        "Workshop roundup",
+        events,
+        &crew,
+    )));
     (s, w.byline())
 }
 

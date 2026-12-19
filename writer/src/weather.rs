@@ -12,7 +12,7 @@
 //! story: counted once. Words by claude with a template fallback.
 
 use crate::cfgfile::RepoEntry;
-use crate::news::{self, Byline, Gen, KIND_ROUTINE, PRIORITY_ROUTINE, Script, Source, ts};
+use crate::news::{self, Byline, Gen, KIND_ROUTINE, PRIORITY_ROUTINE, Script, Source};
 use crate::routine::spoken_time;
 use crate::speak::{self, capital, join_and};
 use anyhow::{Context, Result, bail};
@@ -667,22 +667,18 @@ pub fn script(
             })
             .collect()
     };
-    let s = Script {
-        v: 1,
-        id: format!("routine-weather-{}", l.format("%Y%m%d-%H")),
-        kind: KIND_ROUTINE.into(),
-        priority: PRIORITY_ROUTINE,
-        created_at: ts(Utc::now().max(now)),
-        expires_at: ts(Utc::now().max(now) + Duration::hours(3)),
-        target_seconds: target,
+    let s = Script::new(
+        format!("routine-weather-{}", l.format("%Y%m%d-%H")),
+        KIND_ROUTINE,
+        PRIORITY_ROUTINE,
+        Utc::now().max(now),
+        Duration::hours(3),
+        target,
         text,
         sources,
-        routine: Some("weather".into()),
-        covers: None,
-        air_asap: false,
-        origin: None,
-        title: w.headline(&headline(ws)),
-    };
+    )
+    .routine("weather")
+    .title(w.headline(&headline(ws)));
     (s, w.byline())
 }
 

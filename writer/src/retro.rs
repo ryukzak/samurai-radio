@@ -4,7 +4,7 @@
 //! the usual chance.
 
 use crate::gitlog::{GitEvent, GitKind, Repo};
-use crate::news::{Byline, Covers, Gen, KIND_RETRO, PRIORITY_RETRO, Script, Source, ts};
+use crate::news::{Byline, Gen, KIND_RETRO, PRIORITY_RETRO, Script, Source};
 use crate::prompts;
 use crate::speak::{self, capital, join_and};
 use anyhow::Result;
@@ -288,30 +288,22 @@ pub fn retro_script(
         kind: "git".into(),
         title: t.clone(),
     }));
-    let script = Script {
-        v: 1,
+    let ttl = match period {
+        Period::Day => Duration::days(1),
+        Period::Week => Duration::days(3),
+    };
+    let script = Script::new(
         id,
-        kind: KIND_RETRO.into(),
-        priority: PRIORITY_RETRO,
-        created_at: ts(now),
-        expires_at: ts(now
-            + match period {
-                Period::Day => Duration::days(1),
-                Period::Week => Duration::days(3),
-            }),
-        target_seconds: target,
+        KIND_RETRO,
+        PRIORITY_RETRO,
+        now,
+        ttl,
+        target,
         text,
         sources,
-        routine: None,
-        covers: Some(Covers {
-            from: ts(from),
-            to: ts(to),
-            label: covers_label.clone(),
-        }),
-        air_asap: false,
-        origin: None,
-        title: w.headline(&headline(&covers_label, s)),
-    };
+    )
+    .covers(from, to, covers_label.clone())
+    .title(w.headline(&headline(&covers_label, s)));
     (script, w.byline())
 }
 
