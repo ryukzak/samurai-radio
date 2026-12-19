@@ -1,0 +1,52 @@
+# The [schedule] table of config.toml (contracts/slots.v1.schema.json $defs/clock_config): the built-in
+# default program clock, written out. Same content as schedule.clock.json. Kept apart from config.toml
+# so the tracks' config parsers see it only when they read the [schedule] table.
+
+[schedule]
+# Program clock on: false makes no clock slots (one-off slots still work) (default true).
+enabled = true
+# Station hours: hourly entries make slots only inside these local hours (default "09:00-18:00").
+hours = "09:00-18:00"
+# Station days (default mon to fri).
+days = ["mon", "tue", "wed", "thu", "fri"]
+# Lead: the writer fills slots due within this many minutes (10 to 180, default 45).
+lead_minutes = 45
+# News gap: no two news airings closer than this; breaking and air-now exempt (0 to 120, default 10).
+news_min_gap_minutes = 10
+# News cap: at most this many news airings in 60 minutes; breaking and air-now exempt (1 to 30, default 3).
+news_max_per_hour = 3
+
+# at = "MM": every hour at that minute; at = "HH:MM": every day at that time (replaces an hourly entry
+# at the same minute). Soft slots air at the first track end inside [at, at + window_minutes].
+[[schedule.clock]]
+at = "00"
+kind = "routine"
+routine = "time_check"
+window_minutes = 10
+label = "station id + time"
+
+[[schedule.clock]]
+at = "15"
+kind = "news"
+policy = "if_news"
+window_minutes = 15
+
+[[schedule.clock]]
+at = "30"
+kind = "routine"
+routine = "weather"
+policy = "if_due"
+window_minutes = 15
+label = "repo & CI weather"
+
+[[schedule.clock]]
+at = "45"
+kind = "news"
+policy = "if_news"
+window_minutes = 15
+
+[[schedule.clock]]
+at = "17:30"
+kind = "retro"
+window_minutes = 30
+label = "end of day"

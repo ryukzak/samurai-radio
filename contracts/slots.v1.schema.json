@@ -1,0 +1,492 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "samurai-radio/slots.v1",
+  "title": "Program clock and day slots v1",
+  "description": "The station's program clock. `$defs/clock_config` is the [schedule] table of $RADIO_HOME/config.toml (shown as JSON; TOML maps 1:1). `$defs/day_file` is $RADIO_HOME/state/slots-YYYY-MM-DD.json (one file per local date): the clock template expanded into slots plus one-off slots, shared by the writer (fills) and the player (airs, user edits). Every write takes the day file's lock (slots-YYYY-MM-DD.json.lock, flock), re-reads, changes only the writer's own fields, writes tmp + rename. See contracts/README.md 'Program clock and slots' and docs/slots-design.md.",
+  "$ref": "#/$defs/day_file",
+  "$defs": {
+    "kind": {
+      "enum": [
+        "routine",
+        "news",
+        "breaking",
+        "retro"
+      ],
+      "description": "The jingle kind the slot wants (script v1 `kind`, the four current values only)."
+    },
+    "routine": {
+      "enum": [
+        "intro",
+        "closing",
+        "station_id",
+        "weather",
+        "time_check",
+        "reminder"
+      ],
+      "description": "For kind=routine: which piece of station furniture (script v1 `routine`)."
+    },
+    "hardness": {
+      "enum": [
+        "soft",
+        "hard"
+      ],
+      "description": "soft: airs at the first track end inside [at, at + window_minutes]; never cuts a song. hard: airs at `at` exactly, breaking in over the music (ducked), may cut a song. Hard is for calendar reminders, breaking news and merge news."
+    },
+    "policy": {
+      "enum": [
+        "always",
+        "if_news",
+        "if_due"
+      ],
+      "description": "How the writer fills the slot. always: always write (routines; the template is the fallback). if_news: write only when there are inbox items not yet aired or covered by an earlier slot today, otherwise skip with reason `nothing_new` (news). if_due: write only when the routine has something to say (weather: CI or repo state changed since the last weather slot), otherwise skip with `nothing_changed`."
+    },
+    "clock_entry": {
+      "type": "object",
+      "required": [
+        "at",
+        "kind"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "string",
+          "pattern": "^([0-5][0-9]|([01][0-9]|2[0-3]):[0-5][0-9])$",
+          "description": "\"MM\": every hour at this minute (within `hours`). \"HH:MM\": every day at this local time. A daily entry replaces an hourly entry at the same minute."
+        },
+        "kind": {
+          "$ref": "#/$defs/kind"
+        },
+        "routine": {
+          "$ref": "#/$defs/routine"
+        },
+        "hardness": {
+          "$ref": "#/$defs/hardness",
+          "default": "soft",
+          "description": "Default soft. Hard in the clock is accepted but not recommended: hard is meant for one-off slots."
+        },
+        "window_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "default": 15,
+          "description": "Soft slots: how long after `at` a track end may still carry the slot; past the window with no airing the slot becomes missed. Ignored for hard slots."
+        },
+        "policy": {
+          "$ref": "#/$defs/policy",
+          "description": "Default: if_news for news, always otherwise."
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional short name shown in the TUI (\"end of day\")."
+        },
+        "days": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri",
+              "sat",
+              "sun"
+            ]
+          },
+          "uniqueItems": true,
+          "description": "Optional: only on these weekdays (default: the [schedule] `days`)."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "routine"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "routine"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "routine"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "clock_config": {
+      "type": "object",
+      "description": "The [schedule] table of config.toml. Absent table = the built-in default clock (the one in fixtures/config/schedule.clock.json).",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "false: no clock slots are made (one-off slots still work)."
+        },
+        "hours": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-4]):[0-5][0-9]$",
+          "default": "09:00-18:00",
+          "description": "Local hours in which hourly entries make slots (\"09:00-18:00\": 09:00 up to 17:59). Daily entries ignore it."
+        },
+        "days": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri",
+              "sat",
+              "sun"
+            ]
+          },
+          "uniqueItems": true,
+          "default": [
+            "mon",
+            "tue",
+            "wed",
+            "thu",
+            "fri"
+          ],
+          "description": "Weekdays on which clock slots are made."
+        },
+        "lead_minutes": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 180,
+          "default": 45,
+          "description": "The writer fills slots whose `at` is within this many minutes from now (`radio-writer plan` with no --until)."
+        },
+        "news_min_gap_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 120,
+          "default": 10,
+          "description": "No two news airings closer than this. Breaking and air-now are exempt."
+        },
+        "news_max_per_hour": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30,
+          "default": 3,
+          "description": "At most this many news airings in any 60 minutes. Breaking and air-now are exempt."
+        },
+        "clock": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/clock_entry"
+          },
+          "description": "[[schedule.clock]] entries. Absent = the default clock."
+        }
+      }
+    },
+    "slot_id": {
+      "type": "string",
+      "pattern": "^[0-9]{8}-[0-9]{4}-[a-z0-9_]+(-[A-Za-z0-9_]+)*$",
+      "description": "Stable: YYYYMMDD-HHMM-<kind>[-<routine>] for clock slots (20261219-1415-news, 20261219-1400-routine-time_check); one-offs add the origin and a key: 20261219-1525-reminder-<uid hash 8>, 20261219-1312-merge-<sha 7>, 20261219-1103-breaking-<script hash 8>, 20261219-1440-user-<n>. Never reused within the file."
+    },
+    "state": {
+      "enum": [
+        "empty",
+        "planned",
+        "writing",
+        "voicing",
+        "ready",
+        "aired",
+        "skipped",
+        "missed"
+      ],
+      "description": "empty: nobody has worked on it. planned: the writer picked it (in the lead window) and chose its sources. writing: the writer is writing its script. voicing: the script is in scripts/ (script_id set), the voice's job. ready: its segment is in segments/ (segment_id set). aired: it went on air. skipped: nothing to air (writer: nothing new; or the user skipped it). missed: its time (hard) or window (soft) passed without airing."
+    },
+    "origin": {
+      "enum": [
+        "clock",
+        "reminder",
+        "merge",
+        "breaking",
+        "user",
+        "migrated"
+      ],
+      "description": "Who made the slot. clock: expanded from the [schedule] clock. reminder: a calendar event (writer). merge: air_asap merge news (player, when it sees the segment). breaking: breaking news (writer). user: added in the TUI. migrated: moved over from state/player-schedule.json."
+    },
+    "reason": {
+      "enum": [
+        "nothing_new",
+        "nothing_changed",
+        "news_gap",
+        "news_cap",
+        "user",
+        "folded",
+        "late",
+        "failed",
+        "expired",
+        "superseded",
+        "off_hours"
+      ],
+      "description": "Why a slot is skipped or missed. nothing_new / nothing_changed: the writer's policy check. news_gap / news_cap: the news rules. user: the user skipped it. folded: its stories went into a later slot. late: its window (soft) or time (hard) passed before it was ready or could air. failed: writing or voicing failed (see `note`). expired: its segment expired before it aired. superseded: the template changed and the slot is no longer in it. off_hours: outside [schedule] hours or days."
+    },
+    "anchor": {
+      "type": "object",
+      "description": "Optional, user slots only: tie the slot to a track boundary instead of a clock time (`at` is then an estimate the player keeps up to date).",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "after_track",
+            "before_episode"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "description": "before_episode: the episode's mp3 (its identity in the feed)."
+        },
+        "label": {
+          "type": "string",
+          "description": "before_episode: \"#78 Artist 78\", for the user."
+        }
+      }
+    },
+    "slot": {
+      "type": "object",
+      "required": [
+        "id",
+        "at",
+        "kind",
+        "hardness",
+        "origin",
+        "state",
+        "locked",
+        "source_ids"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/slot_id"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the slot is due (UTC, RFC 3339). Soft: the start of its window. Hard: the break-in moment. Moving a slot changes `at`, never `id`."
+        },
+        "kind": {
+          "$ref": "#/$defs/kind"
+        },
+        "routine": {
+          "$ref": "#/$defs/routine"
+        },
+        "hardness": {
+          "$ref": "#/$defs/hardness"
+        },
+        "window_minutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1440,
+          "description": "Soft slots: copied from the clock entry (or set by the user); absent = 15."
+        },
+        "policy": {
+          "$ref": "#/$defs/policy"
+        },
+        "origin": {
+          "$ref": "#/$defs/origin"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "state": {
+          "$ref": "#/$defs/state"
+        },
+        "script_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,120}$",
+          "description": "The script written for the slot (scripts/<script_id>.script.json). The segment whose `script_id` matches fills the slot."
+        },
+        "segment_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._/-]{1,160}$",
+          "description": "The segment that airs (segments/<segment_id>.segment.json, or library/<id> for a library jingle the user put in the slot). Set by the player when the slot becomes ready."
+        },
+        "headline": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "One line for the TUI row: the writer's plan (\"codegen 0.9 release, CI green on sansara\") or the script title."
+        },
+        "brief": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Optional: the user's instruction for the writer (\"say happy birthday to Kostya\"). The writer uses it when it fills the slot."
+        },
+        "locked": {
+          "type": "boolean",
+          "description": "true: the user owns the slot's content (edited text, picked jingle, skip). The writer never changes script_id, state, headline or sources of a locked slot; regenerate asks for a new version explicitly."
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Free text for a failure or a skip (\"claude timed out; template used\")."
+        },
+        "source_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Inbox item ids (inbox v1 stable ids) the slot covers. The writer does not put an item into two slots of the same day; a skipped or missed slot's items go back to the pool (folded into the next news slot)."
+        },
+        "event_uid": {
+          "type": "string",
+          "description": "Reminder slots: the calendar event's uid."
+        },
+        "anchor": {
+          "$ref": "#/$defs/anchor"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last change to this slot (any writer)."
+        },
+        "aired_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "state=aired: when it went on air (the aired/ record has the details)."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "routine"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "routine"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "routine"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "voicing",
+                  "ready",
+                  "aired"
+                ]
+              }
+            }
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "script_id"
+                ]
+              },
+              {
+                "required": [
+                  "segment_id"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "ready"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "segment_id"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "skipped",
+                  "missed"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "reason"
+            ]
+          }
+        }
+      ]
+    },
+    "day_file": {
+      "type": "object",
+      "required": [
+        "v",
+        "date",
+        "rev",
+        "slots"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "The local date (matches the file name)."
+        },
+        "tz": {
+          "type": "string",
+          "description": "The local UTC offset the clock was expanded with (\"+01:00\")."
+        },
+        "rev": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Incremented by every write. Readers that cache the file re-read when it changes."
+        },
+        "clock_hash": {
+          "type": "string",
+          "description": "Hash of the [schedule] table the clock slots were expanded from; a different hash makes the next writer re-expand (see README)."
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/slot"
+          },
+          "description": "Sorted by `at`, then id."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,103 @@
+{
+  "v": 1,
+  "date": "2026-12-18",
+  "tz": "+01:00",
+  "rev": 42,
+  "clock_hash": "c0ffee12",
+  "slots": [
+    {
+      "id": "20261218-1300-routine-time_check", "at": "2026-12-18T12:00:00Z", "kind": "routine", "routine": "time_check",
+      "hardness": "soft", "window_minutes": 10, "policy": "always", "origin": "clock", "label": "station id + time",
+      "state": "aired", "script_id": "slot-20261218-1300-time_check", "segment_id": "slot-20261218-1300-time_check",
+      "headline": "One o'clock, Samurai Radio", "locked": false, "source_ids": [],
+      "updated_at": "2026-12-18T12:03:41Z", "aired_at": "2026-12-18T12:03:40Z"
+    },
+    {
+      "id": "20261218-1312-merge-4ddebbf", "at": "2026-12-18T12:12:20Z", "kind": "news",
+      "hardness": "hard", "origin": "merge", "state": "aired",
+      "script_id": "git-merge-4ddebbf1", "segment_id": "git-merge-4ddebbf1",
+      "headline": "Merged: p-lane airing state machine", "locked": false, "source_ids": [],
+      "updated_at": "2026-12-18T12:12:25Z", "aired_at": "2026-12-18T12:12:25Z"
+    },
+    {
+      "id": "20261218-1315-news", "at": "2026-12-18T12:15:00Z", "kind": "news",
+      "hardness": "soft", "window_minutes": 15, "policy": "if_news", "origin": "clock",
+      "state": "skipped", "reason": "news_gap", "note": "merge news aired at 13:12",
+      "locked": false, "source_ids": [], "updated_at": "2026-12-18T12:16:02Z"
+    },
+    {
+      "id": "20261218-1330-routine-weather", "at": "2026-12-18T12:30:00Z", "kind": "routine", "routine": "weather",
+      "hardness": "soft", "window_minutes": 15, "policy": "if_due", "origin": "clock", "label": "repo & CI weather",
+      "state": "skipped", "reason": "nothing_changed", "locked": false, "source_ids": [],
+      "updated_at": "2026-12-18T11:50:00Z"
+    },
+    {
+      "id": "20261218-1345-news", "at": "2026-12-18T12:45:00Z", "kind": "news",
+      "hardness": "soft", "window_minutes": 15, "policy": "if_news", "origin": "clock",
+      "state": "missed", "reason": "late", "script_id": "slot-20261218-1345-news",
+      "headline": "codegen 0.9 released; sansara CI back to green", "locked": false,
+      "source_ids": ["gh:atomic-ehr/codegen:release:v0.9.0", "ci:HealthSamurai/sansara:run:8812"],
+      "updated_at": "2026-12-18T13:00:05Z"
+    },
+    {
+      "id": "20261218-1400-routine-time_check", "at": "2026-12-18T13:00:00Z", "kind": "routine", "routine": "time_check",
+      "hardness": "soft", "window_minutes": 10, "policy": "always", "origin": "clock", "label": "station id + time",
+      "state": "aired", "script_id": "slot-20261218-1400-time_check", "segment_id": "slot-20261218-1400-time_check",
+      "locked": false, "source_ids": [], "updated_at": "2026-12-18T13:04:10Z", "aired_at": "2026-12-18T13:04:09Z"
+    },
+    {
+      "id": "20261218-1415-news", "at": "2026-12-18T13:15:00Z", "kind": "news",
+      "hardness": "soft", "window_minutes": 15, "policy": "if_news", "origin": "clock",
+      "state": "ready", "script_id": "slot-20261218-1415-news", "segment_id": "slot-20261218-1415-news",
+      "headline": "codegen 0.9 released; sansara CI back to green", "locked": false,
+      "source_ids": ["gh:atomic-ehr/codegen:release:v0.9.0", "ci:HealthSamurai/sansara:run:8812"],
+      "updated_at": "2026-12-18T13:06:30Z"
+    },
+    {
+      "id": "20261218-1418-migrated-3", "at": "2026-12-18T13:18:00Z", "kind": "routine", "routine": "station_id",
+      "hardness": "soft", "window_minutes": 1440, "origin": "migrated", "anchor": { "type": "after_track" },
+      "state": "ready", "segment_id": "fx-003-station-id", "headline": "Station id (was: after this track)",
+      "locked": true, "source_ids": [], "updated_at": "2026-12-18T13:10:00Z"
+    },
+    {
+      "id": "20261218-1425-reminder-a1b2c3d4", "at": "2026-12-18T13:25:00Z", "kind": "routine", "routine": "reminder",
+      "hardness": "hard", "origin": "reminder", "event_uid": "fixture-standup",
+      "state": "voicing", "script_id": "reminder-fixture-standup-1430",
+      "headline": "Daily stand-up at 14:30, Kyoto room", "locked": false, "source_ids": [],
+      "updated_at": "2026-12-18T13:05:00Z"
+    },
+    {
+      "id": "20261218-1430-routine-weather", "at": "2026-12-18T13:30:00Z", "kind": "routine", "routine": "weather",
+      "hardness": "soft", "window_minutes": 15, "policy": "if_due", "origin": "clock", "label": "repo & CI weather",
+      "state": "writing", "headline": "sansara: 2 red runs since 13:30", "locked": false,
+      "source_ids": ["ci:HealthSamurai/sansara:run:8815"], "updated_at": "2026-12-18T13:12:00Z"
+    },
+    {
+      "id": "20261218-1440-user-1", "at": "2026-12-18T13:40:00Z", "kind": "news",
+      "hardness": "soft", "window_minutes": 20, "policy": "always", "origin": "user",
+      "state": "planned", "brief": "Say happy birthday to Kostya from the whole team.",
+      "headline": "Birthday shout-out", "locked": false, "source_ids": [], "updated_at": "2026-12-18T13:11:00Z"
+    },
+    {
+      "id": "20261218-1445-news", "at": "2026-12-18T13:45:00Z", "kind": "news",
+      "hardness": "soft", "window_minutes": 15, "policy": "if_news", "origin": "clock",
+      "state": "voicing", "script_id": "d-1218-1412-codegen-docs-v2", "headline": "codegen docs site (edited)",
+      "locked": true, "source_ids": ["gh:atomic-ehr/codegen:pr:512"], "updated_at": "2026-12-18T13:13:00Z"
+    },
+    {
+      "id": "20261218-1500-routine-time_check", "at": "2026-12-18T14:00:00Z", "kind": "routine", "routine": "time_check",
+      "hardness": "soft", "window_minutes": 10, "policy": "always", "origin": "clock", "label": "station id + time",
+      "state": "empty", "locked": false, "source_ids": []
+    },
+    {
+      "id": "20261218-1515-news", "at": "2026-12-18T14:15:00Z", "kind": "news",
+      "hardness": "soft", "window_minutes": 15, "policy": "if_news", "origin": "clock",
+      "state": "empty", "locked": false, "source_ids": []
+    },
+    {
+      "id": "20261218-1730-retro", "at": "2026-12-18T16:30:00Z", "kind": "retro",
+      "hardness": "soft", "window_minutes": 30, "policy": "always", "origin": "clock", "label": "end of day",
+      "state": "empty", "locked": false, "source_ids": []
+    }
+  ]
+}

@@ -27,7 +27,19 @@ BY_PATH = [
     # Station supervisor files (whole schema, no $defs entry).
     ("control", re.compile(r"^restart\.json$"), "restart.v1.schema.json", None, None),
     ("state", re.compile(r"^station\.json$"), "station.v1.schema.json", None, None),
+    # Program clock (slots v1): the day files and the [schedule] table shown as JSON.
+    ("state", re.compile(r"^slots-[0-9]{4}-[0-9]{2}-[0-9]{2}\.json$"), "slots.v1.schema.json", "day_file", None),
+    ("config", re.compile(r"^schedule\.clock\.json$"), "slots.v1.schema.json", "clock_config", None),
 ]
+# config/*.toml: the [schedule] table is checked against slots v1 when a TOML reader is available
+# (Python 3.11 tomllib, or the tomli package); otherwise the TOML files are skipped with a note.
+try:
+    import tomllib as _toml
+except ImportError:
+    try:
+        import tomli as _toml
+    except ImportError:
+        _toml = None
 
 
 def validators():
@@ -64,10 +76,52 @@ def pick(path):
     return None
 
 
+def day_file_problems(path, doc):
+    """Checks the schema cannot express: file name, unique ids, id date, order."""
+    out = []
+    if not isinstance(doc, dict) or not isinstance(doc.get("slots"), list):
+        return out
+    date = path.name[len("slots-"):-len(".json")]
+    if doc.get("date") != date:
+        out.append(f"date {doc.get('date')} does not match the file name")
+    ids = [s.get("id") for s in doc["slots"] if isinstance(s, dict)]
+    dup = sorted({i for i in ids if ids.count(i) > 1})
+    if dup:
+        out.append(f"duplicate slot ids: {dup}")
+    stamp = date.replace("-", "")
+    out += [f"slot {i} is not dated {stamp}" for i in ids if isinstance(i, str) and not i.startswith(stamp)]
+    keys = [(s.get("at", ""), s.get("id", "")) for s in doc["slots"] if isinstance(s, dict)]
+    if keys != sorted(keys):
+        out.append("slots are not sorted by at, then id")
+    return out
+
+
+def toml_schedule(path, vs):
+    """Problems in the [schedule] table of a config/*.toml, or None when not checked."""
+    if _toml is None:
+        return None
+    doc = _toml.loads(path.read_text())
+    if "schedule" not in doc:
+        return None
+    return [e.message for e in vs[("slots.v1.schema.json", "clock_config")].iter_errors(doc["schedule"])]
+
+
 def main(dirs):
     vs = validators()
     errors = checked = 0
     for d in dirs or [ROOT / "fixtures"]:
+        for path in sorted(pathlib.Path(d).rglob("*.toml")):
+            if path.parent.name != "config":
+                continue
+            problems = toml_schedule(path, vs)
+            if problems is None:
+                if _toml is None:
+                    print(f"skip {path}: no TOML reader (Python < 3.11 without tomli)")
+                continue
+            checked += 1
+            for p in problems:
+                errors += 1
+                print(f"FAIL {path}: [schedule] {p}")
         for path in sorted(pathlib.Path(d).rglob("*.json")):
             suffix = pick(path)
             if suffix is None:
@@ -80,6 +134,8 @@ def main(dirs):
                     errors += 1
                     print(f"FAIL {path}: n={doc.get('n')} does not match the file name")
             problems = [e.message for e in vs[suffix].iter_errors(doc)]
+            if suffix == ("slots.v1.schema.json", "day_file"):
+                problems += day_file_problems(path, doc)
             if suffix == ".segment.json" and not (path.parent / doc.get("audio", "")).is_file():
                 problems.append(f"audio file missing: {doc.get('audio')}")
             for p in problems:
