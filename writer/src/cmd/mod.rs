@@ -16,6 +16,7 @@ pub mod desk;
 pub mod git_news;
 pub mod info;
 pub mod llm;
+pub mod plan;
 pub mod polish;
 pub mod retro;
 pub mod routine;

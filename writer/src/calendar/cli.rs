@@ -370,6 +370,18 @@ pub fn reminder_cmd(home: &Path, a: ReminderArgs) -> Result<()> {
         let mut st = CalState::load(home);
         st.record(u, now);
         st.save(home, now)?;
+        // S2: its one-off hard slot in the day file (the spool's reminders only).
+        if let Err(e) = crate::slots::oneoff::reminder(
+            home,
+            &u.event.uid,
+            u.event.starts_at,
+            u.remind_at,
+            &rs.id,
+            &rs.title,
+            now,
+        ) {
+            eprintln!("reminder slot: {e:#}");
+        }
     }
     eprintln!(
         "reminder for {} at {} ({}): airs from {}, expires {} ({})",
