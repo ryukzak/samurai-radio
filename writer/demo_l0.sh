@@ -1,4 +1,6 @@
 #!/bin/sh
+# Demo script: ls counts of our own files.
+# shellcheck disable=SC2012
 # make demo-l0 (R3/L0): the writer's LLM seam and its [writer.llm] config. Words come from a
 # chain of backends (claude, local) and the template comes last; the old `use_claude` still works.
 #   1. default config: words by claude (a stub claude that logs every call), as today;
