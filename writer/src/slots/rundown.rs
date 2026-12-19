@@ -767,8 +767,8 @@ fn hold_pass<Tz: TimeZone>(day: &mut DayFile, _r: &Running, tz: &Tz, now: DateTi
             }
         }
     }
-    // Hard one-offs inside a meeting wait for its end (the player airs them after the welcome
-    // back); the note says so.
+    // Hard one-offs inside a meeting or a quiet block wait for its end (the player airs them
+    // after the welcome back, or when the quiet ends); the note says so.
     for s in day.slots.iter_mut() {
         if s.hardness != "hard"
             || s.origin == "reminder"
@@ -780,13 +780,16 @@ fn hold_pass<Tz: TimeZone>(day: &mut DayFile, _r: &Running, tz: &Tz, now: DateTi
             continue;
         }
         let Some(at) = s.at_utc() else { continue };
-        if let Some(b) = meet
+        let inside = |b: &&&Block| b.start().is_some_and(|x| x <= at) && b.end().is_some_and(|x| at < x);
+        let by = meet
             .iter()
-            .find(|b| b.start().is_some_and(|x| x <= at) && b.end().is_some_and(|x| at < x))
-        {
+            .find(inside)
+            .map(|b| (*b, "meeting"))
+            .or_else(|| quiet.iter().find(inside).map(|b| (*b, "quiet")));
+        if let Some((b, why)) = by {
             s.block_id = Some(b.id.clone());
             s.note = Some(format!(
-                "held: meeting until {}",
+                "held: {why} until {}",
                 hm(tz, b.end().unwrap_or(at))
             ));
         }

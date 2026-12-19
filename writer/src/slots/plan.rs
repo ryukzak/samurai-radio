@@ -1489,7 +1489,10 @@ impl Planner<'_> {
                         .slots
                         .iter()
                         .filter(|x| x.hardness == "hard" && x.origin != "reminder" && x.origin != "clock")
-                        .filter(|x| x.block_id.is_some() && x.note.as_deref().is_some_and(|n| n.starts_with("held:")))
+                        .filter(|x| {
+                            x.block_id.as_deref().and_then(|b| d.block(b)).is_some_and(|b| b.kind == "meeting")
+                                && x.note.as_deref().is_some_and(|n| n.starts_with("held:"))
+                        })
                         .filter(|x| !matches!(x.state.as_str(), "aired" | "skipped" | "missed"))
                         .filter(|x| x.at_utc().is_some_and(|a| a <= at))
                         .collect();

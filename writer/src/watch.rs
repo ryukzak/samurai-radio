@@ -956,6 +956,11 @@ impl Worker {
             if self.stop.load(Ordering::SeqCst) {
                 break;
             }
+            // A program on air plans this meeting as a silence: its meeting_before (written by
+            // `plan`, same slot id) is the reminder; no second one.
+            if crate::slots::rundown::covered_by_program(&self.home, &u.event.uid, u.event.starts_at) {
+                continue;
+            }
             let at = u.event.starts_at.with_timezone(&Local).format("%H:%M");
             self.set(
                 State::Working,

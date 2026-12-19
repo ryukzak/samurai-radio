@@ -291,6 +291,22 @@ pub fn render<Tz: TimeZone>(
             ),
         ));
     }
+    // Before the program: one line (the [schedule] clock's earlier slots).
+    if let Some(r) = r {
+        let n = rows
+            .iter()
+            .filter(|x| x.1 == 2 && x.0 < r.started_at)
+            .count();
+        if n > 0 {
+            rows.retain(|x| !(x.1 == 2 && x.0 < r.started_at));
+            rows.push((
+                r.started_at - Duration::seconds(1),
+                2,
+                String::new(),
+                format!("  … {n} earlier slot(s), before the program"),
+            ));
+        }
+    }
     rows.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
     for (_, _, _, t) in rows {
         o.push_str(t.trim_end());
