@@ -3,7 +3,7 @@
 BIN := ./target/release/radio-voice
 
 .PHONY: build test models-design models-base spike spike-design spike-blind \
-        demo-v1 demo-v2c demo-v2d demo-v2e preview clean-spike
+        demo-v1 demo-v2c demo-v2d demo-v2e demo-r11 preview clean-spike
 
 build:
 	cargo build --release
@@ -45,6 +45,11 @@ demo-v2d: build
 # watch (in-place and rename edits, a broken edit keeps the last good values), then a render.
 demo-v2e: build
 	scripts/demo_v2e.sh
+
+# R11: the jingle library rendered in Rust (`radio-voice library`): 6 jingles, skip when fresh,
+# validate.py, length/loudness vs the old shell renders in out/r11-ab/ when present (SILENT=1).
+demo-r11: build
+	scripts/demo_r11.sh
 
 # One short line (English, Russian, Spanish) with the [voice] settings of $$RADIO_HOME/config.toml,
 # always with the am_1930s chain baked in; prints the audio path.

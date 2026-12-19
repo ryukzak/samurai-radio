@@ -246,7 +246,7 @@ if [ "${NO_BUILD:-0}" != 1 ] && ! build_crates "$ROOT" --locked -q 2>>"$BUILD_LO
 fi
 rm -f "$RESTART" "$KILLED"
 if [ "${NO_RENDER:-0}" != 1 ]; then
-  "$HERE/render_library.sh" >"$RADIO_HOME/logs/library.log" 2>&1 & PIDS="$PIDS $!"
+  render_library "$ROOT" >"$RADIO_HOME/logs/library.log" 2>&1 & PIDS="$PIDS $!"
 fi
 start_voice
 watcher & PIDS="$PIDS $!"; echo "$!" >"$LOCK/watcher.pid"

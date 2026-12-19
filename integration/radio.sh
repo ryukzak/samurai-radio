@@ -14,9 +14,9 @@ cleanup() { for p in $PIDS; do kill "$p" 2>/dev/null || true; done; }
 trap cleanup EXIT INT TERM
 
 # Worker 1: jingle library. Renders integration/jingles/*.txt into segments/library/ (station voice + AM sound).
-# Stand-in for the voice track's render/watch mode (V2/V3); replaced by `radio-voice watch` then.
+# `radio-voice library`: only jingles whose text changed are rendered again.
 if [ "${NO_RENDER:-0}" != 1 ]; then
-  "$HERE/render_library.sh" >"$RADIO_HOME/logs/library.log" 2>&1 & PIDS="$PIDS $!"
+  render_library "$ROOT" >"$RADIO_HOME/logs/library.log" 2>&1 & PIDS="$PIDS $!"
 fi
 # Worker 2: voice. Voices every script that lands in scripts/ (studio, writer, station), one at a time;
 # its queue length shows in the TUI's STATION panel (status/voice.status.json). AUTO_VOICE=0 turns it off.

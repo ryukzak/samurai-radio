@@ -77,8 +77,7 @@ cp "$PLAYER" "$R/player/target/release/radio-player"
 cp "$WRITER" "$R/writer/target/release/radio-writer"
 if [ "$REAL" = 1 ]; then
   cp "$MAIN/voice/target/release/radio-voice" "$R/voice/target/release/radio-voice" || fail "no real radio-voice"
-  export RADIO_VOICE_MODELS="${RADIO_VOICE_MODELS:-$MAIN/voice/models}"
-  [ -d "$RADIO_VOICE_MODELS" ] || RADIO_VOICE_MODELS="$(dirname "$MAIN")/samurai-radio-wt/voice/voice/models"
+  # The models: radio-voice's own lookup (RADIO_VOICE_MODELS, $MAIN/voice/models, ~/.samurai-radio/models).
 else
   cat >"$R/voice/target/release/radio-voice" <<EOF
 #!/bin/sh

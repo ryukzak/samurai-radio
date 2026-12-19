@@ -67,14 +67,13 @@ build-release:  ## cargo build --locked --release for player, writer, voice
 	done
 
 install: build-release  ## install samurai-radio into PREFIX (bin/, libexec/samurai-radio/, share/samurai-radio/)
-	install -d "$(I_BIN)" "$(I_LIBEXEC)" "$(I_SHARE)/lib" "$(I_SHARE)/jingles" "$(I_SHARE)/ref"
+	install -d "$(I_BIN)" "$(I_LIBEXEC)" "$(I_SHARE)/jingles" "$(I_SHARE)/ref"
 	@for c in player writer voice; do \
 	  t="$${CARGO_TARGET_DIR:-$$c/target}"; case $$t in /*) ;; *) [ -n "$$CARGO_TARGET_DIR" ] && t="$$c/$$t";; esac; \
 	  echo "install radio-$$c"; install -m 755 "$$t/release/radio-$$c" "$(I_LIBEXEC)/radio-$$c" || exit 1; \
 	done
 	sed 's/@VERSION@/$(VERSION)/' packaging/samurai-radio.sh > "$(I_BIN)/samurai-radio.tmp"
 	chmod 755 "$(I_BIN)/samurai-radio.tmp" && mv "$(I_BIN)/samurai-radio.tmp" "$(I_BIN)/samurai-radio"
-	install -m 644 packaging/station.sh "$(I_SHARE)/lib/station.sh"
 	install -m 644 integration/jingles/*.txt "$(I_SHARE)/jingles/"
 	install -m 644 voice/ref/station-*.wav voice/ref/station-*.txt voice/ref/README.md "$(I_SHARE)/ref/"
 	@echo "installed samurai-radio $(VERSION) into $(DESTDIR)$(PREFIX). Next: samurai-radio doctor"

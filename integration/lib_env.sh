@@ -3,8 +3,8 @@
 
 # radio_env ROOT: RADIO_HOME (default ~/.samurai-radio) and its spool folders; the release binaries built
 # in the checkout ROOT (RADIO_PLAYER_BIN, RADIO_WRITER_BIN, RADIO_VOICE_BIN) and PATH, so the TUI finds the
-# writer and the voice (Settings tabs, Preview, studio buttons) without installing them; and the voice
-# models: gitignored, so ROOT's own if present, else the voice worktree's.
+# writer and the voice (Settings tabs, Preview, studio buttons) without installing them. The voice models
+# are radio-voice's own lookup (`radio-voice model-dir`; RADIO_VOICE_MODELS overrides it).
 radio_env() {
   RADIO_HOME="${RADIO_HOME:-$HOME/.samurai-radio}"; export RADIO_HOME
   mkdir -p "$RADIO_HOME/scripts" "$RADIO_HOME/segments/library" "$RADIO_HOME/aired" "$RADIO_HOME/config" \
@@ -14,11 +14,6 @@ radio_env() {
   RADIO_VOICE_BIN=$(release_dir "$1" voice)/radio-voice
   export RADIO_PLAYER_BIN RADIO_WRITER_BIN RADIO_VOICE_BIN
   PATH="$(release_dir "$1" voice):$(release_dir "$1" writer):$PATH"; export PATH
-  # Only if that folder exists (ST-3): else leave it unset so the voice's own search ($RADIO_HOME/models, ...) runs.
-  if [ -z "${RADIO_VOICE_MODELS:-}" ] && [ ! -d "$1/voice/models" ] \
-    && [ -d "$(dirname "$1")/samurai-radio-wt/voice/voice/models" ]; then
-    RADIO_VOICE_MODELS="$(dirname "$1")/samurai-radio-wt/voice/voice/models"; export RADIO_VOICE_MODELS
-  fi
 }
 
 # release_dir ROOT CRATE: where `cargo build --release` in ROOT/CRATE puts its binaries: CARGO_TARGET_DIR if set
@@ -29,6 +24,12 @@ release_dir() {
     /*) echo "$CARGO_TARGET_DIR/release" ;;
     *) echo "$1/$2/$CARGO_TARGET_DIR/release" ;;
   esac
+}
+
+# render_library ROOT: the jingle library (ROOT/integration/jingles/*.txt) into $RADIO_HOME/segments/library/
+# in the station voice (VOICE, default B) with stings and the baked AM sound; up-to-date jingles are skipped.
+render_library() {
+  "$RADIO_VOICE_BIN" library --jingles "$1/integration/jingles" --voice "${VOICE:-B}" --tempo "${TEMPO:-1.05}"
 }
 
 # build_crates ROOT CARGO_ARGS...: `cargo build --release CARGO_ARGS` in ROOT's player, writer and voice.
