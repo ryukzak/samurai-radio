@@ -62,8 +62,20 @@ impl Duet {
     }
 
     /// What the prompt adds for a duet.
-    pub fn request(&self) -> String {
-        format!(
+    pub fn request(&self, required: &[&str]) -> String {
+        let keep = if required.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " The lines together must say these words exactly as written: {}.",
+                required
+                    .iter()
+                    .map(|r| format!("\"{r}\""))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        let mut s = format!(
             "\nThis is a TWO-VOICE jingle: write it as a short exchange of 2 to {MAX_LINES} lines \
              between {lead} (speaker id \"{lid}\", {lg}) and {co} (speaker id \"{cid}\", {cg}). \
              The lines alternate and {lcall} speaks first; each line at most two sentences. Light \
@@ -78,7 +90,12 @@ impl Duet {
             cg = self.cohost.gender.as_str(),
             lcall = self.lead.call,
             ccall = self.cohost.call,
-        )
+        );
+        if let Some(st) = &self.cohost.style {
+            s.push_str(&format!(" {}'s manner: {st}", self.cohost.call));
+        }
+        s.push_str(&keep);
+        s
     }
 
     /// The template duet: 2 lines from the single-voice template text. The lead reads the

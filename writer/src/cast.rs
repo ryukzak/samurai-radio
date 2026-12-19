@@ -455,13 +455,15 @@ fn grammar_line(l: Lang, sp: &Speaker, co: Option<&Speaker>) -> String {
     match l {
         Lang::Ru => {
             let mut s = format!(
-                "Grammar: in Russian phrases use {} forms for {} ({}, {}); write {} name as \"{}\"",
+                "Grammar: in Russian phrases use {} forms for {} ({}, {}); only inside a Russian \
+                 phrase write {} name as \"{}\" (in English sentences always \"{}\")",
                 g.pick("masculine", "feminine"),
                 g.pick("him", "her"),
                 ru_glad(g),
                 g.pick("я был готов", "я была готова"),
                 g.his(),
-                sp.name_in(l)
+                sp.name_in(l),
+                sp.name
             );
             if let Some(c) = co {
                 s.push_str(&format!(

@@ -296,7 +296,7 @@ impl Gen {
             Some(pre) => format!("{}\n\n{prompt}", pre.trim_end()),
             None => prompt.to_string(),
         };
-        p.push_str(&d.request());
+        p.push_str(&d.request(required));
         let p = crate::prompts::with_recent(&p, &self.recent);
         let mut why = vec![];
         // One retry: the first model twice when it is the only one, else the next one.
