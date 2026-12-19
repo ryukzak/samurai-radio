@@ -344,50 +344,26 @@ impl WordsFlags {
         out_dir: &std::path::Path,
     ) -> (news::Gen, radio_writer::settings::WatchSettings) {
         let s = radio_writer::settings::load(home);
-        let languages = match &self.languages {
-            Some(l) => {
-                let (v, unknown) = radio_writer::lang::parse_languages(l);
-                if !unknown.is_empty() {
-                    eprintln!("ignored unknown language code(s): {}", unknown.join(", "));
-                }
-                v
+        let mut g = news::Gen::from_settings(&s, offline);
+        if let Some(l) = &self.languages {
+            let (v, unknown) = radio_writer::lang::parse_languages(l);
+            if !unknown.is_empty() {
+                eprintln!("ignored unknown language code(s): {}", unknown.join(", "));
             }
-            None => s.languages.clone(),
-        };
-        let offline_reason = if offline {
-            Some("offline".to_string())
-        } else {
-            s.template_reason()
-        };
-        let recent = if offline_reason.is_none() {
-            watch::recent_words(home, Some(out_dir), watch::RECENT_AIRED)
-        } else {
-            vec![]
-        };
-        let target = self
+            g.languages = v;
+        }
+        if !g.offline {
+            g.recent = watch::recent_words(home, Some(out_dir), watch::RECENT_AIRED);
+        }
+        g.cancel = Some(progress::cancel_flag());
+        g.target_seconds = self
             .target_seconds
             .or(news.then_some(s.target_seconds))
             .map(|t| t.clamp(3.0, 180.0));
-        let g = news::Gen {
-            offline: offline_reason.is_some(),
-            llms: if offline_reason.is_none() {
-                s.llms()
-            } else {
-                vec![]
-            },
-            offline_reason,
-            recent,
-            cancel: Some(radio_writer::progress::cancel_flag()),
-            target_seconds: target,
-            languages,
-            phrase_chance: self
-                .phrase_chance
-                .unwrap_or(s.phrase_chance)
-                .clamp(0.0, 1.0),
-            breaking_score: s.breaking_score,
-            relative_hours: s.relative_hours,
-            people: radio_writer::people::Namer::new(s.people.clone(), !offline),
-        };
+        g.phrase_chance = self
+            .phrase_chance
+            .unwrap_or(s.phrase_chance)
+            .clamp(0.0, 1.0);
         (g, s)
     }
 }

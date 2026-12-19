@@ -130,6 +130,35 @@ impl Default for Gen {
 }
 
 impl Gen {
+    /// R5: the one way to build a generator: the `[writer]` settings applied. `offline`
+    /// (--offline): templates and no `gh`; otherwise templates only when the settings say so
+    /// ([`WatchSettings::template_reason`](crate::settings::WatchSettings::template_reason)).
+    /// The caller sets what is its own: recent transcripts, the cancel flag, the length.
+    pub fn from_settings(s: &crate::settings::WatchSettings, offline: bool) -> Gen {
+        let offline_reason = if offline {
+            Some("offline".to_string())
+        } else {
+            s.template_reason()
+        };
+        Gen {
+            offline: offline_reason.is_some(),
+            llms: if offline_reason.is_none() {
+                s.llms()
+            } else {
+                vec![]
+            },
+            offline_reason,
+            recent: vec![],
+            cancel: None,
+            target_seconds: None,
+            languages: s.languages.clone(),
+            phrase_chance: s.phrase_chance,
+            breaking_score: s.breaking_score,
+            relative_hours: s.relative_hours,
+            people: crate::people::Namer::new(s.people.clone(), !offline),
+        }
+    }
+
     /// The writing-time clock for when-words (local time zone).
     pub fn clock(&self, now: DateTime<Utc>) -> Clock {
         Clock::local(now, self.relative_hours)

@@ -601,29 +601,11 @@ impl Worker {
                 recent.push(wr.text.clone());
             }
         }
-        Gen {
-            offline: !self.words_by_model(),
-            llms: if self.words_by_model() {
-                self.cfg.llms()
-            } else {
-                vec![]
-            },
-            recent,
-            cancel: Some(self.stop.clone()),
-            target_seconds: Some(self.cfg.target_seconds),
-            languages: self.cfg.languages.clone(),
-            phrase_chance: self.cfg.phrase_chance,
-            breaking_score: self.cfg.breaking_score,
-            relative_hours: self.cfg.relative_hours,
-            people: crate::people::Namer::new(self.cfg.people.clone(), !self.offline),
-            offline_reason: Some(if self.offline {
-                "offline".into()
-            } else {
-                self.cfg
-                    .template_reason()
-                    .unwrap_or_else(|| "use_claude = false".into())
-            }),
-        }
+        let mut g = Gen::from_settings(&self.cfg, self.offline);
+        g.recent = recent;
+        g.cancel = Some(self.stop.clone());
+        g.target_seconds = Some(self.cfg.target_seconds);
+        g
     }
 
     fn counters(&self) -> BTreeMap<String, f64> {
