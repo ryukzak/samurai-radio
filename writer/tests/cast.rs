@@ -568,6 +568,55 @@ fn keep_text_swaps_only_the_speaker() {
     validate(&[h.join("state"), h.join("scripts")]);
 }
 
+/// `--keep-text` on a hand-off source now read by the hand-off's target speaker: the slot
+/// drops `handoff_to` (no hand-off to oneself), so the day file stays valid.
+#[test]
+fn keep_text_drops_a_handoff_to_the_same_speaker() {
+    let h = home("keep-text-handoff", true);
+    morning(&h, 25);
+    let p = h.join(format!("state/slots-{DATE}.json"));
+    let mut d = day(&h);
+    assert_eq!(slot(&d, N0945)["handoff_to"], T1000);
+    assert_eq!(slot(&d, T1000)["speaker"], "viola");
+    let old = script_of(&h, &slot(&d, N0945));
+    for s in d["slots"].as_array_mut().unwrap() {
+        if s["id"] == N0945 {
+            s["speaker"] = "viola".into();
+            s["speaker_pinned"] = true.into();
+            s["locked"] = true.into();
+        }
+    }
+    d["rev"] = (d["rev"].as_u64().unwrap() + 1).into();
+    std::fs::write(&p, serde_json::to_string_pretty(&d).unwrap()).unwrap();
+    let out = ok(&mut rw(
+        &h,
+        &[
+            "plan",
+            "--no-llm",
+            "--no-refresh",
+            "--slot",
+            N0945,
+            "--regenerate",
+            "--keep-text",
+            "--now",
+            &at(26),
+        ],
+    ));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("hand-off to 20270111-1000-routine-time_check dropped"),
+        "{err}"
+    );
+    let d = day(&h);
+    let s = slot(&d, N0945);
+    assert_eq!(s["speaker"], "viola");
+    assert!(s["handoff_to"].is_null(), "{s}");
+    let new = script_of(&h, &s);
+    assert_eq!(new["text"], old["text"]);
+    assert_eq!(new["speaker"], "viola");
+    validate(&[h.join("state"), h.join("scripts")]);
+}
+
 /// A roundup with 3+ stories is a duet; the next news (2 stories) is single-voice again.
 #[test]
 fn a_roundup_of_three_stories_is_a_duet() {

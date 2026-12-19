@@ -1283,10 +1283,21 @@ impl Planner<'_> {
         let mut kept = false;
         let cast_on = self.station.is_some();
         let handoff = self.last_handoff.clone();
+        let mut dropped_handoff = None;
         let (d, _) = self.update(date, |d| {
+            // A hand-off to a slot read by the same speaker is not one (a `--keep-text` swap
+            // of the source): drop it, so the day file stays valid.
+            let me = d.slot(&id).and_then(|s| s.speaker.clone());
+            let handoff = handoff.clone().filter(|t| {
+                let same = me.is_some() && d.slot(t).and_then(|x| x.speaker.clone()) == me;
+                if same {
+                    dropped_handoff = Some(t.clone());
+                }
+                !same
+            });
             let Some(s) = d.slot_mut(&id) else { return };
             if cast_on && (regen || (s.state == day::WRITING && !s.locked)) {
-                s.handoff_to = handoff.clone();
+                s.handoff_to = handoff;
             }
             if regen {
                 s.script_id = Some(made.id.clone());
@@ -1305,6 +1316,13 @@ impl Planner<'_> {
                 kept = true;
             }
         })?;
+        if kept && let Some(t) = &dropped_handoff {
+            // Kept words still say the old hand-off line (cast design 9.3: only the voice
+            // changes); the slot no longer claims it.
+            eprintln!(
+                "plan: {id}: hand-off to {t} dropped (same speaker now); the kept text may still name the old co-host"
+            );
+        }
         if kept {
             self.sum.filled += 1;
             if let Some(fp) = weather_fp {
@@ -1314,7 +1332,9 @@ impl Planner<'_> {
             sink(
                 &json!({"v": 1, "event": "slot", "id": id, "state": day::VOICING,
                          "script_id": made.id, "headline": title, "words": made.origin,
-                         "fallback_reason": made.fallback_reason}),
+                         "fallback_reason": made.fallback_reason,
+                         "note": dropped_handoff.as_ref().map(|t| format!(
+                             "hand-off to {t} dropped: same speaker now; the kept text may still name the other speaker"))}),
             );
         } else {
             // The user skipped, locked or edited it while we wrote: theirs wins.

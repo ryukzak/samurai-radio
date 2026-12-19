@@ -125,7 +125,8 @@ for s in d["slots"]:
 d["rev"] += 1; json.dump(d, open(p, "w"), indent=2)
 PYEOF
 rw plan --no-llm --no-refresh --slot 20270111-1215-news --regenerate --keep-text --now 2027-01-11T11:12:00Z 2>&1 | grep voicing | sed 's/^/    /'
-f=$(ls -t "$H"/scripts/slot-20270111-1215-news-r*.script.json | head -1)
+f=$(python3 -c "import json,sys; print(next(s['script_id'] for s in json.load(open(sys.argv[1]))['slots'] if s['id'] == '20270111-1215-news'))" "$H/state/slots-2027-01-11.json")
+f="$H/scripts/$f.script.json"
 python3 -c "import json,sys; s=json.load(open('$f')); print('    ', s['id'], 'speaker', s['speaker'], 'voice', s['voice'], 'replaces', s['replaces']); print('     text kept:', s['text'][:90])"
 if [ -n "$ONLINE" ]; then
 	echo
