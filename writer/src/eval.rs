@@ -118,10 +118,13 @@ pub struct Checks {
     pub headline: Option<bool>,
     pub phrase: Option<bool>,
     pub lost: Option<bool>,
+    /// L3: no digit left in the aired words (outside the required strings): numbers are read
+    /// out in words.
+    pub digits: Option<bool>,
 }
 
 impl Checks {
-    pub fn named(&self) -> [(&'static str, Option<bool>); 7] {
+    pub fn named(&self) -> [(&'static str, Option<bool>); 8] {
         [
             ("reply", Some(self.reply)),
             ("meta_talk", self.meta_talk),
@@ -130,6 +133,7 @@ impl Checks {
             ("headline", self.headline),
             ("phrase", self.phrase),
             ("lost", self.lost),
+            ("digits", self.digits),
         ]
     }
 
@@ -254,6 +258,10 @@ pub fn run_one(m: &dyn Llm, backend: &str, c: &Case, seed: u32) -> Run {
                 r.why = Some(e.to_string());
             }
             Ok((text, notes, title)) => {
+                let text = polish::aired(&req.draft, &text);
+                let keep = polish::kept(&req.draft);
+                let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
+                r.checks.digits = Some(!crate::numbers::has_digits(&text, &keep));
                 let raw_title = serde_json::from_str::<serde_json::Value>(raw.trim())
                     .ok()
                     .and_then(|v| v["title"].as_str().map(String::from));
@@ -327,6 +335,10 @@ pub fn run_one(m: &dyn Llm, backend: &str, c: &Case, seed: u32) -> Run {
             r.checks.lost = Some(gone.is_empty());
             if !gone.is_empty() {
                 r.why = Some(format!("lost {gone:?}"));
+            }
+            r.checks.digits = Some(!crate::numbers::has_digits(text, &required));
+            if r.checks.digits == Some(false) {
+                r.why = Some("digits in the aired words".into());
             }
             r.text = text.clone();
         }
@@ -415,8 +427,8 @@ pub struct Summary {
     pub child_rss_mb: Option<u64>,
     /// Checks failed, by name.
     pub failed: Vec<(String, usize)>,
-    /// Not in the rubric, a quality note: aired words (not polish) with digits in them ("version
-    /// 0.3.1"), which the prompts ask to say in words.
+    /// L3: runs whose aired words still have digits (the `digits` check; 0 is the bar for every
+    /// backend).
     pub digits: usize,
 }
 
@@ -490,11 +502,7 @@ pub fn summarize(runs: &[Run], backends: &[Under]) -> Vec<Summary> {
                     .filter_map(|r| Some(r.stats.as_ref()?.rss_mb))
                     .max(),
                 failed,
-                digits: rs
-                    .iter()
-                    .filter(|r| r.kind != "polish" && !r.fallback)
-                    .filter(|r| r.text.chars().any(|c| c.is_ascii_digit()))
-                    .count(),
+                digits: rs.iter().filter(|r| r.checks.digits == Some(false)).count(),
             }
         })
         .collect()
@@ -532,7 +540,9 @@ pub fn verdict(s: &Summary, claude: Option<&Summary>) -> (bool, Vec<String>) {
         s.median_secs,
         if lat_ok { "<" } else { ">=" }
     ));
-    (pass_ok && fb_ok && lat_ok, why)
+    let digits_ok = s.digits == 0;
+    why.push(format!("digits left in aired words: {} (want 0)", s.digits));
+    (pass_ok && fb_ok && lat_ok && digits_ok, why)
 }
 
 /// The summary table (stdout and the report).
@@ -540,7 +550,7 @@ pub fn table(sums: &[Summary], writer_peak_mb: u64) -> String {
     let mut s = String::new();
     let _ = writeln!(
         s,
-        "| backend | runs | rubric pass | template fallback | median s | p90 s | max s | gen tok/s | load s | model process peak / after reply MB | checks failed | digits read out |"
+        "| backend | runs | rubric pass | template fallback | median s | p90 s | max s | gen tok/s | load s | model process peak / after reply MB | checks failed | digits left (want 0) |"
     );
     let _ = writeln!(s, "|---|---|---|---|---|---|---|---|---|---|---|---|");
     for x in sums {

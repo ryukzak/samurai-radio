@@ -247,7 +247,7 @@ pub fn spell_digits(text: &str, keep: &[&str]) -> String {
     out
 }
 
-/// Whether the text has digits outside `keep` (the eval's "digits read out" check).
+/// Whether the text has digits outside `keep` (the eval's `digits` check).
 pub fn has_digits(text: &str, keep: &[&str]) -> bool {
     let mut t = text.to_string();
     for k in keep {
