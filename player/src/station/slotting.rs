@@ -251,6 +251,7 @@ impl Station {
     /// are taken back (or moved); a soft slot waiting for a track end that
     /// did not come inside its window airs over the music now.
     fn unarm_stale(&mut self, desk: &mut Desk, on_air_entry: Option<u64>, utc: DateTime<Utc>) {
+        let auto = self.settings.air_mode == AirMode::Auto;
         let links: Vec<(u64, String)> = desk.links.iter().map(|(n, s)| (*n, s.clone())).collect();
         for (n, id) in links {
             if on_air_entry == Some(n) {
@@ -290,7 +291,8 @@ impl Station {
                 }
                 Some(s)
                     if s.state.closed()
-                        || s.state != SlotState::Ready && !desk.air_soon.contains(&s.id) =>
+                        || s.state != SlotState::Ready && !desk.air_soon.contains(&s.id)
+                        || !may_air(&s, auto, desk.air_soon.contains(&s.id)) =>
                 {
                     if s.state != SlotState::Aired {
                         self.schedule.remove(n);
@@ -330,9 +332,7 @@ impl Station {
             .collect();
         for s in candidates {
             let soon = desk.air_soon.contains(&s.id);
-            let allowed =
-                soon || auto || matches!(s.origin, Origin::Merge | Origin::User | Origin::Migrated);
-            if !allowed {
+            if !may_air(&s, auto, soon) {
                 continue;
             }
             let Some(j) = jingle_for(&s, list).filter(|j| j.voiced()) else {
@@ -522,4 +522,11 @@ impl Station {
     pub fn slots_soon(&mut self) {
         self.next_asap = Instant::now();
     }
+}
+
+/// Whether a ready slot may air by itself: AUTO lets every slot air;
+/// MANUAL only merge news, the user's own slots, migrated rows and those
+/// asked for now (air now). An armed slot MANUAL does not allow is taken back.
+fn may_air(s: &Slot, auto: bool, soon: bool) -> bool {
+    soon || auto || matches!(s.origin, Origin::Merge | Origin::User | Origin::Migrated)
 }

@@ -28,7 +28,8 @@ echo "== 4. the day file after"
 $FW show
 echo "== 5. contracts/validate.py on what was written"
 python3 ../contracts/validate.py "$H/state" "$H/scripts" "$H/segments" "$H/aired"
-aired=$(ls "$H/aired" | grep -c 'slot-' || true)
+aired=0
+for f in "$H"/aired/*slot-*; do [ -e "$f" ] && aired=$((aired + 1)); done
 echo "slot airings in aired/: $aired (want 2)"
 rm -rf "$H"
 [ "$aired" -eq 2 ]

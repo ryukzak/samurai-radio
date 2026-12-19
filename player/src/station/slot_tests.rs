@@ -266,6 +266,40 @@ fn manual_ready_slots_wait_for_the_user_then_enter_airs_one() {
 }
 
 #[test]
+fn a_slot_armed_in_auto_is_taken_back_when_the_mode_turns_manual() {
+    let mut r = rig("auto-to-manual", AirMode::Auto, |d| {
+        let mut s = crate::slots::Slot::new(
+            "20261218-1425-reminder-a1b2c3d4".into(),
+            t(14, 25),
+            "routine",
+            Hardness::Hard,
+            Origin::Reminder,
+        );
+        s.routine = Some("reminder".into());
+        d.slots.push(s);
+        ready(d, "20261218-1425-reminder-a1b2c3d4");
+    });
+    r.music_at(600.);
+    r.tick(t(14, 20));
+    assert_eq!(r.s.schedule.entries.len(), 1, "AUTO arms the hard reminder");
+    r.s.settings.air_mode = AirMode::Manual;
+    for m in [21, 25, 26, 27] {
+        let ev = r.tick(t(14, m));
+        assert!(
+            !ev.contains(&"duck".to_string()) && !ev.contains(&"on_air".to_string()),
+            "MANUAL must not air the armed slot: {ev:?}"
+        );
+    }
+    assert!(r.s.schedule.entries.is_empty(), "taken back");
+    assert_eq!(
+        r.state("20261218-1425-reminder-a1b2c3d4").0,
+        SlotState::Ready,
+        "still a suggestion"
+    );
+    std::fs::remove_dir_all(r.dir).unwrap();
+}
+
+#[test]
 fn a_skipped_slot_is_taken_back_and_a_late_one_is_missed() {
     let mut r = rig("skip", AirMode::Auto, |d| {
         ready(d, NEWS_1415);
