@@ -153,11 +153,18 @@ fn fills_the_lead_window_and_is_idempotent() {
     assert_eq!(ev.last().unwrap()["event"], "done");
     assert!(ev.iter().all(|e| e["v"] == 1));
     let d = day(&h);
-    assert_eq!(d["slots"].as_array().unwrap().len(), 36, "the default clock");
+    assert_eq!(
+        d["slots"].as_array().unwrap().len(),
+        36,
+        "the default clock"
+    );
     assert_eq!(d["tz"], "+01:00");
     // 15:30 weather: no repos configured -> skipped with a reason, never silently dropped.
     let w = slot(&h, "20261218-1530-routine-weather");
-    assert_eq!((w["state"].as_str(), w["reason"].as_str()), (Some("skipped"), Some("failed")));
+    assert_eq!(
+        (w["state"].as_str(), w["reason"].as_str()),
+        (Some("skipped"), Some("failed"))
+    );
     let n = slot(&h, "20261218-1545-news");
     assert_eq!(n["state"], "voicing");
     assert_eq!(n["script_id"], "slot-20261218-1545-news");
@@ -165,11 +172,16 @@ fn fills_the_lead_window_and_is_idempotent() {
     let t = slot(&h, "20261218-1600-routine-time_check");
     assert_eq!(t["state"], "voicing");
     let ts: Value = serde_json::from_str(
-        &std::fs::read_to_string(h.join("scripts/slot-20261218-1600-routine-time_check.script.json"))
-            .unwrap(),
+        &std::fs::read_to_string(
+            h.join("scripts/slot-20261218-1600-routine-time_check.script.json"),
+        )
+        .unwrap(),
     )
     .unwrap();
-    assert!(ts["text"].as_str().unwrap().contains("four o'clock"), "{ts}");
+    assert!(
+        ts["text"].as_str().unwrap().contains("four o'clock"),
+        "{ts}"
+    );
     assert_eq!(ts["air_hint"]["at"], "2026-12-18T15:00:00Z");
     assert!(ts["expires_at"].as_str().unwrap() >= "2026-12-18T15:10:00Z");
     // 16:15 news: every item is in 15:45, nothing new yet -> waits.
@@ -195,7 +207,10 @@ fn an_empty_pool_waits_then_skips_nothing_new() {
     // 15:41: past at - 5 min.
     plan_at(&h, "2026-12-18T14:41:00Z", &[]);
     let n = slot(&h, "20261218-1545-news");
-    assert_eq!((n["state"].as_str(), n["reason"].as_str()), (Some("skipped"), Some("nothing_new")));
+    assert_eq!(
+        (n["state"].as_str(), n["reason"].as_str()),
+        (Some("skipped"), Some("nothing_new"))
+    );
 }
 
 #[test]
@@ -218,7 +233,10 @@ fn a_missed_slots_items_fold_into_the_next_news() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|s| ["planned", "writing", "voicing", "ready", "aired"].contains(&s["state"].as_str().unwrap()))
+        .filter(|s| {
+            ["planned", "writing", "voicing", "ready", "aired"]
+                .contains(&s["state"].as_str().unwrap())
+        })
         .flat_map(|s| s["source_ids"].as_array().unwrap().clone())
         .collect();
     let mut uniq = live.clone();
@@ -237,11 +255,20 @@ fn news_rules_gap_and_cap() {
     // Merge news at 15:54: no point of 15:45..16:00 is 10 min from it -> news_gap; 16:15 is fine.
     let h = home("gap");
     plan_at(&h, "2026-12-18T14:00:00Z", &["--ahead", "1"]); // make the file only
-    add(&h, merge_slot("20261218-1554-merge-abc1234", "2026-12-18T14:54:00Z"));
+    add(
+        &h,
+        merge_slot("20261218-1554-merge-abc1234", "2026-12-18T14:54:00Z"),
+    );
     plan_at(&h, NOW, &[]);
     let n = slot(&h, "20261218-1545-news");
-    assert_eq!((n["state"].as_str(), n["reason"].as_str()), (Some("skipped"), Some("news_gap")));
-    assert!(n["note"].as_str().unwrap().contains("merge news at 15:54"), "{n}");
+    assert_eq!(
+        (n["state"].as_str(), n["reason"].as_str()),
+        (Some("skipped"), Some("news_gap"))
+    );
+    assert!(
+        n["note"].as_str().unwrap().contains("merge news at 15:54"),
+        "{n}"
+    );
     // Its items stay in the pool: 16:15 takes them.
     plan_at(&h, "2026-12-18T15:01:00Z", &[]);
     assert_eq!(slot(&h, "20261218-1615-news")["state"], "voicing");
@@ -249,7 +276,10 @@ fn news_rules_gap_and_cap() {
     // Merge news at 15:42: 15:52 is free -> 15:45 is filled (it airs from 15:52).
     let h = home("gap-ok");
     plan_at(&h, "2026-12-18T14:00:00Z", &["--ahead", "1"]);
-    add(&h, merge_slot("20261218-1542-merge-abc1234", "2026-12-18T14:42:00Z"));
+    add(
+        &h,
+        merge_slot("20261218-1542-merge-abc1234", "2026-12-18T14:42:00Z"),
+    );
     plan_at(&h, NOW, &[]);
     assert_eq!(slot(&h, "20261218-1545-news")["state"], "voicing");
 
@@ -261,11 +291,20 @@ fn news_rules_gap_and_cap() {
     )
     .unwrap();
     plan_at(&h, "2026-12-18T14:00:00Z", &["--ahead", "1"]);
-    add(&h, merge_slot("20261218-1450-merge-aaa1111", "2026-12-18T13:50:00Z"));
-    add(&h, merge_slot("20261218-1520-merge-bbb2222", "2026-12-18T14:20:00Z"));
+    add(
+        &h,
+        merge_slot("20261218-1450-merge-aaa1111", "2026-12-18T13:50:00Z"),
+    );
+    add(
+        &h,
+        merge_slot("20261218-1520-merge-bbb2222", "2026-12-18T14:20:00Z"),
+    );
     plan_at(&h, NOW, &[]);
     let n = slot(&h, "20261218-1545-news");
-    assert_eq!((n["state"].as_str(), n["reason"].as_str()), (Some("skipped"), Some("news_cap")));
+    assert_eq!(
+        (n["state"].as_str(), n["reason"].as_str()),
+        (Some("skipped"), Some("news_cap"))
+    );
 }
 
 #[test]
@@ -275,7 +314,10 @@ fn locked_slots_are_untouched_and_regenerate_makes_r2() {
     edit(&h, "20261218-1545-news", |s| s["locked"] = true.into());
     plan_at(&h, NOW, &[]);
     let n = slot(&h, "20261218-1545-news");
-    assert_eq!((n["state"].as_str(), n["locked"].as_bool()), (Some("empty"), Some(true)));
+    assert_eq!(
+        (n["state"].as_str(), n["locked"].as_bool()),
+        (Some("empty"), Some(true))
+    );
     // The time check was filled; regenerate it while locked (the user asked).
     let id = "20261218-1600-routine-time_check";
     edit(&h, id, |s| s["locked"] = true.into());
@@ -296,7 +338,10 @@ fn locked_slots_are_untouched_and_regenerate_makes_r2() {
     });
     plan_at(&h, NOW, &["--slot", id, "--regenerate"]);
     let t = slot(&h, id);
-    assert_eq!((t["state"].as_str(), t["script_id"].as_str()), (Some("ready"), Some(&*format!("slot-{id}-r3"))));
+    assert_eq!(
+        (t["state"].as_str(), t["script_id"].as_str()),
+        (Some("ready"), Some(&*format!("slot-{id}-r3")))
+    );
     // --regenerate without --slot: a usage error.
     let out = cmd(&h, &["--no-llm", "--regenerate"]).output().unwrap();
     assert_eq!(out.status.code(), Some(64));
@@ -316,9 +361,19 @@ fn fill_now_on_a_user_skipped_slot_and_unknown_slot() {
     assert_eq!(slot(&h, id)["state"], "skipped");
     plan_at(&h, NOW, &["--slot", id]);
     assert_eq!(slot(&h, id)["state"], "voicing");
-    let out = cmd(&h, &["--no-llm", "--no-refresh", "--now", NOW, "--slot", "20261218-1701-news"])
-        .output()
-        .unwrap();
+    let out = cmd(
+        &h,
+        &[
+            "--no-llm",
+            "--no-refresh",
+            "--now",
+            NOW,
+            "--slot",
+            "20261218-1701-news",
+        ],
+    )
+    .output()
+    .unwrap();
     assert_eq!(out.status.code(), Some(1));
 }
 
@@ -330,10 +385,19 @@ fn dry_run_writes_nothing() {
     assert!(snapshot(&h) == before, "nothing written");
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     let rows = doc["slots"].as_array().unwrap();
-    let r = rows.iter().find(|r| r["id"] == "20261218-1545-news").unwrap();
+    let r = rows
+        .iter()
+        .find(|r| r["id"] == "20261218-1545-news")
+        .unwrap();
     assert_eq!(r["action"], "fill");
-    let r = rows.iter().find(|r| r["id"] == "20261218-1615-news").unwrap();
-    assert_eq!(r["action"], "wait", "the items went to 15:45 in the same dry run");
+    let r = rows
+        .iter()
+        .find(|r| r["id"] == "20261218-1615-news")
+        .unwrap();
+    assert_eq!(
+        r["action"], "wait",
+        "the items went to 15:45 in the same dry run"
+    );
     let out = plan_at(&h, NOW, &["--dry-run"]);
     let t = String::from_utf8_lossy(&out.stdout);
     assert!(t.contains("15:45 news") && t.contains("fill:"), "{t}");
@@ -352,7 +416,17 @@ fn until_crossing_midnight_and_date() {
     .unwrap();
     assert!(sat["slots"].as_array().unwrap().is_empty());
     // --date + --until on Monday (from Friday): the 09:00 time check only.
-    let out = plan_at(&h, NOW, &["--date", "2026-12-21", "--until", "09:10", "--json-progress"]);
+    let out = plan_at(
+        &h,
+        NOW,
+        &[
+            "--date",
+            "2026-12-21",
+            "--until",
+            "09:10",
+            "--json-progress",
+        ],
+    );
     let done = lines(&out).pop().unwrap();
     assert_eq!(done["filled"], 1, "{done}");
 }
@@ -387,33 +461,58 @@ fn the_user_wins_while_the_writer_writes() {
         .env("RADIO_WRITER_CLAUDE", &claude)
         .output()
         .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let t = slot(&h, id);
-    assert_eq!((t["state"].as_str(), t["reason"].as_str()), (Some("skipped"), Some("user")));
+    assert_eq!(
+        (t["state"].as_str(), t["reason"].as_str()),
+        (Some("skipped"), Some("user"))
+    );
     assert!(t.get("script_id").is_none());
-    assert!(!h.join(format!("scripts/slot-{id}.script.json")).exists(), "script deleted");
+    assert!(
+        !h.join(format!("scripts/slot-{id}.script.json")).exists(),
+        "script deleted"
+    );
 }
 
 #[test]
 fn a_second_plan_exits_3() {
     let h = home("busy");
     let claude = stub_claude(&h, "sleep 3");
-    let mut first = cmd(&h, &["--no-refresh", "--now", NOW, "--slot", "20261218-1600-routine-time_check"])
-        .env("RADIO_WRITER_CLAUDE", &claude)
-        .spawn()
-        .unwrap();
+    let mut first = cmd(
+        &h,
+        &[
+            "--no-refresh",
+            "--now",
+            NOW,
+            "--slot",
+            "20261218-1600-routine-time_check",
+        ],
+    )
+    .env("RADIO_WRITER_CLAUDE", &claude)
+    .spawn()
+    .unwrap();
     common::wait_for("the first plan is writing", 20, || {
         std::fs::read_to_string(day_path(&h)).is_ok_and(|t| t.contains("\"writing\""))
     });
-    let out = cmd(&h, &["--no-llm", "--no-refresh", "--now", NOW, "--json-progress"])
-        .output()
-        .unwrap();
+    let out = cmd(
+        &h,
+        &["--no-llm", "--no-refresh", "--now", NOW, "--json-progress"],
+    )
+    .output()
+    .unwrap();
     assert_eq!(out.status.code(), Some(3));
     assert_eq!(lines(&out).pop().unwrap()["code"], "busy");
     assert!(first.wait().unwrap().success());
     let t = slot(&h, "20261218-1600-routine-time_check");
     assert_eq!(t["state"], "voicing");
-    let s = std::fs::read_to_string(h.join("scripts/slot-20261218-1600-routine-time_check.script.json")).unwrap();
+    let s = std::fs::read_to_string(
+        h.join("scripts/slot-20261218-1600-routine-time_check.script.json"),
+    )
+    .unwrap();
     assert!(s.contains("\"origin\": \"claude\""), "{s}");
 }
 
@@ -467,15 +566,30 @@ fn weather_fills_once_then_nothing_changed() {
     .unwrap();
     let fx = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/repo-weather");
     // 16:26 local: 16:30 and 16:35 are both decided now; the weather did not change between.
-    let out = plan_at(&h, "2026-12-18T15:26:00Z", &["--weather-fixtures", fx, "--json-progress"]);
+    let out = plan_at(
+        &h,
+        "2026-12-18T15:26:00Z",
+        &["--weather-fixtures", fx, "--json-progress"],
+    );
     let w1 = slot(&h, "20261218-1630-routine-weather");
-    assert_eq!(w1["state"], "voicing", "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        w1["state"],
+        "voicing",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(w1["headline"].as_str().unwrap().contains("codegen"), "{w1}");
     let w2 = slot(&h, "20261218-1635-routine-weather");
-    assert_eq!((w2["state"].as_str(), w2["reason"].as_str()), (Some("skipped"), Some("nothing_changed")));
+    assert_eq!(
+        (w2["state"].as_str(), w2["reason"].as_str()),
+        (Some("skipped"), Some("nothing_changed"))
+    );
     // 17:20 is not decided yet at 16:26 (it waits for 17:20).
     let ev = lines(&out);
-    assert!(ev.iter().all(|e| e["id"] != "20261218-1730-routine-weather"));
+    assert!(
+        ev.iter()
+            .all(|e| e["id"] != "20261218-1730-routine-weather")
+    );
     let plan_json = std::fs::read_to_string(h.join("state/writer/plan.json")).unwrap();
     assert!(plan_json.contains("20261218-1630-routine-weather"));
 }
@@ -486,10 +600,20 @@ fn the_retro_reads_the_configured_repo() {
     let repo = h.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     let who = ("Ada Lovelace", "ada@example.com");
-    common::git(&repo, who, "2026-12-18T09:00:00Z", &["init", "-q", "-b", "master"]);
+    common::git(
+        &repo,
+        who,
+        "2026-12-18T09:00:00Z",
+        &["init", "-q", "-b", "master"],
+    );
     std::fs::write(repo.join("a.txt"), "a").unwrap();
     common::git(&repo, who, "2026-12-18T09:00:00Z", &["add", "."]);
-    common::git(&repo, who, "2026-12-18T09:00:00Z", &["commit", "-qm", "Add the a file"]);
+    common::git(
+        &repo,
+        who,
+        "2026-12-18T09:00:00Z",
+        &["commit", "-qm", "Add the a file"],
+    );
     std::fs::write(
         h.join("config.toml"),
         format!("[[writer.repos]]\npaths = \"{}\"\n", repo.display()),
@@ -498,7 +622,11 @@ fn the_retro_reads_the_configured_repo() {
     // 17:19 local: the retro waits (decides at 17:20); --slot fills it now.
     plan_at(&h, "2026-12-18T16:19:00Z", &[]);
     assert_eq!(slot(&h, "20261218-1730-retro")["state"], "empty");
-    plan_at(&h, "2026-12-18T16:19:00Z", &["--slot", "20261218-1730-retro"]);
+    plan_at(
+        &h,
+        "2026-12-18T16:19:00Z",
+        &["--slot", "20261218-1730-retro"],
+    );
     let r = slot(&h, "20261218-1730-retro");
     assert_eq!(r["state"], "voicing", "{r}");
     let s: Value = serde_json::from_str(
@@ -507,4 +635,70 @@ fn the_retro_reads_the_configured_repo() {
     .unwrap();
     assert_eq!(s["kind"], "retro");
     assert!(s["covers"].is_object());
+}
+
+struct Kill(std::process::Child);
+
+impl Drop for Kill {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn watch_fills_the_slots_every_minute() {
+    // The real clock: a clock with a time check every 10 minutes, all day, every day, so the
+    // 45 min lead always holds some.
+    let h = home("watch");
+    let repo = h.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let who = ("Ada Lovelace", "ada@example.com");
+    common::git(
+        &repo,
+        who,
+        "2026-12-18T09:00:00Z",
+        &["init", "-q", "-b", "master"],
+    );
+    common::git(
+        &repo,
+        who,
+        "2026-12-18T09:00:00Z",
+        &["commit", "-q", "--allow-empty", "-m", "start"],
+    );
+    let mut cfg = String::from(
+        "[writer]\nintro_on_start = false\ninterval_seconds = 3600\n\n[schedule]\nhours = \"00:00-24:00\"\n\
+         days = [\"mon\", \"tue\", \"wed\", \"thu\", \"fri\", \"sat\", \"sun\"]\n",
+    );
+    for m in ["00", "10", "20", "30", "40", "50"] {
+        cfg.push_str(&format!(
+            "\n[[schedule.clock]]\nat = \"{m}\"\nkind = \"routine\"\nroutine = \"time_check\"\n"
+        ));
+    }
+    std::fs::write(h.join("config.toml"), cfg).unwrap();
+    let log = std::fs::File::create(h.join("watch.log")).unwrap();
+    let _w = Kill(
+        Command::new(BIN)
+            .arg("--home")
+            .arg(&h)
+            .args(["watch", "--offline", "--repo"])
+            .arg(&repo)
+            .env("RADIO_WRITER_FAKE_CALENDAR", "off")
+            .env("RADIO_WRITER_CLAUDE", NO_BIN)
+            .env("RADIO_WRITER_GH", NO_BIN)
+            .stdout(std::process::Stdio::null())
+            .stderr(log)
+            .spawn()
+            .unwrap(),
+    );
+    common::wait_for("slot scripts from the watch", 30, || {
+        script_files(&h)
+            .iter()
+            .any(|f| f.starts_with("slot-") && f.contains("time_check"))
+    });
+    let logtext = std::fs::read_to_string(h.join("watch.log")).unwrap();
+    assert!(
+        logtext.contains("plan: ") && logtext.contains("-> voicing"),
+        "{logtext}"
+    );
 }

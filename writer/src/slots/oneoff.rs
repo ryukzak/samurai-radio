@@ -38,11 +38,20 @@ fn put(home: &Path, slot: Slot, now: DateTime<Utc>) -> Result<String> {
         now,
         || sched.new_day(date, &Local),
         |d| match d.slot_mut(&slot.id) {
-            Some(s) if s.locked || s.state != day::VOICING => {}
-            Some(s) => {
+            Some(s) if s.locked => {}
+            // Written again (the meeting moved back): the slot comes back.
+            Some(s) if s.state == day::SKIPPED && s.reason.as_deref() == Some("superseded") => {
+                s.state = day::VOICING.into();
+                s.reason = None;
+                s.note = None;
                 s.script_id = slot.script_id.clone();
                 s.headline = slot.headline.clone();
             }
+            Some(s) if s.state == day::VOICING => {
+                s.script_id = slot.script_id.clone();
+                s.headline = slot.headline.clone();
+            }
+            Some(_) => {}
             None => d.slots.push(slot),
         },
     )?;
@@ -60,7 +69,12 @@ pub fn reminder(
     now: DateTime<Utc>,
 ) -> Result<String> {
     let key = hash8(&format!("{event_uid}\0{}", day::ts(starts_at)));
-    let mut s = Slot::new(one_off_id(remind_at, "reminder", &key), remind_at, "routine", "reminder");
+    let mut s = Slot::new(
+        one_off_id(remind_at, "reminder", &key),
+        remind_at,
+        "routine",
+        "reminder",
+    );
     s.routine = Some("reminder".into());
     s.hardness = "hard".into();
     s.state = day::VOICING.into();
@@ -108,7 +122,12 @@ pub fn retract_reminder(home: &Path, script_id: &str, now: DateTime<Utc>) -> Res
 }
 
 /// Breaking news just written by `watch`: a hard slot at `now`.
-pub fn breaking(home: &Path, script_id: &str, headline: &str, now: DateTime<Utc>) -> Result<String> {
+pub fn breaking(
+    home: &Path,
+    script_id: &str,
+    headline: &str,
+    now: DateTime<Utc>,
+) -> Result<String> {
     let mut s = Slot::new(
         one_off_id(now, "breaking", &hash8(script_id)),
         now,

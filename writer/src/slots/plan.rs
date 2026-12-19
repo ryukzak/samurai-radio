@@ -39,7 +39,10 @@ pub struct Busy;
 
 impl std::fmt::Display for Busy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "already planning: another `radio-writer plan` holds the plan lock")
+        write!(
+            f,
+            "already planning: another `radio-writer plan` holds the plan lock"
+        )
     }
 }
 
@@ -394,8 +397,12 @@ impl Planner<'_> {
             .map(|s| s.id.clone())
             .collect();
         for want in &self.opts.slots {
-            if date_of_id(want).is_none_or(|x| x == date) && !d.slots.iter().any(|s| &s.id == want) {
-                anyhow::bail!("no slot {want} in {}", day::path(&self.home, date).display());
+            if date_of_id(want).is_none_or(|x| x == date) && !d.slots.iter().any(|s| &s.id == want)
+            {
+                anyhow::bail!(
+                    "no slot {want} in {}",
+                    day::path(&self.home, date).display()
+                );
             }
         }
         let cands: Vec<String> = ids
@@ -403,8 +410,10 @@ impl Planner<'_> {
             .filter(|id| d.slot(id).is_some_and(|s| self.is_candidate(s)))
             .cloned()
             .collect();
-        sink(&json!({"v": 1, "event": "start", "date": d.date, "until": day::ts(until),
-                     "slots": cands.len()}));
+        sink(
+            &json!({"v": 1, "event": "start", "date": d.date, "until": day::ts(until),
+                     "slots": cands.len()}),
+        );
         self.sum.unchanged += ids.len() - cands.len();
         for id in ids.iter().filter(|i| !cands.contains(i)) {
             if let Some(s) = d.slot(id) {
@@ -418,19 +427,26 @@ impl Planner<'_> {
             if !self.opts.dry_run {
                 d = day::read(&self.home, date)?.unwrap_or(d);
             }
-            let Some(slot) = d.slot(&id).cloned() else { continue };
+            let Some(slot) = d.slot(&id).cloned() else {
+                continue;
+            };
             if !self.is_candidate(&slot) {
                 self.sum.unchanged += 1;
                 continue;
             }
             let decision = match self.decide(&slot, &d) {
                 Ok(x) => x,
-                Err(e) => Decision::Skip("failed", Some(crate::util::truncate(&format!("{e:#}"), 300))),
+                Err(e) => Decision::Skip(
+                    "failed",
+                    Some(crate::util::truncate(&format!("{e:#}"), 300)),
+                ),
             };
             match decision {
                 Decision::Wait(why) => {
                     self.sum.waiting += 1;
-                    sink(&json!({"v": 1, "event": "slot", "id": id, "state": slot.state, "wait": why}));
+                    sink(
+                        &json!({"v": 1, "event": "slot", "id": id, "state": slot.state, "wait": why}),
+                    );
                     self.dry_row(&slot, "wait", json!({"wait": why}));
                 }
                 Decision::Skip(reason, note) => {
@@ -475,9 +491,15 @@ impl Planner<'_> {
                     let srcs: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
                     if self.opts.dry_run {
                         self.sum.filled += 1;
-                        sink(&json!({"v": 1, "event": "slot", "id": id, "state": day::PLANNED,
-                                     "headline": headline, "source_ids": srcs}));
-                        self.dry_row(&slot, "fill", json!({"headline": headline, "source_ids": srcs, "note": note}));
+                        sink(
+                            &json!({"v": 1, "event": "slot", "id": id, "state": day::PLANNED,
+                                     "headline": headline, "source_ids": srcs}),
+                        );
+                        self.dry_row(
+                            &slot,
+                            "fill",
+                            json!({"headline": headline, "source_ids": srcs, "note": note}),
+                        );
                         // Later slots of this run see these items as taken.
                         if let Some(s) = d.slot_mut(&id) {
                             s.state = day::PLANNED.into();
@@ -513,7 +535,13 @@ impl Planner<'_> {
 
     fn update(&self, date: NaiveDate, f: impl FnOnce(&mut DayFile)) -> Result<(DayFile, bool)> {
         let sched = self.sched.clone();
-        day::update(&self.home, date, self.now(), || sched.new_day(date, &Local), f)
+        day::update(
+            &self.home,
+            date,
+            self.now(),
+            || sched.new_day(date, &Local),
+            f,
+        )
     }
 
     // ------------------------------------------------------------ policies
@@ -545,7 +573,10 @@ impl Planner<'_> {
                 if items.is_empty() {
                     let decide = at - Duration::minutes(NEWS_DECIDE_MINUTES);
                     if now < decide && !asked {
-                        return Ok(Decision::Wait(format!("decides at {}: nothing new yet", hm(decide))));
+                        return Ok(Decision::Wait(format!(
+                            "decides at {}: nothing new yet",
+                            hm(decide)
+                        )));
                     }
                     return Ok(Decision::Skip("nothing_new", None));
                 }
@@ -555,11 +586,21 @@ impl Planner<'_> {
                     return Ok(Decision::Skip(reason, Some(note)));
                 }
                 let headline = crate::util::truncate(
-                    &items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>().join("; "),
+                    &items
+                        .iter()
+                        .map(|i| i.title.as_str())
+                        .collect::<Vec<_>>()
+                        .join("; "),
                     160,
                 );
-                let note = (!folded.is_empty()).then(|| format!("covers stories from {}", folded.join(", ")));
-                Ok(Decision::Fill { items, headline, note, weather_fp: None })
+                let note = (!folded.is_empty())
+                    .then(|| format!("covers stories from {}", folded.join(", ")));
+                Ok(Decision::Fill {
+                    items,
+                    headline,
+                    note,
+                    weather_fp: None,
+                })
             }
             "if_due" => {
                 if s.routine.as_deref() != Some("weather") {
@@ -614,7 +655,10 @@ impl Planner<'_> {
         if items.is_empty() && s.policy() == "if_news" && s.brief.is_none() {
             items = self.pool_for(d).0;
             if items.is_empty() {
-                return Ok(Decision::Skip("nothing_new", Some("regenerate: no inbox items".into())));
+                return Ok(Decision::Skip(
+                    "nothing_new",
+                    Some("regenerate: no inbox items".into()),
+                ));
             }
         }
         let mut fp = None;
@@ -630,11 +674,20 @@ impl Planner<'_> {
         }
         if !items.is_empty() {
             headline = crate::util::truncate(
-                &items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>().join("; "),
+                &items
+                    .iter()
+                    .map(|i| i.title.as_str())
+                    .collect::<Vec<_>>()
+                    .join("; "),
                 160,
             );
         }
-        Ok(Decision::Fill { items, headline, note: None, weather_fp: fp })
+        Ok(Decision::Fill {
+            items,
+            headline,
+            note: None,
+            weather_fp: fp,
+        })
     }
 
     fn plain_headline(&self, s: &Slot) -> String {
@@ -688,9 +741,9 @@ impl Planner<'_> {
     fn load_pool(&self) -> Vec<Item> {
         let now = self.now();
         let mut cache = crate::sources::read_cache(&self.home);
-        let stale = cache.as_ref().is_none_or(|c| {
-            now - c.fetched_at > Duration::minutes(crate::sources::FRESH_MINUTES)
-        });
+        let stale = cache
+            .as_ref()
+            .is_none_or(|c| now - c.fetched_at > Duration::minutes(crate::sources::FRESH_MINUTES));
         if stale && self.opts.refresh && !self.opts.dry_run {
             match self.refresh_inbox() {
                 Ok(Some(c)) => cache = Some(c),
@@ -767,7 +820,12 @@ impl Planner<'_> {
             .map(|w| format!("{}: {}", w.name, w.facts()))
             .collect::<Vec<_>>()
             .join("\n");
-        Ok(WeatherNow { fp, ws, hours, from })
+        Ok(WeatherNow {
+            fp,
+            ws,
+            hours,
+            from,
+        })
     }
 
     /// The news rules (design 4.3): a news airing near enough that no point of the window is
@@ -804,7 +862,11 @@ impl Planner<'_> {
                     .iter()
                     .filter(|(t, _)| (*t - at).abs() < gap + s.window())
                     .map(|(t, x)| {
-                        let what = if x.origin == "merge" { "merge news" } else { "news" };
+                        let what = if x.origin == "merge" {
+                            "merge news"
+                        } else {
+                            "news"
+                        };
                         format!("{what} at {}", hm(*t))
                     })
                     .collect::<Vec<_>>()
@@ -838,7 +900,11 @@ impl Planner<'_> {
             let mut g = Gen::from_settings(&s, self.opts.no_llm);
             let scripts = self.home.join("scripts");
             if !g.offline {
-                g.recent = crate::watch::recent_words(&self.home, Some(&scripts), crate::watch::RECENT_AIRED);
+                g.recent = crate::watch::recent_words(
+                    &self.home,
+                    Some(&scripts),
+                    crate::watch::RECENT_AIRED,
+                );
             }
             g.cancel = self.opts.cancel.clone();
             self.gen_cache = Some(g);
@@ -881,8 +947,10 @@ impl Planner<'_> {
                 self.sum.unchanged += 1;
                 return Ok(self.update(date, |_| {})?.0);
             }
-            sink(&json!({"v": 1, "event": "slot", "id": id, "state": day::PLANNED, "headline": headline,
-                         "source_ids": srcs}));
+            sink(
+                &json!({"v": 1, "event": "slot", "id": id, "state": day::PLANNED, "headline": headline,
+                         "source_ids": srcs}),
+            );
             self.update(date, |d| {
                 if let Some(s) = d.slot_mut(&id)
                     && s.state == day::PLANNED
@@ -892,7 +960,9 @@ impl Planner<'_> {
                 }
             })?;
         }
-        sink(&json!({"v": 1, "event": "slot", "id": id, "state": day::WRITING, "headline": headline}));
+        sink(
+            &json!({"v": 1, "event": "slot", "id": id, "state": day::WRITING, "headline": headline}),
+        );
         let made = self.write_script(slot, &items);
         let made = match made {
             Ok(m) => m,
@@ -900,8 +970,10 @@ impl Planner<'_> {
                 let msg = crate::util::truncate(&format!("{e:#}"), 300);
                 self.sum.errors += 1;
                 self.sum.skipped += 1;
-                sink(&json!({"v": 1, "event": "slot", "id": id, "state": day::SKIPPED,
-                             "reason": "failed", "note": msg}));
+                sink(
+                    &json!({"v": 1, "event": "slot", "id": id, "state": day::SKIPPED,
+                             "reason": "failed", "note": msg}),
+                );
                 let (d, _) = self.update(date, |d| {
                     if let Some(s) = d.slot_mut(&id) {
                         if regen {
@@ -944,9 +1016,11 @@ impl Planner<'_> {
                 self.ledger.weather.insert(id.clone(), fp);
                 self.ledger_dirty = true;
             }
-            sink(&json!({"v": 1, "event": "slot", "id": id, "state": day::VOICING,
+            sink(
+                &json!({"v": 1, "event": "slot", "id": id, "state": day::VOICING,
                          "script_id": made.id, "headline": title, "words": made.origin,
-                         "fallback_reason": made.fallback_reason}));
+                         "fallback_reason": made.fallback_reason}),
+            );
         } else {
             // The user skipped, locked or edited it while we wrote: theirs wins.
             let _ = std::fs::remove_file(&made.path);
@@ -997,11 +1071,22 @@ impl Planner<'_> {
         if let Some(o) = v.as_object_mut() {
             o.remove("air_asap");
         }
-        crate::compose::write(&self.home.join("scripts"), &self.home, v, by.origin, by.fallback)
+        crate::compose::write(
+            &self.home.join("scripts"),
+            &self.home,
+            v,
+            by.origin,
+            by.fallback,
+        )
     }
 
     /// The words for a slot, as a script v1 JSON (id, times and air hint set by the caller).
-    fn words(&mut self, slot: &Slot, items: &[Item], at: DateTime<Utc>) -> Result<(Value, news::Byline)> {
+    fn words(
+        &mut self,
+        slot: &Slot,
+        items: &[Item],
+        at: DateTime<Utc>,
+    ) -> Result<(Value, news::Byline)> {
         use crate::routine::{self, Routine};
         let routine = slot.routine.clone();
         let kind = slot.kind.clone();
@@ -1029,7 +1114,9 @@ impl Planner<'_> {
         }
         let (s, by) = match (kind.as_str(), routine.as_deref()) {
             ("retro", _) => {
-                let repo = self.retro_repo().context("no repo for the retro: add [[writer.repos]]")?;
+                let repo = self
+                    .retro_repo()
+                    .context("no repo for the retro: add [[writer.repos]]")?;
                 let g = self.generator();
                 let (s, by, _) = crate::retro::retro(g, &repo, crate::retro::Period::Day, at)?;
                 (s, by)
@@ -1088,11 +1175,13 @@ impl Planner<'_> {
     }
 
     fn retro_repo(&self) -> Option<PathBuf> {
-        read_cfg(&self.home).local_paths().into_iter().next()
+        read_cfg(&self.home)
+            .local_paths()
+            .into_iter()
+            .next()
             .or_else(|| self.opts.cwd_repo.clone())
     }
 }
-
 
 /// config.toml as the writer reads it, without creating or migrating the file (a dry run
 /// writes nothing). Missing or bad file: the defaults (a bad file is reported once).

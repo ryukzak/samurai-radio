@@ -382,6 +382,8 @@ pub struct WatchArgs {
     pub offline: bool,
     /// The repo the worker was started in (default for `repos`).
     pub start_repo: Option<PathBuf>,
+    /// S2: fill the day's slots every minute (`radio-writer plan`); `--no-plan` turns it off.
+    pub plan: bool,
 }
 
 struct Worker {
@@ -411,7 +413,12 @@ struct Worker {
     quiet_pending: bool,
     /// CAL: the calendar's part of the idle line.
     cal_note: Option<String>,
+    /// S2: the last plan step's line (logged when it changes).
+    plan_note: Option<String>,
 }
+
+/// S2: how often the worker fills the day's slots.
+pub const PLAN_EVERY_SECONDS: i64 = 60;
 
 fn log(msg: &str) {
     eprintln!("{} {msg}", Local::now().format("%H:%M:%S"));
@@ -462,6 +469,7 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
         last_status: Utc::now(),
         last_held: 0,
         cal_note: None,
+        plan_note: None,
     };
     w.set(
         State::Starting,
@@ -493,6 +501,7 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
     }
 
     let mut next_scan = Utc::now();
+    let mut next_plan = Utc::now();
     while !stop.load(Ordering::SeqCst) {
         if let Some((wcfg, note)) = cw.poll() {
             log(&note);
@@ -515,6 +524,11 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
         if now >= next_cal {
             w.calendar(&mut cal, &cal_cfg);
             next_cal = Utc::now() + Duration::seconds(cal_cfg.poll_seconds as i64);
+        }
+        let now = Utc::now();
+        if args.plan && now >= next_plan {
+            w.plan_step();
+            next_plan = Utc::now() + Duration::seconds(PLAN_EVERY_SECONDS);
         }
         let now = Utc::now();
         if now >= next_scan {
@@ -858,7 +872,12 @@ impl Worker {
                 break;
             }
             match self.emit(&s, b) {
-                Ok(_) => self.seen.mark(e, Utc::now()),
+                Ok(_) => {
+                    self.seen.mark(e, Utc::now());
+                    if s.kind == news::KIND_BREAKING {
+                        self.breaking_slot(&s);
+                    }
+                }
                 Err(err) => log(&format!("write {} failed: {err:#}", s.id)),
             }
             self.save();
@@ -914,6 +933,15 @@ impl Worker {
                 return;
             }
         };
+        for (id, _) in &r.retracted {
+            match crate::slots::oneoff::retract_reminder(&self.home, id, Utc::now()) {
+                Ok(0) => {}
+                Ok(_) => log(&format!(
+                    "calendar: reminder slot of {id} skipped (superseded)"
+                )),
+                Err(e) => log(&format!("calendar: reminder slot of {id}: {e:#}")),
+            }
+        }
         for (id, what) in &r.retracted {
             log(&format!(
                 "calendar: the meeting of {id} moved or was cancelled: reminder {}",
@@ -956,6 +984,18 @@ impl Worker {
                     ));
                     println!("{}", p.display());
                     cal.written(u, Utc::now());
+                    match crate::slots::oneoff::reminder(
+                        &self.home,
+                        &u.event.uid,
+                        u.event.starts_at,
+                        u.remind_at,
+                        &s.id,
+                        &s.title,
+                        Utc::now(),
+                    ) {
+                        Ok(id) => log(&format!("calendar: reminder slot {id}")),
+                        Err(e) => log(&format!("calendar: reminder slot for {}: {e:#}", s.id)),
+                    }
                 }
                 Err(e) => log(&format!("write {} failed: {e:#}", s.id)),
             }
@@ -967,6 +1007,68 @@ impl Worker {
         if self.cal_note.as_deref() != Some(note.as_str()) {
             self.cal_note = Some(note);
         }
+        self.refresh_idle();
+    }
+
+    /// Breaking news just written: its one-off hard slot in today's file.
+    fn breaking_slot(&self, s: &Script) {
+        let title = s.title.clone().unwrap_or_else(|| s.id.clone());
+        match crate::slots::oneoff::breaking(&self.home, &s.id, &title, Utc::now()) {
+            Ok(id) => log(&format!("breaking slot {id}")),
+            Err(e) => log(&format!("breaking slot for {}: {e:#}", s.id)),
+        }
+    }
+
+    /// S2: one `plan` pass (the same code as `radio-writer plan`): fill the slots due within
+    /// [schedule] lead_minutes. Another `plan` running (the TUI's "fill now") = skip this minute.
+    fn plan_step(&mut self) {
+        use crate::slots::plan;
+        let mut o = plan::Opts::new(Utc::now());
+        o.no_llm = self.offline;
+        o.cwd_repo = self.start_repo.clone();
+        o.cancel = Some(self.stop.clone());
+        let home = self.home.clone();
+        let counters = self.counters();
+        let mut sink = |v: &serde_json::Value| {
+            if v["event"] != "slot" {
+                return;
+            }
+            let id = v["id"].as_str().unwrap_or("");
+            let state = v["state"].as_str().unwrap_or("");
+            match state {
+                "writing" => {
+                    let msg = format!("writing: slot {id}");
+                    let _ = status::write(&home, State::Working, &msg, &counters, Some(id));
+                }
+                "voicing" | "skipped" => {
+                    let mut l = format!("plan: {id} -> {state}");
+                    for k in ["reason", "note", "headline"] {
+                        if let Some(x) = v[k].as_str() {
+                            l.push_str(&format!(" ({x})"));
+                        }
+                    }
+                    log(&l);
+                }
+                _ => {}
+            }
+        };
+        let note = match plan::run(&self.home, &o, &mut sink) {
+            Ok(s) if s.filled + s.skipped + s.errors == 0 => None,
+            Ok(s) => Some(format!(
+                "plan: {} filled, {} skipped, {} waiting, {} error(s)",
+                s.filled, s.skipped, s.waiting, s.errors
+            )),
+            Err(e) if e.is::<plan::Busy>() => {
+                Some("plan: another plan is running; next minute".into())
+            }
+            Err(e) => Some(format!("plan failed: {e:#}")),
+        };
+        if let Some(n) = &note
+            && self.plan_note.as_ref() != Some(n)
+        {
+            log(n);
+        }
+        self.plan_note = note;
         self.refresh_idle();
     }
 

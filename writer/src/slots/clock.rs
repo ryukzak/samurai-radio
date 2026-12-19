@@ -77,7 +77,13 @@ pub struct Schedule {
     pub clock: Vec<ClockEntry>,
 }
 
-fn entry(at: &str, kind: &str, routine: Option<&str>, window: u32, label: Option<&str>) -> ClockEntry {
+fn entry(
+    at: &str,
+    kind: &str,
+    routine: Option<&str>,
+    window: u32,
+    label: Option<&str>,
+) -> ClockEntry {
     ClockEntry {
         at: at.into(),
         kind: kind.into(),
@@ -98,9 +104,21 @@ fn entry(at: &str, kind: &str, routine: Option<&str>, window: u32, label: Option
 /// 17:30 the end-of-day retro (contracts/fixtures/config/schedule.toml).
 pub fn default_clock() -> Vec<ClockEntry> {
     vec![
-        entry("00", "routine", Some("time_check"), 10, Some("station id + time")),
+        entry(
+            "00",
+            "routine",
+            Some("time_check"),
+            10,
+            Some("station id + time"),
+        ),
         entry("15", "news", None, 15, None),
-        entry("30", "routine", Some("weather"), 15, Some("repo & CI weather")),
+        entry(
+            "30",
+            "routine",
+            Some("weather"),
+            15,
+            Some("repo & CI weather"),
+        ),
         entry("45", "news", None, 15, None),
         entry("17:30", "retro", None, 30, Some("end of day")),
     ]
@@ -144,7 +162,9 @@ impl ClockEntry {
 
     /// The entry's policy, defaults applied: if_news for news, always otherwise.
     pub fn policy(&self) -> String {
-        self.policy.clone().unwrap_or_else(|| default_policy(&self.kind))
+        self.policy
+            .clone()
+            .unwrap_or_else(|| default_policy(&self.kind))
     }
 }
 
@@ -182,7 +202,10 @@ impl Schedule {
             }
         }
         if !(10..=180).contains(&self.lead_minutes) {
-            bail!("schedule.lead_minutes {}: want 10 to 180", self.lead_minutes);
+            bail!(
+                "schedule.lead_minutes {}: want 10 to 180",
+                self.lead_minutes
+            );
         }
         if self.news_min_gap_minutes > 120 {
             bail!("schedule.news_min_gap_minutes: want 0 to 120");
@@ -194,7 +217,10 @@ impl Schedule {
             let n = n + 1;
             e.when().with_context(|| format!("schedule.clock #{n}"))?;
             if !["routine", "news", "breaking", "retro"].contains(&e.kind.as_str()) {
-                bail!("schedule.clock #{n}: kind {:?} (routine, news, breaking, retro)", e.kind);
+                bail!(
+                    "schedule.clock #{n}: kind {:?} (routine, news, breaking, retro)",
+                    e.kind
+                );
             }
             match (&e.kind[..], &e.routine) {
                 ("routine", None) => bail!("schedule.clock #{n}: kind routine needs a routine"),
@@ -216,7 +242,10 @@ impl Schedule {
                 _ => {}
             }
             if !["soft", "hard"].contains(&e.hardness.as_str()) {
-                bail!("schedule.clock #{n}: hardness {:?} (soft, hard)", e.hardness);
+                bail!(
+                    "schedule.clock #{n}: hardness {:?} (soft, hard)",
+                    e.hardness
+                );
             }
             if e.window_minutes > 120 {
                 bail!("schedule.clock #{n}: window_minutes want 0 to 120");
@@ -239,10 +268,9 @@ impl Schedule {
     pub fn from_doc(doc: &toml::Table) -> Result<Schedule> {
         let s = match doc.get("schedule") {
             None => Schedule::default(),
-            Some(v) => v
-                .clone()
-                .try_into::<Schedule>()
-                .map_err(|e| anyhow::anyhow!("[schedule]: {}", crate::util::one_line(e.message())))?,
+            Some(v) => v.clone().try_into::<Schedule>().map_err(|e| {
+                anyhow::anyhow!("[schedule]: {}", crate::util::one_line(e.message()))
+            })?,
         };
         s.validate()?;
         Ok(s)
@@ -313,7 +341,13 @@ impl Schedule {
                 continue; // a time skipped by a DST change
             };
             let at = at.with_timezone(&Utc);
-            let mut id = format!("{}-{:02}{:02}-{}", date.format("%Y%m%d"), t / 60, t % 60, e.kind);
+            let mut id = format!(
+                "{}-{:02}{:02}-{}",
+                date.format("%Y%m%d"),
+                t / 60,
+                t % 60,
+                e.kind
+            );
             if let Some(r) = &e.routine {
                 id.push('-');
                 id.push_str(r);
@@ -401,7 +435,8 @@ mod tests {
     #[test]
     fn default_equals_the_contract_fixture() {
         let t = std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../contracts/fixtures/config/schedule.toml"),
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../contracts/fixtures/config/schedule.toml"),
         )
         .unwrap();
         let doc: toml::Table = t.parse().unwrap();
@@ -463,7 +498,10 @@ mod tests {
         assert!(day.slot("20261218-1030-routine-weather").is_some());
         assert!(day.slot("20261218-1630-routine-weather").is_none());
         let w = day.slot("20261218-1530-routine-weather").unwrap();
-        assert_eq!((w.state.as_str(), w.reason.as_deref()), ("skipped", Some("superseded")));
+        assert_eq!(
+            (w.state.as_str(), w.reason.as_deref()),
+            ("skipped", Some("superseded"))
+        );
         assert!(day.slot("20261218-1450-news").is_some());
         assert!(day.slot("20261218-1050-news").is_none());
         assert!(!s2.reexpand(&mut day, &cet(), now));

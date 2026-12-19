@@ -69,6 +69,33 @@ fn run(home: &Path, fake: &Path, args: &[&str]) -> (i32, String, String) {
     )
 }
 
+/// S2: the reminder slots of every day file (hard, origin reminder).
+fn reminder_slots(home: &Path) -> Vec<Value> {
+    let mut v = vec![];
+    for f in std::fs::read_dir(home.join("state"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let n = f.file_name().to_string_lossy().into_owned();
+        if !(n.starts_with("slots-") && n.ends_with(".json")) {
+            continue;
+        }
+        let Ok(d) = serde_json::from_str::<Value>(&std::fs::read_to_string(f.path()).unwrap())
+        else {
+            continue;
+        };
+        for s in d["slots"].as_array().into_iter().flatten() {
+            if s["origin"] == "reminder" {
+                assert_eq!(s["hardness"], "hard");
+                assert!(s["event_uid"].is_string());
+                v.push(s.clone());
+            }
+        }
+    }
+    v
+}
+
 fn scripts(home: &Path) -> Vec<Value> {
     let mut v: Vec<Value> = std::fs::read_dir(home.join("scripts"))
         .map(|rd| {
@@ -260,7 +287,7 @@ fn watch_writes_each_reminder_once_and_retracts_a_moved_meeting() {
     let f = fake(&home, 12.0);
     std::fs::write(
         home.join("config.toml"),
-        "[writer]\nintro_on_start = false\ninterval_seconds = 3600\n[writer.calendar]\npoll_seconds = 1\n",
+        "[writer]\nintro_on_start = false\ninterval_seconds = 3600\n[writer.calendar]\npoll_seconds = 1\n\n# S2: no clock slots (their scripts would join the counts); reminder slots still come.\n[schedule]\nenabled = false\n",
     )
     .unwrap();
     let repo = home.join("repo");
@@ -299,6 +326,9 @@ fn watch_writes_each_reminder_once_and_retracts_a_moved_meeting() {
     );
     // Both work meetings within 15 minutes are due: the stand-up and the hidden one.
     wait_for("two reminders", 20, || scripts(&home).len() == 2);
+    wait_for("two reminder slots", 20, || {
+        reminder_slots(&home).len() == 2
+    });
     let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
     two_more_polls(&f, &mut doc, &home, 2, 2);
     let s = scripts(&home);
@@ -316,12 +346,22 @@ fn watch_writes_each_reminder_once_and_retracts_a_moved_meeting() {
     std::fs::write(&f, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
     let gone = home.join("scripts").join(format!("{old}.script.json"));
     wait_for("old reminder retracted", 20, || !gone.exists());
+    wait_for("its slot superseded", 20, || {
+        reminder_slots(&home).iter().any(|s| {
+            s["script_id"] == old && s["state"] == "skipped" && s["reason"] == "superseded"
+        })
+    });
     two_more_polls(&f, &mut doc, &home, 2, 2);
     assert_eq!(scripts(&home).len(), 1);
     // ... and moves back: the same reminder (same id) is written again, once.
     doc["events"][0]["starts_in_minutes"] = 12.into();
     std::fs::write(&f, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
     wait_for("reminder back after the move back", 20, || gone.exists());
+    wait_for("its slot back", 20, || {
+        reminder_slots(&home)
+            .iter()
+            .any(|s| s["script_id"] == old && s["state"] == "voicing")
+    });
     two_more_polls(&f, &mut doc, &home, 2, 3);
     assert_eq!(scripts(&home).len(), 2);
     let logtext = std::fs::read_to_string(home.join("watch.log")).unwrap();

@@ -98,19 +98,38 @@ fn table(plan: &[Value]) -> String {
                     .filter(|a| !a.is_empty())
                     .map(|a| format!(
                         " [{}]",
-                        a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")
+                        a.iter()
+                            .filter_map(|x| x.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
                     ))
                     .unwrap_or_default()
             ),
-            "skip" => format!("skip: {}{}", s("reason"), r["note"].as_str().map(|n| format!(" ({n})")).unwrap_or_default()),
+            "skip" => format!(
+                "skip: {}{}",
+                s("reason"),
+                r["note"]
+                    .as_str()
+                    .map(|n| format!(" ({n})"))
+                    .unwrap_or_default()
+            ),
             "wait" => format!("wait: {}", s("wait")),
-            _ => format!("unchanged ({}{})", s("state"), if r["locked"] == true { ", locked" } else { "" }),
+            _ => format!(
+                "unchanged ({}{})",
+                s("state"),
+                if r["locked"] == true { ", locked" } else { "" }
+            ),
         };
         let kind = match r["routine"].as_str() {
             Some(x) => format!("{}·{x}", s("kind")),
             None => s("kind"),
         };
-        out.push_str(&format!("{} {:<20} {:<8} {what}\n", s("local"), kind, s("state")));
+        out.push_str(&format!(
+            "{} {:<20} {:<8} {what}\n",
+            s("local"),
+            kind,
+            s("state")
+        ));
     }
     out
 }
@@ -174,14 +193,18 @@ pub fn plan_cmd(home: &Path, f: PlanFlags) -> Result<()> {
         }
         Err(e) if e.is::<Busy>() => {
             if jp {
-                json_line(&serde_json::json!({"v": 1, "event": "error", "code": "busy", "message": e.to_string()}));
+                json_line(
+                    &serde_json::json!({"v": 1, "event": "error", "code": "busy", "message": e.to_string()}),
+                );
             }
             eprintln!("{e}");
             std::process::exit(exit::NOT_FOUND)
         }
         Err(e) => {
             if jp {
-                json_line(&serde_json::json!({"v": 1, "event": "error", "code": "error", "message": format!("{e:#}")}));
+                json_line(
+                    &serde_json::json!({"v": 1, "event": "error", "code": "error", "message": format!("{e:#}")}),
+                );
             }
             bail!(e)
         }
