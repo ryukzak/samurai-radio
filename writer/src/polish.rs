@@ -168,17 +168,17 @@ pub fn prompt(r: &Request) -> String {
     let opening = match r.kind.as_str() {
         "breaking" => "It may open with \"Flash!\".",
         "news" | "roundup" | "aside" => "It may open like a 1930s newsreader (\"This just in\").",
-        _ => crate::routine::NO_FLASH,
+        _ => crate::prompts::NO_FLASH,
     };
     let words = crate::length::words_for(r.target_seconds);
     let mut p = format!(
         "Polish this hand-written draft of {what} for Samurai Radio. Rewrite it in the station's \
-         voice: an original 1930s mid-Atlantic radio announcer, brisk, warm, a little theatrical, \
-         period phrasing. {opening}\n\
+         voice: {voice}. {opening}\n\
          Length: at most {words} words ({t} seconds read aloud at {wps} words per second); \
          shorten the draft if it is longer, do not pad it if it is shorter.\n\
          Keep every fact, name, number and link target of the draft; never add a fact, a name or \
          a number that is not in it.",
+        voice = crate::prompts::POLISH_VOICE,
         t = r.target_seconds,
         wps = WORDS_PER_SECOND,
     );

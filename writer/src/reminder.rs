@@ -7,7 +7,7 @@
 //! A hidden title ([`crate::calendar::plan::on_air_title`]) is never put in the prompt.
 
 use crate::calendar::plan::{ToLocal, Upcoming};
-use crate::news::{Byline, Gen, ts, words_for};
+use crate::news::{Byline, Gen, ts};
 use crate::prompts::NO_FLASH;
 use crate::routine::spoken_time;
 use crate::util::write_atomic;
@@ -199,11 +199,10 @@ pub fn prompt(u: &Upcoming, s: &Said) -> String {
         format!("Mention that it is {}.", s.place)
     };
     format!(
-        "Write a calendar reminder for Samurai Radio, at most {} words (about {} seconds read \
-         aloud). Tell the listener that {what}, and say the time exactly as \"{}\". {place} A \
-         friendly nudge to wrap up and get ready, in period style. {NO_FLASH}",
-        words_for(TARGET_SECONDS),
-        TARGET_SECONDS,
+        "Write a calendar reminder for Samurai Radio, {}. Tell the listener that {what}, and \
+         say the time exactly as \"{}\". {place} A friendly nudge to wrap up and get ready, in \
+         period style. {NO_FLASH}",
+        crate::prompts::about_length(TARGET_SECONDS),
         s.clock
     )
 }

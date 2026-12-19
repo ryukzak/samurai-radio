@@ -4,7 +4,8 @@
 //! the usual chance.
 
 use crate::gitlog::{GitEvent, GitKind, Repo};
-use crate::news::{Byline, Covers, Gen, KIND_RETRO, PRIORITY_RETRO, Script, Source, ts, words_for};
+use crate::news::{Byline, Covers, Gen, KIND_RETRO, PRIORITY_RETRO, Script, Source, ts};
+use crate::prompts;
 use crate::speak::{self, capital, join_and};
 use anyhow::Result;
 use chrono::{DateTime, Datelike, Duration, Local, NaiveTime, TimeZone, Utc};
@@ -210,18 +211,20 @@ pub fn prompt(s: &Summary, target: f64, label: &str) -> String {
     if s.is_quiet() {
         facts = "- Nothing was committed at all: a quiet period.".into();
     }
-    format!(
-        "Write a look back at {label} for Samurai Radio, at most {words} words ({target} seconds \
-         read aloud), about the Samurai workshop's code repository (the workshop is where Samurai \
-         Radio itself is being built by its player, voice and writer tracks).\n\
-         Facts for {label}:\n{facts}\n\
-         Open like a 1930s newsreader (\"And now, a look back at {label}\"), give the numbers in \
-         one brisk sentence, tell one or two headlines in plain words a listener understands, \
-         thank the people by first name (at most three, then \"and friends\"; not in every \
-         sentence; never invent names), and close by handing back to the music. {no_flash}",
-        words = words_for(target),
-        no_flash = crate::routine::NO_FLASH,
-    )
+    let open = format!(" (\"And now, a look back at {label}\")");
+    let tail = format!(" {}", prompts::NO_FLASH);
+    prompts::Bulletin {
+        head: format!("Write a look back at {label} for Samurai Radio,"),
+        target,
+        about: format!(", about {}.", prompts::WORKSHOP_REPO),
+        lines: vec![format!("Facts for {label}:\n{facts}")],
+        open: &open,
+        middle: ", give the numbers in one brisk sentence, tell one or two headlines in plain words \
+                 a listener understands, thank the people by first name (at most three, then \"and \
+                 friends\"; not in every sentence; never invent names),",
+        tail: &tail,
+    }
+    .render()
 }
 
 /// T3e: the template headline: "This week in review: 3 merges, 1 release, 14 commits".

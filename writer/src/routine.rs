@@ -7,6 +7,7 @@ use crate::lang::DayPart;
 use crate::news::{
     self, Byline, Gen, KIND_ROUTINE, PRIORITY_ROUTINE, Script, Source, Words, ts, words_for,
 };
+use crate::prompts::{self, NO_FLASH};
 use crate::speak;
 use chrono::{DateTime, Duration, Local, Timelike, Utc};
 
@@ -32,8 +33,6 @@ impl Routine {
         }
     }
 }
-
-pub use crate::prompts::NO_FLASH;
 
 fn local_part(now: DateTime<Utc>) -> DayPart {
     DayPart::of_hour(now.with_timezone(&Local).hour())
@@ -145,11 +144,10 @@ pub fn closing_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Byline
 pub fn station_id(g: &Gen, now: DateTime<Utc>) -> (Script, Byline) {
     let target = crate::length::STATION_ID_SECONDS;
     let prompt = format!(
-        "Write a short station identification for Samurai Radio, at most {} words (about {} \
-         seconds read aloud): say \"Samurai Radio\" and that it broadcasts from the Health Samurai \
-         workshop. One or two sentences, no news. {NO_FLASH}",
-        words_for(target),
-        target
+        "Write a short station identification for Samurai Radio, {}: say \"Samurai Radio\" and \
+         that it broadcasts from the Health Samurai workshop. One or two sentences, no news. \
+         {NO_FLASH}",
+        prompts::about_length(target),
     );
     let w = g.text(
         &prompt,
@@ -213,11 +211,10 @@ pub fn time_check_at(g: &Gen, now: DateTime<Utc>, h: u32, m: u32) -> (Script, By
     let target = crate::length::STATION_ID_SECONDS;
     let t = spoken_time(h, m);
     let prompt = format!(
-        "Write a time check for Samurai Radio, at most {} words (about {} seconds read aloud), in \
-         the style of \"It's {t} at Health Samurai\". Say the time exactly as \"{t}\", mention \
-         Health Samurai, and hand back to the music. {NO_FLASH}",
-        words_for(target),
-        target
+        "Write a time check for Samurai Radio, {}, in the style of \"It's {t} at Health \
+         Samurai\". Say the time exactly as \"{t}\", mention Health Samurai, and hand back to the \
+         music. {NO_FLASH}",
+        prompts::about_length(target),
     );
     let w = g.text(
         &prompt,

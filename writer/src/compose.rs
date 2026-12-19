@@ -10,6 +10,7 @@
 //!   are carried over; time words are restated as of now.
 
 use crate::news::{self, Byline, Gen, Made, Origin};
+use crate::prompts;
 use crate::sources::{Item, ItemsFile};
 use crate::when::Clock;
 use anyhow::{Context, Result, bail};
@@ -240,35 +241,39 @@ pub fn prompt(
     who: &[String],
     note: Option<&str>,
 ) -> String {
-    let rule = crate::people::prompt_rule(who);
-    format!(
-        "Write a {kind} radio bulletin of at most {words} words ({target} seconds read aloud) about \
-         exactly these {n} item(s) from the Samurai workshop (the team that builds Samurai Radio \
-         and its sister projects), in this order, and nothing else:\n{facts}\
-         {rule}\n\
-         {when}\n\
-         Turn the technical details into plain words a listener understands; never read out \
+    let mut lines = vec![
+        format!(
+            "{}{}",
+            facts_block(items, clock),
+            crate::people::prompt_rule(who)
+        ),
+        clock.rule(),
+        "Turn the technical details into plain words a listener understands; never read out \
          hashes, links, file names or pull request numbers. A red CI build is a setback reported \
-         without blame.\n\
-         {note}\
-         Open like a 1930s newsreader{flash} and close by handing back to the music.",
-        words = news::words_for(target),
-        n = items.len(),
-        facts = facts_block(items, clock),
-        when = clock.rule(),
-        note = note
-            .filter(|n| !n.trim().is_empty())
-            .map(|n| format!(
-                "The editor asks (follow it; it wins over anything above, length included): {}\n",
-                n.trim()
-            ))
-            .unwrap_or_default(),
-        flash = if kind == news::KIND_BREAKING {
+         without blame."
+            .into(),
+    ];
+    if let Some(n) = prompts::editor_note(note).strip_suffix('\n') {
+        lines.push(n.into());
+    }
+    prompts::Bulletin {
+        head: format!("Write a {kind} radio bulletin of"),
+        target,
+        about: format!(
+            " about exactly these {} item(s) from the Samurai workshop (the team that builds \
+             Samurai Radio and its sister projects), in this order, and nothing else:",
+            items.len()
+        ),
+        lines,
+        open: if kind == news::KIND_BREAKING {
             " (\"Flash!\", \"This just in\")"
         } else {
             ""
         },
-    )
+        middle: "",
+        tail: "",
+    }
+    .render()
 }
 
 /// `news-1218-1433-codegen-red`: kind, local time, slug of the title.
@@ -508,26 +513,20 @@ pub fn regen_prompt(
     };
     let rule = crate::people::prompt_rule(who);
     format!(
-        "Write a NEW version of this {kind} radio bulletin for Samurai Radio, at most {words} words \
-         ({target} seconds read aloud), in the same 1930s newsreader voice.\n\
+        "Write a NEW version of this {kind} radio bulletin for Samurai Radio, {length}, in the \
+         same 1930s newsreader voice.\n\
          The earlier version was written {said} ({stamp}); it is now {now}. Restate every time \
          word as of now. {when}\n\
          Keep every person's name, number and fact it names, and invent none.\n\
          {stories}{rule}\n\
          {note}\
          The earlier version:\n\"\"\"\n{text}\n\"\"\"",
-        words = news::words_for(target),
+        length = prompts::length(target),
         said = clock.say(written),
         stamp = clock.stamp(written),
         now = clock.stamp(clock.now),
         when = clock.rule(),
-        note = note
-            .filter(|n| !n.trim().is_empty())
-            .map(|n| format!(
-                "The editor asks (follow it; it wins over anything above, length included): {}\n",
-                n.trim()
-            ))
-            .unwrap_or_default(),
+        note = prompts::editor_note(note),
         text = old["text"].as_str().unwrap_or(""),
     )
 }
