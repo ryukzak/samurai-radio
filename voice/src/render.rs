@@ -191,8 +191,30 @@ pub fn speech_rms(v: &[f32], rate: u32) -> Option<f64> {
     (count > 0).then(|| (sum / count as f64).sqrt())
 }
 
-/// Speech level every line is brought to before the join (-20 dBFS RMS), so the voices match.
+/// Speech level every line is brought to before the join (-20 dBFS RMS), so the voices match
+/// (the fallback when the loudness cannot be measured).
 pub const LINE_RMS: f64 = 0.1;
+/// Loudness every line is brought to before the join.
+pub const LINE_LUFS: f64 = -20.0;
+/// The band the baked am_1930s chain keeps: lines are matched on what is left of them on air.
+const AIR_BAND: &str = "highpass=f=300:poles=2,lowpass=f=3400:poles=2,";
+
+/// Bring a line to `LINE_LUFS` (ebur128; through the air band when the chain is baked), else
+/// to `LINE_RMS`.
+fn level_line(v: &mut [f32], rate: u32, baked: bool, dir: &Path, id: &str) -> Result<()> {
+    let src = fsutil::tmp_path(&dir.join(line_names(id).0));
+    audio::write_wav_direct(&src, v, rate)?;
+    let m = measure_lufs_after(&src, if baked { AIR_BAND } else { "" });
+    let _ = std::fs::remove_file(&src);
+    match m {
+        Ok(l) if l > -60.0 => {
+            let g = 10f64.powf((LINE_LUFS - l) / 20.0) as f32;
+            v.iter_mut().for_each(|x| *x *= g);
+        }
+        _ => match_level(v, rate),
+    }
+    Ok(())
+}
 
 /// Bring a line's speech to `LINE_RMS`.
 pub fn match_level(v: &mut [f32], rate: u32) {
@@ -274,11 +296,22 @@ pub fn final_graph(cfg: &Config) -> Result<String> {
 
 /// Integrated loudness of a file (ffmpeg ebur128).
 pub fn measure_lufs(path: &Path) -> Result<f64> {
+    measure_lufs_after(path, "")
+}
+
+/// Integrated loudness after the filters `pre` (e.g. `highpass=f=300,`).
+pub fn measure_lufs_after(path: &Path, pre: &str) -> Result<f64> {
     let out = signals::run(
         Command::new("ffmpeg")
             .args(["-hide_banner", "-nostats", "-i"])
             .arg(path)
-            .args(["-af", "ebur128=framelog=quiet", "-f", "null", "-"]),
+            .args([
+                "-af",
+                &format!("{pre}ebur128=framelog=quiet"),
+                "-f",
+                "null",
+                "-",
+            ]),
     )?;
     signals::check(&out, "ffmpeg ebur128")?;
     parse_integrated(&String::from_utf8_lossy(&out.stderr))
@@ -545,7 +578,7 @@ fn render_lines<T: Tts + ?Sized>(
             bail!("{}: no sound", what());
         }
         let mut v = tempo(&v, r, who.speed, out_dir, &s.id).with_context(what)?;
-        match_level(&mut v, r);
+        level_line(&mut v, r, cfg.bake_effect, out_dir, &s.id).with_context(what)?;
         parts.push(v);
     }
     let gaps: Vec<f64> = lines
