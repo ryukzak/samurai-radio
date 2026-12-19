@@ -857,7 +857,8 @@ impl Planner<'_> {
                 }
                 cur = *hi;
             }
-            if free.is_none() && cur > end {
+            // A free point past the window end is no free point (intervals can chain past it).
+            if free.unwrap_or(cur) > end {
                 let near = others
                     .iter()
                     .filter(|(t, _)| (*t - at).abs() < gap + s.window())

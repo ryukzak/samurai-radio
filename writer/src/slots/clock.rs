@@ -405,6 +405,7 @@ impl Schedule {
             if s.origin == "clock"
                 && !ids.contains(s.id.as_str())
                 && s.at_utc().is_some_and(|a| a > now)
+                && !s.locked
                 && !matches!(s.state.as_str(), "aired" | "skipped" | "missed")
             {
                 s.state = "skipped".into();

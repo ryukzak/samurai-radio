@@ -107,6 +107,7 @@ pub fn retract_reminder(home: &Path, script_id: &str, now: DateTime<Utc>) -> Res
                 for s in d.slots.iter_mut() {
                     if s.origin == "reminder"
                         && s.script_id.as_deref() == Some(script_id)
+                        && !s.locked
                         && !matches!(s.state.as_str(), "aired" | "skipped" | "missed")
                     {
                         s.state = day::SKIPPED.into();
