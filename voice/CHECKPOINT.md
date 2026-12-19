@@ -89,9 +89,32 @@ Per letter (from `.metrics.csv`, unpadded audio; ebur128 integrated loudness; pi
 
 - Raw takes are not loudness-normalised (from -20.7 to -15.3 LUFS). On air, every letter lands within
   0.7 LU of the -16 target.
-- Pitch is only a rough guide. B is a bright, excited showman, so it is high for a male voice. The on-air
-  p10 is 147 Hz in every row because the chime sting is in those files, so only the on-air median is
-  shown. Three letters sit near B or below it, and two (A, C) sit clearly above it.
+- **Pitch cannot show that a take sounds female, and station-B is a poor yardstick.** The
+  check "mean F0 well above station-B" fails as written: only A and C are above station-B, and B, D,
+  E and F are below it. This is not an estimator fault. Three methods agree on the shipped male
+  reference: NSDF (this branch), first-dip YIN and global-minimum YIN (both run by the
+  reviewer) put station-B's median at about 276 to 286 Hz. B is an unusually high, excited showman
+  voice. A band check confirms it is truly high, not an octave error: it has little energy below
+  180 Hz.
+
+  | file | NSDF median Hz | YIN medians Hz (reviewer) | level, full / below 180 Hz (dB) |
+  |---|---|---|---|
+  | station-B | 283 | 276-286 | -14.9 / -42.6 |
+  | A | 391 | 258-276 | -18.9 / -48.5 |
+  | B | 205 | 200-205 | -15.4 / -25.4 |
+  | C | 337 | 267-296 | -17.5 / -41.8 |
+  | D | 222 | 216-222 | -17.6 / -32.8 |
+  | E | 213 | 211-213 | -21.6 / -34.5 |
+  | F | 228 | 222-229 | -19.2 / -32.6 |
+
+  For A and C, NSDF reads higher than YIN; YIN is the safer number there. Replacement criterion:
+  each take's median F0 falls in the typical adult female speaking range (about 165 to 255 Hz, or
+  higher for a bright voice). All six pass with YIN: B, D, E and F at 200 to 229 Hz, and A and C at
+  258 to 296 Hz. A high male voice can also sit at 200 to 230 Hz, though, so this is necessary but not
+  sufficient. **Whether each take sounds female has to be decided by listening to `all.wav`.** No
+  take is excluded on pitch, and no new takes were rendered: pitch gives no reason to redo any.
+  The on-air p10 is 147 Hz in every row because the chime sting is in those files, so only the
+  on-air median is shown in the table above.
 - Speaker similarity (`radio-voice similarity`, Base-model embeddings) of each on-air file to its
   own reference is 0.865 to 0.883. Against station-B's on-air file it is 0.845 to 0.853. The baked
   AM chain makes everything alike, so this check barely separates the voices. Listening is the
@@ -128,6 +151,8 @@ Proposal only. Nothing below is built. The contract part is for the contracts ow
 
 ## 4. Decisions needed
 
+- **Confirm by ear that the takes sound female** (pitch cannot settle it; see section 2), and
+  drop any letter that does not before picking.
 - **Pick a female voice by ear.** Choose one or two letters from `~/.samurai-radio/vf-blind/`; the
   winner was not decided here. Then copy `vf-takes/<take>_ref.wav` and `<take>_ref.txt` to
   `voice/ref/station-F1.wav` and `.txt` (the take name comes from `.key.csv`), and update `ref/README.md`.
