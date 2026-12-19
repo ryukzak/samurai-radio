@@ -10,7 +10,7 @@ FIXTURE_REPOS := HealthSamurai/hyper-fhir-studio,HealthSamurai/aidbox-docs,Healt
 # worktree too).
 NEWS_REPO ?= $(abspath $(shell git rev-parse --path-format=absolute --git-common-dir)/..)
 
-.PHONY: build test demo-l0 demo-l1 demo-t3e demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b fixtures clean demo-cal demo-w3
+.PHONY: build test demo-l0 demo-l1 demo-r4 demo-t3e demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b fixtures clean demo-cal demo-w3
 build:
 	cargo build --release --quiet
 	@# CAL: bind the embedded Info.plist (calendar usage text) to an ad-hoc signature (macOS).
@@ -48,6 +48,16 @@ demo-l0: build
 # (needs scripts/fetch_llm.sh first: 1.75 GB into ~/.samurai-radio/models/llm/).
 demo-l1: build
 	caffeinate -i ./demo_l1.sh $(abspath $(BIN)) $(LOCAL)
+
+# R4 (refactor, behaviour unchanged): prompts.rs, length.rs, script.rs. The writer goldens (every
+# generator's prompt to a logging stub claude, and its offline scripts) must be byte-identical,
+# the new modules' unit tests pass, and every golden spool validates. Offline, silent; built
+# without the local model (it is not touched) so it needs no mistral.rs build.
+demo-r4:
+	cargo test --quiet --no-default-features --features calendar --test golden
+	cargo test --quiet --no-default-features --features calendar --lib -- prompts:: length:: script:: reminder:: compose::
+	python3 ../contracts/validate.py target/test-golden/prompts/out target/test-golden/offline/out
+	@git diff --quiet HEAD -- tests/golden && echo "R4: goldens byte-identical (tests/golden unchanged)"
 
 # T3e: a headline (script `title`, at most 60 characters) on every jingle, for the player's
 # rolling title line: template headlines from every command on a throwaway repo, a stub claude's

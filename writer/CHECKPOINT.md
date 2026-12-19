@@ -1,121 +1,81 @@
-# Writer track: checkpoint L1 "Local model spike"
+# Writer track: checkpoint R4 "Writer prompts and scripts"
 
-Branch `track/r3`, on top of R3/L0 (`87f71bc`; the R3/L0 checkpoint is in git history). Only
-`writer/` changed. The default backend is still `claude`.
+Branch `track/w-lane`, on master `e6eb2dc`. Only `writer/` changed. A refactor: nothing a
+listener, the voice or the player sees changes. (The L1 checkpoint is in git history:
+`git show e6eb2dc:writer/CHECKPOINT.md`; its open decisions are copied at the end.)
 
 ## Try it
 
 ```
-cd writer && make demo-l1            # offline, ~2 s after the build: local without its model falls back
-cd writer && scripts/fetch_llm.sh    # 1.75 GB into ~/.samurai-radio/models/llm/ (already done on this Mac)
-cd writer && make demo-l1 LOCAL=1    # 20 generations by the model, measurements, 5 side by side (~1.5 min)
-cargo test --release --test local_llm -- --ignored --nocapture   # lazy load, reuse, idle unload, cancel
+cd writer && make demo-r4     # goldens byte-identical, new unit tests, validate.py on the golden spools
 ```
 
 ## What was built
 
-- **Download** `scripts/fetch_llm.sh`: `Qwen/Qwen3-1.7B-GGUF` at revision
-  `90862c4b9d2787eaed51d12237eafdfe7c5f6077`, file `Qwen3-1.7B-Q8_0.gguf`, 1,834,426,016 bytes
-  (1.75 GB), sha256 `061b54da...6590cb1a`, checked before the file is moved into place. It refuses
-  if less than 10 GB would be left free. The repo has only Q8_0; there is no official Q4_K_M.
-  Disk: 34 GB free before, 31 GB after.
-- **`Local` backend** (`src/llm/local.rs`): mistral.rs `=0.8.1` with the `metal` feature, in
-  process, behind the `local-llm` cargo feature. The feature is on by default; its deps are
-  macOS-only, so the Linux CI build and `--no-default-features` build without it, and the backend
-  then errors "built without the local-llm feature" and falls back.
-  - The output is constrained to a JSON schema (llguidance). The new `Llm::complete_as(Reply, ..)`
-    passes the shape: `Reply::Words` = `{text, title<=60}`, and `Reply::Polish` adds `notes`.
-    Polish uses it. Claude and Fake use the default, which is the old `complete`.
-  - The model loads lazily into one slot for the whole process. It is reused while it is loaded
-    and dropped after `idle_unload_secs` (a reaper thread; 0 = drop right after each reply). A
-    different model file replaces the loaded one.
-  - Timeout and cancel are polled every 100 ms. Thinking is off. Stop tokens are `<|endoftext|>`
-    and `<|im_end|>`: without them the schema ends and the model pads to max_tokens with
-    `<|endoftext|>`.
-  - `[writer.llm] model`: empty or `qwen3-1.7b` means the file in `$RADIO_HOME/models/llm/`. A
-    path to a `.gguf` is used as given. The model directory follows `$RADIO_HOME`, not `--home`.
-  - `RADIO_WRITER_LLM_STATS=1` prints load and reply stats to stderr (`=2` also prints the raw
-    reply).
-- **Build fixes** needed for mistral.rs 0.8.1:
-  - `writer/.cargo/config.toml` sets `MISTRALRS_METAL_PRECOMPILE=0`. `xcrun metal` needs full
-    Xcode, and this Mac has only the Command Line Tools. With this setting the kernels compile at
-    the first load, and the Metal cache keeps them after that.
-  - `toktrie_hf_tokenizers` is pinned to `=1.9.1`. Version 1.10+ moved to tokenizers 0.23, and
-    mistralrs-core 0.8.1 then fails to compile.
-- **Same bytes in both builds.** llguidance turns on serde_json `preserve_order`, so `json!`
-  objects keep their insertion order. That broke one R0 golden (`offline/desk-from.txt`, from
-  `compose.rs`). compose now writes scripts with sorted keys (`util::sorted_keys`), and the
-  goldens are byte-identical in both builds. Other JSON the writer prints from a `Value`
-  (`--json` lines, `settings --schema`) may now list keys in a different order. The content is
-  the same, and no test compares those bytes.
-- `make demo-l1` (`demo_l1.sh`). demo-l0 part 4 now points `model` at a missing file, so it stays
-  offline now that a model exists.
+- **`src/prompts.rs`**: the shared prompt text in one place.
+  - The house style was written out 3 times (`llm::HOUSE_STYLE`, inlined again in
+    `llm::SYSTEM_PROMPT` because `concat!` needs a literal, and a variant in polish). Now one
+    `house_style!()` literal feeds both `HOUSE_STYLE` and `SYSTEM_PROMPT`; polish's own wording
+    is `POLISH_VOICE`. `llm::{HOUSE_STYLE, SYSTEM_PROMPT}` stay as re-exports.
+  - Fragments: `NO_FLASH`, `WORKSHOP_REPO`, `BACK_ON_AIR`, `TELL_CHANGES`, `length()` /
+    `about_length()` (the "at most N words (T seconds read aloud)" clause), `editor_note()`
+    (was copied in `git-news --from` and `regenerate`), `with_people()`, `with_recent()`.
+  - **One `Bulletin` builder** (head, length, about, lines, "Open like a 1930s newsreader...",
+    hand-back). The news and merges prompt builders are merged onto it: `news_prompt`,
+    the git roundup, `merge_prompt` and `merges_roundup_prompt` (merges.rs re-exports them as
+    `single_prompt` / `roundup_prompt`), and also the inbox bulletin (`compose::prompt`) and
+    the retro. Template texts and story ids are untouched.
+- **`src/length.rs`**: `WORDS_PER_SECOND` (speak re-exports it), `words_for`, `seconds_for`,
+  `estimate_seconds`, `default_target` (was polish's; news now takes its 18/20 s from it), the
+  named defaults, and `roundup(base, per_item, items)` used by the git roundup, the merges
+  roundup and `git-news --from`. The 4 copies of "words / 2.5, one decimal" (news, compose,
+  desk measure, polish) are one function.
+- **`src/script.rs`**: `Script`, `Source`, `Covers`, `Made`, `fresh_id`, `id_taken`, `label`,
+  `write_fresh` moved out of news.rs (re-exported there, so callers are unchanged), plus:
+  - `Script::new(id, kind, priority, now, ttl, target, text, sources)` with `.routine()`,
+    `.covers()`, `.air_asap()`, `.title()`: the 8 struct literals in news, merges, routine,
+    retro and weather use it.
+  - **One writer `write_json(dir, id, &T)`** (pretty, trailing newline, atomic): the news
+    scripts, the reminder (its own struct keeps its field order), the reminder retract rewrite
+    and `git-news --from` / `regenerate` (sorted keys, as before) all go through it.
+  - `fresh_slot` (cancel check, stage, mkdir, free id) and `Made::new` are shared by
+    `write_fresh` and compose's write; `is_words_note` by both labelers. `reminder::present` is
+    `script::present` (the same three places checked). The reminder's duplicate `Source` struct
+    is gone.
 
-## How it was tested (real output, Apple M2 Pro, 16 GB)
+## How it was tested (real output)
 
-| Measure | Result |
-|---|---|
-| Clean release build, with local-llm | 118 s |
-| Clean release build, without | 27 s |
-| Incremental rebuild (writer only) | ~10 s |
-| Binary size | 72.3 MB with, 12.3 MB without (+60 MB) |
-| Target dir (clean) | 1.7 GB with, 0.33 GB without |
-| Load time | 1.7 s warm (11 loads: min 1.74, median 1.74, max 1.77 s); first load ever 36 s (runtime Metal kernel compile, then cached) |
-| Generate speed | **65 to 71 tok/s** (median 67.7); prompt 800 to 1200 tok/s |
-| Reply time | 1.77 s mean, 78 completion tokens mean |
-| JSON validity | **20 of 20** parse with every schema key a string. 15 of 16 scripts kept the local words; 1 time-check fell back to the template ("local left out the fixed greetings") |
-| Memory | Process peak footprint 4.97 GB (/usr/bin/time -l). Peak RSS 4.9 GB during load. RSS after a reply 0.6 to 3.6 GB, depending on how much of the mmapped file is resident |
-| Unload | 3.2 GB → 0.3 GB after the first unload. Every later cycle keeps about 1.85 GB and grows about 15 MB per cycle (6 cycles: 298, 1833, 1840, 1860, 1864, 1899 MB) |
+- `cargo test --test golden`: `prompts_match_their_golden_files` and
+  `offline_scripts_match_their_golden_files` pass after every one of the 6 commits;
+  `tests/golden/` is unchanged (no `UPDATE_GOLDEN`): every generator's prompt, system prompt and
+  CLI flags, and every offline script, byte-identical.
+- Full `cargo test` (built `--no-default-features --features calendar`): all green: 104 lib tests
+  pass (100 before, +2 length, +3 prompts, the llm house-style test moved into prompts) and
+  every integration test. `cargo clippy --all-targets`: clean.
+- `validate.py` on every spool `make test` checks (test-news, test-watch, t3, t3b, t3c, cal,
+  t3d, t3e, w1, w3) plus the golden spools: 31 directories, 0 errors.
+- `make demo-r4`:
+  ```
+  test result: ok. 2 passed; 0 failed ...            (golden)
+  test result: ok. 10 passed; 0 failed ...           (prompts, length, script, reminder, compose)
+  35 files checked, 0 errors
+  R4: goldens byte-identical (tests/golden unchanged)
+  ```
+- Not built here: the default `local-llm` feature (mistral.rs), to save disk. Its code
+  (`src/llm/local.rs`, `tests/local_llm.rs`) uses only `llm::SYSTEM_PROMPT`, still exported.
 
-- `make demo-l1 LOCAL=1` (this branch): 20 local replies (routine x4, retro day and week, git
-  news x10 on this repo, polish x4), each next to its template. validate.py: 16 + 16 files, 0
-  errors. Samples are below.
-- `tests/local_llm.rs` (ignored, needs the model) passes. It checks:
-  - lazy load (first reply 2.2 s including the load, second 1.1 s);
-  - both shapes;
-  - unload after 3 s idle;
-  - cancel;
-  - six load/unload cycles.
-- `cargo test`: all pass, with the default features and with `--no-default-features --features
-  calendar`. `make test` passes. `cargo clippy --all-targets -D warnings` is clean in both builds.
-  `cargo fmt` is clean. Shellcheck is clean.
-- `make demo-l0`: unchanged except part 4.
+## Behaviour notes
 
-Samples (L = local, T = template):
-
-```
-intro     L: Good evening, ladies and gentlemen! Добрый вечер, друзья! ¡Buenas noches, amigos! This is
-             Samurai Radio. The latest news from the Samurai workshop ... stay tuned!
-          T: ... This is Samurai Radio, bringing you the latest from the workshop. ... Stay tuned!
-closing   L: Thank you for listening. The Samurai workshop is closing for the day. Good night, ladies and
-             gentlemen! This is Samurai Radio, signing off. Спокойной ночи, друзья! ¡Buenas noches, amigos!
-          T: Good night, ladies and gentlemen! That brings our broadcast day to a close here at the Samurai
-             workshop. Thank you for listening. ... This is Samurai Radio, signing off.
-retro day L: Three merges into the main line, 20 commits ... the r2 track had ci KNOWN ISSUES: writer count
-             as make ci reports it. Aleksandr committed most of the changes ... And friends. The Samurai
-             workshop is back to music.
-          T: And now, a look back at today on Samurai Radio! ... At the workbench: Aleksandr. A fine day's work!
-news      L: Flash! The writer cal track has been merged into the main line. Aleksandr committed five
-             changes: calendar reminders, CAL demo creation, ... The Samurai workshop is back to mu...
-          T: Flash! From the Samurai workshop ... The writer cal track was merged ... five commits in all. ...
-news      L: Flash! The writer track has been merged ... and demo-t3e with --brief. PHRASE: Удачи, друзья!
-          T: Flash! ... Hats off to Aleksandr! ... More news as it breaks. Now, back to the music!
-polish    draft "Reminder: team standup in ten minutes, room Kyoto."
-          L: "... room Kyoto. The station is live, and the news is in. Let's get ready for the next story."
-```
-
-Quality at 1.7B: the JSON shape is always right, and the routines are good. The weak spots are
-for L2 and R4 to fix:
-
-- An inline `PHRASE: ...` marker ends up in the spoken text. `lang::split_phrase` only strips it
-  when it starts a line, so this is a sanitizer gap for any model.
-- Long news gets cut by the length trim ("back to mu...").
-- Some retro sentences are clumsy ("And friends.").
-- Polish barely changes the draft, and once it added a made-up sentence.
-
-The candle fallback was not needed: mistral.rs builds and runs at more than 4x the 15 tok/s bar.
+- Weather's `created_at` and `expires_at` now come from one `Utc::now()` read instead of two
+  (they could differ by microseconds before).
+- `merges::roundup_target(Some(t))` is written as `length::roundup(t, 5, n).max(t)`, the same
+  values as before, including a configured length over 45 s.
 
 ## Decisions needed
+
+None for R4. Next in the lane: R5 (split main.rs `run` into `cmd/*.rs`, one way to build `Gen`).
+
+## Still open from L1
 
 1. **cargo-deny licenses (done, please confirm).** The CI `deny` job runs with `--all-features`,
    and mistral.rs brings in 23 crates whose licenses `deny.toml` did not allow:
