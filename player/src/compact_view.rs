@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -27,13 +27,13 @@ fn progress_text(app: &App) -> String {
 /// "next: weather after this track", "next: news at 14:30".
 /// A timed entry due before this track ends comes first (as in the
 /// timeline), else the first after-track entry.
-pub fn next_text(station: &Station) -> Option<String> {
+pub fn next_text(station: &Station, now: DateTime<Utc>) -> Option<String> {
     let app = &station.app;
     let left = app.duration.unwrap_or(app.position).max(app.position) - app.position;
     let track_end = if station.between_tracks() {
-        Utc::now()
+        now
     } else {
-        Utc::now() + chrono::TimeDelta::milliseconds((left.max(0.) * 1000.) as i64)
+        now + chrono::TimeDelta::milliseconds((left.max(0.) * 1000.) as i64)
     };
     let timed = station.schedule.timed().into_iter().next();
     let after = station.schedule.after_track().into_iter().next();
@@ -58,6 +58,16 @@ const MIN_LIST_ROWS: u16 = 5;
 /// Draws the screen. Returns how many list rows were visible (0 when the
 /// list is hidden), for paging.
 pub fn draw(frame: &mut Frame, station: &mut Station, now: Instant) -> usize {
+    draw_at(frame, station, now, Utc::now())
+}
+
+/// [`draw`] with the wall clock at `utc`.
+pub fn draw_at(
+    frame: &mut Frame,
+    station: &mut Station,
+    now: Instant,
+    utc: DateTime<Utc>,
+) -> usize {
     let outer = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Double)
@@ -84,7 +94,7 @@ pub fn draw(frame: &mut Frame, station: &mut Station, now: Instant) -> usize {
                 .add_modifier(BOLD),
         ),
     ];
-    if let Some(next) = next_text(station) {
+    if let Some(next) = next_text(station, utc) {
         title.push(Span::styled(
             format!("  {next}"),
             Style::default().fg(Color::Yellow),

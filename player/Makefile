@@ -1,7 +1,7 @@
 # Samurai Radio, track 1: the player.
 CARGO ?= cargo
 
-.PHONY: build test demo-r6 demo-roll demo-pfx demo-pfx-headless demo-p2-headless demo-p3-headless demo-p3b-headless demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
+.PHONY: build test demo-r6 demo-r7 demo-r8 demo-roll demo-pfx demo-pfx-headless demo-p2-headless demo-p3-headless demo-p3b-headless demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
 
 build:
 	$(CARGO) build --release
@@ -21,6 +21,48 @@ test:
 # screen snapshots, byte-identical. Silent, offline (~1 min).
 demo-r6:
 	@echo "== layering: module cycles, who uses crate::tui, screens read no files"
+	@$(CARGO) test --locked -q --test layering -- --nocapture --test-threads=1 2>&1 | grep -oE "(cycle|crate::tui|views|test result).*"
+	@echo "== R0 net: headless air-test golden + TUI snapshots (unchanged)"
+	@$(CARGO) test --locked -q --test golden_air 2>&1 | grep "test result"
+	@$(CARGO) test --locked -q --lib screen_snapshots 2>&1 | grep "test result"
+	@git diff --quiet master -- tests/golden tests/snapshots && echo "goldens and snapshots: byte-identical to master"
+
+# R7 player studio split (refactor, no behaviour change): studio.rs becomes
+# studio/{actions,keys,menu,editor,gen}.rs, one function per Action and a
+# key-to-action table. Runs the direct Studio::act and Studio::key tests (the
+# stand-in writer and voice, no mpv), then the R0 net: the headless air-test
+# golden and the 80x24 / 170x60 screen snapshots, byte-identical. Silent,
+# offline (~1 min).
+demo-r7:
+	@echo "== studio files (lines)"
+	@wc -l src/studio.rs src/studio/*.rs
+	@echo "== Studio::act, one test per Action; Studio::key, the key table"
+	@$(CARGO) test --locked -q --lib studio::tests -- --test-threads=4 2>&1 | grep "test result"
+	@echo "== the studio end to end (real binary, stand-in writer and voice)"
+	@$(CARGO) test --locked -q --test studio 2>&1 | grep "test result"
+	@echo "== R0 net: headless air-test golden + TUI snapshots (unchanged)"
+	@$(CARGO) test --locked -q --test golden_air 2>&1 | grep "test result"
+	@$(CARGO) test --locked -q --lib screen_snapshots 2>&1 | grep "test result"
+	@git diff --quiet master -- tests/golden tests/snapshots && echo "goldens and snapshots: byte-identical to master"
+
+# R8 player views and input (refactor, no behaviour change): draw_studio,
+# draw_dialogs and timeline::plan split into small functions in
+# studio_view/{studio_panel,dialogs}.rs and timeline/plan.rs; ui.rs keys and
+# clicks in ui/{keys,click}.rs (one handler per dialog and per target, a
+# screen-key table); the tests in tests.rs files; the UI reads an injected
+# Clock. Shows the files, the screens pinned at 00:30, noon, 21:00 and ten
+# days ago (the same), the layering guard, then the R0 net: the headless
+# air-test golden and the 80x24 / 170x60 snapshots, byte-identical. Silent,
+# offline (~1 min).
+demo-r8:
+	@echo "== files (lines)"
+	@wc -l src/ui.rs src/ui/*.rs src/studio_view.rs src/studio_view/*.rs src/timeline.rs src/timeline/*.rs src/clock.rs
+	@echo "== the screens on a pinned clock (midnight-proof)"
+	@$(CARGO) test --locked -q --lib snapshots_do_not_depend_on_the_wall_clock -- --nocapture 2>&1 | grep -E "pinned|test result"
+	@echo "== ui event tests (keys, clicks, drags, dialogs) and the timeline plan"
+	@$(CARGO) test --locked -q --lib ui::tests 2>&1 | grep "test result"
+	@$(CARGO) test --locked -q --lib timeline::tests 2>&1 | grep "test result"
+	@echo "== layering: module cycles, who uses crate::tui, views (submodules included)"
 	@$(CARGO) test --locked -q --test layering -- --nocapture --test-threads=1 2>&1 | grep -oE "(cycle|crate::tui|views|test result).*"
 	@echo "== R0 net: headless air-test golden + TUI snapshots (unchanged)"
 	@$(CARGO) test --locked -q --test golden_air 2>&1 | grep "test result"
