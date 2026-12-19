@@ -10,7 +10,7 @@ FIXTURE_REPOS := HealthSamurai/hyper-fhir-studio,HealthSamurai/aidbox-docs,Healt
 # worktree too).
 NEWS_REPO ?= $(abspath $(shell git rev-parse --path-format=absolute --git-common-dir)/..)
 
-.PHONY: build test demo-l0 demo-l1 demo-r4 demo-t3e demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b fixtures clean demo-cal demo-w3
+.PHONY: build test demo-l0 demo-l1 demo-llm-eval test-local demo-r4 demo-t3e demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b fixtures clean demo-cal demo-w3
 build:
 	cargo build --release --quiet
 	@# CAL: bind the embedded Info.plist (calendar usage text) to an ad-hoc signature (macOS).
@@ -47,7 +47,20 @@ demo-l0: build
 # Offline and quick by default; LOCAL=1 runs 20 generations by the model with measurements
 # (needs scripts/fetch_llm.sh first: 1.75 GB into ~/.samurai-radio/models/llm/).
 demo-l1: build
-	caffeinate -i ./demo_l1.sh $(abspath $(BIN)) $(LOCAL)
+	caffeinate -i ./demo_l1.sh $(abspath $(BIN)) $(LOCAL) $(MODEL)
+
+# L2: `radio-writer eval`: Qwen3-1.7B and Qwen3-4B (local, each in its llm-serve child) against
+# the signed-in claude on 33 frozen cases x 3 runs, judged by the station's own checks, with
+# latency and memory; the plan's pass bar per local model. Writes out/llm-eval.md (+ .json) and
+# prints the summary. Silent (no audio), ~15 min. Needs both models (scripts/fetch_llm.sh
+# qwen3-1.7b / qwen3-4b); a missing model or claude is left out. QUICK=1: one run per case.
+# BACKENDS=... overrides the list (e.g. BACKENDS=local:qwen3-4b,claude).
+demo-llm-eval: build
+	caffeinate -i ./demo_llm_eval.sh $(abspath $(BIN)) "$(QUICK)" "$(BACKENDS)"
+
+# The real-model tests (ignored in `cargo test`), one at a time. MODEL=qwen3-4b picks the model.
+test-local:
+	RADIO_WRITER_TEST_MODEL=$(MODEL) cargo test --release --test local_llm -- --ignored --nocapture --test-threads=1
 
 # R4 (refactor, behaviour unchanged): prompts.rs, length.rs, script.rs. The writer goldens (every
 # generator's prompt to a logging stub claude, and its offline scripts) must be byte-identical,

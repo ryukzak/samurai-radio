@@ -28,6 +28,7 @@ pub mod collect;
 pub mod compose;
 pub mod config;
 pub mod desk;
+pub mod eval;
 pub mod event;
 pub mod filter;
 pub mod fixtures;
