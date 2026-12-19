@@ -1,0 +1,24 @@
+╔══════════════════════════════════════════════════════════════════════════════╗
+║             SAMURAI RADIO  MANUAL  next: written by hand at ##:##            ║
+║                                                                              ║
+║  NOW PLAYING · music for programming   #78 · 3rd newest of 80                ║
+║  ▶ Episode 78: Artist 78  ████████████░░░░░░░░░░░░░░░░░░░░  ##:## / #:##:##  ║
+║                                                                              ║
+║                                                                              ║
+║  state: PLAYING   vol ▕███████░░░▏ 70                                        ║
+║                                                                              ║
+║  ready                                                                       ║
+║   EPISODES · newest first · playing #78 · 3rd newest of 80 ────────────────  ║
+║     80 Artist 80                                                    #:##:##  ║
+║     79 Artist 79                                                    #:##:##  ║
+║  ▶  78 Artist 78                                        now ##:## / #:##:##  ║
+║     77 Artist 77                                                    #:##:##  ║
+║     76 Artist 76                                                    #:##:##  ║
+║     75 Artist 75                                                    #:##:##  ║
+║     74 Artist 74                                                    #:##:##  ║
+║     73 Artist 73                                                    #:##:##  ║
+║     72 Artist 72                                                    #:##:##  ║
+║     71 Artist 71                                                    #:##:##  ║
+║  space play/pause  ←/→ -30s/+30s  n/b next/prev  +/- volume  j studio        ║
+║  ↑/↓ select enter play it  l/p list  s settings  q quit  feed: fetched now   ║
+╚══════════════════════════════════════════════════════════════════════════════╝

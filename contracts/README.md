@@ -3,12 +3,27 @@
 - `script.v1.schema.json` — writer → voice, `scripts/<id>.script.json`
 - `segment.v1.schema.json` — voice → player, `segments/<id>.segment.json` + `segments/<audio>`
 - `aired.v1.schema.json` — player → writer, `aired/<id>.aired.json`
+- `draft.v1.schema.json` — writer only (writer desk), `drafts/<draft-id>/draft.json` + `drafts/<draft-id>/v<N>.json`
+- `inbox.v1.schema.json` — writer only (writer desk), `inbox/items.json` + `inbox/state.json`
+- `status.v1.schema.json` — each background worker → TUI, `status/<track>.status.json`
+- `settings.v1.schema.json` — `<binary> settings --schema` descriptor
+- `restart.v1.schema.json` — station supervisor → player, `control/restart.json`
+- `station.v1.schema.json` — station supervisor (player reads), `state/station.json`
 
 `fixtures/` holds samples for standalone tests. `fx-004-expired` has `expires_at` in the past and
 must never air. Fixture audio is placeholder macOS `say` output, not the station voice.
 
 Validate: `python3 contracts/validate.py [DIR ...]` (needs `jsonschema`).
-A contract change needs the user's approval and bumps `v`.
+A contract change needs the user's approval and bumps `v` (additive changes the user approved keep v1).
+
+## Atomic writes (all tracks)
+
+Every spool, state, control and status file is written to a temporary name in the SAME folder and then
+renamed over the final name, so a reader sees the old file or the new one, never half of one. The temporary
+name is per process and per write: `<name>.<pid>.<n>.tmp` (`n` a counter inside the process; shell scripts
+use `<name>.$$.tmp`). Two writers (two threads, two processes, a TUI and a worker) then never share a tmp
+file and never rename each other's half-written bytes. Readers skip every `*.tmp` file. Each crate keeps its
+own small helper (no shared crate: tracks never import each other's code).
 
 Reserved, not contracts: `state/` holds each track's private state (`state/player.json`, `state/player-schedule.json`, `state/writer/`); `cache/` likewise. A track writes only its own entries there.
 
@@ -24,6 +39,47 @@ Reserved, not contracts: `state/` holds each track's private state (`state/playe
 Older values stay valid in v1 and mean: `roundup` and `aside` = `news`, `station_id` = `routine` with
 `routine: station_id`. Readers must accept all seven values; writers should emit the four new ones
 once the readers on master accept them.
+
+## Writer desk (v1, additive)
+
+Two writer-owned spool folders. Only the writer writes them; the player reads them only through
+`radio-writer ... --json`; the voice never reads them.
+
+- `drafts/<draft-id>/` (`draft.v1.schema.json`): `draft.json` (kind, title, langs, target, priority, expires,
+  sources, `current` version, `auto`), `v<N>.json` (one immutable version: text, `origin`, `parent`,
+  `instruction`, `note`, `fallback_reason`, words, `seconds_est`, `created_at`; `n` matches the file name),
+  `working.txt` (autosave text, plain), `drafts/.trash/<draft-id>/` (deleted drafts, purged after
+  `trash_days`). Draft ids `d-<MMDD>-<HHMM>-<slug>` (`-2`, `-3` on a clash); never reused. No status field:
+  published = a script exists in `scripts/`, voiced = a segment exists, aired = an `aired/` record.
+- `inbox/items.json` (`$defs/items_file`): the cache of `radio-writer sources --json` (feeds + items, stable
+  item ids such as `ci:OWNER/NAME:run:8812`). `inbox/state.json` (`$defs/state_file`): seen/archived per item
+  id; items not listed are new.
+
+Publishing a draft version writes an ordinary `scripts/<draft-id>-v<N>.script.json` with the optional
+fields below; the voice copies them into the segment unchanged (the player reads only `segments/`):
+
+| field | meaning |
+|---|---|
+| `title` | Short human title; never read on air |
+| `draft` | `{id, version}`: the draft version it was published from |
+| `origin` | `claude`, `template`, `human`, `claude-polish`, `restore`, `auto`, `local`, `local-polish` (see "LLM origin" below) |
+| `model` | Optional: the LLM that wrote the text (see "LLM origin" below) |
+| `replaces` | Script id of an older version of the same jingle. The old one keeps its breaks until the new segment exists, then the breaks switch. A new version of an already aired jingle airs again at the chosen break |
+| `air_hint` | `{mode: next\|at\|after\|pool, at?, after?}`: where the user asked it to air. Absent = pool |
+
+`sources[].type` gains `ci`; `sources[]` gains optional `id` (inbox item id) and `repo`.
+
+Segments also gain optional `created_at` (the script's `created_at`, copied by the voice: when the text was
+generated) and `voiced_at` (when the audio was rendered). The player shows the generation time next to a
+jingle: relative ("25 min ago") when under 4 hours, the clock time otherwise.
+
+Strict readers (`additionalProperties: false`) reject the new fields, so the voice copy-through and the
+player's segment reader must accept them in the same merge as this contract change.
+Fixtures: `fixtures/drafts/`, `fixtures/inbox/`, `fixtures/scripts/fx-011-desk-v2.script.json`, and the
+matching segment in `fixtures/pending/segments/` (validated, but outside `fixtures/segments/`, so player
+tests that count the ready fixtures do not shift). It moves into `fixtures/segments/` in the player
+milestone that reads and shows the desk fields (that milestone updates its fixture-count tests in the same
+merge).
 
 ## Settings (v1)
 
@@ -51,6 +107,15 @@ paths = ["~/src/samurai-radio", "~/src/samurai-radio-wt/*"]
 
 [writer.sources]  # the rest of the old top-level writer.toml: orgs to watch for new repos, events, filters, blog
 orgs = ["HealthSamurai"]
+
+[writer.desk]     # the writer desk (TUI tab 2); all optional. Not yet in fixtures/config/config.toml:
+                  # it joins the fixture with W2, when the writer's config parser accepts it.
+                  # Layout to confirm with the user: the design said [desk] + refresh_minutes in [sources]
+polish_timeout_s = 60   # Ask-Claude polish / draft generation timeout, then the template fallback (draft only)
+queue_size = 4          # writer jobs run by the TUI at once; more wait in the queue
+autosave_s = 5          # editor autosave to drafts/<id>/working.txt
+trash_days = 30         # deleted drafts stay in drafts/.trash this long
+refresh_minutes = 10    # background inbox refresh (sources --refresh)
 
 [voice]           # keys from `radio-voice settings --schema`
 speed = 1.05
@@ -83,11 +148,14 @@ player applies the 1930s radio chain live (mpv lavfi), using the "Radio sound" g
 
 - `make station` runs a supervisor around the player TUI. It watches `master`; when it moves, it builds the
   three crates in the background (the music keeps playing), then asks the player to restart.
-- Restart request: the supervisor writes `$RADIO_HOME/control/restart.json`
-  (`{"v":1,"reason":"merge","commit":"<sha>","requested_at":"<date-time>"}`, tmp + rename). The player checks
+- Restart request: the supervisor writes `$RADIO_HOME/control/restart.json` (`restart.v1.schema.json`:
+  `{"v":1,"reason":"merge","commit":"<sha>","requested_at":"<date-time>"}`, tmp + rename; `reason` is
+  `merge` today and readers accept any string; an unreadable file still counts as a request). The player checks
   for it every second, saves its state (episode and position), fades out, deletes the file and exits with
   code 75. The supervisor starts the new build; the player resumes where it stopped and fades in.
-- Merge news: the supervisor keeps `$RADIO_HOME/state/station.json` (`last_commit`, `last_start`). On every
+- Merge news: the supervisor keeps `$RADIO_HOME/state/station.json` (`station.v1.schema.json`: `last_commit`,
+  `last_start`, and `news_since` while merge news is on its way; `v` optional, the file predates the schema).
+  Only the supervisor writes it; the player reads it to show "merge news: writing / voicing". On every
   start where `master` moved since `last_commit`, it asks the writer for news about the merges in between
   (`radio-writer git-news --since-commit <last_commit> --air-asap`), and the voice renders them as usual.
   Scripts and segments with `"air_asap": true` air as soon as they are voiced, even in manual mode.
@@ -103,3 +171,25 @@ Same segment v1 format; `expires_at` far in the future.
 
 Each background worker (writer watch, voice watch) rewrites `$RADIO_HOME/status/<track>.status.json`
 (`status.v1.schema.json`) at least every 30 s; the TUI's Station panel reads them. Older than 90 s = stale.
+
+Additive (v1):
+- `track` gains `station`: the `make station` supervisor writes `status/station.status.json` (until its
+  script switches over it reports as `player`; both are valid).
+- `queue_ids` (optional): the script ids waiting for this worker, in the order it will work on them; the first
+  is next and `current` is not repeated. The TUI can show "voicing 2nd of 3" from it.
+- `last_failure` (optional): `{id, reason, at}` of the worker's most recent failed item, kept until a later
+  failure replaces it, so a failure is still visible after the worker goes back to `idle`.
+
+Fixtures: `fixtures/status/voice.status.json`, `writer.status.json` (queue_ids + last_failure),
+`station.status.json`; `fixtures/control/restart.json`; `fixtures/state/station.json`.
+
+## LLM origin (v1, additive)
+
+Scripts, segments and draft versions: `origin` gains `local` (written by a local LLM) and `local-polish` (a
+human-accepted local-LLM edit), next to `claude` and `claude-polish`. A new optional `model` (string, e.g.
+`claude-sonnet`, `qwen3-8b-q4`) names the LLM; set it with the four LLM origins, leave it out otherwise.
+Local output must never be labelled `claude`. The voice copies both fields into the segment unchanged.
+Strict readers must accept the new values and field in the same merge that starts emitting them. Fixture:
+`fixtures/pending/scripts/fx-012-local-news.script.json` + `fixtures/pending/segments/fx-012-local-news.segment.json`
+(in `pending/`, so tests that iterate `fixtures/scripts/` or count `fixtures/segments/` do not shift; the
+segment reuses the fx-011 placeholder audio).

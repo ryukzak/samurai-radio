@@ -49,3 +49,31 @@ pub fn ago(ts: DateTime<Utc>, now: DateTime<Utc>) -> String {
         format!("{}d ago", secs / 86400)
     }
 }
+
+/// `v` with every object's keys in sorted order. serde_json sorts keys unless its
+/// `preserve_order` feature is on, and the `local-llm` build turns it on (llguidance needs it):
+/// files written from a `Value` go through this so they are the same bytes in either build.
+pub fn sorted_keys(v: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match v {
+        Value::Object(m) => {
+            let mut kv: Vec<(String, Value)> = m.into_iter().collect();
+            kv.sort_by(|a, b| a.0.cmp(&b.0));
+            Value::Object(kv.into_iter().map(|(k, v)| (k, sorted_keys(v))).collect())
+        }
+        Value::Array(a) => Value::Array(a.into_iter().map(sorted_keys).collect()),
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod sorted_keys_tests {
+    #[test]
+    fn keys_come_out_sorted_at_every_level() {
+        let v = serde_json::json!({"v": 1, "b": [{"z": 1, "a": 2}], "a": {"y": 0, "x": 0}});
+        assert_eq!(
+            serde_json::to_string(&super::sorted_keys(v)).unwrap(),
+            r#"{"a":{"x":0,"y":0},"b":[{"a":2,"z":1}],"v":1}"#
+        );
+    }
+}

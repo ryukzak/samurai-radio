@@ -1,33 +1,86 @@
 #!/bin/sh
-# Stand-in for radio-writer in the player's tests and demo-p3b-headless:
-# no LLM, no network. `git-news` and `intro` write a script v1 to --out-dir
-# (tmp + rename), made from a contract fixture with a fresh id and time.
+# Stand-in for radio-writer in the player's tests and demos: no LLM, no
+# network. `git-news`, `intro`, `routine <name>` and `retro --period
+# day|week` write a script v1 to --out-dir (tmp + rename), made from a
+# contract fixture with a fresh id, time and (routine) name.
 # FAKE_WRITER_SLEEP (default 0.3) pretends to think.
+# FAKE_WRITER_ONLY="git-news intro" answers like an older writer (clap's
+# "unrecognized subcommand", exit 2) for any other command.
+# FAKE_WRITER_FAIL=1 fails every command (exit 1).
+# `settings --schema` prints a small descriptor (Team languages, News items).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 fx="$here/../../../contracts/fixtures/scripts"
 cmd=${1:-}
 [ $# -gt 0 ] && shift
+if [ "$cmd" = settings ]; then
+  # A small settings descriptor (v1): the Writer tab and its repos list.
+  cat <<'JSON'
+{ "v": 1, "track": "writer", "title": "Writer",
+  "settings": [
+    { "key": "languages", "label": "Team languages", "group": "Team", "type": "text", "default": "ru,es", "live": false, "help": "Comma separated; the intro greets each." },
+    { "key": "max_news", "label": "News items per bulletin", "group": "News", "type": "number", "default": 3, "min": 1, "max": 8, "step": 1, "live": false, "help": "How many changes one news jingle covers." }
+  ] }
+JSON
+  exit 0
+fi
+if [ -n "${FAKE_WRITER_ONLY:-}" ]; then
+  case " $FAKE_WRITER_ONLY " in
+    *" $cmd "*) ;;
+    *) echo "error: unrecognized subcommand '$cmd'" >&2; exit 2 ;;
+  esac
+fi
+if [ -n "${FAKE_WRITER_FAIL:-}" ]; then
+  echo "fake writer: claude is not signed in" >&2; exit 1
+fi
 out=""
+which=""
+period=day
 while [ $# -gt 0 ]; do
   case "$1" in
     --out-dir) out=$2; shift 2 ;;
-    *) shift ;;
+    --period) period=$2; shift 2 ;;
+    --repo|--max|--since|--now) shift 2 ;;
+    -*) shift ;;
+    *) [ -z "$which" ] && which=$1; shift ;;
   esac
 done
+routine=""
 case "$cmd" in
   git-news) src=fx-005-git-merge; name=git-news ;;
-  intro) src=fx-003-station-id; name=intro ;;
-  *) echo "fake radio-writer: git-news | intro (--out-dir DIR)" >&2; exit 2 ;;
+  intro) src=fx-006-routine-intro; name=intro; routine=intro ;;
+  routine)
+    case "$which" in
+      intro|closing|station-id|time-check|weather) ;;
+      *) echo "error: invalid value '$which' for '<WHICH>'" >&2; exit 2 ;;
+    esac
+    src=fx-006-routine-intro; routine=$(echo "$which" | tr - _); name="$which" ;;
+  retro) src=fx-008-retro-day; name="retro-$period" ;;
+  *) echo "error: unrecognized subcommand '$cmd'" >&2; exit 2 ;;
 esac
 [ -n "$out" ] || { echo "fake radio-writer: --out-dir is required" >&2; exit 2; }
 mkdir -p "$out"
 id="$name-$(date +%H%M%S)-$$"
 now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-echo "fake writer: $cmd -> $id" >&2
+echo "fake writer: $cmd $which -> $id" >&2
 sleep "${FAKE_WRITER_SLEEP:-0.3}"
+label=today
+[ "$period" = week ] && label="this week"
+stamp="$name, $(date +%H:%M:%S)"
+# The title the studio shows (the fixture's source title): "time check",
+# "today in review", rather than the fixture's own.
+case "$cmd" in
+  routine|intro) title=$(echo "${which:-intro}" | tr - ' ') ;;
+  retro) title="$label in review" ;;
+  *) title="" ;;
+esac
 sed -e "s/\"id\": \"$src\"/\"id\": \"$id\"/" \
     -e "s/\"created_at\": \"[^\"]*\"/\"created_at\": \"$now\"/" \
+    -e "s/\"routine\": \"intro\"/\"routine\": \"${routine:-intro}\"/" \
+    -e "s/\"label\": \"today\"/\"label\": \"$label\"/" \
+    -e "s/\"text\": \"/\"text\": \"($stamp) /" \
+    -e "${title:+s/\"title\": \"intro\"/\"title\": \"$title\"/}" \
+    -e "${title:+s/\"title\": \"day summary\"/\"title\": \"$title\"/}" \
     "$fx/$src.script.json" > "$out/$id.script.json.tmp"
 mv "$out/$id.script.json.tmp" "$out/$id.script.json"
 echo "$out/$id.script.json"

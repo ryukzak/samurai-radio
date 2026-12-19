@@ -1,0 +1,32 @@
+[
+ {
+  "number": 42,
+  "state": "MERGED",
+  "createdAt": "2026-12-17T09:00:00Z",
+  "mergedAt": "2026-12-18T15:00:00Z"
+ },
+ {
+  "number": 41,
+  "state": "MERGED",
+  "createdAt": "2026-12-18T11:40:00Z",
+  "mergedAt": "2026-12-18T13:00:00Z"
+ },
+ {
+  "number": 40,
+  "state": "OPEN",
+  "createdAt": "2026-12-16T09:00:00Z",
+  "mergedAt": null
+ },
+ {
+  "number": 39,
+  "state": "OPEN",
+  "createdAt": "2026-12-15T09:00:00Z",
+  "mergedAt": null
+ },
+ {
+  "number": 38,
+  "state": "MERGED",
+  "createdAt": "2026-12-14T09:00:00Z",
+  "mergedAt": "2026-12-17T10:00:00Z"
+ }
+]

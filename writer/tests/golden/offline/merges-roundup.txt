@@ -1,0 +1,40 @@
+{
+  "v": 1,
+  "id": "git-merges-e0e62be4c15493cb",
+  "kind": "news",
+  "priority": 95,
+  "created_at": "<NOW>",
+  "expires_at": "2026-12-21T19:00:00Z",
+  "target_seconds": 33.0,
+  "text": "Welcome back, ladies and gentlemen ... Samurai Radio returns on a fresh build, with four pieces of news from the workshop ... Merge of the writer track about three and a half hours ago, with fresh news first, labelled fallback, merge of the voice track about two and a half hours ago, with the voice workshop opens its doors, new milestone version 0 point 3 point 0 half an hour ago, and new milestone version 0 point 3 point 1 twenty minutes ago. ... Hats off to Ivan! ... That is the news. Now, back to the music!\n\nОтличная работа, друзья!",
+  "sources": [
+    {
+      "type": "git",
+      "title": "Merge track/writer into master (2 commits): Merge track/writer: fresh news first, labelled fallback"
+    },
+    {
+      "type": "git",
+      "title": "Merge track/voice into master (1 commits): Merge track/voice: the voice workshop opens its doors"
+    },
+    {
+      "type": "git",
+      "title": "Tag v0.3.0"
+    },
+    {
+      "type": "git",
+      "title": "Tag v0.3.1"
+    },
+    {
+      "type": "station",
+      "title": "words: template (offline)"
+    }
+  ],
+  "covers": {
+    "from": "2026-12-18T15:40:00Z",
+    "to": "2026-12-18T18:40:00Z",
+    "label": "the 4 changes since the last restart"
+  },
+  "air_asap": true,
+  "origin": "template",
+  "title": "Back on a fresh build: 4 stories from Ivan"
+}

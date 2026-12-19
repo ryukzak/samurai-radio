@@ -1,15 +1,12 @@
-//! Voice settings: the settings v1 descriptor (`radio-voice settings --schema`) and
-//! `$RADIO_HOME/config/voice.toml` (written by the TUI, read here, reloaded on change).
+//! Voice settings: the settings v1 descriptor (`radio-voice settings --schema`) and the
+//! reading of the `[voice]` table of `config.toml` (the file itself: `cfgfile`).
 
 use crate::script::{Family, Kind, Routine, Script};
 use crate::stings::Choice;
 use crate::voices;
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
-/// Effective voice settings. Missing keys take the default, bad values are reported and
-/// replaced by the default, numbers are clamped to the descriptor's range.
+/// Effective voice settings: the `[voice]` table of `$RADIO_HOME/config.toml`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub voice: String,
@@ -35,7 +32,7 @@ impl Default for Config {
     fn default() -> Self {
         // speed 1.05 and 0.22 s sentence pauses are what the jingles the user liked were made with.
         Config {
-            voice: voices::DEFAULT.into(),
+            voice: "B".into(),
             language: "auto".into(),
             speed: 1.05,
             intro_silence: 0.2,
@@ -51,6 +48,15 @@ impl Default for Config {
             bake_effect: true,
         }
     }
+}
+
+/// What a read of the settings found besides the values.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Report {
+    /// Unknown keys (ignored).
+    pub warnings: Vec<String>,
+    /// Bad values (each kept its last good value).
+    pub errors: Vec<String>,
 }
 
 struct NumSpec {
@@ -215,42 +221,54 @@ impl Config {
         }
     }
 
-    /// Parse TOML text. Never fails: returns the config plus human warnings for anything ignored.
-    pub fn parse(text: &str) -> (Config, Vec<String>) {
-        Config::parse_with(text, &voices::available())
+    /// Read the keys of the `[voice]` table. An absent key takes the default; a value of the
+    /// wrong type, out of range or not one of the choices is an error and keeps `last`'s value
+    /// (the last good one); an unknown key is a warning.
+    pub fn from_table(table: &toml::Table, last: &Config) -> (Config, Report) {
+        Config::from_table_with(table, last, &voices::available())
     }
 
-    /// `parse` with the `voice` choices given (`voices::available()` scans `voice/ref/`).
-    pub fn parse_with(text: &str, voice_choices: &[String]) -> (Config, Vec<String>) {
+    /// `from_table` with the `voice` choices given (`voices::available()` scans the reference
+    /// folder: every `station-<NAME>.wav` + `.txt` pair there is a choice).
+    pub fn from_table_with(
+        table: &toml::Table,
+        last: &Config,
+        voice_choices: &[String],
+    ) -> (Config, Report) {
         let mut c = Config::default();
-        let mut warn = Vec::new();
-        let table: toml::Table = match toml::from_str(text) {
-            Ok(t) => t,
-            Err(e) => {
-                warn.push(format!(
-                    "voice.toml is not valid TOML, using defaults: {}",
-                    e.message()
-                ));
-                return (c, warn);
-            }
+        let mut r = Report::default();
+        let known = |k: &str| {
+            ["voice", "language", "stings", "bake_effect"].contains(&k)
+                || NUMBERS.iter().any(|n| n.key == k)
+                || STINGS.iter().any(|(s, _, _)| *s == k)
         };
+        for k in table.keys().filter(|k| !known(k)) {
+            r.warnings
+                .push(format!("[voice] {k}: unknown key, ignored"));
+        }
         if let Some(v) = table.get("voice") {
             match v.as_str() {
                 Some(s) if voice_choices.iter().any(|x| x == s) => c.voice = s.to_string(),
-                _ => warn.push(format!(
-                    "voice = {v} is not one of {voice_choices:?}; using {}",
-                    c.voice
-                )),
+                _ => {
+                    c.voice = last.voice.clone();
+                    r.errors.push(format!(
+                        "[voice] voice = {v} is not one of {voice_choices:?}; keeping {}",
+                        c.voice
+                    ))
+                }
             }
         }
         if let Some(v) = table.get("language") {
             match v.as_str().filter(|s| crate::lang::Mode::parse(s).is_some()) {
                 Some(s) => c.language = s.trim().to_lowercase(),
-                None => warn.push(format!(
-                    "language = {v} is not one of {:?}; using {}",
-                    crate::lang::CHOICES,
-                    c.language
-                )),
+                None => {
+                    c.language = last.language.clone();
+                    r.errors.push(format!(
+                        "[voice] language = {v} is not one of {:?}; keeping {}",
+                        crate::lang::CHOICES,
+                        c.language
+                    ))
+                }
             }
         }
         for n in NUMBERS {
@@ -260,32 +278,40 @@ impl Config {
                 toml::Value::Integer(i) => Some(*i as f64),
                 _ => None,
             };
+            let keep = last.number(n.key);
             match x {
-                Some(x) if x.is_finite() => {
-                    let clamped = x.clamp(n.min, n.max);
-                    if clamped != x {
-                        warn.push(format!(
-                            "{} = {x} out of range {}..{}; using {clamped}",
-                            n.key, n.min, n.max
-                        ));
-                    }
-                    *c.number_mut(n.key) = clamped;
+                Some(x) if x.is_finite() && (n.min..=n.max).contains(&x) => {
+                    *c.number_mut(n.key) = x
                 }
-                _ => warn.push(format!(
-                    "{} = {v} is not a number; using {}",
-                    n.key,
-                    c.number(n.key)
-                )),
+                Some(x) if x.is_finite() => {
+                    *c.number_mut(n.key) = keep;
+                    r.errors.push(format!(
+                        "[voice] {} = {x} is out of range {}..{}; keeping {keep}",
+                        n.key, n.min, n.max
+                    ))
+                }
+                _ => {
+                    *c.number_mut(n.key) = keep;
+                    r.errors.push(format!(
+                        "[voice] {} = {v} is not a number; keeping {keep}",
+                        n.key
+                    ))
+                }
             }
         }
-        for (key, slot) in [
-            ("stings", &mut c.stings),
-            ("bake_effect", &mut c.bake_effect),
+        for (key, slot, keep) in [
+            ("stings", &mut c.stings, last.stings),
+            ("bake_effect", &mut c.bake_effect, last.bake_effect),
         ] {
             if let Some(v) = table.get(key) {
                 match v.as_bool() {
                     Some(b) => *slot = b,
-                    None => warn.push(format!("{key} = {v} is not true/false; using {slot}")),
+                    None => {
+                        *slot = keep;
+                        r.errors.push(format!(
+                            "[voice] {key} = {v} is not true/false; keeping {keep}"
+                        ))
+                    }
                 }
             }
         }
@@ -294,15 +320,34 @@ impl Config {
             match v.as_str().and_then(Choice::parse) {
                 Some(ch) => *c.sting_slot(key) = ch,
                 None => {
-                    let cur = c.sting(key).as_str();
-                    warn.push(format!(
-                        "{key} = {v} is not one of {:?}; using {cur}",
-                        Choice::ALL
+                    let keep = last.sting(key);
+                    *c.sting_slot(key) = keep;
+                    r.errors.push(format!(
+                        "[voice] {key} = {v} is not one of {:?}; keeping {}",
+                        Choice::ALL,
+                        keep.as_str()
                     ))
                 }
             }
         }
-        (c, warn)
+        (c, r)
+    }
+
+    /// Read the `[voice]` table of a whole `config.toml`. `Err` when the file does not parse
+    /// (or `voice` is not a table): then every last good value stays.
+    pub fn from_config_toml(text: &str, last: &Config) -> Result<(Config, Report), String> {
+        let doc: toml::Table = toml::from_str(text).map_err(|e| {
+            let msg = e.message().trim().to_string();
+            match e.span() {
+                Some(sp) => format!("line {}: {msg}", text[..sp.start].matches('\n').count() + 1),
+                None => msg,
+            }
+        })?;
+        match doc.get("voice") {
+            None => Ok((Config::default(), Report::default())),
+            Some(toml::Value::Table(t)) => Ok(Config::from_table(t, last)),
+            Some(v) => Err(format!("voice = {v} must be a table ([voice])")),
+        }
     }
 
     /// Settings v1 descriptor for the TUI.
@@ -311,7 +356,7 @@ impl Config {
         let mut settings = vec![json!({
             "key": "voice", "label": "Station voice", "group": "Delivery", "type": "choice",
             "default": d.voice, "choices": voices::available(), "live": false,
-            "help": "Which station reference to clone. B is the station voice, D the alternative; any voice/ref/station-<NAME>.wav + .txt pair shows up here as NAME."
+            "help": "Which station reference to clone: B (station voice), D (alternative), or any other station-<NAME> pair in voice/ref/."
         })];
         settings.push(json!({
             "key": "language", "label": "Language", "group": "Delivery", "type": "choice",
@@ -351,137 +396,97 @@ impl Config {
     }
 }
 
-/// Spool root: `$RADIO_HOME`, default `~/.samurai-radio`.
-pub fn radio_home() -> PathBuf {
-    if let Some(h) = std::env::var_os("RADIO_HOME").filter(|h| !h.is_empty()) {
-        return PathBuf::from(h);
-    }
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    home.join(".samurai-radio")
-}
-
-pub fn config_path(home: &Path) -> PathBuf {
-    home.join("config").join("voice.toml")
-}
-
-/// Reloads `voice.toml` when its modification time or size changes.
-pub struct Watched {
-    path: PathBuf,
-    stamp: Option<(SystemTime, u64)>,
-    pub config: Config,
-}
-
-fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
-    let m = std::fs::metadata(path).ok()?;
-    Some((m.modified().ok()?, m.len()))
-}
-
-impl Watched {
-    pub fn new(path: PathBuf) -> Watched {
-        let mut w = Watched {
-            path,
-            stamp: None,
-            config: Config::default(),
-        };
-        w.load();
-        w
-    }
-
-    fn load(&mut self) {
-        self.stamp = stamp(&self.path);
-        self.config = match std::fs::read_to_string(&self.path) {
-            Ok(text) => {
-                let (c, warnings) = Config::parse(&text);
-                for w in warnings {
-                    crate::log(&format!("config: {w}"));
-                }
-                c
-            }
-            Err(_) => Config::default(),
-        };
-    }
-
-    /// Re-read the file if it changed. Returns true when it did.
-    pub fn refresh(&mut self) -> bool {
-        if stamp(&self.path) == self.stamp {
-            return false;
-        }
-        let old = self.config.clone();
-        self.load();
-        if self.config != old {
-            crate::log(&format!(
-                "config reloaded from {}: {:?}",
-                self.path.display(),
-                self.config
-            ));
-        }
-        true
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+
+    /// Flat `[voice]` keys over the defaults; warnings and errors together.
+    fn parse(text: &str) -> (Config, Vec<String>) {
+        let t: toml::Table = toml::from_str(text).unwrap();
+        let (c, r) = Config::from_table(&t, &Config::default());
+        (c, [r.warnings, r.errors].concat())
+    }
 
     #[test]
     fn empty_file_gives_defaults() {
-        let (c, w) = Config::parse("");
+        let (c, w) = parse("");
         assert_eq!(c, Config::default());
         assert!(w.is_empty());
     }
 
     #[test]
-    fn values_are_read_clamped_and_bad_ones_reported() {
-        let (c, w) = Config::parse(
+    fn values_are_read_and_bad_ones_reported_keeping_last_good() {
+        let (c, w) = parse(
             "voice = \"D\"\nspeed = 2.0\nintro_silence = 1\nsentence_pause = \"x\"\nstings = false\nbake_effect = true\nloudness_lufs = -18\nunknown = 3\n",
         );
         assert_eq!(c.voice, "D");
-        assert_eq!(c.speed, 1.3);
+        assert_eq!(c.speed, Config::default().speed);
         assert_eq!(c.intro_silence, 1.0);
         assert_eq!(c.sentence_pause, Config::default().sentence_pause);
         assert!(!c.stings);
         assert!(c.bake_effect);
         assert_eq!(c.loudness_lufs, -18.0);
-        assert_eq!(w.len(), 2, "{w:?}");
+        assert_eq!(w.len(), 3, "{w:?}");
+        // The kept value is the last good one, not the default.
+        let last = Config {
+            speed: 1.2,
+            voice: "D".into(),
+            ..Config::default()
+        };
+        let t: toml::Table = toml::from_str("speed = 9\nvoice = \"Z\"\nmystery = 1").unwrap();
+        let (c, r) = Config::from_table(&t, &last);
+        assert_eq!((c.speed, c.voice.as_str()), (1.2, "D"));
+        assert_eq!(r.errors.len(), 2, "{r:?}");
+        assert_eq!(r.warnings, ["[voice] mystery: unknown key, ignored"]);
     }
 
     #[test]
     fn language_is_read_and_bad_values_fall_back() {
         use crate::lang::{Lang, Mode};
         assert_eq!(Config::default().language_mode(), Mode::Auto);
-        let (c, w) = Config::parse("language = \"ru\"");
+        let (c, w) = parse("language = \"ru\"");
         assert_eq!((c.language_mode(), w.len()), (Mode::Force(Lang::Ru), 0));
-        let (c, w) = Config::parse("language = \"ES\"");
+        let (c, w) = parse("language = \"ES\"");
         assert_eq!(
             (c.language.as_str(), c.language_mode()),
             ("es", Mode::Force(Lang::Es))
         );
         assert!(w.is_empty());
-        let (c, w) = Config::parse("language = \"fr\"");
+        let (c, w) = parse("language = \"fr\"");
         assert_eq!((c.language_mode(), w.len()), (Mode::Auto, 1));
-        let (c, w) = Config::parse("language = 3");
+        let (c, w) = parse("language = 3");
         assert_eq!((c.language.as_str(), w.len()), ("auto", 1));
     }
 
     #[test]
     fn unknown_voice_and_broken_toml_fall_back() {
-        let (c, w) = Config::parse("voice = \"Z\"");
+        let (c, w) = parse("voice = \"Z\"");
         assert_eq!(c.voice, "B");
         assert_eq!(w.len(), 1);
-        let (c, w) = Config::parse("speed = = 1");
+        let e = Config::from_config_toml("[voice]\nspeed = = 1", &Config::default()).unwrap_err();
+        assert!(e.starts_with("line 2:"), "{e}");
+        let (c, r) = Config::from_config_toml(
+            "[player]\nhiss = 0.5\n[voice]\nspeed = 1.2\n",
+            &Config::default(),
+        )
+        .unwrap();
+        assert_eq!((c.speed, r), (1.2, Report::default()));
+        let (c, _) =
+            Config::from_config_toml("[player]\nhiss = 0.5\n", &Config::default()).unwrap();
         assert_eq!(c, Config::default());
-        assert_eq!(w.len(), 1);
+        assert!(Config::from_config_toml("voice = 3", &Config::default()).is_err());
     }
 
     #[test]
     fn dropped_in_reference_becomes_a_voice_choice() {
         let choices: Vec<String> = ["B", "D", "F1"].iter().map(|s| s.to_string()).collect();
-        let (c, w) = Config::parse_with("voice = \"F1\"", &choices);
-        assert_eq!((c.voice.as_str(), w.len()), ("F1", 0));
-        let (c, w) = Config::parse_with("voice = \"F2\"", &choices);
-        assert_eq!((c.voice.as_str(), w.len()), ("B", 1));
+        let t: toml::Table = toml::from_str("voice = \"F1\"").unwrap();
+        let (c, r) = Config::from_table_with(&t, &Config::default(), &choices);
+        assert_eq!((c.voice.as_str(), r), ("F1", Report::default()));
+        let t: toml::Table = toml::from_str("voice = \"F2\"").unwrap();
+        let (c, r) = Config::from_table_with(&t, &Config::default(), &choices);
+        assert_eq!((c.voice.as_str(), r.errors.len()), ("B", 1));
     }
 
     #[test]
@@ -519,11 +524,7 @@ mod tests {
             assert_eq!(s["live"], false);
             // A file with only the defaults parses back to the default config.
             let toml_line = format!("{} = {}", s["key"].as_str().unwrap(), s["default"]);
-            assert_eq!(
-                Config::parse(&toml_line).0,
-                Config::default(),
-                "{toml_line}"
-            );
+            assert_eq!(parse(&toml_line).0, Config::default(), "{toml_line}");
         }
         assert_eq!(d["settings"][0]["choices"], json!(["B", "D"]));
         assert_eq!(
@@ -548,7 +549,7 @@ mod tests {
         for (k, ch) in want {
             assert_eq!(c.sting_for(k), ch, "{k:?}");
         }
-        let (c, w) = Config::parse(
+        let (c, w) = parse(
             "sting_routine = \"none\"\nsting_news = \"flash\"\nsting_breaking = \"chime\"\nsting_retro = \"gong\"\n",
         );
         assert_eq!(w.len(), 1, "{w:?}");
@@ -572,26 +573,7 @@ mod tests {
         assert_eq!(c.outro_for(&intro), 0.4);
         let closing = Script::parse(&base.replace("\"intro\"", "\"closing\"")).unwrap();
         assert_eq!(c.outro_for(&closing), 1.0);
-        let (c, _) = Config::parse("closing_outro_silence = 2.5");
+        let (c, _) = parse("closing_outro_silence = 2.5");
         assert_eq!(c.outro_for(&closing), 2.5);
-    }
-
-    #[test]
-    fn watched_reloads_on_change() {
-        let dir = std::env::temp_dir().join(format!("rv-cfg-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join("voice.toml");
-        let _ = std::fs::remove_file(&p);
-        let mut w = Watched::new(p.clone());
-        assert_eq!(w.config, Config::default());
-        assert!(!w.refresh());
-        std::fs::write(&p, "speed = 1.2\n").unwrap();
-        assert!(w.refresh());
-        assert_eq!(w.config.speed, 1.2);
-        std::fs::write(&p, "speed = 1.1\nstings = false\n").unwrap();
-        assert!(w.refresh());
-        assert_eq!(w.config.speed, 1.1);
-        assert!(!w.config.stings);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

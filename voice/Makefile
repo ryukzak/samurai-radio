@@ -1,10 +1,9 @@
-# Samurai Radio, voice track. Run from voice/ (or `make demo-v1` from the repo root).
+# Samurai Radio, voice track. Run from voice/ (or `make demo-v2d` from the repo root).
 # SILENT=1 makes every demo decode audio through mpv --ao=null instead of playing it.
 BIN := ./target/release/radio-voice
-LINE ?= Good evening, ladies and gentlemen! This is Samurai Radio, and the news is hot off the wire.
 
-.PHONY: build test models-design models-base spike spike-design spike-s5 spike-blind \
-        demo-v1 demo-v1-radio demo-v2 demo-v2b demo-v2c demo-v2d preview pick-ref clean-spike \
+.PHONY: build test models-design models-base spike spike-design spike-blind \
+        demo-v1 demo-v2c demo-v2d demo-v2e demo-r11 preview clean-spike \
         spike-female listen-female
 
 build:
@@ -26,43 +25,12 @@ spike: spike-design spike-blind
 spike-design: build
 	scripts/spike_design.sh
 
-# S5 (~160 words) rendered by cloning spike/ref/announcer.wav, timed into spike/timings.csv.
-# Gate: <= 180 s. Until the user picks a take (make pick-ref), the reference is a provisional
-# pick recorded only in spike/blind/.key.csv.
-spike-s5: build
-	@test -f spike/ref/announcer.wav || { echo "no reference yet: make pick-ref TAKE=<letter>"; exit 1; }
-	scripts/timed.sh clone_S5_announcer-ref_sentence clone --ref spike/ref/announcer.wav \
-	  --ref-text "$$(cat spike/ref/announcer.txt)" --text-file texts/s5_roundup.txt \
-	  --split sentence --seed 7 --out spike/s5_clone.wav
-	$(BIN) radio spike/s5_clone.wav spike/s5_clone_radio.wav
-
 spike-blind: build
 	scripts/make_blind.sh
 
+# Listen to the blind set of `make spike`, one take at a time (SILENT=1: no prompts, no sound).
 demo-v1:
 	scripts/demo_v1.sh
-
-# One short line in the announcer voice (clone of spike/ref/announcer.wav), through the chain.
-demo-v1-radio: build
-	@mkdir -p spike/demo
-	@if [ -f spike/ref/announcer.wav ]; then \
-	  $(BIN) clone --ref spike/ref/announcer.wav --ref-text "$$(cat spike/ref/announcer.txt)" \
-	    --text "$(LINE)" --out spike/demo/line.wav; \
-	else \
-	  $(BIN) design --desc "$$(cat texts/v3.desc)" --text "$(LINE)" --out spike/demo/line.wav; \
-	fi
-	$(BIN) radio spike/demo/line.wav spike/demo/line_radio.wav
-	@echo "dry:   spike/demo/line.wav"; scripts/play.sh spike/demo/line.wav
-	@echo "radio: spike/demo/line_radio.wav"; scripts/play.sh spike/demo/line_radio.wav
-
-# V2: the voice worker on a temp RADIO_HOME (fx-001/002/005 rendered, fx-004 expired and skipped).
-demo-v2: build
-	scripts/demo_v2.sh
-
-# V2b: an English/Russian/Spanish line rendered dry and baked into a temp dir; prints the
-# language of each sentence and plays the baked render (SILENT=1 for mpv --ao=null).
-demo-v2b: build
-	scripts/demo_v2b.sh
 
 # Language check: English lines with Spanish-looking names, the writer's es/ru phrases, one mixed
 # line (no model); then renders the mixed line baked and plays it. NO_RENDER=1 skips the audio.
@@ -74,27 +42,36 @@ demo-v2c: build
 demo-v2d: build
 	scripts/demo_v2d.sh
 
-# One short line (English, Russian, Spanish) with the settings in $$RADIO_HOME/config/voice.toml,
+# V2e: [voice] from one config.toml: migration from the old files (race-safe), live reload in
+# watch (in-place and rename edits, a broken edit keeps the last good values), then a render.
+demo-v2e: build
+	scripts/demo_v2e.sh
+
+# R11: the jingle library rendered in Rust (`radio-voice library`): 6 jingles, skip when fresh,
+# validate.py, length/loudness vs the old shell renders in out/r11-ab/ when present (SILENT=1).
+demo-r11: build
+	scripts/demo_r11.sh
+
+# One short line (English, Russian, Spanish) with the [voice] settings of $$RADIO_HOME/config.toml,
 # always with the am_1930s chain baked in; prints the audio path.
 preview: build
 	@f=$$($(BIN) preview) && echo "$$f" && scripts/play.sh "$$f"
 
-pick-ref:
-	scripts/pick_ref.sh $(TAKE)
-
-# VF: female voice round. 3 original descriptions (texts/f*.desc) x 2 seeds, each also voiced on
-# air (fx-007 through the clone + render path), shuffled into spike/blind-f/ (key in .key.csv).
+# VF: female voice round. 3 original descriptions (texts/f*.desc) x 2 seeds read the ident plus a
+# short news line; each take is also cloned and voiced on air (fx-007, baked 1930s sound). The
+# blind set goes OUTSIDE the repo, to $$RADIO_HOME/vf-blind/ (key in .key.csv), with a metrics
+# table (duration, ebur128 loudness, pitch) in .metrics.csv. Needs models-design + models-base.
 spike-female: build
 	scripts/spike_female.sh
 
-# Blind listening for VF: the six dry takes A..F, then the same letters as they would air.
+# Blind listening for VF: the six raw takes A..F, then the same letters as they would air.
 # SILENT=1 decodes through mpv --ao=null.
+VF_DIR = $(or $(RADIO_HOME),$(HOME)/.samurai-radio)/vf-blind
 MPV_OUT = $(if $(filter 1,$(SILENT)),--ao=null --really-quiet,)
 listen-female:
-	@test -f spike/blind-f/all.wav || { echo "no blind set yet: make spike-female"; exit 1; }
-	@grep '^Order' spike/blind-f/README.md || true
-	@echo "== dry takes A..F (1 s gaps)"; mpv --no-video $(MPV_OUT) spike/blind-f/all.wav
-	@echo "== on air A..F (fx-007 news, cloned, baked 1930s sound)"; mpv --no-video $(MPV_OUT) spike/blind-f/all_radio.wav
+	@test -f $(VF_DIR)/all.wav || { echo "no blind set yet: make spike-female"; exit 1; }
+	@echo "== raw takes A..F (1 s gaps)"; mpv --no-video $(MPV_OUT) $(VF_DIR)/all.wav
+	@echo "== on air A..F (fx-007 news, cloned, baked 1930s sound)"; mpv --no-video $(MPV_OUT) $(VF_DIR)/all_radio.wav
 
 clean-spike:
 	rm -rf spike/takes spike/blind spike/takes-f spike/blind-f spike/demo spike/logs spike/*.wav

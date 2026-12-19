@@ -45,16 +45,24 @@ export RADIO_WRITER_BIN RADIO_VOICE_BIN
 VOICE_BIN=$RADIO_VOICE_BIN
 [ -d "$LIBEXEC" ] && PATH="$LIBEXEC:$PATH" && export PATH
 
+V=${VOICE:-B}
+TEMPO=${TEMPO:-1.05}
+
+# The voice model, found by radio-voice's own lookup (RADIO_VOICE_MODELS first).
 models_present() {
-  [ -s "$RADIO_VOICE_MODELS/0.6b-base/model.safetensors" ] \
-    && [ -s "$RADIO_VOICE_MODELS/speech_tokenizer/model.safetensors" ]
+  [ -n "$VOICE_BIN" ] && "$VOICE_BIN" model-dir >/dev/null 2>&1
 }
 
-load_station() {
-  [ -f "$SHARE/lib/station.sh" ] || die "data folder not found: $SHARE (set SAMURAI_RADIO_SHARE)"
+# The station voice, the stings and the 1930s AM sound are all rendered by radio-voice
+# (`library` for the jingle shelf, `jingle` for one); this only checks it is there.
+need_voice() {
+  [ -d "$SHARE/jingles" ] || die "data folder not found: $SHARE (set SAMURAI_RADIO_SHARE)"
   [ -n "$VOICE_BIN" ] || die "radio-voice not found (reinstall: make install)"
-  # shellcheck source=/dev/null
-  . "$SHARE/lib/station.sh"
+}
+
+# play_wav FILE: afplay, or mpv with no audio output when SILENT=1 (unattended runs).
+play_wav() {
+  if [ "${SILENT:-0}" = 1 ]; then mpv --ao=null --no-video --really-quiet "$1"; else afplay "$1"; fi
 }
 
 usage() {
@@ -71,8 +79,9 @@ cmd_radio() {
   # Background worker: the predefined jingles, rendered into segments/library/.
   if [ "${NO_RENDER:-0}" != 1 ]; then
     if models_present; then
-      load_station
-      render_library >"$RADIO_HOME/logs/library.log" 2>&1 &
+      need_voice
+      "$VOICE_BIN" library --jingles "$SHARE/jingles" --voice "$V" --tempo "$TEMPO" \
+        >"$RADIO_HOME/logs/library.log" 2>&1 &
       pids="$pids $!"
     else
       echo "voice model missing in $RADIO_VOICE_MODELS: jingles are not rendered (run: samurai-radio models)" >&2
@@ -114,7 +123,7 @@ cmd_models() {
 }
 
 cmd_jingle() {
-  load_station
+  need_voice
   j=$SHARE/jingles; out=$RADIO_HOME/cache/jingles; mkdir -p "$out"
   if [ $# -eq 0 ]; then
     echo "Jingles (voice $V). Play one: samurai-radio jingle NAME   or any text: samurai-radio jingle --text \"...\""
@@ -128,17 +137,19 @@ cmd_jingle() {
     [ $# -ge 2 ] || die "usage: samurai-radio jingle --text \"...\" [--sting chime|flash|none]"
     t=$2; s=chime; [ "${3:-}" = --sting ] && s=${4:-chime}
     o=$out/custom.wav
-    echo "rendering custom jingle (about a minute)..."; render_jingle "$t" "$s" "$o"
+    echo "rendering custom jingle (about a minute)..."
+    "$VOICE_BIN" jingle --text "$t" --sting "$s" --voice "$V" --tempo "$TEMPO" --out "$o" >/dev/null
     echo "on air: $t"; play_wav "$o"; echo "file: $o"; return 0
   fi
   if [ "$1" = all ]; then set --; for f in "$j"/*.txt; do set -- "$@" "$(basename "$f" .txt)"; done; fi
   for n in "$@"; do
     f=$j/$n.txt; [ -f "$f" ] || die "no jingle '$n' (list them: samurai-radio jingle)"
-    jingle_parts "$f"; o=$out/$n-$V.wav
+    o=$out/$n-$V.wav
     if [ "${FRESH:-0}" = 1 ] || [ ! -f "$o" ] || [ "$f" -nt "$o" ]; then
-      echo "rendering $n (about a minute)..."; render_jingle "$TEXT" "$STING" "$o"
+      echo "rendering $n (about a minute)..."
+      "$VOICE_BIN" jingle --file "$f" --voice "$V" --tempo "$TEMPO" --out "$o" >/dev/null
     fi
-    echo "on air [$n]: $TEXT"; play_wav "$o"; echo "file: $o"
+    echo "on air [$n]: $(grep -v '^#' "$f")"; play_wav "$o"; echo "file: $o"
   done
 }
 
@@ -158,9 +169,9 @@ cmd_doctor() {
   c=${RADIO_WRITER_CLAUDE:-claude}
   if p=$(command -v "$c"); then ok "claude" "$p (the writer needs it signed in: run 'claude' once)"
   else warn "claude" "Claude Code CLI not found: the writer cannot write news (jingles still work)"; fi
-  if [ -f "$SHARE/lib/station.sh" ] && [ -d "$SHARE/jingles" ]; then ok "data" "$SHARE"; else fail "data" "missing: $SHARE"; fi
+  if [ -d "$SHARE/jingles" ] && [ -d "$SHARE/ref" ]; then ok "data" "$SHARE"; else fail "data" "missing: $SHARE"; fi
   if [ -f "$RADIO_VOICE_REF/station-B.wav" ]; then ok "station voice" "$RADIO_VOICE_REF"; else fail "station voice" "missing: $RADIO_VOICE_REF/station-B.wav"; fi
-  if models_present; then ok "voice model" "$RADIO_VOICE_MODELS"
+  if models_present; then ok "voice model" "$("$VOICE_BIN" model-dir)"
   else warn "voice model" "missing in $RADIO_VOICE_MODELS: run 'samurai-radio models' (~2.5 GB)"; fi
   ok "RADIO_HOME" "$RADIO_HOME"
   size=$( (stty size </dev/tty) 2>/dev/null || true)

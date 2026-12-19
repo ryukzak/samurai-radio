@@ -1,5 +1,6 @@
 //! The studio's child processes: `radio-writer git-news`, `radio-writer
-//! intro` and `radio-voice render`. Each runs on its own thread, so the UI
+//! routine <name>`, `radio-writer retro --period day|week` (also run to
+//! regenerate a script) and `radio-voice render`. Each runs on its own thread, so the UI
 //! never waits. Its stdout and stderr go to `$RADIO_HOME/logs/<tool>.log`;
 //! when it ends, a one-line result (or its last stderr line) comes back.
 //!
@@ -26,7 +27,12 @@ use chrono::Local;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum JobKind {
     GitNews,
-    Intro,
+    /// `routine <name>` (the contract value: station_id, time_check, ...).
+    Routine(String),
+    /// `retro --period <day|week>`.
+    Retro(String),
+    /// Writing this script id again.
+    Regenerate(String),
     /// Rendering this script id.
     Render(String),
 }
@@ -34,15 +40,17 @@ pub enum JobKind {
 impl JobKind {
     pub fn tool(&self) -> &'static str {
         match self {
-            JobKind::GitNews | JobKind::Intro => "writer",
             JobKind::Render(_) => "voice",
+            _ => "writer",
         }
     }
 
     pub fn name(&self) -> String {
         match self {
             JobKind::GitNews => "git-news".into(),
-            JobKind::Intro => "intro".into(),
+            JobKind::Routine(r) => format!("routine {}", r.replace('_', " ")),
+            JobKind::Retro(p) => format!("retro {p}"),
+            JobKind::Regenerate(id) => format!("regenerate {id}"),
             JobKind::Render(id) => format!("render {id}"),
         }
     }
@@ -58,17 +66,46 @@ pub struct Done {
     pub seconds: f64,
     /// `radio-voice` has no `render` command (voice V2 adds it).
     pub no_render: bool,
+    /// The tool does not know this command (an older writer): the message
+    /// says "writer: command not available".
+    pub unavailable: bool,
+    /// The scripts a writer job wrote (in its out dir), oldest name first.
+    pub new_scripts: Vec<PathBuf>,
 }
 
 struct Running {
     kind: JobKind,
     started: Instant,
-    /// scripts/ before a writer job, to name what it wrote.
+    /// The writer's out dir, and its scripts before the job, to name what
+    /// it wrote.
+    out_dir: PathBuf,
     scripts_before: HashSet<String>,
 }
 
 /// The message shown when the voice cannot render.
 pub const NO_RENDER: &str = "voice: render not available";
+
+/// True for a command-line tool's "no such command" answer (clap: exit 2
+/// with "unrecognized subcommand", "invalid value", "unexpected argument").
+pub fn is_unavailable(line: &str) -> bool {
+    let l = line.to_lowercase();
+    [
+        "unrecognized subcommand",
+        "invalid value",
+        "unexpected argument",
+        "unknown command",
+    ]
+    .iter()
+    .any(|w| l.contains(w))
+}
+
+/// The `--out-dir` among a job's arguments.
+fn out_dir_of(args: &[String]) -> Option<PathBuf> {
+    args.iter()
+        .position(|a| a == "--out-dir")
+        .and_then(|i| args.get(i + 1))
+        .map(PathBuf::from)
+}
 
 pub struct Jobs {
     pub logs: PathBuf,
@@ -78,6 +115,9 @@ pub struct Jobs {
     rx: Receiver<(JobKind, bool, String, bool)>,
     /// Some(false) once the voice said it cannot render.
     pub render_available: Option<bool>,
+    /// The binary per tool ("writer", "voice") when set (tests and demos
+    /// point these at the stand-ins); else it is looked up.
+    pub bins: HashMap<&'static str, PathBuf>,
     children: Arc<Mutex<Children>>,
 }
 
@@ -119,6 +159,7 @@ impl Jobs {
             tx,
             rx,
             render_available: None,
+            bins: HashMap::new(),
             children: Arc::default(),
         }
     }
@@ -166,6 +207,17 @@ impl Jobs {
         !self.running.is_empty()
     }
 
+    /// Script ids being written again, and since when.
+    pub fn regenerating(&self) -> HashMap<String, Instant> {
+        self.running
+            .iter()
+            .filter_map(|r| match &r.kind {
+                JobKind::Regenerate(id) => Some((id.clone(), r.started)),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Script ids being rendered, and since when.
     pub fn rendering(&self) -> HashMap<String, Instant> {
         self.running
@@ -200,7 +252,11 @@ impl Jobs {
         if matches!(kind, JobKind::Render(_)) && self.render_available == Some(false) {
             return Err(NO_RENDER.into());
         }
-        let bin = match crate::settings::locate(kind.tool()) {
+        let found = match self.bins.get(kind.tool()) {
+            Some(bin) => Ok(bin.clone()),
+            None => crate::settings::locate(kind.tool()),
+        };
+        let bin = match found {
             Ok(bin) => bin,
             Err(why) if matches!(kind, JobKind::Render(_)) => {
                 return Err(format!("{NO_RENDER} ({why})"));
@@ -230,6 +286,7 @@ impl Jobs {
             return Err("the studio is shutting down".into());
         }
         let k = kind.clone();
+        let out_dir = out_dir_of(&args).unwrap_or_else(|| self.scripts.clone());
         let children = Arc::clone(&self.children);
         std::thread::spawn(move || {
             let (ok, line, no_render) =
@@ -237,7 +294,8 @@ impl Jobs {
             let _ = tx.send((k, ok, line, no_render));
         });
         self.running.push(Running {
-            scripts_before: names(&self.scripts),
+            scripts_before: names(&out_dir),
+            out_dir,
             kind,
             started: Instant::now(),
         });
@@ -258,19 +316,31 @@ impl Jobs {
             } else if matches!(kind, JobKind::Render(_)) {
                 self.render_available = Some(true);
             }
+            let unavailable = !ok && !no_render && is_unavailable(&line);
+            let mut new: Vec<String> = if ok && kind.tool() == "writer" {
+                names(&r.out_dir)
+                    .difference(&r.scripts_before)
+                    .cloned()
+                    .collect()
+            } else {
+                vec![]
+            };
+            new.sort();
+            let new_scripts: Vec<PathBuf> = new.iter().map(|n| r.out_dir.join(n)).collect();
+            let new: Vec<String> = new
+                .iter()
+                .map(|n| {
+                    n.trim_end_matches(crate::jingles::SCRIPT_SUFFIX)
+                        .to_string()
+                })
+                .collect();
             let message = if no_render {
                 NO_RENDER.to_string()
+            } else if unavailable {
+                format!("{}: command not available ({})", kind.tool(), kind.name())
             } else if !ok {
                 format!("{}: {line}", kind.name())
             } else if kind.tool() == "writer" {
-                let mut new: Vec<String> = names(&self.scripts)
-                    .difference(&r.scripts_before)
-                    .map(|n| {
-                        n.trim_end_matches(crate::jingles::SCRIPT_SUFFIX)
-                            .to_string()
-                    })
-                    .collect();
-                new.sort();
                 if new.is_empty() {
                     format!("{}: no new script ({:.0} s)", kind.name(), seconds)
                 } else {
@@ -290,6 +360,8 @@ impl Jobs {
                 message,
                 seconds,
                 no_render,
+                unavailable,
+                new_scripts,
             });
         }
         out
@@ -408,13 +480,27 @@ pub fn git_news_args(repo: &Path, scripts: &Path) -> Vec<String> {
     ]
 }
 
-/// `radio-writer intro --out-dir <scripts>`.
-pub fn intro_args(scripts: &Path) -> Vec<String> {
+/// `radio-writer routine <name> --out-dir <dir>` (name as the contract
+/// says it: station_id is passed as station-id).
+pub fn routine_args(routine: &str, out: &Path) -> Vec<String> {
     vec![
-        "intro".into(),
+        "routine".into(),
+        crate::kind::routine_arg(routine),
         "--out-dir".into(),
-        scripts.display().to_string(),
+        out.display().to_string(),
     ]
+}
+
+/// `radio-writer retro --period <day|week> [--repo <repo>] --out-dir <dir>`.
+pub fn retro_args(period: &str, repo: Option<&Path>, out: &Path) -> Vec<String> {
+    let mut v = vec!["retro".into(), "--period".into(), period.into()];
+    if let Some(repo) = repo {
+        v.push("--repo".into());
+        v.push(repo.display().to_string());
+    }
+    v.push("--out-dir".into());
+    v.push(out.display().to_string());
+    v
 }
 
 /// `radio-voice render <script> --out-dir <segments>`.

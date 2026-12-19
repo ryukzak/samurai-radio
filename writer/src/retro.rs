@@ -4,7 +4,8 @@
 //! the usual chance.
 
 use crate::gitlog::{GitEvent, GitKind, Repo};
-use crate::news::{Covers, Gen, KIND_RETRO, Origin, PRIORITY_RETRO, Script, Source, ts, words_for};
+use crate::news::{Byline, Gen, KIND_RETRO, PRIORITY_RETRO, Script, Source};
+use crate::prompts;
 use crate::speak::{self, capital, join_and};
 use anyhow::Result;
 use chrono::{DateTime, Datelike, Duration, Local, NaiveTime, TimeZone, Utc};
@@ -21,6 +22,31 @@ impl Period {
         match self {
             Period::Day => "today",
             Period::Week => "this week",
+        }
+    }
+}
+
+/// The period's name: `covers.label` ("today", "on Tuesday", "this week", "last week",
+/// "the week of December 7") and how the announcer says it after "a look back at" ("today",
+/// "Tuesday", "this week", "last week", "the week of December 7").
+pub fn labels(period: Period, from: DateTime<Utc>, today: chrono::NaiveDate) -> (String, String) {
+    let day = from.with_timezone(&Local).date_naive();
+    match period {
+        Period::Day if day == today => ("today".into(), "today".into()),
+        Period::Day => {
+            let wd = day.format("%A").to_string();
+            (format!("on {wd}"), wd)
+        }
+        Period::Week => {
+            let this_monday = today - Duration::days(today.weekday().num_days_from_monday() as i64);
+            let l = if day >= this_monday {
+                "this week".to_string()
+            } else if day >= this_monday - Duration::days(7) {
+                "last week".to_string()
+            } else {
+                format!("the week of {}", day.format("%B %-d"))
+            };
+            (l.clone(), l)
         }
     }
 }
@@ -101,7 +127,8 @@ fn highlight(e: &GitEvent) -> Option<String> {
     }
 }
 
-pub fn summarize(events: &[GitEvent], people: Vec<(String, usize)>) -> Summary {
+/// `people`: spoken names, most commits first; `commits`: non-merge commits in the period.
+pub fn summarize(events: &[GitEvent], people: Vec<String>, commits: usize) -> Summary {
     let mut s = Summary::default();
     for e in events {
         match e.kind {
@@ -112,7 +139,7 @@ pub fn summarize(events: &[GitEvent], people: Vec<(String, usize)>) -> Summary {
             GitKind::Commits => {}
         }
     }
-    s.commits = people.iter().map(|(_, n)| n).sum();
+    s.commits = commits;
     // Events come best first: the biggest merges and releases lead.
     for e in events {
         if s.highlights.len() == 4 {
@@ -123,7 +150,7 @@ pub fn summarize(events: &[GitEvent], people: Vec<(String, usize)>) -> Summary {
             s.titles.push(e.title.clone());
         }
     }
-    s.people = people.into_iter().take(6).map(|(n, _)| n).collect();
+    s.people = people.into_iter().take(6).collect();
     s
 }
 
@@ -138,8 +165,7 @@ pub fn retro_id(period: Period, from: DateTime<Utc>) -> String {
     }
 }
 
-pub fn template(period: Period, s: &Summary) -> String {
-    let label = period.label();
+pub fn template(period: Period, s: &Summary, label: &str) -> String {
     let span = match period {
         Period::Day => "day",
         Period::Week => "week",
@@ -164,38 +190,69 @@ pub fn template(period: Period, s: &Summary) -> String {
     if !s.people.is_empty() {
         t.push_str(&format!(
             " ... At the workbench: {}.",
-            join_and(&s.people[..s.people.len().min(4)])
+            crate::people::crew_phrase(&s.people)
         ));
     }
     t.push_str(&format!(" A fine {span}'s work! Back to the music."));
     capital(&t)
 }
 
-pub fn prompt(period: Period, s: &Summary, target: f64) -> String {
-    let label = period.label();
+pub fn prompt(s: &Summary, target: f64, label: &str) -> String {
     let mut facts = format!("- In numbers: {}.", s.counts_phrase());
     if !s.highlights.is_empty() {
         facts.push_str(&format!("\n- Headlines: {}.", s.highlights.join("; ")));
     }
     if !s.people.is_empty() {
         facts.push_str(&format!(
-            "\n- People who committed: {}.",
+            "\n- People who committed (first names, most commits first): {}.",
             s.people.join(", ")
         ));
     }
     if s.is_quiet() {
         facts = "- Nothing was committed at all: a quiet period.".into();
     }
-    format!(
-        "Write a look back at {label} for Samurai Radio, at most {words} words ({target} seconds \
-         read aloud), about the Samurai workshop's code repository (the workshop is where Samurai \
-         Radio itself is being built by its player, voice and writer tracks).\n\
-         Facts for {label}:\n{facts}\n\
-         Open like a 1930s newsreader (\"And now, a look back at {label}\"), give the numbers in \
-         one brisk sentence, tell one or two headlines in plain words a listener understands, \
-         thank the people by name, and close by handing back to the music.",
-        words = words_for(target),
-    )
+    let open = format!(" (\"And now, a look back at {label}\")");
+    let tail = format!(" {}", prompts::NO_FLASH);
+    prompts::Bulletin {
+        head: format!("Write a look back at {label} for Samurai Radio,"),
+        target,
+        about: format!(", about {}.", prompts::WORKSHOP_REPO),
+        lines: vec![format!("Facts for {label}:\n{facts}")],
+        open: &open,
+        middle: ", give the numbers in one brisk sentence, tell one or two headlines in plain words \
+                 a listener understands, thank the people by first name (at most three, then \"and \
+                 friends\"; not in every sentence; never invent names),",
+        tail: &tail,
+    }
+    .render()
+}
+
+/// T3e: the template headline: "This week in review: 3 merges, 1 release, 14 commits".
+pub fn headline(covers_label: &str, s: &Summary) -> String {
+    let label = speak::capital(covers_label.strip_prefix("on ").unwrap_or(covers_label));
+    if s.is_quiet() {
+        return format!("{label}: a quiet spell in the workshop");
+    }
+    let n = |k: usize, one: &str, many: &str| match k {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        k => Some(format!("{k} {many}")),
+    };
+    let parts: Vec<String> = [
+        n(s.merges, "merge", "merges"),
+        n(s.tags, "release", "releases"),
+        n(s.commits, "commit", "commits"),
+        n(s.new_branches, "new branch", "new branches"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    // As many counts as fit whole: never "4 commits, 2 new".
+    let c: Vec<String> = (1..=parts.len())
+        .rev()
+        .map(|k| format!("{label} in review: {}", parts[..k].join(", ")))
+        .collect();
+    crate::headline::first_fit(&c)
 }
 
 /// The retro script for `from..to`, from already summarised facts.
@@ -206,46 +263,48 @@ pub fn retro_script(
     from: DateTime<Utc>,
     to: DateTime<Utc>,
     now: DateTime<Utc>,
-) -> (Script, Origin) {
-    let target = g.target_seconds.unwrap_or(30.0);
+) -> (Script, Byline) {
+    let target = g.target_seconds.unwrap_or(crate::length::RETRO_SECONDS);
     let id = retro_id(period, from);
-    let (text, origin) = g.text(
-        &prompt(period, s, target),
+    let (covers_label, spoken) = labels(period, from, Local::now().date_naive());
+    let w = g.text(
+        &prompt(s, target, &spoken),
         target,
-        template(period, s),
+        template(period, s, &spoken),
         g.phrase_for(&id),
         &[],
     );
+    let text = crate::news::no_flash(w.text.clone());
+    let summary = if s.is_quiet() {
+        "a quiet period, no commits".to_string()
+    } else {
+        s.counts_phrase()
+    };
     let mut sources = vec![Source {
         kind: "git".into(),
-        title: format!("{} summary: {}", period.label(), s.counts_phrase()),
+        title: format!("{covers_label} summary: {summary}"),
     }];
     sources.extend(s.titles.iter().map(|t| Source {
         kind: "git".into(),
         title: t.clone(),
     }));
-    let script = Script {
-        v: 1,
+    let ttl = match period {
+        Period::Day => Duration::days(1),
+        Period::Week => Duration::days(3),
+    };
+    let script = Script::new(
         id,
-        kind: KIND_RETRO.into(),
-        priority: PRIORITY_RETRO,
-        created_at: ts(now),
-        expires_at: ts(now
-            + match period {
-                Period::Day => Duration::days(1),
-                Period::Week => Duration::days(3),
-            }),
-        target_seconds: target,
+        KIND_RETRO,
+        PRIORITY_RETRO,
+        now,
+        ttl,
+        target,
         text,
         sources,
-        routine: None,
-        covers: Some(Covers {
-            from: ts(from),
-            to: ts(to),
-            label: period.label().into(),
-        }),
-    };
-    (script, origin)
+    )
+    .covers(from, to, covers_label.clone())
+    .title(w.headline(&headline(&covers_label, s)));
+    (script, w.byline())
 }
 
 /// Read the repo for the period that ends at `now`, and build the retro script.
@@ -254,12 +313,12 @@ pub fn retro(
     repo: &Path,
     period: Period,
     now: DateTime<Utc>,
-) -> Result<(Script, Origin, Summary)> {
+) -> Result<(Script, Byline, Summary)> {
     let (from, to) = bounds(period, now);
     let r = Repo::open(repo)?;
     let events = r.events(from, to)?;
-    let people = r.authors(from, to)?;
-    let s = summarize(&events, people);
+    let (people, commits) = r.authors(from, to)?;
+    let s = summarize(&events, g.people.names_of(&people), commits);
     let (script, origin) = retro_script(g, period, &s, from, to, Utc::now().max(now));
     Ok((script, origin, s))
 }
@@ -282,7 +341,40 @@ mod tests {
         );
         let q = Summary::default();
         assert!(q.is_quiet());
-        assert!(template(Period::Week, &q).contains("A quiet week"));
+        assert!(template(Period::Week, &q, "this week").contains("A quiet week"));
+    }
+
+    #[test]
+    fn past_periods_are_named_by_their_day() {
+        let at = |s: &str| {
+            Local
+                .from_local_datetime(
+                    &chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap(),
+                )
+                .unwrap()
+                .with_timezone(&Utc)
+        };
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 18).unwrap(); // a Friday
+        assert_eq!(
+            labels(Period::Day, at("2026-12-18 00:00"), today),
+            ("today".into(), "today".into())
+        );
+        assert_eq!(
+            labels(Period::Day, at("2026-12-15 00:00"), today),
+            ("on Tuesday".into(), "Tuesday".into())
+        );
+        assert_eq!(
+            labels(Period::Week, at("2026-12-14 00:00"), today).0,
+            "this week"
+        );
+        assert_eq!(
+            labels(Period::Week, at("2026-12-07 00:00"), today).0,
+            "last week"
+        );
+        assert_eq!(
+            labels(Period::Week, at("2026-11-30 00:00"), today).0,
+            "the week of November 30"
+        );
     }
 
     #[test]

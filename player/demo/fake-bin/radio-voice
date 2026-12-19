@@ -8,6 +8,13 @@
 #                       tmp + rename. FAKE_VOICE_SLEEP (default 0.5) pretends
 #                       to render. FAKE_VOICE_NO_RENDER=1 behaves like a voice
 #                       without the render command (before voice V2).
+#   watch               a stand-in for the automatic worker: voices every
+#                       text-only script in $RADIO_HOME/scripts (priority,
+#                       then oldest, like the real queue), FAKE_VOICE_SECONDS
+#                       (default 12) each, and keeps status/voice.status.json
+#                       (status v1) up to date. Ids containing
+#                       FAKE_VOICE_FAIL (if set) fail. Stops when
+#                       $RADIO_HOME is gone or on a signal (status stopped).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 fx="$here/../../../contracts/fixtures"
@@ -40,5 +47,52 @@ case "${1:-}" in
 JSON
     mv "$out/$id.segment.json.tmp" "$out/$id.segment.json"
     echo "$out/$id.segment.json" ;;
-  *) echo "fake radio-voice: settings --schema | preview | render" >&2; exit 2 ;;
+  watch)
+    home=${RADIO_HOME:?RADIO_HOME}
+    mkdir -p "$home/status" "$home/segments"
+    secs=${FAKE_VOICE_SECONDS:-12}
+    rendered=0; failed=0; last=""; skip=" "
+    status() { # status <state> <message> [current] [queue]
+      now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+      cur=""; [ -n "${3:-}" ] && cur=", \"current\": \"$3\""
+      lr=""; [ -n "$last" ] && lr=", \"last_render_s\": $last"
+      printf '{"v": 1, "track": "voice", "state": "%s", "message": "%s", "updated_at": "%s", "pid": %s, "counters": {"queue": %s, "rendered_today": %s, "failed_today": %s%s}%s}\n' \
+        "$1" "$2" "$now" "$$" "${4:-0}" "$rendered" "$failed" "$lr" "$cur" > "$home/status/voice.status.json.tmp"
+      mv "$home/status/voice.status.json.tmp" "$home/status/voice.status.json"
+    }
+    trap 'status stopped "stopped"; exit 0' INT TERM
+    queue() { # text-only scripts: priority, created_at, id, path; next first
+      for f in "$home"/scripts/*.script.json; do
+        [ -f "$f" ] || continue
+        id=$(sed -n 's/^ *"id": *"\([^"]*\)".*/\1/p' "$f" | head -1)
+        case "$skip" in *" $id "*) continue ;; esac
+        grep -l "\"script_id\": *\"$id\"" "$home"/segments/*.segment.json >/dev/null 2>&1 && continue
+        pr=$(sed -n 's/^ *"priority": *\([0-9]*\).*/\1/p' "$f" | head -1)
+        cr=$(sed -n 's/^ *"created_at": *"\([^"]*\)".*/\1/p' "$f" | head -1)
+        printf '%s\t%s\t%s\t%s\n' "${pr:-50}" "$cr" "$id" "$f"
+      done | sort -t "$(printf '\t')" -k1,1nr -k2,2 -k3,3
+    }
+    while [ -d "$home" ]; do
+      next=$(queue | head -1)
+      if [ -z "$next" ]; then
+        status idle "watching scripts/, $rendered rendered today"; sleep 1; continue
+      fi
+      id=$(printf '%s' "$next" | cut -f3); f=$(printf '%s' "$next" | cut -f4)
+      waiting=$(( $(queue | wc -l) - 1 ))
+      i=0
+      while [ "$i" -lt "$secs" ]; do
+        status working "rendering $id ($i s), $waiting queued" "$id" "$waiting"
+        sleep 1; i=$((i + 1))
+        waiting=$(( $(queue | wc -l) - 1 )); [ "$waiting" -lt 0 ] && waiting=0
+      done
+      case "$id" in
+        *"${FAKE_VOICE_FAIL:-//none//}"*)
+          echo "fake voice: FAILED $id" >&2; failed=$((failed + 1)); skip="$skip$id " ;;
+        *)
+          FAKE_VOICE_SLEEP=0 "$0" render "$f" --out-dir "$home/segments" >/dev/null
+          rendered=$((rendered + 1)); last="$secs.0" ;;
+      esac
+      status idle "watching scripts/, $rendered rendered today"
+    done ;;
+  *) echo "fake radio-voice: settings --schema | preview | render | watch" >&2; exit 2 ;;
 esac

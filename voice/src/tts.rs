@@ -8,11 +8,52 @@ use qwen3_tts::{AudioBuffer, Language, Qwen3TTS, SynthesisOptions, VoiceClonePro
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-/// Default models folder: `$RADIO_VOICE_MODELS`, else `voice/models/` next to Cargo.toml.
+/// The voice models folder: the one lookup every command (and, through `radio-voice model-dir`,
+/// every script) uses. `$RADIO_VOICE_MODELS` if set; else the first of `voice/models` of the build
+/// checkout (may be a symlink), `$RADIO_HOME/models`, `~/.samurai-radio/models` that has the clone
+/// model; else `voice/models` (so the error names it).
 pub fn default_models_dir() -> PathBuf {
-    std::env::var_os("RADIO_VOICE_MODELS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("models"))
+    let var = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    pick_models_dir(
+        var("RADIO_VOICE_MODELS"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("models"),
+        var("RADIO_HOME"),
+        var("HOME"),
+    )
+}
+
+fn pick_models_dir(
+    env: Option<PathBuf>,
+    build: PathBuf,
+    radio_home: Option<PathBuf>,
+    home: Option<PathBuf>,
+) -> PathBuf {
+    if let Some(dir) = env {
+        return dir;
+    }
+    let candidates = [
+        Some(build.clone()),
+        radio_home.map(|h| h.join("models")),
+        home.map(|h| h.join(".samurai-radio/models")),
+    ];
+    candidates
+        .into_iter()
+        .flatten()
+        .find(|d| d.join(CLONE_MODEL).is_dir())
+        .unwrap_or(build)
+}
+
+/// The clone model and the speech tokenizer are both in `dir`.
+pub fn models_present(dir: &Path) -> bool {
+    dir.join(CLONE_MODEL).join("model.safetensors").is_file()
+        && dir
+            .join("speech_tokenizer")
+            .join("model.safetensors")
+            .is_file()
 }
 
 pub const DESIGN_MODEL: &str = "1.7b-voicedesign";
@@ -197,5 +238,37 @@ fn preview(s: &str) -> String {
         format!("{p}...")
     } else {
         p
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn models_lookup_order() {
+        let t = std::env::temp_dir().join(format!("rv-models-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let (build, rh, home) = (t.join("build/models"), t.join("rh"), t.join("home"));
+        let pick = || pick_models_dir(None, build.clone(), Some(rh.clone()), Some(home.clone()));
+        assert_eq!(pick(), build, "nothing anywhere: the build folder");
+        std::fs::create_dir_all(home.join(".samurai-radio/models").join(CLONE_MODEL)).unwrap();
+        assert_eq!(pick(), home.join(".samurai-radio/models"));
+        std::fs::create_dir_all(rh.join("models").join(CLONE_MODEL)).unwrap();
+        assert_eq!(pick(), rh.join("models"));
+        // voice/models as a symlink to the shared folder counts.
+        std::fs::create_dir_all(build.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(home.join(".samurai-radio/models"), &build).unwrap();
+        assert_eq!(pick(), build);
+        assert_eq!(
+            pick_models_dir(Some(t.join("x")), build.clone(), None, None),
+            t.join("x")
+        );
+        assert!(!models_present(&build));
+        std::fs::write(build.join(CLONE_MODEL).join("model.safetensors"), b"").unwrap();
+        std::fs::create_dir_all(build.join("speech_tokenizer")).unwrap();
+        std::fs::write(build.join("speech_tokenizer/model.safetensors"), b"").unwrap();
+        assert!(models_present(&build));
+        std::fs::remove_dir_all(&t).unwrap();
     }
 }

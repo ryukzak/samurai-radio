@@ -8,9 +8,8 @@ Everything here except this README and `timings.csv` is gitignored and regenerat
 | `blind/take_A..F.wav` | the six takes through the `am_1930s` chain, shuffled; all padded to one fixed length |
 | `blind/take_G_unprocessed.wav` | one take without the chain (only resampled to 44.1 kHz), same length, for judging the accent |
 | `blind/.key.csv` | the mapping; open only after scoring |
-| `ref/announcer.{wav,txt}` | current clone reference + transcript (`make pick-ref TAKE=X`) |
-| `s5_clone.wav`, `s5_clone_radio.wav` | S5 roundup cloned from the reference, dry and on air |
 | `logs/` | per-run stderr incl. `/usr/bin/time -l` output and stats JSON; `design_takes.csv` = per-take design timings (kept out of git: take lengths would reveal the blind mapping) |
 | `timings.csv` | wall time, real-time factor, max RSS and peak memory footprint per run; the design round is one aggregate row |
 
-Rebuild: `make spike-design spike-blind`, then `make spike-s5`.
+Rebuild: `make spike` (= `spike-design spike-blind`), listen with `make demo-v1`. The picked takes
+live on as the station voices in `../ref/` (see `../ref/README.md`).

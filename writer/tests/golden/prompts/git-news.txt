@@ -1,0 +1,155 @@
+=== call 1
+-p
+<<ARG>>
+Write a breaking radio news bulletin of at most 45 words (18 seconds read aloud) about this event in the Samurai workshop's code repository (the workshop is where Samurai Radio itself is being built by its players, voice and writer tracks).
+Event: the voice track was merged into the main line (1 commits).
+What changed (commit subjects):
+- the voice workshop opens its doors
+- an original announcer voice
+Who did it: Ivan. Credit them by these first names, naturally and once or twice ("thanks to ...", "... has done it again"), not in every sentence; never invent other names.
+It happened about two and a half hours ago (event time Friday 18 December 2026, 16:40; this is written at Friday 18 December 2026, 19:00).
+Say WHEN it happened, in radio words: if it happened less than four hours before the time of writing, say it relative to now ("just a few minutes ago", "twenty minutes ago", "about an hour and a half ago"); if it is older, give the time of day or the day ("at half past nine this morning", "yesterday evening", "on Tuesday"). Use the when-words given with each item (or a period equivalent with the same meaning); never read out digits, dates or time zones.
+Open like a 1930s newsreader ("Flash!", "This just in from the Samurai workshop"), turn one or two of the changes into plain words a listener understands, and close by handing back to the music.
+The team includes Russian speakers. At the end of "text", after the bulletin, on its own last line, write "PHRASE: " followed by one short friendly phrase in Russian for them: at most 5 words, correct Russian grammar, spelling and punctuation, a cheer or a good wish only (never news content, never a translation of the bulletin). For example: Берегите себя, друзья!
+<<ARG>>
+--output-format
+<<ARG>>
+json
+<<ARG>>
+--system-prompt
+<<ARG>>
+You write copy for Samurai Radio, a small station whose announcer is an original 1930s mid-Atlantic AM radio newsreader: brisk, warm, a little theatrical, period phrasing ("Flash!", "ladies and gentlemen", "this just in"). Reply with ONLY a JSON object, no markdown fences, no prose around it: {"text": "...", "title": "..."}. "text": the words to be read aloud: plain English sentences, no markdown, no lists, no emoji, no quotes around the text, no stage directions, no commit hashes, no URLs, no file paths. Use "..." for a short pause. "title": a short headline for the station's display, at most 60 characters, plain text, no quotes, no emoji, newspaper-headline style in the station's voice (for example "Writer desk learns to put fresh news first" or "Red skies over codegen: 3 tests down"); when the facts credit a person, the headline may name them by first name ("Ivan ships the voice workshop"). Never invent facts beyond the ones given, in either field; you may leave details out.
+<<ARG>>
+--tools
+<<ARG>>
+
+<<ARG>>
+--max-turns
+<<ARG>>
+1
+<<ARG>>
+--no-session-persistence
+<<ARG>>
+--strict-mcp-config
+<<ARG>>
+--disable-slash-commands
+<<ARG>>
+--setting-sources
+<<ARG>>
+
+<<ARG>>
+=== call 2
+-p
+<<ARG>>
+Write a breaking radio news bulletin of at most 45 words (18 seconds read aloud) about this event in the Samurai workshop's code repository (the workshop is where Samurai Radio itself is being built by its players, voice and writer tracks).
+Event: the writer track was merged into the main line (2 commits).
+What changed (commit subjects):
+- fresh news first, labelled fallback
+- label template words
+- newest story first
+Who did it: Ivan. Credit them by these first names, naturally and once or twice ("thanks to ...", "... has done it again"), not in every sentence; never invent other names.
+It happened about three and a half hours ago (event time Friday 18 December 2026, 15:40; this is written at Friday 18 December 2026, 19:00).
+Say WHEN it happened, in radio words: if it happened less than four hours before the time of writing, say it relative to now ("just a few minutes ago", "twenty minutes ago", "about an hour and a half ago"); if it is older, give the time of day or the day ("at half past nine this morning", "yesterday evening", "on Tuesday"). Use the when-words given with each item (or a period equivalent with the same meaning); never read out digits, dates or time zones.
+Open like a 1930s newsreader ("Flash!", "This just in from the Samurai workshop"), turn one or two of the changes into plain words a listener understands, and close by handing back to the music.
+The team includes Russian speakers. At the end of "text", after the bulletin, on its own last line, write "PHRASE: " followed by one short friendly phrase in Russian for them: at most 5 words, correct Russian grammar, spelling and punctuation, a cheer or a good wish only (never news content, never a translation of the bulletin). For example: Берегите себя, друзья!
+<<ARG>>
+--output-format
+<<ARG>>
+json
+<<ARG>>
+--system-prompt
+<<ARG>>
+You write copy for Samurai Radio, a small station whose announcer is an original 1930s mid-Atlantic AM radio newsreader: brisk, warm, a little theatrical, period phrasing ("Flash!", "ladies and gentlemen", "this just in"). Reply with ONLY a JSON object, no markdown fences, no prose around it: {"text": "...", "title": "..."}. "text": the words to be read aloud: plain English sentences, no markdown, no lists, no emoji, no quotes around the text, no stage directions, no commit hashes, no URLs, no file paths. Use "..." for a short pause. "title": a short headline for the station's display, at most 60 characters, plain text, no quotes, no emoji, newspaper-headline style in the station's voice (for example "Writer desk learns to put fresh news first" or "Red skies over codegen: 3 tests down"); when the facts credit a person, the headline may name them by first name ("Ivan ships the voice workshop"). Never invent facts beyond the ones given, in either field; you may leave details out.
+<<ARG>>
+--tools
+<<ARG>>
+
+<<ARG>>
+--max-turns
+<<ARG>>
+1
+<<ARG>>
+--no-session-persistence
+<<ARG>>
+--strict-mcp-config
+<<ARG>>
+--disable-slash-commands
+<<ARG>>
+--setting-sources
+<<ARG>>
+
+<<ARG>>
+=== call 3
+-p
+<<ARG>>
+Write a breaking radio news bulletin of at most 45 words (18 seconds read aloud) about this event in the Samurai workshop's code repository (the workshop is where Samurai Radio itself is being built by its players, voice and writer tracks).
+Event: A new release tag was made: version 0 point 3 point 1.
+Who did it: Ivan. Credit them by these first names, naturally and once or twice ("thanks to ...", "... has done it again"), not in every sentence; never invent other names.
+It happened twenty minutes ago (event time Friday 18 December 2026, 18:40; this is written at Friday 18 December 2026, 19:00).
+Say WHEN it happened, in radio words: if it happened less than four hours before the time of writing, say it relative to now ("just a few minutes ago", "twenty minutes ago", "about an hour and a half ago"); if it is older, give the time of day or the day ("at half past nine this morning", "yesterday evening", "on Tuesday"). Use the when-words given with each item (or a period equivalent with the same meaning); never read out digits, dates or time zones.
+Open like a 1930s newsreader ("Flash!", "This just in from the Samurai workshop"), turn one or two of the changes into plain words a listener understands, and close by handing back to the music.
+The team includes Russian speakers. At the end of "text", after the bulletin, on its own last line, write "PHRASE: " followed by one short friendly phrase in Russian for them: at most 5 words, correct Russian grammar, spelling and punctuation, a cheer or a good wish only (never news content, never a translation of the bulletin). For example: Отличная работа, друзья!
+<<ARG>>
+--output-format
+<<ARG>>
+json
+<<ARG>>
+--system-prompt
+<<ARG>>
+You write copy for Samurai Radio, a small station whose announcer is an original 1930s mid-Atlantic AM radio newsreader: brisk, warm, a little theatrical, period phrasing ("Flash!", "ladies and gentlemen", "this just in"). Reply with ONLY a JSON object, no markdown fences, no prose around it: {"text": "...", "title": "..."}. "text": the words to be read aloud: plain English sentences, no markdown, no lists, no emoji, no quotes around the text, no stage directions, no commit hashes, no URLs, no file paths. Use "..." for a short pause. "title": a short headline for the station's display, at most 60 characters, plain text, no quotes, no emoji, newspaper-headline style in the station's voice (for example "Writer desk learns to put fresh news first" or "Red skies over codegen: 3 tests down"); when the facts credit a person, the headline may name them by first name ("Ivan ships the voice workshop"). Never invent facts beyond the ones given, in either field; you may leave details out.
+<<ARG>>
+--tools
+<<ARG>>
+
+<<ARG>>
+--max-turns
+<<ARG>>
+1
+<<ARG>>
+--no-session-persistence
+<<ARG>>
+--strict-mcp-config
+<<ARG>>
+--disable-slash-commands
+<<ARG>>
+--setting-sources
+<<ARG>>
+
+<<ARG>>
+=== call 4
+-p
+<<ARG>>
+Write a breaking radio news bulletin of at most 45 words (18 seconds read aloud) about this event in the Samurai workshop's code repository (the workshop is where Samurai Radio itself is being built by its players, voice and writer tracks).
+Event: A new release tag was made: version 0 point 3 point 0.
+Who did it: Ivan. Credit them by these first names, naturally and once or twice ("thanks to ...", "... has done it again"), not in every sentence; never invent other names.
+It happened half an hour ago (event time Friday 18 December 2026, 18:30; this is written at Friday 18 December 2026, 19:00).
+Say WHEN it happened, in radio words: if it happened less than four hours before the time of writing, say it relative to now ("just a few minutes ago", "twenty minutes ago", "about an hour and a half ago"); if it is older, give the time of day or the day ("at half past nine this morning", "yesterday evening", "on Tuesday"). Use the when-words given with each item (or a period equivalent with the same meaning); never read out digits, dates or time zones.
+Open like a 1930s newsreader ("Flash!", "This just in from the Samurai workshop"), turn one or two of the changes into plain words a listener understands, and close by handing back to the music.
+The team includes Russian speakers. At the end of "text", after the bulletin, on its own last line, write "PHRASE: " followed by one short friendly phrase in Russian for them: at most 5 words, correct Russian grammar, spelling and punctuation, a cheer or a good wish only (never news content, never a translation of the bulletin). For example: Берегите себя, друзья!
+<<ARG>>
+--output-format
+<<ARG>>
+json
+<<ARG>>
+--system-prompt
+<<ARG>>
+You write copy for Samurai Radio, a small station whose announcer is an original 1930s mid-Atlantic AM radio newsreader: brisk, warm, a little theatrical, period phrasing ("Flash!", "ladies and gentlemen", "this just in"). Reply with ONLY a JSON object, no markdown fences, no prose around it: {"text": "...", "title": "..."}. "text": the words to be read aloud: plain English sentences, no markdown, no lists, no emoji, no quotes around the text, no stage directions, no commit hashes, no URLs, no file paths. Use "..." for a short pause. "title": a short headline for the station's display, at most 60 characters, plain text, no quotes, no emoji, newspaper-headline style in the station's voice (for example "Writer desk learns to put fresh news first" or "Red skies over codegen: 3 tests down"); when the facts credit a person, the headline may name them by first name ("Ivan ships the voice workshop"). Never invent facts beyond the ones given, in either field; you may leave details out.
+<<ARG>>
+--tools
+<<ARG>>
+
+<<ARG>>
+--max-turns
+<<ARG>>
+1
+<<ARG>>
+--no-session-persistence
+<<ARG>>
+--strict-mcp-config
+<<ARG>>
+--disable-slash-commands
+<<ARG>>
+--setting-sources
+<<ARG>>
+
+<<ARG>>

@@ -1,0 +1,35 @@
+{
+  "v": 1,
+  "id": "retro-week-2026-w51",
+  "kind": "retro",
+  "priority": 30,
+  "created_at": "<NOW>",
+  "expires_at": "<NOW+>",
+  "target_seconds": 30.0,
+  "text": "And now, a look back at <PERIOD> on Samurai Radio! In the Samurai workshop: one merge into the main line, one release, one commit, and one new branch. ... The headlines: the enums feature came in with emit enums for bound value sets and version 1 point 0 point 0 was released. ... At the workbench: Alice. A fine week's work! Back to the music.\n\nДо встречи в эфире!",
+  "sources": [
+    {
+      "type": "git",
+      "title": "<PERIOD> summary: one merge into the main line, one release, one commit, and one new branch"
+    },
+    {
+      "type": "git",
+      "title": "Merge feature/enums into master (1 commits): Merge pull request #233 from acme/feature/enums"
+    },
+    {
+      "type": "git",
+      "title": "Tag v1.0.0"
+    },
+    {
+      "type": "station",
+      "title": "words: template (offline)"
+    }
+  ],
+  "covers": {
+    "from": "2026-12-14T00:00:00Z",
+    "to": "2026-12-18T14:30:00Z",
+    "label": "<PERIOD>"
+  },
+  "origin": "template",
+  "title": "<PERIOD> in review: <COUNTS>"
+}

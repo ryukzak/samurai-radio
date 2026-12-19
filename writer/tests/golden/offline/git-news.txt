@@ -1,0 +1,91 @@
+{
+  "v": 1,
+  "id": "git-merge-4fee0d9fdc59910e",
+  "kind": "breaking",
+  "priority": 90,
+  "created_at": "<NOW>",
+  "expires_at": "2026-12-21T19:00:00Z",
+  "target_seconds": 18.0,
+  "text": "Flash! From the Samurai workshop ... The writer track was merged into the main line about three and a half hours ago, two commits in all. ... Among the changes: fresh news first, labelled fallback and label template words. ... Tip your hats to Ivan, folks. ... More news as it breaks. Now, back to the music!\n\nБерегите себя, друзья!",
+  "sources": [
+    {
+      "type": "git",
+      "title": "Merge track/writer into master (2 commits): Merge track/writer: fresh news first, labelled fallback"
+    },
+    {
+      "type": "station",
+      "title": "words: template (offline)"
+    }
+  ],
+  "origin": "template",
+  "title": "Writer track: Fresh news first, labelled fallback"
+}
+
+{
+  "v": 1,
+  "id": "git-merge-c1666a76faefaafe",
+  "kind": "breaking",
+  "priority": 90,
+  "created_at": "<NOW>",
+  "expires_at": "2026-12-21T19:00:00Z",
+  "target_seconds": 18.0,
+  "text": "Flash! From the Samurai workshop ... The voice track was merged into the main line about two and a half hours ago, one commit in all. ... Among the changes: the voice workshop opens its doors and an original announcer voice. ... Credit where it is due: Ivan. ... More news as it breaks. Now, back to the music!\n\nБерегите себя, друзья!",
+  "sources": [
+    {
+      "type": "git",
+      "title": "Merge track/voice into master (1 commits): Merge track/voice: the voice workshop opens its doors"
+    },
+    {
+      "type": "station",
+      "title": "words: template (offline)"
+    }
+  ],
+  "origin": "template",
+  "title": "Voice track: The voice workshop opens its doors"
+}
+
+{
+  "v": 1,
+  "id": "git-tag-ccd4b8b463bfc1e4",
+  "kind": "breaking",
+  "priority": 90,
+  "created_at": "<NOW>",
+  "expires_at": "2026-12-21T19:00:00Z",
+  "target_seconds": 18.0,
+  "text": "Flash! A new milestone was marked in the Samurai workshop half an hour ago: version 0 point 3 point 0. ... Our thanks to Ivan for that one. ... More news as it breaks. Now, back to the music!\n\nБерегите себя, друзья!",
+  "sources": [
+    {
+      "type": "git",
+      "title": "Tag v0.3.0"
+    },
+    {
+      "type": "station",
+      "title": "words: template (offline)"
+    }
+  ],
+  "origin": "template",
+  "title": "Ivan tags release v0.3.0"
+}
+
+{
+  "v": 1,
+  "id": "git-tag-ffa90dcf5237681d",
+  "kind": "breaking",
+  "priority": 90,
+  "created_at": "<NOW>",
+  "expires_at": "2026-12-21T19:00:00Z",
+  "target_seconds": 18.0,
+  "text": "Flash! A new milestone was marked in the Samurai workshop twenty minutes ago: version 0 point 3 point 1. ... That fine work comes from Ivan. ... More news as it breaks. Now, back to the music!\n\nОтличная работа, друзья!",
+  "sources": [
+    {
+      "type": "git",
+      "title": "Tag v0.3.1"
+    },
+    {
+      "type": "station",
+      "title": "words: template (offline)"
+    }
+  ],
+  "origin": "template",
+  "title": "Ivan tags release v0.3.1"
+}

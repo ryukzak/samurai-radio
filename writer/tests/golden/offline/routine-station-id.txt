@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "id": "routine-station-id-20261218-1930",
+  "kind": "routine",
+  "priority": 20,
+  "created_at": "<NOW>",
+  "expires_at": "2026-12-25T19:30:00Z",
+  "target_seconds": 6.0,
+  "text": "You are listening to Samurai Radio ... broadcasting from the Health Samurai workshop.",
+  "sources": [
+    {
+      "type": "station",
+      "title": "Station ident"
+    },
+    {
+      "type": "station",
+      "title": "words: template (offline)"
+    }
+  ],
+  "routine": "station_id",
+  "origin": "template",
+  "title": "You are tuned to Samurai Radio"
+}

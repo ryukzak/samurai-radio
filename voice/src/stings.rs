@@ -1,4 +1,5 @@
-//! Original station stings, synthesised sample by sample (a port of integration/lib_audio.sh):
+//! Original station stings, synthesised sample by sample (a port of the ffmpeg stings the old shell
+//! pipeline made; the library and one-off jingles now use these too, see `library`):
 //! - chime: an ascending D-major vibraphone arpeggio (D4 F#4 A4 D5, 180 ms apart, 1.74 s);
 //! - flash: a 1 kHz telegraph "flash" (three dots, a pause, then dots again, 1.6 s);
 //! - a 0.35 s gap between a sting and the voice.
@@ -215,7 +216,7 @@ mod tests {
         20.0 * x.log10()
     }
 
-    /// Peak and RMS match the ffmpeg originals from integration/lib_audio.sh, measured with
+    /// Peak and RMS match the ffmpeg originals of the old shell pipeline, measured with
     /// `ffmpeg -af astats` at 44.1 kHz: chime -18.36 / -31.24 dB, flash -27.18 / -34.77 dB.
     /// ffmpeg evaluates `volume=exp(-3.2*t)` once per audio frame (a stepped decay), which makes
     /// its chime about 0.3 dB louder in RMS than this smooth decay; 0.5 dB tolerance.

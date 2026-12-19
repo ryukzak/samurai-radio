@@ -26,7 +26,7 @@ fn renders_station_id_fixture_with_the_real_model() {
             "--out-dir",
             out.to_str().unwrap(),
         ])
-        .env("RADIO_HOME", &home) // no config/voice.toml -> defaults
+        .env("RADIO_HOME", &home) // no config.toml -> defaults
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&r.stderr);

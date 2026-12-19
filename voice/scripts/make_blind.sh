@@ -53,10 +53,4 @@ pad "$raw_src" "$OUT/take_${L}_unprocessed.wav.tmp" "$lead" -ar 44100 -ac 1
 mv "$OUT/take_${L}_unprocessed.wav.tmp" "$OUT/take_${L}_unprocessed.wav"
 echo "take_${L}_unprocessed.wav,$(basename "$raw_src"),none (44.1 kHz resample only),$lead,$TOTAL" >> "$OUT/.key.csv"
 
-# Record which take the current reference clip (used by spike-s5 / demo-v1-radio) came from.
-if [ -f spike/ref/announcer.wav ]; then
-  for t in spike/takes/*.wav; do
-    cmp -s "$t" spike/ref/announcer.wav && echo "announcer_ref,$(basename "$t"),spike/ref/announcer.wav (clone reference),," >> "$OUT/.key.csv"
-  done
-fi
 ls "$OUT"

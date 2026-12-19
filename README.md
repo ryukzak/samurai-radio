@@ -5,7 +5,7 @@
 > Turn it up. Stay tuned.
 
 Built in one day at the [Health Samurai Hackathon 2026](https://www.health-samurai.io/hackathon) by one
-developer directing a team of Claude Code agents. The story is in [docs/HISTORY.md](docs/HISTORY.md).
+developer directing a team of Claude Code agents. The story is in [docs/HISTORY.md](docs/HISTORY.md); what comes next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 A local radio station for your Mac. Music plays most of the time; between tracks, short news
 jingles are read by an original 1930s mid-Atlantic AM-radio announcer, with an old-time radio sound.
@@ -31,6 +31,13 @@ layout):
 
 The station is manual first: nothing airs unless you play or schedule it. The automatic station,
 where news airs by itself, comes once the manual flow sounds right. See [docs/ABOUT.md](docs/ABOUT.md).
+
+## Live station
+
+`make station` is `make radio` that stays on air: it watches `master`, and when a merge lands it builds
+the new version in the background while the music plays, then restarts the player with a short pause. On
+the way back it airs the news about what was just merged. See
+[integration/README.md](integration/README.md#live-station-g3-make-station).
 
 ## How it fits together
 

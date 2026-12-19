@@ -1,4 +1,4 @@
-.PHONY: validate ci install uninstall build-release demo-install
+.PHONY: validate ci install uninstall build-release demo-install radio station demo-g3 demo-e2e demo-r0
 validate:
 	python3 contracts/validate.py
 
@@ -6,8 +6,23 @@ validate:
 radio:  ## THE station: one TUI; starts background workers, stops them on quit (VOICE=B|D)
 	@integration/radio.sh
 
-compare-voice:  ## A/B: V1 pipeline vs V2 with your TUI voice settings (LINE="..." SILENT=1)
-	@integration/compare_voice.sh
+station:  ## the live station: make radio that stays on air; a merge to master rebuilds and restarts the player (G3)
+	@integration/station.sh
+
+demo-g3:  ## G3 demo: the station supervisor against a throwaway repo and fake binaries (silent, ~15 s)
+	@SILENT=1 integration/tests/g3_test.sh
+
+demo-e2e:  ## E2E: a merge into master becomes news on the air (real station.sh, player, writer; stub voice, REAL=1 real voice; silent, ~1 min)
+	@SILENT=1 integration/tests/e2e_merge_news.sh
+
+demo-r0:  ## R0/R1 safety net: player air-test golden + screen snapshots, writer prompt/offline goldens, the de-flaked tests, g3 + e2e (silent, offline, ~3 min)
+	@echo "== player: headless air-test golden, TUI snapshots 80x24 + 170x60, pty tests (readiness waits)"
+	@cd player && cargo test --locked -q --test golden_air --test e2e_restart_pty --test mouse_pty
+	@cd player && cargo test --locked -q --lib screen_snapshots
+	@echo "== writer: golden prompts + offline scripts per generator, the de-flaked tests"
+	@cd writer && cargo test --locked -q --test golden --test cal --test config_weather --test sources --test llm --test llm_phrase --test watch
+	@echo "== integration: g3 + e2e"
+	@ci/run.sh integration
 
 jingle:  ## list jingles; NAME=<name>|all plays one; TEXT="..." speaks any text (VOICE=B|D SILENT=1 FRESH=1)
 	@if [ -n "$(TEXT)" ]; then integration/jingle.sh --text "$(TEXT)" --sting $${STING:-chime}; else integration/jingle.sh $(NAME); fi
@@ -21,7 +36,8 @@ demo-%:
 	done; echo "no demo-$* target yet"; exit 1
 
 # CI, locally: the same checks as .github/workflows/ci.yml (fmt, clippy -D warnings, build, test,
-# cargo-deny per crate; contracts; shellcheck; actionlint; publishing hygiene; gitleaks).
+# cargo-deny per crate; integration g3 + e2e; contracts; shellcheck; actionlint; publishing hygiene;
+# gitleaks).
 # Prints PASS/FAIL/SKIP per check; missing tools SKIP (STRICT=1 fails instead). Logs: .ci-logs/
 ci:  ## run every CI check locally before pushing
 	@ci/run.sh all
@@ -29,7 +45,7 @@ ci:  ## run every CI check locally before pushing
 demo-ci:  ## CI milestone demo: the full local CI run (same as make ci)
 	@ci/run.sh all
 
-ci-%:  ## one part: ci-player|ci-writer|ci-voice|ci-contracts|ci-shell|ci-actions|ci-hygiene|ci-secrets
+ci-%:  ## one part: ci-player|ci-writer|ci-voice|ci-integration|ci-contracts|ci-shell|ci-actions|ci-hygiene|ci-secrets
 	@ci/run.sh $*
 
 # Install (also what the Homebrew formula runs): the three crates --release, the `samurai-radio`
@@ -51,14 +67,13 @@ build-release:  ## cargo build --locked --release for player, writer, voice
 	done
 
 install: build-release  ## install samurai-radio into PREFIX (bin/, libexec/samurai-radio/, share/samurai-radio/)
-	install -d "$(I_BIN)" "$(I_LIBEXEC)" "$(I_SHARE)/lib" "$(I_SHARE)/jingles" "$(I_SHARE)/ref"
+	install -d "$(I_BIN)" "$(I_LIBEXEC)" "$(I_SHARE)/jingles" "$(I_SHARE)/ref"
 	@for c in player writer voice; do \
 	  t="$${CARGO_TARGET_DIR:-$$c/target}"; case $$t in /*) ;; *) [ -n "$$CARGO_TARGET_DIR" ] && t="$$c/$$t";; esac; \
 	  echo "install radio-$$c"; install -m 755 "$$t/release/radio-$$c" "$(I_LIBEXEC)/radio-$$c" || exit 1; \
 	done
 	sed 's/@VERSION@/$(VERSION)/' packaging/samurai-radio.sh > "$(I_BIN)/samurai-radio.tmp"
 	chmod 755 "$(I_BIN)/samurai-radio.tmp" && mv "$(I_BIN)/samurai-radio.tmp" "$(I_BIN)/samurai-radio"
-	install -m 644 packaging/station.sh "$(I_SHARE)/lib/station.sh"
 	install -m 644 integration/jingles/*.txt "$(I_SHARE)/jingles/"
 	install -m 644 voice/ref/station-*.wav voice/ref/station-*.txt voice/ref/README.md "$(I_SHARE)/ref/"
 	@echo "installed samurai-radio $(VERSION) into $(DESTDIR)$(PREFIX). Next: samurai-radio doctor"

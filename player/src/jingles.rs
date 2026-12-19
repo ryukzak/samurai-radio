@@ -21,11 +21,14 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::kind::{Kind, KindInfo};
 use crate::segments::{self, Ready, SEGMENT_SUFFIX};
 
 pub const SCRIPT_SUFFIX: &str = ".script.json";
-/// The kinds a script may have (script v1).
-pub const KINDS: [&str; 4] = ["breaking", "roundup", "aside", "station_id"];
+/// The kinds a hand-written script may have (the write dialog's order).
+pub const KINDS: [&str; 4] = crate::kind::WRITE_KINDS;
+/// Older kinds still accepted from callers (script v1 keeps them valid).
+const LEGACY_KINDS: [&str; 3] = ["roundup", "aside", "station_id"];
 /// A hand-written script expires this long after it is written.
 pub const HAND_WRITTEN_DAYS: i64 = 7;
 /// script v1 allows this much text.
@@ -38,6 +41,7 @@ pub struct Dirs {
     pub segments: PathBuf,
     pub library: PathBuf,
     pub state: PathBuf,
+    pub aired: PathBuf,
 }
 
 impl Dirs {
@@ -47,6 +51,7 @@ impl Dirs {
             segments: home.join("segments"),
             library: home.join("segments").join("library"),
             state: home.join("state"),
+            aired: home.join("aired"),
         }
     }
 
@@ -72,10 +77,29 @@ pub struct Jingle {
     pub origin: Origin,
     /// The script id (scripts) or the segment id.
     pub id: String,
+    /// The `kind` value in its file.
     pub kind: String,
+    /// The kind with routine / covers / event (legacy values mapped).
+    pub info: KindInfo,
+    /// Written by hand in the studio (the writer cannot regenerate it).
+    pub hand: bool,
+    /// The script's sources (empty for segments).
+    pub sources: Vec<Value>,
     pub title: String,
     pub text: String,
+    /// When it was written: the script's `created_at`, else the
+    /// segment's, else its file's mtime (a guess, `created_guessed`).
     pub created: Option<DateTime<Utc>>,
+    /// The script's priority (higher is voiced and aired first); 0 for
+    /// segments and the library.
+    pub priority: u64,
+    /// When the script expires (the voice skips it after that).
+    pub expires: Option<DateTime<Utc>>,
+    pub created_guessed: bool,
+    /// When it was voiced: the segment's `voiced_at`, else its file's
+    /// mtime (a guess, `voiced_guessed`). None until voiced.
+    pub voiced_at: Option<DateTime<Utc>>,
+    pub voiced_guessed: bool,
     pub script: Option<PathBuf>,
     pub segment_json: Option<PathBuf>,
     /// Ready to air (its audio is there).
@@ -112,12 +136,23 @@ impl Jingle {
 #[derive(Deserialize)]
 struct ScriptFile {
     id: String,
-    kind: String,
     #[serde(default)]
     created_at: Option<String>,
+    #[serde(default)]
+    priority: u64,
+    #[serde(default)]
+    expires_at: Option<String>,
     text: String,
     #[serde(default)]
     sources: Vec<Value>,
+}
+
+/// Written by hand: a `station` source titled "written by hand".
+fn is_hand(id: &str, sources: &[Value]) -> bool {
+    id.starts_with("hand-")
+        || sources
+            .iter()
+            .any(|s| s["type"] == "station" && s["title"] == "written by hand")
 }
 
 fn files(dir: &Path, suffix: &str) -> Vec<PathBuf> {
@@ -134,6 +169,24 @@ fn files(dir: &Path, suffix: &str) -> Vec<PathBuf> {
         .collect();
     paths.sort();
     paths
+}
+
+/// A file's modification time.
+fn file_time(path: &Path) -> Option<DateTime<Utc>> {
+    let t = std::fs::metadata(path).ok()?.modified().ok()?;
+    Some(DateTime::<Utc>::from(t))
+}
+
+/// When a ready segment was voiced, and whether that is a guess: its
+/// `voiced_at`, else the mtime of its JSON file.
+fn voiced_time(json: Option<&Path>, ready: Option<&Ready>) -> (Option<DateTime<Utc>>, bool) {
+    let Some(ready) = ready else {
+        return (None, false);
+    };
+    match parse_time(ready.segment.voiced_at.as_deref()) {
+        Some(t) => (Some(t), false),
+        None => (json.and_then(file_time), true),
+    }
 }
 
 fn parse_time(s: Option<&str>) -> Option<DateTime<Utc>> {
@@ -183,25 +236,38 @@ pub fn list(dirs: &Dirs) -> Vec<Jingle> {
     let mut out = vec![];
     let mut scripted = std::collections::HashSet::new();
     for path in files(&dirs.scripts, SCRIPT_SUFFIX) {
-        let Some(s) = std::fs::read(&path)
+        let Some(v) = std::fs::read(&path)
             .ok()
-            .and_then(|b| serde_json::from_slice::<ScriptFile>(&b).ok())
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         else {
             continue;
         };
+        let Ok(s) = serde_json::from_value::<ScriptFile>(v.clone()) else {
+            continue;
+        };
+        let info = KindInfo::from_json(&v);
         scripted.insert(s.id.clone());
         let (segment_json, ready) = match by_script.get(&s.id) {
             Some((p, r)) => (Some(p.clone()), r.clone()),
             None => (None, None),
         };
+        let (voiced_at, voiced_guessed) = voiced_time(segment_json.as_deref(), ready.as_ref());
         out.push(Jingle {
             key: format!("script:{}", s.id),
             origin: Origin::Script,
             title: title_of(&s.id, &s.sources),
+            hand: is_hand(&s.id, &s.sources),
+            kind: info.raw.clone(),
+            info,
+            sources: s.sources,
             id: s.id,
-            kind: s.kind,
             text: s.text,
             created: parse_time(s.created_at.as_deref()),
+            priority: s.priority,
+            expires: parse_time(s.expires_at.as_deref()),
+            created_guessed: false,
+            voiced_at,
+            voiced_guessed,
             script: Some(path),
             segment_json,
             ready,
@@ -214,15 +280,27 @@ pub fn list(dirs: &Dirs) -> Vec<Jingle> {
             continue;
         }
         let id = v["id"].as_str().unwrap_or_default().to_string();
+        let ready = segments::read_segment(&path).ok().flatten();
+        let (voiced_at, voiced_guessed) = voiced_time(Some(&path), ready.as_ref());
+        // Its created_at, else (older segments) when its file was written.
+        let created = parse_time(v["created_at"].as_str());
         out.push(Jingle {
             key: format!("seg:{id}"),
             origin: Origin::Segment,
             title: id.clone(),
-            kind: v["kind"].as_str().unwrap_or("aside").to_string(),
+            kind: v["kind"].as_str().unwrap_or("news").to_string(),
+            info: KindInfo::from_json(&v),
+            hand: false,
+            sources: vec![],
             text: v["transcript"].as_str().unwrap_or_default().to_string(),
-            created: None,
+            priority: 0,
+            expires: None,
+            created_guessed: created.is_none(),
+            created: created.or_else(|| file_time(&path)),
+            voiced_at,
+            voiced_guessed,
             script: None,
-            ready: segments::read_segment(&path).ok().flatten(),
+            ready,
             segment_json: Some(path),
             id,
         });
@@ -237,8 +315,16 @@ pub fn list(dirs: &Dirs) -> Vec<Jingle> {
             origin: Origin::Library,
             title: library_title(&id),
             kind: ready.segment.kind.clone(),
+            info: ready.segment.info(),
+            hand: false,
+            sources: vec![],
             text: ready.segment.transcript.clone(),
             created: None,
+            priority: 0,
+            expires: None,
+            created_guessed: false,
+            voiced_at: None,
+            voiced_guessed: false,
             script: None,
             segment_json: Some(path),
             ready: Some(ready),
@@ -260,12 +346,14 @@ pub fn target_seconds(text: &str) -> f64 {
     (words / 2.5).round().clamp(3., 180.)
 }
 
+/// The contract's typical priority for a kind.
 fn priority_of(kind: &str) -> u32 {
-    match kind {
-        "breaking" => 80,
-        "roundup" => 50,
-        "aside" => 30,
-        _ => 10,
+    match Kind::parse(kind) {
+        Kind::Breaking => 90,
+        Kind::News => 50,
+        Kind::Retro => 30,
+        Kind::Routine => 20,
+        Kind::Other => 10,
     }
 }
 
@@ -287,7 +375,10 @@ pub fn write_script(
     text: &str,
     now: DateTime<Utc>,
 ) -> Result<(String, PathBuf)> {
-    ensure!(KINDS.contains(&kind), "unknown kind `{kind}`");
+    ensure!(
+        KINDS.contains(&kind) || LEGACY_KINDS.contains(&kind),
+        "unknown kind `{kind}`"
+    );
     let text = check_text(text)?;
     let mut id = format!("hand-{}", now.format("%Y%m%d-%H%M%S"));
     let mut n = 1;
@@ -355,13 +446,77 @@ fn audio_of(segment_json: &Path) -> Option<PathBuf> {
         .then(|| segment_json.parent().unwrap_or(Path::new(".")).join(audio))
 }
 
-/// Moves a segment and its audio to `state/replaced/<stamp>/`.
-fn move_aside(dirs: &Dirs, segment_json: &Path) -> Result<PathBuf> {
+/// A fresh `state/replaced/<stamp>/`, stamped in local time like the LOG.
+fn replaced_dir(dirs: &Dirs) -> Result<PathBuf> {
     let to = dirs
         .state
         .join("replaced")
-        .join(Utc::now().format("%Y%m%d-%H%M%S%.3f").to_string());
+        .join(chrono::Local::now().format("%Y%m%d-%H%M%S%.3f").to_string());
     std::fs::create_dir_all(&to)?;
+    Ok(to)
+}
+
+/// A regenerated script replaces this one's text (and its kind details:
+/// kind, routine, covers, event, sources), keeping its id so the
+/// schedule still points at it. The old script is copied to
+/// `state/replaced/<stamp>/` and its voice (if any) moved there: it is
+/// text only again.
+pub fn replace_text(dirs: &Dirs, jingle: &Jingle, new_script: &Path) -> Result<Edited> {
+    let Some(path) = &jingle.script else {
+        bail!("{} has no script", jingle.id);
+    };
+    let new: Value = serde_json::from_slice(
+        &std::fs::read(new_script)
+            .with_context(|| format!("cannot read {}", new_script.display()))?,
+    )
+    .context("the writer's script is not JSON")?;
+    let text = check_text(new["text"].as_str().unwrap_or_default())?;
+    let mut script: Value = serde_json::from_slice(
+        &std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?,
+    )
+    .context("not a script")?;
+    let aside = replaced_dir(dirs)?;
+    std::fs::copy(path, aside.join(path.file_name().context("a file name")?))
+        .context("cannot keep the old script")?;
+    script["text"] = json!(text);
+    script["target_seconds"] = json!(target_seconds(&text));
+    for k in [
+        "kind",
+        "priority",
+        "routine",
+        "covers",
+        "event",
+        "sources",
+        "created_at",
+    ] {
+        match new.get(k) {
+            Some(v) => script[k] = v.clone(),
+            None if ["routine", "covers", "event"].contains(&k) => {
+                if let Some(o) = script.as_object_mut() {
+                    o.remove(k);
+                }
+            }
+            None => {}
+        }
+    }
+    write_json(path, &script)?;
+    if let Some(seg) = &jingle.segment_json {
+        move_aside_into(&aside, seg)?;
+    }
+    Ok(Edited {
+        moved_aside: Some(aside),
+    })
+}
+
+/// Moves a segment and its audio to `state/replaced/<stamp>/`.
+pub fn move_aside(dirs: &Dirs, segment_json: &Path) -> Result<PathBuf> {
+    let to = replaced_dir(dirs)?;
+    move_aside_into(&to, segment_json)?;
+    Ok(to)
+}
+
+/// Moves a segment and its audio into `to`.
+fn move_aside_into(to: &Path, segment_json: &Path) -> Result<()> {
     let audio = audio_of(segment_json);
     for file in std::iter::once(segment_json.to_path_buf()).chain(audio) {
         if file.exists() {
@@ -370,7 +525,7 @@ fn move_aside(dirs: &Dirs, segment_json: &Path) -> Result<PathBuf> {
                 .with_context(|| format!("cannot move {} aside", file.display()))?;
         }
     }
-    Ok(to)
+    Ok(())
 }
 
 /// Deletes a script and its segment (JSON and audio). Library items
@@ -420,6 +575,59 @@ pub(crate) mod tests {
         )
         .unwrap();
         (home, dirs)
+    }
+
+    #[test]
+    fn written_and_voiced_times_with_the_mtime_fallback() {
+        let (home, dirs) = seed("times");
+        let now = Utc::now();
+        // A script: its created_at (exact); text only, so not voiced.
+        let (id, _) =
+            write_script(&dirs, "aside", "Hello there.", now - TimeDelta::minutes(25)).unwrap();
+        let j = find(&dirs, &format!("script:{id}")).unwrap();
+        let created = j.created.unwrap();
+        assert!(!j.created_guessed);
+        assert!((now - created - TimeDelta::minutes(25)).num_seconds().abs() <= 1);
+        assert_eq!((j.voiced_at, j.voiced_guessed), (None, false));
+        // Voiced by an older voice (no voiced_at): the segment file's
+        // mtime, a guess.
+        voice(&dirs, &id);
+        let j = find(&dirs, &format!("script:{id}")).unwrap();
+        assert!(j.voiced_guessed);
+        assert!((Utc::now() - j.voiced_at.unwrap()).num_seconds() < 60);
+        // A segment with no script and no created_at: its mtime, a guess.
+        std::fs::copy(
+            fixtures().join("fx-002-roundup.segment.json"),
+            dirs.segments.join("fx-002-roundup.segment.json"),
+        )
+        .unwrap();
+        std::fs::copy(
+            fixtures().join("fx-002-roundup.m4a"),
+            dirs.segments.join("fx-002-roundup.m4a"),
+        )
+        .unwrap();
+        let j = find(&dirs, "seg:fx-002-roundup").unwrap();
+        assert!(j.created_guessed && j.created.is_some());
+        assert!(j.voiced_guessed && j.voiced_at.is_some());
+        // The desk fixture: both fields, exact.
+        let pending = fixtures().join("../pending/segments");
+        for f in ["fx-011-desk-v2.segment.json", "fx-011-desk-v2.m4a"] {
+            std::fs::copy(pending.join(f), dirs.segments.join(f)).unwrap();
+        }
+        let j = find(&dirs, "seg:fx-011-desk-v2").unwrap();
+        let at = |s: &str| parse_time(Some(s));
+        assert_eq!(
+            (j.created, j.created_guessed),
+            (at("2026-12-18T14:41:30Z"), false)
+        );
+        assert_eq!(
+            (j.voiced_at, j.voiced_guessed),
+            (at("2026-12-18T14:42:05Z"), false)
+        );
+        // The library has no times.
+        let lib = find(&dirs, "lib:lib-station-id-B").unwrap();
+        assert_eq!((lib.created, lib.voiced_at), (None, None));
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     pub(crate) fn voice(dirs: &Dirs, script_id: &str) {

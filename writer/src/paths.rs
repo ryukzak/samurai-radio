@@ -11,7 +11,9 @@ pub fn default_radio_home() -> PathBuf {
     PathBuf::from(home).join(".samurai-radio")
 }
 
-pub fn config_path(home: &Path) -> PathBuf {
+/// The old top-level `$RADIO_HOME/writer.toml` (collectors). Read once by the config.toml
+/// migration ([`crate::cfgfile`]) and never again: everything reads `$RADIO_HOME/config.toml`.
+pub fn old_writer_toml(home: &Path) -> PathBuf {
     home.join("writer.toml")
 }
 

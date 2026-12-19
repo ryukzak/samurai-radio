@@ -108,6 +108,25 @@ pub struct Script {
     pub routine: Option<Routine>,
     #[serde(default)]
     pub covers: Option<Covers>,
+    /// Writer-desk fields (contract v1, optional). The voice never interprets them: it copies
+    /// them unchanged into the segment.
+    #[serde(flatten)]
+    pub desk: Desk,
+}
+
+/// Optional writer-desk fields that pass through script -> segment untouched.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Desk {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub air_hint: Option<serde_json::Value>,
 }
 
 /// Ids become file names, so they must match the contract pattern `^[A-Za-z0-9._-]{1,120}$`
@@ -188,6 +207,12 @@ pub struct Segment {
     pub kind: Kind,
     pub priority: u8,
     pub expires_at: String,
+    /// When the jingle text was generated: the script's created_at, copied as is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    /// When the voice finished rendering the audio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voiced_at: Option<String>,
     pub audio: String,
     pub duration_seconds: f64,
     pub loudness_lufs: f64,
@@ -198,6 +223,8 @@ pub struct Segment {
     pub routine: Option<Routine>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub covers: Option<Covers>,
+    #[serde(flatten)]
+    pub desk: Desk,
 }
 
 pub fn segment_path(dir: &Path, id: &str) -> PathBuf {
@@ -208,14 +235,11 @@ pub fn audio_name(id: &str) -> String {
     format!("{id}.wav")
 }
 
-/// Write JSON via `<path>.tmp` + rename.
+/// Write pretty JSON atomically (a per-process tmp name + rename, see `fsutil`).
 pub fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<()> {
-    let tmp = crate::audio::tmp_path(path);
     let mut text = serde_json::to_string_pretty(value)?;
     text.push('\n');
-    std::fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
-    std::fs::rename(&tmp, path).with_context(|| format!("renaming {}", tmp.display()))?;
-    Ok(())
+    crate::fsutil::write_atomic(path, text.as_bytes())
 }
 
 /// What the worker should do with the scripts folder right now.
@@ -231,13 +255,18 @@ pub struct Plan {
     pub invalid: Vec<(PathBuf, String)>,
 }
 
-/// Render order: priority (highest first), then the oldest script, then id.
+/// Render order: priority (highest first), then the oldest script, then the file written first
+/// (one batch of merge news shares created_at; the writer writes the oldest merge first, AIR-6),
+/// then id.
 pub fn sort_queue(q: &mut [(PathBuf, Script)]) {
-    q.sort_by(|(_, a), (_, b)| {
-        b.priority
-            .cmp(&a.priority)
-            .then(a.created().cmp(&b.created()))
-            .then(a.id.cmp(&b.id))
+    let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    q.sort_by_cached_key(|(p, s)| {
+        (
+            std::cmp::Reverse(s.priority),
+            s.created(),
+            mtime(p),
+            s.id.clone(),
+        )
     });
 }
 
@@ -416,6 +445,30 @@ mod tests {
         assert_eq!(ids, ["c", "a", "b"]);
     }
 
+    /// AIR-6: a batch with one created_at renders in the order the files were written.
+    #[test]
+    fn same_age_renders_in_file_order() {
+        let h = temp_home("file-order");
+        let base =
+            std::fs::read_to_string(fixtures().join("scripts/fx-003-station-id.script.json"))
+                .unwrap();
+        let t0 = std::time::SystemTime::now();
+        let mk = |id: &str, secs: u64| {
+            let path = h.join(format!("{id}.script.json"));
+            std::fs::write(&path, base.replace("fx-003-station-id", id)).unwrap();
+            let f = std::fs::File::options().write(true).open(&path).unwrap();
+            f.set_modified(t0 + std::time::Duration::from_secs(secs))
+                .unwrap();
+            let j = std::fs::read_to_string(&path).unwrap();
+            (path, Script::parse(&j).unwrap())
+        };
+        let mut q = vec![mk("a-newest", 3), mk("z-oldest", 1), mk("m-middle", 2)];
+        sort_queue(&mut q);
+        let ids: Vec<&str> = q.iter().map(|(_, s)| s.id.as_str()).collect();
+        assert_eq!(ids, ["z-oldest", "m-middle", "a-newest"]);
+        std::fs::remove_dir_all(&h).unwrap();
+    }
+
     #[test]
     fn segment_serializes_effect_only_when_set() {
         let mut s = Segment {
@@ -425,6 +478,8 @@ mod tests {
             kind: Kind::StationId,
             priority: 10,
             expires_at: "2030-01-01T00:00:00Z".into(),
+            created_at: None,
+            voiced_at: None,
             audio: "x.wav".into(),
             duration_seconds: 1.5,
             loudness_lufs: -16.0,
@@ -432,8 +487,20 @@ mod tests {
             effect: Some("am_1930s".into()),
             routine: None,
             covers: None,
+            desk: Desk::default(),
         };
         let j = serde_json::to_value(&s).unwrap();
+        for k in [
+            "created_at",
+            "voiced_at",
+            "title",
+            "draft",
+            "origin",
+            "replaces",
+            "air_hint",
+        ] {
+            assert!(j.get(k).is_none(), "{k} must be absent when unset");
+        }
         assert_eq!(j["effect"], "am_1930s");
         assert_eq!(j["kind"], "station_id");
         s.effect = None;

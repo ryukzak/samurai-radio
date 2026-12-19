@@ -1,7 +1,7 @@
 # Samurai Radio, track 1: the player.
 CARGO ?= cargo
 
-.PHONY: build test demo-p1 demo-p1-headless demo-p2 demo-p2-headless demo-p3 demo-p3-headless demo-p3b demo-p3b-headless demo-p3c demo-p3c-headless
+.PHONY: build test demo-r6 demo-r7 demo-r8 demo-r9 demo-roll demo-pfx demo-pfx-headless demo-p2-headless demo-p3-headless demo-p3b-headless demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
 
 build:
 	$(CARGO) build --release
@@ -15,40 +15,94 @@ build:
 test:
 	$(CARGO) test
 
-# The TUI: plays the newest music-for-programming episode out loud.
-# space = play/pause, q = quit.
-demo-p1:
-	$(CARGO) run --release --quiet -- --fresh
+# R6 player layering (refactor, no behaviour change): the module graph has no
+# cycles but restart<->station, only the event loop uses crate::tui, screens read
+# no files; then the R0 safety net: the air-test golden and the 80x24 / 170x60
+# screen snapshots, byte-identical. Silent, offline (~1 min).
+demo-r6:
+	@echo "== layering: module cycles, who uses crate::tui, screens read no files"
+	@$(CARGO) test --locked -q --test layering -- --nocapture --test-threads=1 2>&1 | grep -oE "(cycle|crate::tui|views|test result).*"
+	@echo "== R0 net: headless air-test golden + TUI snapshots (unchanged)"
+	@$(CARGO) test --locked -q --test golden_air 2>&1 | grep "test result"
+	@$(CARGO) test --locked -q --lib screen_snapshots 2>&1 | grep "test result"
+	@git diff --quiet master -- tests/golden tests/snapshots && echo "goldens and snapshots: byte-identical to master"
 
-# 10 s silent stream check against the newest real MFP episode: JSON lines,
-# exit 0 only if the position advanced.
-demo-p1-headless:
-	$(CARGO) run --release --quiet -- --headless --seconds 10 --ao null
+# R7 player studio split (refactor, no behaviour change): studio.rs becomes
+# studio/{actions,keys,menu,editor,gen}.rs, one function per Action and a
+# key-to-action table. Runs the direct Studio::act and Studio::key tests (the
+# stand-in writer and voice, no mpv), then the R0 net: the headless air-test
+# golden and the 80x24 / 170x60 screen snapshots, byte-identical. Silent,
+# offline (~1 min).
+demo-r7:
+	@echo "== studio files (lines)"
+	@wc -l src/studio.rs src/studio/*.rs
+	@echo "== Studio::act, one test per Action; Studio::key, the key table"
+	@$(CARGO) test --locked -q --lib studio::tests -- --test-threads=4 2>&1 | grep "test result"
+	@echo "== the studio end to end (real binary, stand-in writer and voice)"
+	@$(CARGO) test --locked -q --test studio 2>&1 | grep "test result"
+	@echo "== R0 net: headless air-test golden + TUI snapshots (unchanged)"
+	@$(CARGO) test --locked -q --test golden_air 2>&1 | grep "test result"
+	@$(CARGO) test --locked -q --lib screen_snapshots 2>&1 | grep "test result"
+	@git diff --quiet master -- tests/golden tests/snapshots && echo "goldens and snapshots: byte-identical to master"
 
-# The TUI, out loud, resuming where you left off (state/player.json).
-# ←/→ -30s/+30s, n/p next/previous episode, +/- volume, l or tab list,
-# ↑/↓ enter pick an episode, space play/pause, q quit (saves the spot).
-demo-p2:
-	$(CARGO) run --release --quiet --
+# R8 player views and input (refactor, no behaviour change): draw_studio,
+# draw_dialogs and timeline::plan split into small functions in
+# studio_view/{studio_panel,dialogs}.rs and timeline/plan.rs; ui.rs keys and
+# clicks in ui/{keys,click}.rs (one handler per dialog and per target, a
+# screen-key table); the tests in tests.rs files; the UI reads an injected
+# Clock. Shows the files, the screens pinned at 00:30, noon, 21:00 and ten
+# days ago (the same), the layering guard, then the R0 net: the headless
+# air-test golden and the 80x24 / 170x60 snapshots, byte-identical. Silent,
+# offline (~1 min).
+demo-r8:
+	@echo "== files (lines)"
+	@wc -l src/ui.rs src/ui/*.rs src/studio_view.rs src/studio_view/*.rs src/timeline.rs src/timeline/*.rs src/clock.rs
+	@echo "== the screens on a pinned clock (midnight-proof)"
+	@$(CARGO) test --locked -q --lib snapshots_do_not_depend_on_the_wall_clock -- --nocapture 2>&1 | grep -E "pinned|test result"
+	@echo "== ui event tests (keys, clicks, drags, dialogs) and the timeline plan"
+	@$(CARGO) test --locked -q --lib ui::tests 2>&1 | grep "test result"
+	@$(CARGO) test --locked -q --lib timeline::tests 2>&1 | grep "test result"
+	@echo "== layering: module cycles, who uses crate::tui, views (submodules included)"
+	@$(CARGO) test --locked -q --test layering -- --nocapture --test-threads=1 2>&1 | grep -oE "(cycle|crate::tui|views|test result).*"
+	@echo "== R0 net: headless air-test golden + TUI snapshots (unchanged)"
+	@$(CARGO) test --locked -q --test golden_air 2>&1 | grep "test result"
+	@$(CARGO) test --locked -q --lib screen_snapshots 2>&1 | grep "test result"
+	@git diff --quiet master -- tests/golden tests/snapshots && echo "goldens and snapshots: byte-identical to master"
+
+# R9 player airing state machine (refactor, no behaviour change): the Air
+# phases carry the airing's data (How, the schedule row, merge news), End says
+# how a segment ended, Break holds the next episode between tracks; tick() and
+# finish() are small functions in src/station/airing.rs. Runs the airing trace
+# (every airing path step by step, recorded before the refactor and never
+# changed since), the station and history-file tests, the airing integration
+# tests (real mpv, silent), then the R0 net: the headless air-test golden and
+# the 80x24 / 170x60 snapshots, byte-identical. Silent, offline (~2 min).
+demo-r9:
+	@echo "== files (lines)"
+	@wc -l src/station.rs src/station/*.rs
+	@echo "== the airing trace: written before the refactor, unchanged since (commits that touched it)"
+	@git log --oneline -- tests/golden/station-trace.txt
+	@grep -c "^-- " tests/golden/station-trace.txt | sed 's/^/steps: /'
+	@grep "^== " tests/golden/station-trace.txt
+	@$(CARGO) test --locked -q --lib station::trace 2>&1 | grep "test result"
+	@echo "== station tests (air now, scheduled, after track, break-in with pause/seek/skip, merge news, restart, hotfix) + old history files"
+	@$(CARGO) test --locked -q --lib station:: 2>&1 | grep "test result"
+	@echo "== airing with real mpv (silent)"
+	@$(CARGO) test --locked -q --test airing --test break_in 2>&1 | grep "test result"
+	@echo "== R0 net: headless air-test golden + TUI snapshots (unchanged)"
+	@$(CARGO) test --locked -q --test golden_air 2>&1 | grep "test result"
+	@$(CARGO) test --locked -q --lib screen_snapshots 2>&1 | grep "test result"
+	@git diff --quiet master -- tests/golden/air-test.jsonl tests/snapshots && echo "air-test golden and snapshots: byte-identical to master"
+
+# HOTFIX: a jingle at the current position that is still being voiced
+# keeps the music; it airs once voiced (fake voice takes 10 s; silent).
+demo-hotfix:
+	$(CARGO) test --lib hotfix -- --nocapture --test-threads=1
 
 # Silent seek check on the newest real episode (streamed): starts at 60 s,
 # seeks +30 s then -30 s, exit 0 only if both land within 2 s.
 demo-p2-headless:
 	$(CARGO) run --release --quiet -- --headless --seek-test --start-at 60 --ao null
-
-# The TUI out loud in a throwaway RADIO_HOME (demo/p3-home.sh): the fixture
-# segments air over the music one minute apart (fx-001 and fx-002 through
-# the live 1930s radio effect, fx-004 is expired and never airs).
-# s = settings: ↑/↓ choose, ←/→ change (heard at once on a jingle),
-# v on Player replays a jingle through the radio sound, tab = Writer (not
-# installed) / Voice (a demo stand-in binary), s or esc back. space fades
-# out and pauses / resumes and fades in. q quits; the home is kept.
-demo-p3:
-	@$(CARGO) build --release --quiet
-	@H=$$(sh demo/p3-home.sh 1); \
-	RADIO_HOME=$$H RADIO_VOICE_BIN=$$H/bin/radio-voice ./target/release/radio-player; \
-	echo "RADIO_HOME was $$H"; echo "aired/:"; ls $$H/aired 2>/dev/null; \
-	echo "config/:"; cat $$H/config/*.toml 2>/dev/null; echo "(rm -rf $$H when done)"
 
 # Silent, no network: --air-test on a generated tone in a throwaway
 # RADIO_HOME. The test switches Air mode to auto first (manual is the
@@ -69,30 +123,6 @@ demo-p3-headless:
 	echo "--- python3 contracts/validate.py aired/ descriptor/"; \
 	python3 ../contracts/validate.py $$H/aired $$H/descriptor; vrc=$$?; \
 	rm -rf $$H; echo "air test exit $$rc, validate exit $$vrc"; [ $$rc -eq 0 ] && [ $$vrc -eq 0 ]
-
-# The station TUI out loud, manual first, in a throwaway RADIO_HOME
-# (demo/p3b-home.sh): the jingle library from the contract fixtures and
-# fx-002 waiting in segments/ (listed, never aired on its own). Best in a
-# 170 x 60 terminal (below 120 columns: compact, j opens the studio).
-# j studio · ↑/↓ choose · enter air now · t schedule (after this track |
-# in N min | at HH:MM) · g git news (this repo) · i intro · w write your
-# own (tab kind, ctrl+s save) · e edit · v voice · x delete · p playlist ·
-# s settings · tab focus · q quit. Real radio-writer / radio-voice are
-# used when built (PATH or <repo>/<track>/target/release); otherwise the
-# stand-ins in demo/fake-bin (fixture text, fixture audio).
-# make demo-p3b AO=null runs it silently.
-demo-p3b:
-	@$(CARGO) build --release --quiet
-	@H=$$(sh demo/p3b-home.sh); top=$$(git rev-parse --show-toplevel); \
-	for t in writer voice; do \
-	  T=$$(echo $$t | tr a-z A-Z); \
-	  if [ -n "$$(eval echo \$${RADIO_$${T}_BIN:-})" ] || command -v radio-$$t >/dev/null || [ -x "$$top/$$t/target/release/radio-$$t" ]; then \
-	    echo "$$t: the real radio-$$t"; \
-	  else export RADIO_$${T}_BIN=$$PWD/demo/fake-bin/radio-$$t; echo "$$t: not built, using the stand-in demo/fake-bin/radio-$$t"; fi; \
-	done; sleep 1; \
-	RADIO_HOME=$$H ./target/release/radio-player $(if $(AO),--ao $(AO)); \
-	echo "RADIO_HOME was $$H"; for d in scripts segments aired state logs; do echo "$$d/:"; ls $$H/$$d 2>/dev/null; done; \
-	echo "(rm -rf $$H when done)"
 
 # Silent, offline: --studio-test on a generated tone in a throwaway
 # RADIO_HOME with the fake writer and voice. JSON lines (positions and
@@ -116,19 +146,7 @@ demo-p3b-headless:
 	python3 ../contracts/validate.py $$H/scripts $$H/segments $$H/aired; vrc=$$?; \
 	rm -rf $$H; echo "studio test exit $$rc, validate exit $$vrc"; [ $$rc -eq 0 ] && [ $$vrc -eq 0 ]
 
-# P3c "Mouse": the station TUI (as demo-p3b) with mouse capture. Use a
-# 170 x 60 terminal (iTerm2 or Terminal.app) and click around: a pane
-# focuses it; a timeline row picks it (the studio shows its text), a
-# double-click on a jingle airs it, a right-click opens the menu (play now,
-# voice, edit, reschedule, remove); the studio buttons [g news] .. [x delete];
-# the header bar seeks (drag scrubs), ▶/⏸ toggles, the wheel on "vol"
-# changes the volume; the wheel scrolls the timeline, studio, playlist,
-# log and settings; settings tabs, sliders (click or drag), toggles,
-# [Preview]; dialogs: fields, options, [Save]/[Schedule]/[Cancel], a click
-# outside cancels; every key in the bottom bar is clickable.
-# Settings > Screen > Mouse turns it off. make demo-p3c AO=null is silent.
-demo-p3c: demo-p3b
-
+# P3c "Mouse" (try it live in make demo-p3d; Settings > Screen > Mouse turns it off).
 # Silent and offline: the mouse tests with their transcript. Hit-testing
 # from the drawn layout, event injection (click, double-click, right-click,
 # drag, wheel) on a 170 x 60 test buffer, and the real binary in a 170 x 60
@@ -136,6 +154,138 @@ demo-p3c: demo-p3b
 # and close, q quits, capture released; mouse = false ignores clicks).
 demo-p3c-headless:
 	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture ui:: mouse:: 2>&1 | grep -v '^$$'
-	@$(CARGO) test --quiet --test p3c_pty -- --test-threads=1 --nocapture 2>&1 | grep -v '^$$'
+	@$(CARGO) test --quiet --test mouse_pty -- --test-threads=1 --nocapture 2>&1 | grep -v '^$$'
 	@echo "--- quieter noise (hiss, crackle 0.35) and Breaking news skips the minimum gap:"
 	@$(CARGO) test --lib -- breaking defaults_and_file_values the_player_tab 2>&1 | grep '^test \|test result'
+
+# P3d "Timeline manages jingles" + one config.toml. The station TUI (the
+# real radio-writer / radio-voice when built, else the stand-ins in
+# demo/fake-bin) in a throwaway RADIO_HOME made by demo/p3d-home.sh: config.toml
+# is the contract fixture (hiss 0.55, repos list), aired/ has two past
+# jingles (one skipped). Try: the timeline shows past jingles dimmed (↑ to
+# them: the studio shows their text); kind badges everywhere; g news,
+# i routine menu, r retro (today | this week); a or [+] on a timeline row
+# writes a NEW jingle for that slot (kind menu, then writing… voicing…
+# ready); [ ] move ±1 min, { } ±5 min, drag a row onto another; R
+# regenerates the text, o listens, k skips the airing jingle, ←/→ seek
+# ±5 s inside it; h hides aired, f cycles the kind filter; s settings:
+# Writer tab has the repos list (enter edit, x remove). Edit
+# $$RADIO_HOME/config.toml in an editor while it runs: within a second the
+# LOG says "config.toml: reloaded" (bad TOML: the error, last values kept).
+# make demo-p3d AO=null is silent.
+demo-p3d:
+	@$(CARGO) build --release --quiet
+	@H=$$(sh demo/p3d-home.sh); top=$$(git rev-parse --show-toplevel); \
+	for t in writer voice; do \
+	  T=$$(echo $$t | tr a-z A-Z); \
+	  if [ -n "$$(eval echo \$${RADIO_$${T}_BIN:-})" ] || command -v radio-$$t >/dev/null || [ -x "$$top/$$t/target/release/radio-$$t" ]; then \
+	    echo "$$t: the real radio-$$t"; \
+	  else export RADIO_$${T}_BIN=$$PWD/demo/fake-bin/radio-$$t; echo "$$t: not built, using the stand-in demo/fake-bin/radio-$$t"; fi; \
+	done; echo "RADIO_HOME=$$H (edit $$H/config.toml while it runs)"; sleep 1; \
+	RADIO_HOME=$$H ./target/release/radio-player $(if $(AO),--ao $(AO)); \
+	echo "RADIO_HOME was $$H"; for d in scripts segments aired state state/replaced logs; do echo "$$d/:"; ls $$H/$$d 2>/dev/null; done; \
+	echo "(rm -rf $$H when done)"
+
+# Silent and offline: the P3d tests with their transcript (fake writer and
+# voice, temp RADIO_HOME only; ~/.samurai-radio is never touched), then the
+# studio flow of demo-p3b-headless validated against contracts/.
+demo-p3d-headless:
+	@echo "=== kinds, badges, timeline (aired rows, slots, clock-only times)"
+	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture kind:: timeline:: 2>&1 | grep -v '^$$'
+	@echo "=== jingle seek (±5 s) and skip (fade, aired as skipped)"
+	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture seek_inside_a_jingle_and_skip_it 2>&1 | grep -v '^$$'
+	@echo "=== the timeline manages jingles (regenerate, move, add at a slot, keys act on the ▸ row, drag, older writer, marks, filter, suggestions, when written)"
+	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture regenerate_replaces move_a_planned add_a_jingle_at timeline_keys_act_on_the_picked_row on_a_music_row_the_jingle_keys_refuse jingle_keys_refuse_while_the_log a_pending_pick_survives two_overlapping_writes a_jingle_before_a_later_episode schedule:: an_older_writer drag_a_jingle the_studio_marks kind_badges schedule_suggestions written_is_relative the_wide_screen_at_170 2>&1 | grep -v '^$$'
+	@echo "=== config.toml: self-documenting, in-place edits, live reload, bad edits, migration, race, repos list"
+	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture config:: the_writer_tab 2>&1 | grep -v '^$$'
+	@echo "=== the studio flow, validated"
+	@$(MAKE) --no-print-directory demo-p3b-headless 2>&1 | tail -3
+
+# PT: when each jingle was written / voiced (relative under
+# jingle_age_relative_hours, then the clock; "~" = the file's mtime).
+# The helper and render tests, then the studio flow (fake writer/voice,
+# a temp RADIO_HOME, silent) and the ages its headless JSON reports.
+demo-pt:
+	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture written_is_relative a_guessed_time jingle_ages written_and_voiced_times jingle_age 2>&1 | grep -v '^$$'
+	@$(CARGO) build --release --quiet
+	@H=$$(sh demo/p3b-home.sh --no-feed); \
+	RADIO_HOME=$$H RADIO_WRITER_BIN=$$PWD/demo/fake-bin/radio-writer RADIO_VOICE_BIN=$$PWD/demo/fake-bin/radio-voice \
+	  ./target/release/radio-player --headless --studio-test --ao null > $$H/events.jsonl; rc=$$?; \
+	grep '"event":"jingles"' $$H/events.jsonl | tail -1 | tr '{' '\n' | grep '"key"' | \
+	  sed -E 's/.*"created_at":([^,]*),.*"key":"([^"]*)".*"voiced_age":([^,]*),"voiced_at":([^,]*),.*"written_age":([^,}]*).*/\2  written \5 (\1)  voiced \3 (\4)/'; \
+	rm -rf $$H; echo "studio test exit $$rc"; [ $$rc -eq 0 ]
+
+# PFX "Radio break-in": music -> static rises under it -> the music ducks
+# -> the jingle (fx-001, 10.7 s) -> a static tail -> the music returns.
+# Renders 20 s WAVs (default settings, a throwaway RADIO_HOME) with the
+# player's own static graphs and break-in curves (ffmpeg makes the
+# sources, the same Timeline the station follows sets the levels):
+#   out/pfx-demo.wav          the break over the music
+#   out/pfx-demo-sweep.wav    the same with the tuning whistle on
+#   out/pfx-demo-between.wav  after this track: no music to duck, the next
+#                             episode starts after the static tail
+# prints each phase (times, levels, loudness), then plays out/pfx-demo.wav
+# out loud. make demo-pfx AO=null renders and checks without sound.
+# Live: make demo-p3d, pick a jingle, enter (Settings > Player >
+# Transition has the timings; "Radio break-in" off is the old duck).
+demo-pfx:
+	@$(CARGO) build --release --quiet
+	@H=$$(mktemp -d -t radio-pfx); \
+	for v in ":pfx-demo" "--sweep:pfx-demo-sweep" "--between:pfx-demo-between"; do \
+	  flag=$${v%%:*}; name=$${v##*:}; echo "--- out/$$name.wav $$flag"; \
+	  RADIO_HOME=$$H ./target/release/radio-player render-break --out out/$$name.wav $$flag || exit 1; \
+	done; rm -rf $$H; \
+	ls -l out/*.wav; \
+	if [ "$(AO)" != "null" ]; then echo "playing out/pfx-demo.wav (20 s)"; mpv --no-config --really-quiet --no-video out/pfx-demo.wav; fi
+
+# Silent and offline: three live break-ins through real mpvs (--ao null),
+# with the transcript of every command (volume ramps, static on/off, the
+# jingle's load time), then the pure-curve unit tests.
+demo-pfx-headless:
+	@$(CARGO) test --quiet --test break_in -- --test-threads=1 --nocapture 2>&1 | grep -v '^$$'
+	@$(CARGO) test --lib -- transition:: station::tests::the_break station::tests::a_pause_during station::tests::pause_and_seek station::tests::between_episodes station::tests::the_break_in_off render:: 2>&1 | grep '^test \|test result'
+
+# ROLL: the one position line lives in NOW (the header has no bar). While
+# a jingle airs it turns into "JINGLE · KIND · 0:07 / 0:18" with the
+# jingle's bar, and the headline (the segment's title, else its first
+# words) rolls right to left under it. Throwaway RADIO_HOME (demo/roll-home.sh),
+# air mode auto: fx-001 (short title, still), fx-002 (long title, rolls),
+# fx-003 (no title: its first words) air about a minute apart. Click or
+# drag the NOW bar: the music, or the jingle while one airs (to the end
+# skips it). q quits. SILENT=1 plays nothing (mpv --ao=null).
+demo-roll:
+	@$(CARGO) build --release --quiet
+	@H=$$(sh demo/roll-home.sh); \
+	RADIO_HOME=$$H RADIO_VOICE_BIN=$$H/bin/radio-voice ./target/release/radio-player $${SILENT:+--ao null}; \
+	echo "RADIO_HOME was $$H"; echo "aired/:"; ls $$H/aired 2>/dev/null; echo "(rm -rf $$H when done)"
+
+# SMALL fixes: the station TUI (as demo-p3d, mouse on) with three text-only
+# scripts and the stand-in voice worker (demo/fake-bin/radio-voice watch,
+# FAKE_VOICE_SECONDS=12 a script). Watch the header badge "🎙 voicing 1 ·
+# 2 waiting", the studio and timeline labels (queued #n, ⠋ voicing 4 s
+# (≈12 s), voiced 0:02) and the LOG "ready to air: ..." as each is voiced.
+# The header's vol ▕███████░░░▏ 70 slider: click sets it, drag scrubs it,
+# the wheel steps it. Double-click a timeline row: an episode plays now
+# (the one on now resumes), a jingle airs now (a text-only one says
+# "waiting for ... to be voiced"). Never runs the real voice model.
+# make demo-small AO=null is silent.
+demo-small:
+	@$(CARGO) build --release --quiet
+	@H=$$(sh demo/small-home.sh); \
+	RADIO_HOME=$$H FAKE_VOICE_SECONDS=$${FAKE_VOICE_SECONDS:-12} demo/fake-bin/radio-voice watch 2>$$H/fake-voice.log & W=$$!; \
+	trap 'kill $$W 2>/dev/null' EXIT INT TERM; \
+	RADIO_HOME=$$H RADIO_WRITER_BIN=$$PWD/demo/fake-bin/radio-writer RADIO_VOICE_BIN=$$PWD/demo/fake-bin/radio-voice \
+	  ./target/release/radio-player $(if $(AO),--ao $(AO)); \
+	kill $$W 2>/dev/null; echo "RADIO_HOME was $$H"; ls $$H/segments; echo "(rm -rf $$H when done)"
+
+# Silent and offline: the SMALL tests with their transcript (volume slider
+# click/drag at 170x60 and 80x30, double-click on episode and jingle rows,
+# the voice queue labels and badge from status files, ready to air, a
+# failed render), then the fake worker's status files checked by
+# contracts/validate.py.
+demo-small-headless:
+	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture volume double_click voice_queue a_failed_v voicing:: 2>&1 | grep -v '^$$'
+	@H=$$(sh demo/small-home.sh --no-feed); \
+	RADIO_HOME=$$H FAKE_VOICE_SECONDS=1 FAKE_VOICE_FAIL=station demo/fake-bin/radio-voice watch 2>/dev/null & W=$$!; \
+	sleep 5; kill $$W; sleep 1.2; echo "--- fake worker: status/voice.status.json"; cat $$H/status/voice.status.json; \
+	ls $$H/segments | grep 'fx-00[135]'; python3 ../contracts/validate.py $$H/status $$H/segments; rc=$$?; rm -rf $$H; exit $$rc

@@ -9,8 +9,11 @@ https://claude.ai/artifact/W8G8ZNiARxsskbubKy6cHr
 | Folder    | Track         | Reads                    | Writes                     |
 |-----------|---------------|--------------------------|----------------------------|
 | `player/` | 1: TUI player | `segments/`              | `aired/`                   |
-| `writer/` | 2: text       | sources, `aired/`        | `scripts/`                 |
+| `writer/` | 2: text       | sources, `aired/`, `drafts/`, `inbox/` | `scripts/`, `drafts/`, `inbox/` |
 | `voice/`  | 3: voice      | `scripts/`               | `segments/` (+ audio)      |
+
+`drafts/` and `inbox/` are writer-owned (draft.v1, inbox.v1): the player reads them only via
+`radio-writer ... --json`; the voice never reads them.
 
 Spool root: `$RADIO_HOME`, default `~/.samurai-radio/`. Formats: `contracts/*.schema.json` (v1).
 Write files as `<name>.tmp` then rename, so readers never see half-written files.
@@ -23,8 +26,8 @@ Write files as `<name>.tmp` then rename, so readers never see half-written files
 - Test against `contracts/fixtures/`. Validate anything you write:
   `python3 contracts/validate.py <dir>` (a dev tool, not part of the product).
 - No push, no merge to `master`. The user reviews and merges every milestone.
-- Disk is tight (~16 GB free): state the size before downloading anything over 1 GB, and delete
-  what a spike no longer needs.
+- ~79 GB free disk; 16 GB RAM is the real limit (TTS + local LLM). State the size before
+  downloading anything over 1 GB, and delete what a spike no longer needs.
 - All Rust. Each track is a standalone crate in its folder (own Cargo.toml and Cargo.lock; no
   root workspace, so branches never conflict). No Python anywhere in the product.
 - No paid APIs. The writer's LLM is the signed-in Claude Code CLI: `claude -p ... --output-format json`.

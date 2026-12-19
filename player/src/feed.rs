@@ -171,9 +171,6 @@ impl Catalog {
     pub fn newest(&self) -> &Episode {
         &self.episodes[0]
     }
-    pub fn find(&self, number: u32) -> Option<&Episode> {
-        self.episodes.iter().find(|e| e.number == number)
-    }
 }
 
 /// The episode list: the cache at `cache_path` if it is younger than

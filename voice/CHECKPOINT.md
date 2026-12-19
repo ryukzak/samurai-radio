@@ -1,123 +1,81 @@
-# Voice track: checkpoint V2d "Jingle kinds in the voice"
+# R11: voice and integration (jingle library in Rust, no python in the product)
 
-Branch `track/voice`, 3 commits on top of master `297a327` ("contracts: jingle kinds ..."):
-`6aff418` (code), `43157d3` (a stale real-model test fixed), `0084f5c` (`make demo-v2d`), plus
-this report. The V2c report (fewer Spanish false alarms) is in git history at `88f4d3b`.
+Branch `track/r11` (worktree `~/src/samurai-radio-wt/r11`), from master 31828bf. Not pushed, not merged.
+Touches voice/, integration/, packaging/ and the root Makefile (install), as the refactor plan's R11 item.
+The previous voice report (V-a) is in git history.
 
-**Result:** the voice reads all seven kinds (`routine news breaking retro` + the older
-`roundup aside station_id`) and copies `kind`, `routine` and `covers` into the segment. The sting
-now comes from one setting per kind that the TUI can show. An unknown future kind does not crash:
-it renders like news and goes out as `news`.
+Try it:
+
+```sh
+cd ~/src/samurai-radio-wt/r11 && make demo-r11              # renders the 6 jingles, then the A/B table (~1.5 min)
+cd ~/src/samurai-radio-wt/r11 && SILENT=1 make demo-install  # install into a temp prefix, one rendered jingle
+```
+
+A/B listen (gitignored, old = shell pipeline, new = `radio-voice library`):
+`voice/out/r11-ab/<name>-old.wav` and `<name>-new.wav` for back-to-music, intro, news-flash,
+station-id, top-of-hour, weather.
 
 ## 1. What was built
 
-- **Kinds** (`src/script.rs`). `Kind` has all seven contract values plus `Unknown`, which catches
-  any other value. Each kind maps to one of four families:
+- `radio-voice library [--jingles DIR] [--out-dir DIR] [--voice B] [--tempo 1.05] [--force] [--only NAME]`
+  (`src/library.rs`). Renders `integration/jingles/*.txt` into `$RADIO_HOME/segments/library/lib-<name>-<V>.wav`
+  plus a segment v1. It uses the same steps as the shell pipeline: clone voice (seed 7, sentence split, the
+  splitter's own pauses, auto language), the Rust stings (`stings.rs`) at their original level, the baked
+  am_1930s chain at tempo 1.05, and no intro or outro silence. It skips a jingle when its segment is newer
+  than its text, as before. The model loads only if something needs rendering, so a run with nothing to
+  do takes 0.03 s. A failed jingle does not stop the others; the command exits non-zero at the end.
+- `radio-voice jingle (--text T | --file F.txt | --script S.json) [--sting] --out X.wav`: renders one jingle
+  the same way. jingle.sh, demo_news.sh and `samurai-radio jingle` use it.
+- `radio-voice model-dir`: the one model lookup (`tts::default_models_dir`). It checks
+  `RADIO_VOICE_MODELS`, then `voice/models` (a symlink is fine), then `$RADIO_HOME/models`, then
+  `~/.samurai-radio/models`. It prints the folder and exits 1 when the model is missing. The worktree paths
+  (`samurai-radio-wt/...`) are gone from lib_audio.sh, lib_env.sh, e2e_merge_news.sh and demo_install.sh.
+- `src/fsutil.rs`: every atomic write uses `<name>.<pid>.<n>.tmp` + rename (contracts/README). This covers
+  render, audio, script/status JSON, cfgfile `publish_new`, radio and library. Cleanup removes only this
+  process's own tmp files.
+- `radio.rs` uses `signals::guard` + `signals::run`, replacing its own handler and poll loop. Tested: a
+  SIGTERM during `radio-voice radio` exits 143, kills ffmpeg and leaves no tmp file.
+- Deleted `integration/render_library.sh` (the python3 one) and `packaging/station.sh` (the shell copy).
+  `integration/lib_audio.sh` now only finds the binary and plays audio. `make radio` and `make station` run
+  `render_library` from lib_env.sh. It execs `radio-voice library`, so quitting the TUI kills the render
+  itself; before, the kill only reached the shell wrapper. `make install` no longer ships
+  `share/samurai-radio/lib/station.sh`, and doctor now checks `jingles/` + `ref/`.
+- Fixed a bug that was already there: demo_news.sh looked for the intro by `"station_id"`, but the writer
+  now writes `kind: routine`, `routine: intro`.
+- `make demo-r11` (voice/Makefile, `scripts/demo_r11.sh`).
 
-  | script kind | family (sting setting) | segment `kind` |
-  |---|---|---|
-  | routine, station_id | routine | as given |
-  | news, roundup, aside | news | as given |
-  | breaking | breaking | as given |
-  | retro | retro | as given |
-  | anything else | news | `news` (the segment schema takes only the 7 values) |
+## 2. How it was tested (real output, real model in ~/.samurai-radio/models)
 
-- **`routine` and `covers`** are parsed and copied into the segment when present. The voice adds
-  neither field on its own: a `station_id` script stays `kind: station_id` with no `routine`. Two
-  cases are dropped instead of failing the jingle, because copying them would make the segment
-  invalid: an unknown `routine` value, and `covers` whose `from`/`to` is not a date-time.
-- **A sting per kind** (`src/config.rs`, `src/stings.rs`). Four new choice settings in a new
-  TUI group, "Stings". Each takes `chime | flash | none`:
+The old renders came from the unchanged base commit's binary and the shell pipeline (packaging/station.sh
+`render_library`, ref `voice/ref/station-B.wav`). `render_library.sh` itself could not run: the blind-take
+folder it reads (`spike/blind/.key.csv`) exists nowhere now. Per the ref README, station-B is that same take.
 
-  | key | default | applies to |
-  |---|---|---|
-  | `sting_routine` | chime | routine, station_id |
-  | `sting_news` | chime | news, roundup, aside, unknown kinds |
-  | `sting_breaking` | flash | breaking |
-  | `sting_retro` | chime | retro |
-
-  `chime` puts a chime before the voice. `flash` is the bulletin pattern: a telegraph flash
-  before the voice and a chime after it, which is what breaking had before. `none` plays no sting.
-  The `stings` bool stays as a master switch, moved to the "Stings" group. The old fixed rule
-  (breaking flash+chime, station_id/roundup chime, aside nothing) is gone. There was no rule based
-  on priority to remove.
-- **`closing_outro_silence`** (Timing group, 0 to 5 s, default 1.0 s). It replaces
-  `outro_silence` (0.4 s) for `routine: closing`.
-- The worker log names the sting: `render fx-001-breaking (kind breaking, sting flash, ...)`.
-- **`make demo-v2d`** (in `voice/`, or from the repo root). On a throwaway `$RADIO_HOME` it renders
-  fx-006 (routine intro), fx-007 (news), fx-008 (retro, today) and fx-001 (breaking), plus a
-  closing routine made from fx-006. It prints the sting settings and each segment's
-  kind/routine/covers and length, runs `validate.py`, and plays the jingles in air order.
-  `SILENT=1` plays through `mpv --ao=null`.
-
-## 2. How it was tested (real output)
-
-`make test`: 62 unit tests (5 new) and 2 real-model tests, all pass.
-`cargo clippy --release --all-targets -- -D warnings` is clean, `cargo fmt --check` is clean, and
-`shellcheck scripts/demo_v2d.sh` is clean.
 ```
-test result: ok. 62 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.44s
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.35s
+  back-to-music  new   1.94 s  -16.0 LUFS  old   1.93 s  -16.0 LUFS  diff +0.009 s +0.0 LU  ok
+  intro          new   9.92 s  -15.7 LUFS  old   9.91 s  -15.6 LUFS  diff +0.007 s -0.1 LU  ok
+  news-flash     new  13.84 s  -15.9 LUFS  old  13.84 s  -15.9 LUFS  diff +0.000 s +0.0 LU  ok
+  station-id     new   8.55 s  -15.4 LUFS  old   8.54 s  -15.4 LUFS  diff +0.011 s +0.0 LU  ok
+  top-of-hour    new   7.69 s  -15.3 LUFS  old   7.70 s  -15.3 LUFS  diff -0.001 s +0.0 LU  ok
+  weather        new  12.26 s  -16.1 LUFS  old  12.26 s  -16.2 LUFS  diff -0.001 s +0.1 LU  ok
+R11 demo: PASS
 ```
-The new tests:
-- `script::jingle_kinds_routine_and_covers_parse`: fx-006, fx-007 and fx-008 parse, and every
-  legacy kind maps to the right family.
-- `script::unknown_kind_and_routine_do_not_crash`: `weather_alert` parses as Unknown and is
-  written as `news`. Routine `sunrise` is dropped, and so is a bad `covers`.
-- `config::sting_per_kind_defaults_legacy_and_unknown`: checks the defaults for all 8 kinds,
-  that overrides apply, and that a bad value (`gong`) gives one warning and keeps the default.
-- `config::closing_gets_its_own_outro`.
-- `render::every_kind_renders_a_valid_segment_with_its_sting`. This is the post-model pipeline
-  with a synthetic 1 s voice (no model, real ffmpeg), on 10 scripts: fx-006, a closing routine,
-  fx-007, fx-008, fx-001, fx-002, fx-003, an aside, an unknown kind and an unknown routine. It
-  checks segment kind/routine/covers and that the duration matches the expected sting and outro
-  (`sting_news = none` here, to check an override). It then runs `validate.py` on the output:
-  `validate.py: 10 files checked, 0 errors`.
-- The old `stings::sting_selection_by_kind` test was replaced by `sting_layout_per_choice`.
 
-Fixed along the way: `tests/render_fixture.rs` still expected `effect: am_1930s` from the
-defaults. That has been wrong since `eee248c` made `bake_effect = true` the default, so
-`make test` failed on master. The test now expects no `effect` field, and its silence comment
-matches the 0.2 s / 0.4 s defaults.
-
-`SILENT=1 make demo-v2d` (real model, Metal):
-```
-== sting settings (descriptor defaults; change them in the TUI, group 'Stings'):
-   closing_outro_silence = 1.0
-   stings = true
-   sting_routine = "chime"
-   sting_news = "chime"
-   sting_breaking = "flash"
-   sting_retro = "chime"
-14:36:07 voice: render fx-001-breaking (kind breaking, sting flash, priority 90, voice B, 4 queued after it)
-14:36:32 voice: wrote .../segments/fx-001-breaking.segment.json (15.6 s audio, -15.9 LUFS, effect none (baked)) in 24.5 s
-14:36:32 voice: render fx-007-news (kind news, sting chime, priority 50, voice B, 3 queued after it)
-14:36:49 voice: wrote .../segments/fx-007-news.segment.json (10.0 s audio, -15.5 LUFS, effect none (baked)) in 17.4 s
-14:36:49 voice: render fx-008-retro-day (kind retro, sting chime, priority 30, voice B, 2 queued after it)
-14:37:12 voice: wrote .../segments/fx-008-retro-day.segment.json (12.5 s audio, -15.6 LUFS, effect none (baked)) in 22.8 s
-14:37:12 voice: render demo-routine-closing (kind routine, sting chime, priority 20, voice B, 1 queued after it)
-14:37:23 voice: wrote .../segments/demo-routine-closing.segment.json (7.5 s audio, -15.3 LUFS, effect none (baked)) in 10.9 s
-14:37:23 voice: render fx-006-routine-intro (kind routine, sting chime, priority 20, voice B, 0 queued after it)
-14:37:46 voice: wrote .../segments/fx-006-routine-intro.segment.json (12.4 s audio, -15.6 LUFS, effect none (baked)) in 22.6 s
-== segments (id: kind routine covers, seconds):
-   demo-routine-closing   kind=routine  routine=closing  covers=-       7.54 s
-   fx-001-breaking        kind=breaking routine=-        covers=-      15.57 s
-   fx-006-routine-intro   kind=routine  routine=intro    covers=-      12.39 s
-   fx-007-news            kind=news     routine=-        covers=-      10.03 s
-   fx-008-retro-day       kind=retro    routine=-        covers=today  12.48 s
-== contracts/validate.py (dev tool):
-5 files checked, 0 errors
-```
-`radio-voice settings --schema` passes `validate.py`. It has 14 settings, the 5 new ones included.
+- validate.py: `12 files checked, 0 errors` (old + new library); `6 files checked, 0 errors` in demo-r11.
+- `make ci`: every check PASS. That includes the R0 goldens and snapshots, g3 and e2e. Shellcheck flagged
+  SC2015 in demo_r11.sh; it is fixed and passes now. Voice tests: 77 unit tests (new: fsutil, library,
+  model lookup) plus the 2 real-model tests (`--ignored`), all pass.
+- `SILENT=1 make demo-install`: install to a temp prefix, doctor all ok (voice model found by
+  `model-dir`), then `samurai-radio jingle station-id` renders and plays, then uninstall.
+- `make radio` in tmux 170x60 with a fresh RADIO_HOME: library.log shows 6 renders then "library ready",
+  and the TUI lists the 6 `(library)` jingles. That run did not use `--ao null`, so a few seconds of the
+  episode may have played out loud.
+- `make jingle NAME=back-to-music SILENT=1`, `make jingle TEXT=... STING=none SILENT=1`, and
+  `SILENT=1 OFFLINE=1 make demo-news`: all OK.
 
 ## 3. Decisions needed
 
-1. **`aside` now gets a chime.** It used to get no sting. Per the contract, aside means news, so it
-   follows `sting_news`. If asides should stay bare, set `sting_news = none`, or ask for a
-   separate setting.
-2. **`flash` adds a chime after the voice.** That is the old breaking sound, and `flash` is the
-   only choice that adds a closing sting. Should there be separate before/after settings?
-3. **A closing sting for `closing`?** Today the closing routine gets the routine sting (a chime
-   before) and 1.0 s of silence after. A "sign-off" sting after the voice could be added later.
-
-No contract change proposed.
+- A/B listen to `voice/out/r11-ab/*-old.wav` vs `*-new.wav`. The numbers match; please confirm by ear.
+- Library segments now carry the measured `loudness_lufs` (for example -15.9) and a `voiced_at`. Before,
+  they had a fixed -16 and no time. Both are optional fields in the v1 contract.
+- A tmp file left by a crashed process (`<name>.<pid>.<n>.tmp`) is no longer removed by a later process.
+  Readers skip it. A periodic sweep of stale tmp files could come later if wanted.

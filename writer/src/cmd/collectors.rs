@@ -1,0 +1,316 @@
+//! T1 (kept, not used by T2a): the GitHub / blog collectors' commands: `setup`, `collect`,
+//! `preview`, `dump-fixtures`.
+
+use anyhow::{Context, Result};
+use chrono::{Duration, Utc};
+use clap::Args;
+use radio_writer::collect::{collect_all, evaluate, http_feed, store_all};
+use radio_writer::config::Config;
+use radio_writer::fixtures::{self, Fixture};
+use radio_writer::gh::GhCli;
+use radio_writer::setup::{self, SetupArgs};
+use radio_writer::store::Store;
+use radio_writer::{paths, preview};
+use std::path::{Path, PathBuf};
+
+#[derive(Args)]
+pub struct CollectFlags {
+    /// Run one pass and exit (otherwise loop every [collect].interval_minutes).
+    #[arg(long)]
+    once: bool,
+    /// Look back this many days instead of "since last run".
+    #[arg(long)]
+    days: Option<u32>,
+}
+
+#[derive(Args)]
+pub struct PreviewFlags {
+    #[arg(long, default_value_t = 7)]
+    days: u32,
+    /// Read from writer.db instead of fetching live.
+    #[arg(long, conflicts_with = "fixtures")]
+    from_db: bool,
+    /// Replay a fixture dump (dir with github.json, blog.xml, writer.toml); offline.
+    #[arg(long)]
+    fixtures: Option<PathBuf>,
+    /// List every dropped event with the rule that dropped it.
+    #[arg(long)]
+    show_dropped: bool,
+    /// Show every item (default: the top 5 of each kind).
+    #[arg(long)]
+    all: bool,
+    /// Show each item's link.
+    #[arg(long)]
+    links: bool,
+    /// Exact scores and reasons, the repo list, and links.
+    #[arg(long, short)]
+    verbose: bool,
+    /// Machine-readable output.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+pub struct DumpFlags {
+    #[arg(long, default_value = "tests/data")]
+    out: PathBuf,
+    #[arg(long, default_value_t = 14)]
+    days: u32,
+    /// Repos to record (default: the github repos of config.toml [[writer.repos]]). Repeatable or comma-separated.
+    #[arg(long = "repo", value_delimiter = ',')]
+    repos: Vec<String>,
+    /// Org for new-repo events (default: [writer.sources.github] orgs of config.toml).
+    #[arg(long = "org", value_delimiter = ',')]
+    orgs: Vec<String>,
+    /// Page size used while recording (keeps the fixture small).
+    #[arg(long, default_value_t = 30)]
+    per_page: u32,
+    /// Blog items kept in blog.xml.
+    #[arg(long, default_value_t = 15)]
+    blog_items: usize,
+}
+
+#[derive(Args)]
+pub struct SetupFlags {
+    /// Org to follow (repeatable or comma-separated).
+    #[arg(long = "org", value_delimiter = ',')]
+    orgs: Vec<String>,
+    /// Repos to watch: name or owner/name (comma-separated).
+    #[arg(long, value_delimiter = ',')]
+    repos: Vec<String>,
+    /// Pick the N most recently pushed public repos.
+    #[arg(long)]
+    top_repos: Option<usize>,
+    /// Event types to enable (comma-separated): releases, merged_prs, new_repos,
+    /// first_time_contributors, closed_milestones, pushes, comments, ci_runs
+    #[arg(long, value_delimiter = ',')]
+    events: Option<Vec<String>>,
+    /// Replace the bot login list (comma-separated).
+    #[arg(long, value_delimiter = ',')]
+    bot_logins: Option<Vec<String>>,
+    /// Replace the title patterns (regexes; separated by ';' since regexes may contain commas).
+    #[arg(long, value_delimiter = ';')]
+    title_patterns: Option<Vec<String>>,
+    /// Replace the blocking labels (comma-separated).
+    #[arg(long, value_delimiter = ',')]
+    labels: Option<Vec<String>>,
+    /// Add excluded repos (comma-separated).
+    #[arg(long, value_delimiter = ',')]
+    exclude_repos: Vec<String>,
+    /// Site to discover the blog feed from.
+    #[arg(long)]
+    blog_site: Option<String>,
+    /// Use this feed URL (still test-fetched).
+    #[arg(long, conflicts_with = "no_blog")]
+    blog_url: Option<String>,
+    #[arg(long)]
+    no_blog: bool,
+    /// Non-interactive: accept defaults for everything not given by flags.
+    #[arg(long, short = 'y')]
+    yes: bool,
+    #[arg(long, default_value_t = 7)]
+    preview_days: u32,
+    #[arg(long)]
+    no_preview: bool,
+    #[arg(long)]
+    show_dropped: bool,
+    /// Where to look for local clones of the chosen repos (default ~/src).
+    #[arg(long)]
+    src_dir: Option<PathBuf>,
+    /// Do not look for local clones.
+    #[arg(long)]
+    no_local: bool,
+}
+
+pub fn setup(home: &Path, f: SetupFlags) -> Result<()> {
+    let args = SetupArgs {
+        orgs: f.orgs,
+        repos: f.repos,
+        top_repos: f.top_repos,
+        events: f.events,
+        bot_logins: f.bot_logins,
+        title_patterns: f
+            .title_patterns
+            .map(|v| v.into_iter().filter(|s| !s.is_empty()).collect()),
+        labels: f.labels,
+        exclude_repos: f.exclude_repos,
+        blog_site: f.blog_site,
+        blog_url: f.blog_url,
+        no_blog: f.no_blog,
+        yes: f.yes,
+        preview_days: f.preview_days,
+        no_preview: f.no_preview,
+        show_dropped: f.show_dropped,
+        src_dir: if f.no_local {
+            None
+        } else {
+            Some(
+                f.src_dir
+                    .unwrap_or_else(|| radio_writer::settings::expand_home("~/src")),
+            )
+        },
+    };
+    setup::run(home, &args)?;
+    Ok(())
+}
+
+pub fn collect(home: &Path, f: CollectFlags) -> Result<()> {
+    let CollectFlags { once, days } = f;
+    let cfg = collectors(home)?;
+    let store = Store::open(&paths::db_path(home))?;
+    loop {
+        collect_once(&cfg, &store, days)?;
+        if once {
+            break;
+        }
+        let mins = cfg.collect.interval_minutes.max(1);
+        println!("next collect in {mins} min (Ctrl-C to stop)");
+        std::thread::sleep(std::time::Duration::from_secs(mins as u64 * 60));
+    }
+    Ok(())
+}
+
+pub fn preview(home: &Path, f: PreviewFlags) -> Result<()> {
+    let PreviewFlags {
+        days,
+        from_db,
+        fixtures,
+        show_dropped,
+        all,
+        links,
+        verbose,
+        json,
+    } = f;
+    let (cfg, now, ev, warnings) = if let Some(dir) = fixtures {
+        let fx = Fixture::load(&dir)?;
+        let now = fx.recorded_at;
+        let got = fx.collect(&fx.cfg, now - Duration::days(days as i64));
+        let ev = evaluate(got.events, &fx.cfg, now)?;
+        (fx.cfg, now, ev, got.warnings)
+    } else {
+        let cfg = collectors(home)?;
+        let now = Utc::now();
+        if from_db {
+            let store = Store::open(&paths::db_path(home))?;
+            let rows = store.since(now - Duration::days(days as i64))?;
+            let ev = evaluate(rows.into_iter().map(|r| r.event).collect(), &cfg, now)?;
+            (cfg, now, ev, vec![])
+        } else {
+            let (ev, w) = preview::live(&cfg, days, now)?;
+            (cfg, now, ev, w)
+        }
+    };
+    if json {
+        let dropped: Vec<_> = ev
+            .dropped
+            .iter()
+            .map(|(e, why)| serde_json::json!({"event": e, "drop_reason": why}))
+            .collect();
+        let out = serde_json::json!({"now": now, "days": days, "kept": ev.kept, "dropped": dropped, "warnings": warnings});
+        println!("{}", serde_json::to_string_pretty(&out)?);
+    } else {
+        let opts = preview::Opts {
+            all,
+            show_dropped,
+            links,
+            verbose,
+            ..preview::Opts::for_stdout()
+        };
+        print!(
+            "{}",
+            preview::report(&cfg, days, now, &ev, &warnings, &opts)
+        );
+    }
+    Ok(())
+}
+
+pub fn dump_fixtures(home: &Path, f: DumpFlags) -> Result<()> {
+    let DumpFlags {
+        out,
+        days,
+        repos,
+        orgs,
+        per_page,
+        blog_items,
+    } = f;
+    let mut cfg = radio_writer::cfgfile::load_or_exit(home)?.collectors();
+    if !repos.is_empty() {
+        cfg.github.repos = repos;
+    }
+    if !orgs.is_empty() {
+        cfg.github.orgs = orgs;
+    }
+    if cfg.github.repos.is_empty() {
+        anyhow::bail!("no repos: run setup first or pass --repo owner/name");
+    }
+    if cfg.blog.enabled && cfg.blog.feed_url.is_empty() {
+        cfg.blog.feed_url = radio_writer::blog::discover(&cfg.blog.site)?[0].url.clone();
+    }
+    cfg.github.per_page = per_page;
+    cfg.github.max_pages = 1;
+    let now = Utc::now();
+    let rep = fixtures::dump(&GhCli, &http_feed, cfg, &out, days, blog_items, now)?;
+    for w in &rep.warnings {
+        println!("warning: {w}");
+    }
+    for p in &rep.skipped_private {
+        println!("skipped private repo {p} (never dumped)");
+    }
+    println!(
+        "dumped {} API responses, {} events, {} KB to {}",
+        rep.responses,
+        rep.events,
+        rep.bytes / 1024,
+        out.display()
+    );
+    Ok(())
+}
+
+/// The GitHub / blog collectors' config from config.toml ([writer.sources] + [[writer.repos]]).
+fn collectors(home: &Path) -> Result<Config> {
+    let c = radio_writer::cfgfile::load_or_exit(home)?.collectors();
+    if c.github.repos.is_empty() && c.github.orgs.is_empty() {
+        anyhow::bail!(
+            "no GitHub repos or orgs in {}: run `radio-writer setup` first",
+            radio_writer::cfgfile::path(home).display()
+        );
+    }
+    Ok(c)
+}
+
+const WATERMARK: &str = "last_collect_at";
+
+fn collect_once(cfg: &Config, store: &Store, days: Option<u32>) -> Result<()> {
+    let now = Utc::now();
+    let since = match (days, store.get_meta(WATERMARK)?) {
+        (Some(d), _) => now - Duration::days(d as i64),
+        // Overlap one hour: late-arriving events; dedupe makes it free.
+        (None, Some(ts)) => {
+            chrono::DateTime::parse_from_rfc3339(&ts)
+                .context("bad watermark")?
+                .with_timezone(&Utc)
+                - Duration::hours(1)
+        }
+        (None, None) => now - Duration::days(cfg.collect.lookback_days as i64),
+    };
+    let blog_since = since.min(now - Duration::days(cfg.collect.lookback_days.max(1) as i64));
+    let got = collect_all(&GhCli, &http_feed, cfg, since, blog_since);
+    for w in &got.warnings {
+        println!("warning: {w}");
+    }
+    let fetched = got.events.len();
+    let ev = evaluate(got.events, cfg, now)?;
+    let st = store_all(store, &ev, now)?;
+    store.set_meta(WATERMARK, &now.to_rfc3339())?;
+    println!(
+        "collect {}: since {} | fetched {fetched} | new {} | already seen {} | announceable {} | never-announce {} | db total {}",
+        now.format("%Y-%m-%d %H:%M:%S UTC"),
+        since.format("%Y-%m-%d %H:%M"),
+        st.new,
+        st.duplicate,
+        ev.kept.len(),
+        ev.dropped.len(),
+        store.count()?
+    );
+    Ok(())
+}

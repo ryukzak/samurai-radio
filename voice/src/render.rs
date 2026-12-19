@@ -5,7 +5,7 @@ use crate::config::Config;
 use crate::script::{self, Script, Segment};
 use crate::signals;
 use crate::text::Split;
-use crate::{audio, radio, stings, tts};
+use crate::{audio, fsutil, lang, radio, stings, tts};
 use anyhow::{Context, Result, bail};
 use qwen3_tts::{Qwen3TTS, VoiceClonePrompt};
 use std::collections::HashMap;
@@ -58,18 +58,31 @@ impl Engine {
     /// Speak `text` in the configured station voice: dry, trimmed, sentence by sentence, each
     /// sentence in its own language (the `language` setting).
     pub fn speak(&mut self, text: &str, cfg: &Config) -> Result<(Vec<f32>, u32)> {
-        if !self.prompts.contains_key(&cfg.voice) {
-            let (wav, txt) = ref_files(&cfg.voice);
+        let pause = (cfg.sentence_pause * 1000.0).round() as u32;
+        self.speak_as(text, &cfg.voice, Some(pause), cfg.language_mode())
+    }
+
+    /// Speak `text` in station voice `voice` (seed 7, sentence split). `sentence_pause_ms` scales
+    /// the pauses between sentences; None keeps the splitter's own pauses (the library jingles).
+    pub fn speak_as(
+        &mut self,
+        text: &str,
+        voice: &str,
+        sentence_pause_ms: Option<u32>,
+        language: lang::Mode,
+    ) -> Result<(Vec<f32>, u32)> {
+        if !self.prompts.contains_key(voice) {
+            let (wav, txt) = ref_files(voice);
             let ref_text = std::fs::read_to_string(&txt)
                 .with_context(|| format!("reading {}", txt.display()))?;
             if !wav.exists() {
                 bail!("station reference not found: {}", wav.display());
             }
             let p = tts::clone_prompt(&self.model, &wav, Some(ref_text.trim()))?;
-            self.prompts.insert(cfg.voice.clone(), p);
+            self.prompts.insert(voice.to_string(), p);
         }
         let voice = tts::Voice::Clone {
-            prompt: &self.prompts[&cfg.voice],
+            prompt: &self.prompts[voice],
         };
         let knobs = tts::Knobs {
             seed: SEED,
@@ -81,15 +94,14 @@ impl Engine {
             mode: "clone-icl",
             ..Default::default()
         };
-        let pause = (cfg.sentence_pause * 1000.0).round() as u32;
         tts::render(
             &self.model,
             &voice,
             text,
             Split::Sentence,
-            cfg.language_mode(),
+            language,
             &knobs,
-            Some(pause),
+            sentence_pause_ms,
             &mut stats,
         )
     }
@@ -133,15 +145,23 @@ pub fn parse_integrated(stderr: &str) -> Option<f64> {
         .next_back()
 }
 
-/// Remove this script's in-flight files in `out_dir` (used on failure and on shutdown).
+/// The scratch WAV the layout is written to before the final ffmpeg pass (a tmp name of
+/// `<id>.work.wav`, so it is never a final file).
+fn work_name(id: &str) -> String {
+    format!("{id}.work.wav")
+}
+
+/// Remove this process's in-flight files for script `id` in `out_dir` (used on failure and on
+/// shutdown). Tmp names are per process (`fsutil`), so another writer's files are left alone.
 pub fn remove_tmp(out_dir: &Path, id: &str) {
-    for name in [
-        format!("{id}.work.wav.tmp"),
-        format!("{}.tmp", script::audio_name(id)),
-        format!("{id}.segment.json.tmp"),
-    ] {
-        let _ = std::fs::remove_file(out_dir.join(name));
-    }
+    fsutil::remove_own_tmps(
+        out_dir,
+        &[
+            work_name(id),
+            script::audio_name(id),
+            format!("{id}.segment.json"),
+        ],
+    );
 }
 
 /// Everything after the model: layout, final ffmpeg pass, segment JSON. Audio first, the
@@ -177,11 +197,11 @@ fn finish_inner(
         cfg.intro_silence * cfg.speed,
         cfg.outro_for(s) * cfg.speed,
     );
-    let work = out_dir.join(format!("{}.work.wav.tmp", s.id));
+    let work = fsutil::tmp_path(&out_dir.join(work_name(&s.id)));
     audio::write_wav_direct(&work, &laid, rate)?;
     let audio_name = script::audio_name(&s.id);
     let audio_path = out_dir.join(&audio_name);
-    let tmp = audio::tmp_path(&audio_path);
+    let tmp = fsutil::tmp_path(&audio_path);
     let graph = final_graph(cfg)?;
     let args = if cfg.bake_effect {
         radio::ffmpeg_args_graph(&work, &tmp, graph)?
@@ -217,6 +237,8 @@ fn finish_inner(
         kind: s.kind.for_segment(),
         priority: s.priority,
         expires_at: s.expires_at.clone(),
+        created_at: Some(s.created_at.clone()),
+        voiced_at: Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
         audio: audio_name,
         duration_seconds: (duration * 1000.0).round() / 1000.0,
         loudness_lufs: lufs,
@@ -228,6 +250,7 @@ fn finish_inner(
         },
         routine: s.routine,
         covers: s.covers.clone(),
+        desk: s.desk.clone(),
     };
     script::write_json_atomic(&script::segment_path(out_dir, &s.id), &seg)?;
     Ok(seg)
@@ -390,6 +413,45 @@ mod tests {
             }
             Err(e) => eprintln!("validate.py not run: {e}"),
         }
+    }
+
+    /// fx-011 (writer desk v2) through the post-model pipeline: title, draft, origin, replaces and
+    /// air_hint land in the segment unchanged, created_at is the script's, voiced_at is set, and
+    /// validate.py accepts the result.
+    #[test]
+    fn desk_fields_and_times_copy_through_to_the_segment() {
+        let dir = std::env::temp_dir().join(format!("rv-desk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let rate = 24_000;
+        let voice: Vec<f32> = (0..rate)
+            .map(|i| 0.2 * (std::f32::consts::TAU * 140.0 * i as f32 / rate as f32).sin())
+            .collect();
+        let raw = fixture("fx-011-desk-v2");
+        let s = Script::parse(&raw).unwrap();
+        let before = chrono::Utc::now() - chrono::Duration::seconds(1);
+        finish(&s, &voice, rate, &Config::default(), &dir).unwrap();
+        let seg: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(script::segment_path(&dir, &s.id)).unwrap(),
+        )
+        .unwrap();
+        let src: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        for k in [
+            "title",
+            "draft",
+            "origin",
+            "replaces",
+            "air_hint",
+            "created_at",
+        ] {
+            assert_eq!(seg[k], src[k], "{k}");
+        }
+        assert!(seg.get("sources").is_none());
+        let voiced = chrono::DateTime::parse_from_rfc3339(seg["voiced_at"].as_str().unwrap())
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        assert!(voiced >= before && voiced <= chrono::Utc::now(), "{voiced}");
+        validate(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Every jingle kind through the post-model pipeline (synthetic voice, no model): the segment

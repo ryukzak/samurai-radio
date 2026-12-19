@@ -12,9 +12,10 @@
 //! and announces only later events. During a claude call the status file keeps ticking.
 //! It reports to `status/writer.status.json` and stops cleanly on SIGTERM/SIGINT.
 
+use crate::cfgfile::{ConfigWatch, RepoEntry};
 use crate::gitlog::{self, GitEvent, GitKind, Repo};
 use crate::news::{self, Gen, Origin, Script};
-use crate::settings::{self, ConfigWatch, WatchSettings};
+use crate::settings::WatchSettings;
 use crate::speak;
 use crate::status::{self, State};
 use crate::util::write_atomic;
@@ -311,6 +312,39 @@ pub fn recent_aired(home: &Path, n: usize) -> Vec<String> {
     v.into_iter().take(n).map(|(_, t)| t).collect()
 }
 
+/// W1: the last `n` aired transcripts, topped up with the newest scripts written to `out_dir`
+/// (by `created_at`) when fewer aired: the one-shot commands then do not repeat their own last
+/// words either (the worker does the same with its own scripts).
+pub fn recent_words(home: &Path, out_dir: Option<&Path>, n: usize) -> Vec<String> {
+    let mut v = recent_aired(home, n);
+    let Some(dir) = out_dir else { return v };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return v;
+    };
+    let mut own: Vec<(i64, String)> = rd
+        .flatten()
+        .filter(|f| f.file_name().to_string_lossy().ends_with(".script.json"))
+        .filter_map(|f| {
+            let j: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(f.path()).ok()?).ok()?;
+            let at = DateTime::parse_from_rfc3339(j["created_at"].as_str()?)
+                .ok()?
+                .timestamp();
+            Some((at, j["text"].as_str()?.to_string()))
+        })
+        .collect();
+    own.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    for (_, t) in own {
+        if v.len() >= n {
+            break;
+        }
+        if !v.contains(&t) {
+            v.push(t);
+        }
+    }
+    v
+}
+
 /// The intro is already queued, rendered or aired.
 pub fn intro_present(home: &Path) -> bool {
     if home
@@ -356,6 +390,10 @@ struct Worker {
     start_repo: Option<PathBuf>,
     stop: Arc<AtomicBool>,
     cfg: WatchSettings,
+    /// `[[writer.repos]]`: their local paths are scanned (globs re-expanded every scan).
+    entries: Vec<RepoEntry>,
+    /// config.toml is bad: the last good settings stay in force and the status says so.
+    config_error: Option<String>,
     seen: Seen,
     started: DateTime<Utc>,
     scans: u64,
@@ -371,6 +409,8 @@ struct Worker {
     last_held: usize,
     /// First start without saved state and `quiet_start`: the first good scan only marks events seen.
     quiet_pending: bool,
+    /// CAL: the calendar's part of the idle line.
+    cal_note: Option<String>,
 }
 
 fn log(msg: &str) {
@@ -385,9 +425,19 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
     if let Some(i) = args.interval {
         base.interval_seconds = i.max(1);
     }
-    let mut cw = ConfigWatch::new(settings::config_path(&args.home), base);
-    let (cfg, note) = cw.poll().expect("first poll always yields");
+    match crate::cfgfile::ensure(&args.home) {
+        Ok(Some(n)) => log(&n),
+        Ok(None) => {}
+        Err(e) => log(&format!("config.toml migration failed: {e:#}")),
+    }
+    let mut cw = ConfigWatch::new(&args.home, base);
+    let (wcfg, note) = cw.poll().expect("first poll always yields");
     log(&note);
+    let cfg = wcfg.settings.clone();
+    // CAL: calendar reminders, every `poll_seconds` (own clock, beside the git scans).
+    let mut cal_cfg = wcfg.calendar.clone();
+    let mut cal = crate::calendar::poller::Poller::new(&args.home, crate::calendar::open_source());
+    let mut next_cal = Utc::now();
     let first_start = !Seen::exists(&args.home);
     let mut w = Worker {
         quiet_pending: first_start,
@@ -396,6 +446,8 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
         start_repo: args.start_repo,
         stop: stop.clone(),
         cfg,
+        entries: wcfg.repos,
+        config_error: cw.error.clone(),
         seen: Seen::load(&args.home)?,
         started: Utc::now(),
         scans: 0,
@@ -409,6 +461,7 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
         current: None,
         last_status: Utc::now(),
         last_held: 0,
+        cal_note: None,
     };
     w.set(
         State::Starting,
@@ -432,17 +485,24 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
                 Some("station-intro".into()),
             );
             let g = w.words_gen();
-            let (s, origin) = w.with_heartbeat(|| news::intro(&g, Utc::now()));
+            let (s, b) = w.with_heartbeat(|| news::intro(&g, Utc::now()));
             if !stop.load(Ordering::SeqCst) {
-                w.emit(&s, origin)?;
+                w.emit(&s, b)?;
             }
         }
     }
 
     let mut next_scan = Utc::now();
     while !stop.load(Ordering::SeqCst) {
-        if let Some((cfg, note)) = cw.poll() {
+        if let Some((wcfg, note)) = cw.poll() {
             log(&note);
+            w.config_error = cw.error.clone();
+            if wcfg.calendar != cal_cfg {
+                next_cal = Utc::now();
+            }
+            cal_cfg = wcfg.calendar.clone();
+            w.entries = wcfg.repos;
+            let cfg = wcfg.settings;
             if cfg.interval_seconds != w.cfg.interval_seconds {
                 log(&format!("interval now {} s", cfg.interval_seconds));
                 next_scan = w.last_scan.unwrap_or_else(Utc::now)
@@ -450,6 +510,11 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
             }
             w.cfg = cfg;
             w.refresh_idle();
+        }
+        let now = Utc::now();
+        if now >= next_cal {
+            w.calendar(&mut cal, &cal_cfg);
+            next_cal = Utc::now() + Duration::seconds(cal_cfg.poll_seconds as i64);
         }
         let now = Utc::now();
         if now >= next_scan {
@@ -474,12 +539,22 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
 }
 
 impl Worker {
+    /// Local clones to scan: every `[[writer.repos]]` path (several clones of one repo give
+    /// the same commits, collapsed by event id), else the old `repos` / `--repo`, else the repo
+    /// the worker was started in.
     fn repos(&self) -> Vec<PathBuf> {
-        if self.cfg.repos.is_empty() {
-            self.start_repo.clone().into_iter().collect()
-        } else {
-            self.cfg.repos.clone()
+        let mut seen = BTreeSet::new();
+        let mut v: Vec<PathBuf> = self
+            .entries
+            .iter()
+            .flat_map(|e| e.local_paths())
+            .chain(self.cfg.repos.iter().cloned())
+            .filter(|p| seen.insert(std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())))
+            .collect();
+        if v.is_empty() {
+            v = self.start_repo.clone().into_iter().collect();
         }
+        v
     }
 
     fn repo_phrase(&self) -> String {
@@ -503,11 +578,16 @@ impl Worker {
     }
 
     fn words(&self) -> &'static str {
-        if self.offline || !self.cfg.use_claude {
-            "templates"
+        if self.words_by_model() {
+            self.cfg.backend().as_str()
         } else {
-            "claude"
+            "templates"
         }
+    }
+
+    /// Whether a model is asked for the words (not --offline, not templates by configuration).
+    fn words_by_model(&self) -> bool {
+        !self.offline && self.cfg.template_reason().is_none()
     }
 
     fn words_gen(&self) -> Gen {
@@ -521,15 +601,11 @@ impl Worker {
                 recent.push(wr.text.clone());
             }
         }
-        Gen {
-            offline: self.offline || !self.cfg.use_claude,
-            recent,
-            cancel: Some(self.stop.clone()),
-            target_seconds: Some(self.cfg.target_seconds),
-            languages: self.cfg.languages.clone(),
-            phrase_chance: self.cfg.phrase_chance,
-            breaking_score: self.cfg.breaking_score,
-        }
+        let mut g = Gen::from_settings(&self.cfg, self.offline);
+        g.recent = recent;
+        g.cancel = Some(self.stop.clone());
+        g.target_seconds = Some(self.cfg.target_seconds);
+        g
     }
 
     fn counters(&self) -> BTreeMap<String, f64> {
@@ -614,11 +690,22 @@ impl Worker {
     /// The idle line: "watching 1 repo, 11 events today, last scan 40 s ago".
     fn refresh_idle(&mut self) {
         if let Some(e) = &self.last_error {
-            let msg = format!("error: {e}");
+            let mut msg = format!("error: {e}");
+            if let Some(c) = &self.cal_note {
+                msg.push_str(&format!("; {c}"));
+            }
             self.set(State::Error, msg, None);
             return;
         }
-        let mut m = format!("{}, {} events today", self.repo_phrase(), self.events_today);
+        let mut m = match &self.config_error {
+            Some(e) => format!("config.toml: {e} (keeping the last good settings); "),
+            None => String::new(),
+        };
+        m.push_str(&format!(
+            "{}, {} events today",
+            self.repo_phrase(),
+            self.events_today
+        ));
         let hour = self.seen.written_last_hour(Utc::now());
         m.push_str(&format!(
             ", {hour}/{} scripts this hour",
@@ -626,6 +713,9 @@ impl Worker {
         ));
         if !self.seen.pending.is_empty() {
             m.push_str(&format!(", {} waiting", self.seen.pending.len()));
+        }
+        if let Some(c) = &self.cal_note {
+            m.push_str(&format!("; {c}"));
         }
         match self.last_scan {
             Some(t) => m.push_str(&format!(
@@ -641,15 +731,19 @@ impl Worker {
     }
 
     /// Write one script; remember it for the rate limit.
-    fn emit(&mut self, s: &Script, origin: Origin) -> Result<PathBuf> {
+    fn emit(&mut self, s: &Script, b: news::Byline) -> Result<PathBuf> {
+        let (origin, fallback) = (b.origin, b.fallback);
+        let mut s = s.clone();
+        news::label(&mut s, origin, fallback.as_deref());
+        let s = &s;
         let p = news::write_script(&self.home.join("scripts"), s)?;
-        if origin == Origin::Template && !self.offline && self.cfg.use_claude {
+        if origin == Origin::Template && self.words_by_model() {
             self.claude_fallbacks += 1;
         }
-        let words = if origin == Origin::Claude {
-            "words by claude"
-        } else {
-            "template words"
+        let words = match (origin, &fallback) {
+            (Origin::Template, Some(r)) => format!("template words: {r}"),
+            (Origin::Template, None) => "template words".to_string(),
+            (o, _) => format!("words by {}", o.as_str()),
         };
         log(&format!("wrote {} ({}, {words})", s.id, s.kind));
         println!("{}", p.display());
@@ -671,7 +765,7 @@ impl Worker {
         let mut all = Vec::new();
         let mut errors = Vec::new();
         if repos.is_empty() {
-            errors.push("no repo to watch: set repos in the writer settings".to_string());
+            errors.push("no repo to watch: add [[writer.repos]] paths in config.toml".to_string());
         }
         for r in &repos {
             match Repo::open(r).and_then(|repo| repo.events(since, now)) {
@@ -759,11 +853,11 @@ impl Worker {
                 Some(e.id.clone()),
             );
             let g = self.words_gen();
-            let (s, origin) = self.with_heartbeat(|| news::news(&g, e, Utc::now()));
+            let (s, b) = self.with_heartbeat(|| news::news(&g, e, Utc::now()));
             if self.stop.load(Ordering::SeqCst) {
                 break;
             }
-            match self.emit(&s, origin) {
+            match self.emit(&s, b) {
                 Ok(_) => self.seen.mark(e, Utc::now()),
                 Err(err) => log(&format!("write {} failed: {err:#}", s.id)),
             }
@@ -778,10 +872,10 @@ impl Worker {
             };
             self.set(State::Working, format!("writing: {what}"), None);
             let g = self.words_gen();
-            let (s, origin) = self.with_heartbeat(|| news::roundup(&g, &p.roundup, Utc::now()));
+            let (s, b) = self.with_heartbeat(|| news::roundup(&g, &p.roundup, Utc::now()));
             self.current = Some(s.id.clone());
             if !self.stop.load(Ordering::SeqCst) {
-                match self.emit(&s, origin) {
+                match self.emit(&s, b) {
                     Ok(_) => {
                         for e in &p.roundup {
                             self.seen.mark(e, Utc::now());
@@ -792,6 +886,87 @@ impl Worker {
             }
         }
         self.save();
+        self.refresh_idle();
+    }
+
+    /// CAL: one calendar poll: retract the reminders of moved or cancelled meetings, write the
+    /// due ones (once each). Reminders do not count against `max_per_hour` (they are not news).
+    fn calendar(
+        &mut self,
+        cal: &mut crate::calendar::poller::Poller,
+        cfg: &crate::calendar::CalendarCfg,
+    ) {
+        use crate::calendar::plan::system_local;
+        use crate::reminder;
+        if !cfg.enabled {
+            if self.cal_note.take().is_some() {
+                log("calendar: off");
+            }
+            return;
+        }
+        let r = match cal.poll(cfg, Utc::now()) {
+            Ok(r) => r,
+            Err(line) => {
+                if self.cal_note.as_deref() != Some(line.as_str()) {
+                    log(&line);
+                }
+                self.cal_note = Some(line);
+                return;
+            }
+        };
+        for (id, what) in &r.retracted {
+            log(&format!(
+                "calendar: the meeting of {id} moved or was cancelled: reminder {}",
+                match what {
+                    crate::calendar::poller::Retract::Deleted => "deleted (not voiced yet)",
+                    crate::calendar::poller::Retract::Expired => "expired (already voiced)",
+                    crate::calendar::poller::Retract::Nothing => "already aired or gone",
+                }
+            ));
+        }
+        for u in &r.due {
+            if self.stop.load(Ordering::SeqCst) {
+                break;
+            }
+            let at = u.event.starts_at.with_timezone(&Local).format("%H:%M");
+            self.set(
+                State::Working,
+                format!("writing: calendar reminder for {at}"),
+                Some(u.id.clone()),
+            );
+            let g = self.words_gen();
+            let (s, b) = self.with_heartbeat(|| reminder::script(&g, u, Utc::now(), system_local));
+            let origin = b.origin;
+            if self.stop.load(Ordering::SeqCst) {
+                break;
+            }
+            match reminder::write(&self.home.join("scripts"), &s) {
+                Ok(p) => {
+                    if origin == Origin::Template && self.words_by_model() {
+                        self.claude_fallbacks += 1;
+                    }
+                    log(&format!(
+                        "wrote {} (calendar reminder for {at}, airs from {}, {})",
+                        s.id,
+                        u.remind_at.with_timezone(&Local).format("%H:%M"),
+                        match origin {
+                            Origin::Template => "template words".to_string(),
+                            o => format!("words by {}", o.as_str()),
+                        }
+                    ));
+                    println!("{}", p.display());
+                    cal.written(u, Utc::now());
+                }
+                Err(e) => log(&format!("write {} failed: {e:#}", s.id)),
+            }
+        }
+        let note = format!(
+            "calendar: {} meeting(s) ahead, {} reminder(s) written",
+            r.upcoming, cal.written
+        );
+        if self.cal_note.as_deref() != Some(note.as_str()) {
+            self.cal_note = Some(note);
+        }
         self.refresh_idle();
     }
 
@@ -817,6 +992,8 @@ mod tests {
             ts: Utc::now(),
             score,
             commits: vec![],
+            people: vec![],
+            pr: None,
         }
     }
 
@@ -889,7 +1066,11 @@ mod tests {
         let p = plan(v.clone(), 0, 5, true, Pacing::default());
         assert_eq!(p.roundup.len(), 12);
         assert_eq!(p.held.len(), 4);
-        let text = speak::template_roundup(&p.roundup);
+        let text = speak::template_roundup(
+            &p.roundup,
+            &crate::when::Clock::local(Utc::now(), crate::when::DEFAULT_RELATIVE_HOURS),
+            &[],
+        );
         assert_eq!(
             text.matches("On the t").count() + text.matches("on the t").count(),
             6,

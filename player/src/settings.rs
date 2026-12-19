@@ -1,15 +1,15 @@
 //! Settings v1 (`contracts/settings.v1.schema.json`): the descriptor every
-//! track prints with `<binary> settings --schema`, and the values the TUI
-//! keeps in `$RADIO_HOME/config/<track>.toml`.
+//! track prints with `<binary> settings --schema`, and the values in the
+//! track's table of `$RADIO_HOME/config.toml` ([`crate::config`]).
 //!
-//! The TUI is the only writer of `config/`. A value is written with its
-//! key from the descriptor (`a.b` becomes `b` in table `[a]`), atomically
-//! (tmp + rename). Keys the descriptor does not know are kept as they are.
-//! A missing key, or a value of the wrong type, means the default.
+//! A value is written with its key from the descriptor (`a.b` becomes `b`
+//! in table `[<track>.a]`), as a format-preserving edit (tmp + rename).
+//! Keys the descriptor does not know are kept as they are. A missing key
+//! means the default.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -205,7 +205,7 @@ impl Setting {
 
     /// A value from the file, if it has the right type (numbers are kept
     /// within min/max, a choice must be one of the choices).
-    fn read_toml(&self, v: &toml::Value) -> Option<SettingValue> {
+    pub(crate) fn read_toml(&self, v: &toml::Value) -> Option<SettingValue> {
         match (self.kind, v) {
             (Kind::Number, toml::Value::Float(f)) if f.is_finite() => {
                 Some(SettingValue::Number(self.clamp(*f)))
@@ -226,7 +226,7 @@ impl Setting {
 
     /// A number as TOML: an integer when the default is an integer and the
     /// value is whole, a float otherwise.
-    fn to_toml(&self, v: &SettingValue) -> toml::Value {
+    pub(crate) fn to_toml(&self, v: &SettingValue) -> toml::Value {
         match v {
             SettingValue::Number(n) if self.default.is_i64() && n.fract() == 0. => {
                 toml::Value::Integer(*n as i64)
@@ -306,116 +306,14 @@ pub fn format_number(n: f64, step: f64) -> String {
     format!("{n:.decimals$}")
 }
 
-/// `$RADIO_HOME/config/<track>.toml`.
-pub fn config_path(track: &str) -> PathBuf {
-    crate::home::radio_home()
-        .join("config")
-        .join(format!("{track}.toml"))
-}
-
-/// A track's config file, as a TOML table (unknown keys included).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Config {
-    pub path: PathBuf,
-    pub table: toml::Table,
-}
-
-impl Config {
-    /// Reads the file; a missing file is an empty table (all defaults). A
-    /// broken file is an error (it is not overwritten blindly).
-    pub fn load(path: &Path) -> Result<Self> {
-        let table = match std::fs::read_to_string(path) {
-            Ok(text) => text
-                .parse::<toml::Table>()
-                .with_context(|| format!("{} is not valid TOML", path.display()))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
-            Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
-        };
-        Ok(Self {
-            path: path.to_path_buf(),
-            table,
-        })
-    }
-
-    fn raw(&self, key: &str) -> Option<&toml::Value> {
-        match key.split_once('.') {
-            Some((table, key)) => self.table.get(table)?.as_table()?.get(key),
-            None => self.table.get(key),
-        }
-    }
-
-    /// The setting's value: the file's if it fits, else the default.
-    pub fn value(&self, setting: &Setting) -> SettingValue {
-        self.raw(&setting.key)
-            .and_then(|v| setting.read_toml(v))
-            .unwrap_or_else(|| setting.default_value())
-    }
-
-    /// True if the file sets this key (to a fitting value).
-    pub fn is_set(&self, setting: &Setting) -> bool {
-        self.raw(&setting.key)
-            .and_then(|v| setting.read_toml(v))
-            .is_some()
-    }
-
-    pub fn set(&mut self, setting: &Setting, value: &SettingValue) {
-        let value = setting.to_toml(value);
-        match setting.key.split_once('.') {
-            Some((table, key)) => {
-                let entry = self
-                    .table
-                    .entry(table.to_string())
-                    .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-                if !entry.is_table() {
-                    *entry = toml::Value::Table(toml::Table::new());
-                }
-                if let toml::Value::Table(t) = entry {
-                    t.insert(key.to_string(), value);
-                }
-            }
-            None => {
-                self.table.insert(setting.key.clone(), value);
-            }
-        }
-    }
-
-    /// Forgets the key: the default applies again.
-    pub fn reset(&mut self, setting: &Setting) {
-        match setting.key.split_once('.') {
-            Some((table, key)) => {
-                if let Some(toml::Value::Table(t)) = self.table.get_mut(table) {
-                    t.remove(key);
-                    if t.is_empty() {
-                        self.table.remove(table);
-                    }
-                }
-            }
-            None => {
-                self.table.remove(&setting.key);
-            }
-        }
-    }
-
-    /// Writes the file atomically (tmp + rename).
-    pub fn save(&self) -> Result<()> {
-        let text = toml::to_string(&self.table).context("cannot write TOML")?;
-        crate::home::write_atomically(&self.path, text.as_bytes())
-            .with_context(|| format!("cannot write {}", self.path.display()))
-    }
-}
-
 /// The environment variable that names a track's binary.
 pub fn bin_env(track: &str) -> String {
     format!("RADIO_{}_BIN", track.to_ascii_uppercase())
 }
 
 /// A track's binary: `$RADIO_<TRACK>_BIN`, else `radio-<track>` on PATH,
-/// else `<git top level>/<track>/target/release/radio-<track>`.
-pub fn find_binary(track: &str) -> Option<PathBuf> {
-    locate(track).ok()
-}
-
-/// Like [`find_binary`], but says why nothing was found. A
+/// else `<git top level>/<track>/target/release/radio-<track>`, or why
+/// nothing was found. A
 /// `$RADIO_<TRACK>_BIN` that is set but does not name an executable file
 /// is an error of its own (it is not silently skipped).
 pub fn locate(track: &str) -> Result<PathBuf, String> {
@@ -514,34 +412,10 @@ pub fn run_captured(program: &Path, args: &[&str], timeout: Duration) -> Result<
     Ok(out)
 }
 
-/// Notices when a file changes (by modification time and size).
-#[derive(Debug, Default)]
-pub struct FileWatch {
-    seen: Option<(SystemTime, u64)>,
-}
-
-impl FileWatch {
-    pub fn new(path: &Path) -> Self {
-        Self { seen: stamp(path) }
-    }
-
-    /// True once each time the file differs from the last look.
-    pub fn changed(&mut self, path: &Path) -> bool {
-        let now = stamp(path);
-        let changed = now != self.seen;
-        self.seen = now;
-        changed
-    }
-}
-
-fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
-    let m = std::fs::metadata(path).ok()?;
-    Some((m.modified().ok()?, m.len()))
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::config::Config;
 
     pub(crate) fn voice_fixture() -> String {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -634,42 +508,42 @@ pub(crate) mod tests {
     #[test]
     fn the_config_file_keeps_unknown_keys_and_takes_defaults() {
         let dir = temp_dir("config");
-        let path = dir.join("config/voice.toml");
+        let path = dir.join("config.toml");
         let d = Descriptor::parse(&voice_fixture()).unwrap();
         let speed = d.get("speed").unwrap();
         let stings = d.get("stings").unwrap();
-        let mut c = Config::load(&path).unwrap();
+        let mut c = Config::load(&path, "voice").unwrap();
         assert_eq!(c.value(speed), SettingValue::Number(1.08), "default");
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(
             &path,
-            "speed = \"fast\"\nmystery = 42\n[future]\nknob = true\n",
+            "[player]\nhiss = 0.5\n\n[voice]\nspeed = \"fast\"\nmystery = 42\n[voice.future]\nknob = true\n",
         )
         .unwrap();
-        c = Config::load(&path).unwrap();
+        c = Config::load(&path, "voice").unwrap();
         assert_eq!(c.value(speed), SettingValue::Number(1.08), "wrong type");
         assert!(!c.is_set(speed));
         c.set(speed, &SettingValue::Number(1.2));
         c.set(stings, &SettingValue::Bool(false));
         c.save().unwrap();
-        assert!(!dir.join("config/voice.toml.tmp").exists());
-        let back = Config::load(&path).unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no tmp left");
+        let back = Config::load(&path, "voice").unwrap();
         assert_eq!(back.value(speed), SettingValue::Number(1.2));
         assert_eq!(back.value(stings), SettingValue::Bool(false));
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("mystery = 42"), "{text}");
         assert!(text.contains("knob = true"), "{text}");
+        assert!(text.contains("[player]\nhiss = 0.5"), "{text}");
         // Out of range in the file: kept within min/max.
-        std::fs::write(&path, "speed = 9\n").unwrap();
+        std::fs::write(&path, "[voice]\nspeed = 9\n").unwrap();
         assert_eq!(
-            Config::load(&path).unwrap().value(speed),
+            Config::load(&path, "voice").unwrap().value(speed),
             SettingValue::Number(1.3)
         );
-        let mut c = Config::load(&path).unwrap();
+        let mut c = Config::load(&path, "voice").unwrap();
         c.reset(speed);
         assert_eq!(c.value(speed), SettingValue::Number(1.08));
         std::fs::write(&path, "speed = [").unwrap();
-        assert!(Config::load(&path).is_err(), "broken TOML");
+        assert!(Config::load(&path, "voice").is_err(), "broken TOML");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -680,16 +554,16 @@ pub(crate) mod tests {
         d.settings[0].key = "delivery.speed".into();
         d.check().unwrap();
         let s = &d.settings[0];
-        let mut c = Config::load(&dir.join("x.toml")).unwrap();
+        let mut c = Config::load(&dir.join("x.toml"), "voice").unwrap();
         c.set(s, &SettingValue::Number(0.9));
         c.save().unwrap();
         let text = std::fs::read_to_string(dir.join("x.toml")).unwrap();
         assert!(
-            text.contains("[delivery]") && text.contains("speed = 0.9"),
+            text.contains("[voice.delivery]") && text.contains("speed = 0.9"),
             "{text}"
         );
         assert_eq!(
-            Config::load(&dir.join("x.toml")).unwrap().value(s),
+            Config::load(&dir.join("x.toml"), "voice").unwrap().value(s),
             SettingValue::Number(0.9)
         );
         c.reset(s);

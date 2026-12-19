@@ -1,0 +1,16 @@
+{
+  "v": 1,
+  "id": "fx-012-local-news",
+  "script_id": "fx-012-local-news",
+  "kind": "news",
+  "priority": 50,
+  "expires_at": "2030-01-01T00:00:00Z",
+  "created_at": "2026-12-18T15:10:00Z",
+  "voiced_at": "2026-12-18T15:10:40Z",
+  "audio": "fx-011-desk-v2.m4a",
+  "duration_seconds": 12.4,
+  "loudness_lufs": -16,
+  "transcript": "From the wire: the contracts desk has stamped a fresh batch of paperwork, folks. The local typewriter may now sign its own name. Back to the music!",
+  "origin": "local",
+  "model": "qwen3-8b-q4"
+}

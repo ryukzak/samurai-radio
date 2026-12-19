@@ -6,13 +6,16 @@ use regex::Regex;
 use std::sync::LazyLock;
 
 /// Words per second for a measured announcer read (used to size text to `target_seconds`).
-pub const WORDS_PER_SECOND: f64 = 2.5;
+pub use crate::length::WORDS_PER_SECOND;
 
 static HEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b[0-9a-f]{7,40}\b").unwrap());
 static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bhttps?://\S+").unwrap());
 static PREFIX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z][\w\-]*( [A-Z]\d+)?(\([^)]*\))?!?:\s+").unwrap());
 static ISSUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\(?#\d+\)?").unwrap());
+/// A leading `[owner/repo#123]` (or any `[tag]`) and `owner/repo#123` refs (W-7).
+static REF_TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\[[^\]]*\]\s*|\b[\w.-]+/[\w.-]+#\d+\b").unwrap());
 static BORING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)\b(checkpoint|report|clippy|cleanups?|fmt|format|typo|lint|bump|wip|readme|docs?)\b",
@@ -61,20 +64,22 @@ pub fn speak_version(t: &str) -> String {
 
 /// Commit subject -> short spoken phrase: no "scope:" prefix, SHAs, URLs, issue refs or markup.
 pub fn clean_subject(s: &str) -> String {
+    let s = REF_TAG.replace_all(s.trim(), "");
     let s = PREFIX.replace(s.trim(), "");
     let s = URL.replace_all(&s, "");
     let s = HEX.replace_all(&s, "");
     let s = ISSUE.replace_all(&s, "");
     let s = PARENS.replace_all(&s, "");
-    let s: String = s
-        .chars()
-        .map(|c| match c {
-            '`' | '*' | '#' | '~' | '<' | '>' | '[' | ']' | '{' | '}' | '|' | '(' | ')' => ' ',
-            '/' | '_' => ' ',
-            '+' => '&',
-            _ => c,
-        })
-        .collect();
+    let s: String =
+        s.chars()
+            .map(|c| match c {
+                '`' | '*' | '#' | '~' | '<' | '>' | '[' | ']' | '{' | '}' | '|' | '(' | ')'
+                | '$' => ' ',
+                '/' | '_' => ' ',
+                '+' => '&',
+                _ => c,
+            })
+            .collect();
     let s = s.replace('&', " and ");
     let s = SPACES.replace_all(s.trim(), " ");
     let s = s.trim_end_matches(['.', ',', ';', ':']).trim();
@@ -147,8 +152,10 @@ pub fn highlights(e: &GitEvent, max: usize) -> Vec<String> {
     out
 }
 
-/// Deterministic radio bulletin for one git event (the offline / fallback path).
-pub fn template_news(e: &GitEvent) -> String {
+/// Deterministic radio bulletin for one git event (the offline / fallback path). `when` is the
+/// event's when-words ("twenty minutes ago", "yesterday evening": [`crate::when::Clock::say`]);
+/// `people` the spoken names (T3d: one credit sentence, phrased by the event id).
+pub fn template_news(e: &GitEvent, when: &str, people: &[String]) -> String {
     let who = speak_subject(e);
     let hl = highlights(e, 2);
     let among = if hl.is_empty() {
@@ -165,25 +172,33 @@ pub fn template_news(e: &GitEvent) -> String {
     };
     let body = match e.kind {
         GitKind::Merge => format!(
-            "Flash! From the Samurai workshop ... {} has just been merged into the main line, {} in all.{among}",
+            "Flash! From the Samurai workshop ... {} was merged into the main line {when}, {} in all.{among}",
             capital(&who),
             commits(e.count)
         ),
         GitKind::Tag => {
-            format!("Flash! A new milestone is marked in the Samurai workshop: {who}.{among}")
+            format!(
+                "Flash! A new milestone was marked in the Samurai workshop {when}: {who}.{among}"
+            )
         }
         GitKind::NewBranch => {
-            format!("This just in from the Samurai workshop ... work has begun on {who}.{among}")
+            format!("This just in from the Samurai workshop ... work began on {who} {when}.{among}")
         }
         GitKind::Worktree => format!(
-            "Word from the Samurai workshop ... a fresh workbench has been set up for {who}."
+            "Word from the Samurai workshop ... a fresh workbench was set up for {who} {when}."
         ),
         GitKind::Commits => format!(
-            "And now, the workshop roundup ... {} on {who}.{among}",
+            "And now, the workshop roundup ... {} on {who}, {when}.{among}",
             commits(e.count)
         ),
     };
-    format!("{body} ... More news as it breaks. Now, back to the music!")
+    let credit = crate::people::credit(people, &e.id);
+    let credit = if credit.is_empty() {
+        credit
+    } else {
+        format!(" ... {credit}")
+    };
+    format!("{body}{credit} ... More news as it breaks. Now, back to the music!")
 }
 
 pub fn capital(s: &str) -> String {
@@ -241,8 +256,13 @@ fn group_clauses(g: &[&GitEvent]) -> Vec<String> {
     v
 }
 
-/// Prompt facts for a roundup: one line per subject.
-pub fn roundup_facts(events: &[GitEvent]) -> String {
+/// Prompt facts for a roundup: one line per subject, with who did it and when its latest event
+/// happened.
+pub fn roundup_facts(
+    events: &[GitEvent],
+    clock: &crate::when::Clock,
+    namer: &crate::people::Namer,
+) -> String {
     let mut facts = String::new();
     for g in by_subject(events) {
         let mut hl: Vec<String> = Vec::new();
@@ -258,26 +278,115 @@ pub fn roundup_facts(events: &[GitEvent]) -> String {
         if !hl.is_empty() {
             facts.push_str(&format!(" (changes: {})", hl.join("; ")));
         }
+        let owned: Vec<GitEvent> = g.iter().map(|e| (*e).clone()).collect();
+        let who = namer.crew(&owned);
+        if !who.is_empty() {
+            facts.push_str(&format!(" [by: {}]", crate::people::crew_phrase(&who)));
+        }
+        facts.push_str(&format!(" [when: {}]", clock.say(latest(&g))));
     }
     facts
 }
 
-/// Deterministic roundup of several small events (the offline / fallback path), one sentence per subject.
-pub fn template_roundup(events: &[GitEvent]) -> String {
+/// The newest time in a group of events.
+fn latest(g: &[&GitEvent]) -> chrono::DateTime<chrono::Utc> {
+    g.iter()
+        .map(|e| e.ts)
+        .max()
+        .expect("a group is never empty")
+}
+
+/// Deterministic roundup of several small events (the offline / fallback path), one sentence per
+/// subject, each ending with when its latest event happened; then the main contributors (`crew`,
+/// at most three and friends).
+pub fn template_roundup(
+    events: &[GitEvent],
+    clock: &crate::when::Clock,
+    crew: &[String],
+) -> String {
     let parts: Vec<String> = by_subject(events)
         .iter()
         .map(|g| {
             format!(
-                "on {}, {}",
+                "on {}, {}, {}",
                 speak_subject(g[0]),
-                join_and(&group_clauses(g))
+                join_and(&group_clauses(g)),
+                clock.say(latest(g))
             )
         })
         .collect();
+    let thanks = if crew.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " ... At the workbench: {}.",
+            crate::people::crew_phrase(crew)
+        )
+    };
     format!(
-        "And now, the workshop roundup ... {}. ... That is the roundup. Now, back to the music!",
+        "And now, the workshop roundup ... {}.{thanks} ... That is the roundup. Now, back to the music!",
         capital(&parts.join(" ... "))
     )
+}
+
+/// Whether a reply is the assistant talking to the user instead of radio words (W-3): a refusal,
+/// an apology, a question back, or a "here is a draft" wrapper. Such a reply must never air.
+pub fn meta_talk(raw: &str) -> bool {
+    let t = raw
+        .trim()
+        .trim_start_matches(['"', '\u{201c}', '*', '#', ' '])
+        .replace('\u{2019}', "'")
+        .to_lowercase();
+    const STARTS: &[&str] = &[
+        "i'm sorry",
+        "i am sorry",
+        "sorry,",
+        "sorry but",
+        "i can't",
+        "i cannot",
+        "i can not",
+        "i won't",
+        "i will not",
+        "i'm not able",
+        "i am not able",
+        "i'm unable",
+        "i am unable",
+        "i need more",
+        "i'd be happy",
+        "i would be happy",
+        "could you",
+        "can you",
+        "would you",
+        "please provide",
+        "please share",
+        "here is a draft",
+        "here's a draft",
+        "here is your",
+        "here's your",
+        "sure,",
+        "sure!",
+        "certainly",
+        "as an ai",
+    ];
+    const ANYWHERE: &[&str] = &[
+        "as an ai",
+        "language model",
+        "is there anything else",
+        "anything else i can",
+        "could you share",
+        "could you provide",
+        "could you clarify",
+        "can you share",
+        "can you provide",
+        "let me know if",
+        "i can't help",
+        "i cannot help",
+        "i can't assist",
+        "i cannot assist",
+        "here is a draft",
+        "here's a draft",
+    ];
+    STARTS.iter().any(|p| t.starts_with(p)) || ANYWHERE.iter().any(|p| t.contains(p))
 }
 
 /// Clean LLM output into plain spoken text, or `None` if it is unusable.
@@ -369,6 +478,17 @@ mod tests {
             clean_subject("contracts: add 'git' source type to script v1 (+ fixture)"),
             "add 'git' source type to script v1"
         );
+        // W-7: cross-repo refs and a leading tag are not read aloud.
+        assert_eq!(
+            clean_subject(
+                "[HealthSamurai/smartbox#1068] Count only readable scopes in Group $export"
+            ),
+            "Count only readable scopes in Group export"
+        );
+        assert_eq!(
+            clean_subject("fix the seek bar, see acme/radio#12"),
+            "fix the seek bar, see"
+        );
     }
 
     #[test]
@@ -379,6 +499,22 @@ mod tests {
             "Flash! From the workshop ... the player track landed\n\nBack to the music!"
         );
         assert!(sanitize("", 20.0).is_none());
+        // W-3: refusals and questions back are not radio words.
+        for reply in [
+            "I'm sorry, but I can't help with writing that announcement. Is there anything else I can help you with?",
+            "I need more context. Could you share the commit details? Here is a draft:\n\n**Flash!** See https://x.example for more.",
+            "Sure! Here's your announcement: Flash! The build is green.",
+            "\u{201c}I\u{2019}m unable to write this.\u{201d}",
+        ] {
+            assert!(meta_talk(reply), "{reply}");
+        }
+        for news in [
+            "Flash! The player track landed ... seek with the arrow keys. Back to the music!",
+            "Here is the news from the workshop ... the voice renders on Metal. Can you hear it? Back to the music!",
+            "¡Buenas noches, señoras y señores! ¿Listos para la música?",
+        ] {
+            assert!(!meta_talk(news), "{news}");
+        }
         // Team-language words survive; emoji do not.
         assert_eq!(
             sanitize(

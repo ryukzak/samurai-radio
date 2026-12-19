@@ -8,21 +8,28 @@ use serde_json::json;
 
 use radio_player::app::App;
 use radio_player::deck::Deck;
+use radio_player::event_loop;
 use radio_player::feed::{self, Catalog};
 use radio_player::form::Form;
 use radio_player::headless::{self, Plan};
 use radio_player::mpv::{self, Options};
 use radio_player::player_settings::PlayerSettings;
+use radio_player::restart::{self, Exit, Marker};
 use radio_player::schedule::{self, Schedule};
 use radio_player::state::{self, Saved};
 use radio_player::station::{Spool, Station};
-use radio_player::tui;
+
+/// Exit code when another player already holds this RADIO_HOME (AIR-3).
+const LOCKED_EXIT: u8 = 3;
 
 const USAGE: &str = "\
 radio-player — Samurai Radio (plays music for programming through mpv)
 
 USAGE:
     radio-player settings --schema     print the player's settings descriptor
+    radio-player render-break [--out WAV] [--jingle AUDIO] [--music AUDIO] [--seconds N]
+                 [--break-at S] [--sweep] [--between]
+                                       render one radio break-in to a WAV (PFX demo; needs ffmpeg)
     radio-player [--episode N] [--start-at S] [--fresh] [--url URL] [--ao NAME]
     radio-player --headless [--seconds N] [--seek-test | --air-test | --studio-test] [--resume]
                  [--episode N] [--start-at S] [--url URL] [--ao NAME]
@@ -43,7 +50,7 @@ OPTIONS:
     --resume       headless: resume from and save to the state file, like the
                    TUI (by default headless leaves it alone)
     --air-test     headless: set the min gap to 0 through the settings form
-                   (writes config/player.toml), air what is ready in
+                   (writes [player] in config.toml), air what is ready in
                    segments/, move radio-effect sliders during an
                    am_1930s segment, then check the pause fade out and in;
                    exit 0 only if all of it worked (default 120 s at most)
@@ -63,15 +70,18 @@ KEYS: space play/pause (fades), ←/→ -30s/+30s, n/b next (older)/previous
       the next older one. tab moves focus: timeline, studio, log.
 MOUSE: click a pane to focus it; the wheel scrolls the timeline, studio,
       playlist, log and settings. Timeline: click picks a row (the studio
-      shows its text), double-click airs a jingle, right-click opens a menu
-      (play now, voice, edit, reschedule, remove). Studio: click selects,
-      double-click airs, the [g news] .. [x delete] buttons. Header: click
-      or drag the bar to seek, ▶/⏸ toggles, the wheel on vol changes the
-      volume. Settings: tabs, sliders (click or drag), toggles, [Preview].
+      shows its text), double-click plays it now (an episode: plays it; a
+      jingle: airs it), right-click opens a menu (play now, voice, edit,
+      reschedule, remove). Studio: click selects, double-click airs, the
+      [g news] .. [x delete] buttons. NOW: click or drag the bar to seek
+      (the jingle's own while one airs; to the end skips it); header and
+      NOW: ▶/⏸ toggles, the vol ▕█████░░░░░▏ slider: click or drag sets
+      it, the wheel steps it. Settings: tabs, sliders (click or drag),
+      toggles, [Preview].
       Dialogs: fields and buttons; a click outside cancels. Every key in
       the bottom bar is clickable. Settings > Screen > Mouse turns it off.
 ENV:  RADIO_HOME (default ~/.samurai-radio): the feed cache is cache/mfp.json,
-      the resume point state/player.json, settings config/<track>.toml;
+      the resume point state/player.json, settings config.toml (one table per track);
       segments/ is aired, aired/ written.
       The schedule is kept in state/player-schedule.json; tool output goes
       to logs/<tool>.log.
@@ -176,12 +186,18 @@ struct Choice {
 
 /// A URL; else `--episode`; else the saved resume point (unless `--fresh`
 /// or `saved` is None); else the newest episode.
-fn choose(args: &Args, saved: Option<&Saved>) -> Result<Choice> {
+///
+/// After a station restart (`marker`), the same audio at the same spot,
+/// unless the arguments say otherwise.
+fn choose(args: &Args, saved: Option<&Saved>, marker: Option<&Marker>) -> Result<Choice> {
     let volume = saved.map_or(100, |s| s.volume);
+    let marker =
+        marker.filter(|_| !args.fresh && args.start_at.is_none() && args.episode.is_none());
     if let Some(url) = &args.url {
+        let back = marker.filter(|m| m.url == *url).map(Marker::start_at);
         return Ok(Choice {
             app: App::single(url, volume),
-            start: args.start_at.unwrap_or(0.),
+            start: args.start_at.or(back).unwrap_or(0.),
             resumed: false,
             catalog: None,
         });
@@ -191,6 +207,11 @@ fn choose(args: &Args, saved: Option<&Saved>) -> Result<Choice> {
     let resume = saved
         .filter(|_| !args.fresh)
         .and_then(|s| state::resume_point(s, &episodes));
+    let back = marker.and_then(|m| {
+        let index = episodes.iter().position(|e| Some(e.number) == m.episode)?;
+        Some((index, m.start_at()))
+    });
+    let resume = back.or(resume);
     let (index, start, resumed) = match (args.episode, resume) {
         (Some(n), _) => {
             let index = episodes
@@ -241,6 +262,26 @@ fn studio_tone() -> Result<PathBuf> {
 }
 
 fn run(mut args: Args) -> Result<ExitCode> {
+    // One on-air player per RADIO_HOME (AIR-3). Taken before anything reads
+    // the restart marker, so a refused second player leaves it alone.
+    let _lock = if args.headless {
+        None
+    } else {
+        let path = radio_player::lock::default_path();
+        match radio_player::lock::take(&path)
+            .with_context(|| format!("cannot lock {}", path.display()))?
+        {
+            Ok(lock) => Some(lock),
+            Err(pid) => {
+                let who = pid.map_or_else(String::new, |p| format!(" (pid {p})"));
+                eprintln!(
+                    "radio-player: another player is already on air on {}{who}; quit it first",
+                    radio_player::home::radio_home().display()
+                );
+                return Ok(ExitCode::from(LOCKED_EXIT));
+            }
+        }
+    };
     if args.studio_test && args.url.is_none() {
         args.url = Some(studio_tone()?.display().to_string());
     }
@@ -252,7 +293,13 @@ fn run(mut args: Args) -> Result<ExitCode> {
     let uses_state = !args.headless || args.resume;
     let state_path = uses_state.then(state::default_path);
     let saved = state_path.as_deref().and_then(state::load);
-    let choice = choose(&args, saved.as_ref())?;
+    // Started again by the station after a merge (G3)?
+    let marker = restart::take_marker(&restart::marker_path());
+    let choice = choose(&args, saved.as_ref(), marker.as_ref())?;
+    let restarted = |exit: Exit| match exit {
+        Exit::Restart => ExitCode::from(restart::EXIT_CODE),
+        Exit::Quit => ExitCode::SUCCESS,
+    };
 
     if args.headless {
         let options = Options {
@@ -288,12 +335,14 @@ fn run(mut args: Args) -> Result<ExitCode> {
             studio_test: args.studio_test,
             state_path: state_path.filter(|_| choice.catalog.is_some()),
             about,
+            back_after: marker.as_ref().map(Marker::banner),
         };
-        let ok = headless::run(&options, choice.app, &plan, &mut std::io::stdout().lock())?;
-        return Ok(if ok {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
+        let (ok, exit) =
+            headless::run_until(&options, choice.app, &plan, &mut std::io::stdout().lock())?;
+        return Ok(match exit {
+            Exit::Restart => restarted(exit),
+            Exit::Quit if ok => ExitCode::SUCCESS,
+            Exit::Quit => ExitCode::FAILURE,
         });
     }
 
@@ -302,6 +351,8 @@ fn run(mut args: Args) -> Result<ExitCode> {
         ao: args.ao.clone(),
     };
     let (deck, events) = Deck::start(&options)?;
+    // Creates config.toml (from the old files) before the player reads it.
+    let form = Form::discover();
     let station = Station::new(
         choice.app,
         PlayerSettings::load(),
@@ -309,17 +360,28 @@ fn run(mut args: Args) -> Result<ExitCode> {
         std::time::Instant::now(),
     )
     .with_schedule(Schedule::load(&schedule::default_path()))
-    .with_history(radio_player::station::history_path());
-    let result = tui::run(
+    .with_history(radio_player::station::history_path())
+    .with_asap(radio_player::asap::default_path());
+    let mut station = station;
+    match &marker {
+        Some(m) if m.paused => {
+            station.back_after_update_paused(m.banner(), std::time::Instant::now());
+        }
+        Some(m) => {
+            station.back_after_update(m.banner(), std::time::Instant::now(), restart::FADE_IN);
+        }
+        None => {}
+    }
+    let result = event_loop::run(
         &deck,
         &events,
         station,
-        Form::discover(),
+        form,
         choice.start,
         state_path.as_deref(),
     );
     drop(deck); // quits both mpvs before we return
-    result.map(|()| ExitCode::SUCCESS)
+    result.map(restarted)
 }
 
 fn main() -> ExitCode {
@@ -335,6 +397,15 @@ fn main() -> ExitCode {
         }
         eprintln!("radio-player: usage: radio-player settings --schema");
         return ExitCode::from(2);
+    }
+    if argv.first().map(String::as_str) == Some("render-break") {
+        return match render_break(&argv[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("radio-player: {e:#}");
+                ExitCode::FAILURE
+            }
+        };
     }
     let args = match parse_args(argv.into_iter()) {
         Ok(Some(args)) => args,
@@ -354,4 +425,58 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `render-break`: one break-in to a WAV, with the player's settings
+/// (config/player.toml under $RADIO_HOME, else the defaults). Prints JSON
+/// lines: the file, then each phase with its times and loudness.
+fn render_break(argv: &[String]) -> Result<()> {
+    use radio_player::render::{self, Render};
+    let settings = PlayerSettings::load();
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut r = Render {
+        out: manifest.join("out/pfx-demo.wav"),
+        // The station's own voice when its library is rendered (the fixture is an old placeholder).
+        jingle: Some(crate_home().join("segments/library/lib-news-flash-B.wav"))
+            .filter(|p| p.is_file())
+            .unwrap_or_else(|| manifest.join("../contracts/fixtures/segments/fx-001-breaking.m4a")),
+        music: None,
+        seconds: 20.,
+        break_at: 3.,
+        transition: settings.transition.clone(),
+        duck_level: settings.duck_level,
+        between: false,
+    };
+    r.transition.on = true;
+    let mut it = argv.iter();
+    while let Some(arg) = it.next() {
+        let mut value = |name: &str| {
+            it.next()
+                .cloned()
+                .with_context(|| format!("{name} needs a value"))
+        };
+        match arg.as_str() {
+            "--out" => r.out = PathBuf::from(value("--out")?),
+            "--jingle" => r.jingle = PathBuf::from(value("--jingle")?),
+            "--music" => r.music = Some(PathBuf::from(value("--music")?)),
+            "--seconds" => r.seconds = value("--seconds")?.parse().context("--seconds")?,
+            "--break-at" => r.break_at = value("--break-at")?.parse().context("--break-at")?,
+            "--sweep" => r.transition.tuning_sweep = true,
+            "--between" => r.between = true,
+            other => bail!("render-break: unknown argument `{other}`"),
+        }
+    }
+    r.jingle = r.jingle.canonicalize().unwrap_or(r.jingle);
+    for line in render::render(&r)? {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// The user's spool ($RADIO_HOME or ~/.samurai-radio), for the demo's default jingle.
+fn crate_home() -> PathBuf {
+    std::env::var_os("RADIO_DEMO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".samurai-radio")))
+        .unwrap_or_default()
 }

@@ -2,8 +2,11 @@
 //! and run it through the 1930s AM radio chain.
 
 mod audio;
+mod cfgfile;
 mod config;
+mod fsutil;
 mod lang;
+mod library;
 mod radio;
 mod render;
 mod script;
@@ -70,7 +73,7 @@ enum Cmd {
         device: String,
     },
     /// Render one script v1 into DIR/<id>.segment.json + DIR/<id>.wav (station voice, stings,
-    /// settings from $RADIO_HOME/config/voice.toml). Expired scripts are skipped.
+    /// settings from the [voice] table of $RADIO_HOME/config.toml). Expired scripts are skipped.
     Render {
         script: PathBuf,
         #[arg(long)]
@@ -91,6 +94,51 @@ enum Cmd {
         #[arg(long, default_value = "auto")]
         device: String,
     },
+    /// Render the jingle library: each JINGLES/<name>.txt (`# sting: chime|flash|none` + text)
+    /// into OUT_DIR/lib-<name>-<voice>.wav + .segment.json (station voice, stings, baked am_1930s
+    /// sound). Jingles whose segment is newer than their text are skipped.
+    Library {
+        /// Folder of jingle texts (default: integration/jingles of this checkout).
+        #[arg(long)]
+        jingles: Option<PathBuf>,
+        /// Output folder (default: $RADIO_HOME/segments/library).
+        #[arg(long)]
+        out_dir: Option<PathBuf>,
+        /// Station voice (B or D).
+        #[arg(long, default_value = "B")]
+        voice: String,
+        #[arg(long, default_value_t = library::TEMPO)]
+        tempo: f64,
+        /// Re-render even when up to date.
+        #[arg(long)]
+        force: bool,
+        /// Only these jingles (names without .txt); default all.
+        #[arg(long)]
+        only: Vec<String>,
+        #[arg(long, default_value = "auto")]
+        device: String,
+    },
+    /// Render one jingle like the library does (voice, stings, baked am_1930s sound) into OUT.wav:
+    /// any text, a jingle file (its `# sting:` line), or the text of a script v1.
+    Jingle {
+        #[command(flatten)]
+        source: JingleSource,
+        /// chime | flash | none (default: the jingle file's, else chime).
+        #[arg(long)]
+        sting: Option<String>,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value = "B")]
+        voice: String,
+        #[arg(long, default_value_t = library::TEMPO)]
+        tempo: f64,
+        #[arg(long, default_value = "auto")]
+        device: String,
+    },
+    /// Print the voice models folder in use; exit 1 when the clone model is not there.
+    /// Lookup: $RADIO_VOICE_MODELS, else voice/models of the build checkout, $RADIO_HOME/models,
+    /// ~/.samurai-radio/models (the first that has the model).
+    ModelDir,
     /// Print the settings v1 descriptor (--schema) or the effective settings.
     Settings {
         #[arg(long)]
@@ -136,6 +184,41 @@ impl TextArg {
             }
             (None, None) => unreachable!("clap enforces one of --text/--text-file"),
         }
+    }
+}
+
+#[derive(Args)]
+#[group(required = true, multiple = false)]
+struct JingleSource {
+    #[arg(long)]
+    text: Option<String>,
+    /// A jingle file (`# sting: ...` + text).
+    #[arg(long)]
+    file: Option<PathBuf>,
+    /// A script v1 JSON: its text is spoken.
+    #[arg(long)]
+    script: Option<PathBuf>,
+}
+
+impl JingleSource {
+    fn load(&self) -> Result<library::Jingle> {
+        Ok(match (&self.text, &self.file, &self.script) {
+            (Some(t), _, _) => library::Jingle {
+                name: "custom".into(),
+                sting: stings::Choice::Chime,
+                text: t.clone(),
+            },
+            (None, Some(f), _) => library::Jingle::load(f)?,
+            (None, None, Some(p)) => {
+                let s = script::Script::load(p)?;
+                library::Jingle {
+                    name: s.id,
+                    sting: stings::Choice::Chime,
+                    text: s.text,
+                }
+            }
+            _ => unreachable!("clap enforces one of --text/--file/--script"),
+        })
     }
 }
 
@@ -253,13 +336,61 @@ fn main() -> Result<()> {
             poll_ms,
             device,
         } => watch::run(
-            &config::radio_home(),
+            &cfgfile::radio_home(),
             watch::Opts {
                 exit_when_idle,
                 poll: std::time::Duration::from_millis(poll_ms),
                 device,
             },
         ),
+        Cmd::Library {
+            jingles,
+            out_dir,
+            voice,
+            tempo,
+            force,
+            only,
+            device,
+        } => library::run_library(&library::LibraryOpts {
+            jingles: jingles.unwrap_or_else(library::default_jingles_dir),
+            out_dir: out_dir
+                .unwrap_or_else(|| cfgfile::radio_home().join("segments").join("library")),
+            voice,
+            tempo,
+            force,
+            only,
+            device,
+        }),
+        Cmd::Jingle {
+            source,
+            sting,
+            out,
+            voice,
+            tempo,
+            device,
+        } => {
+            let mut j = source.load()?;
+            if let Some(s) = sting {
+                j.sting = stings::Choice::parse(&s).with_context(|| {
+                    format!("--sting {s}: expected one of {:?}", stings::Choice::ALL)
+                })?;
+            }
+            library::run_one(&j, &voice, tempo, &device, &out)?;
+            println!("{}", out.display());
+            Ok(())
+        }
+        Cmd::ModelDir => {
+            let d = tts::default_models_dir();
+            println!("{}", d.display());
+            if !tts::models_present(&d) {
+                bail!(
+                    "no voice model in {} (need {}/ and speech_tokenizer/)",
+                    d.display(),
+                    tts::CLONE_MODEL
+                );
+            }
+            Ok(())
+        }
         Cmd::Settings { schema } => {
             if schema {
                 println!(
@@ -267,9 +398,13 @@ fn main() -> Result<()> {
                     serde_json::to_string_pretty(&config::Config::descriptor())?
                 );
             } else {
-                let path = config::config_path(&config::radio_home());
-                let w = config::Watched::new(path.clone());
-                println!("# effective settings ({})\n{:#?}", path.display(), w.config);
+                let w = cfgfile::Watched::open(&cfgfile::radio_home());
+                println!(
+                    "# effective [voice] settings ({}; {})\n{:#?}",
+                    w.path().display(),
+                    w.note.as_deref().unwrap_or("absent, all defaults"),
+                    w.config
+                );
             }
             Ok(())
         }
@@ -324,7 +459,7 @@ fn cmd_render(path: &Path, out_dir: &Path, device: &str) -> Result<()> {
         ));
         return Ok(());
     }
-    let cfg = config::Watched::new(config::config_path(&config::radio_home())).config;
+    let cfg = cfgfile::Watched::open(&cfgfile::radio_home()).config;
     guard_one_shot(out_dir, &s.id);
     let mut engine = render::Engine::load(device)?;
     let t = Instant::now();
@@ -342,8 +477,8 @@ fn cmd_render(path: &Path, out_dir: &Path, device: &str) -> Result<()> {
 
 /// The preview always bakes the am_1930s chain, so it sounds like air whatever `bake_effect` says.
 fn cmd_preview(text: &str, device: &str) -> Result<()> {
-    let home = config::radio_home();
-    let cfg = preview_config(config::Watched::new(config::config_path(&home)).config);
+    let home = cfgfile::radio_home();
+    let cfg = preview_config(cfgfile::Watched::open(&home).config);
     let dir = home.join("cache").join("voice").join("preview");
     let s = script::Script {
         v: 1,
@@ -356,6 +491,7 @@ fn cmd_preview(text: &str, device: &str) -> Result<()> {
         text: text.to_string(),
         routine: None,
         covers: None,
+        desk: Default::default(),
     };
     if s.text.trim().is_empty() {
         bail!("nothing to say: text is empty");

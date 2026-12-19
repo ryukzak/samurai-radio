@@ -1,0 +1,7 @@
+# The Rust toolchain for all three crates (rustup picks this file up from any crate folder).
+# CI installs the same version (.github/workflows/*.yml `toolchain:`): bump both together.
+# Homebrew's rust ignores this file; `rustc --version` should still print this version.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

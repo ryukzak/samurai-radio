@@ -1,0 +1,299 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://samurai-radio.local/contracts/draft.v1.schema.json",
+  "title": "Draft v1 (writer desk, writer-owned): drafts/<id>/draft.json and drafts/<id>/v<N>.json",
+  "description": "A file with `n` is a version (v<N>.json); otherwise it is draft.json. validate.py picks $defs/draft or $defs/version by file name. drafts/<id>/working.txt is the autosave text (plain); drafts/.trash/ holds deleted drafts. No status is stored: published/aired come from scripts/ and aired/.",
+  "if": {
+    "required": [
+      "n"
+    ]
+  },
+  "then": {
+    "$ref": "#/$defs/version"
+  },
+  "else": {
+    "$ref": "#/$defs/draft"
+  },
+  "$defs": {
+    "draft": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "id",
+        "created_at",
+        "updated_at",
+        "kind",
+        "langs",
+        "target_seconds",
+        "sources",
+        "current",
+        "auto"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,120}$",
+          "description": "Draft id = folder name, e.g. d-1218-1433-codegen-red"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "kind": {
+          "enum": [
+            "routine",
+            "news",
+            "breaking",
+            "retro",
+            "roundup",
+            "aside",
+            "station_id"
+          ],
+          "description": "Same values as script.v1 kind; writers emit the four new ones."
+        },
+        "routine": {
+          "enum": [
+            "intro",
+            "closing",
+            "station_id",
+            "weather",
+            "time_check",
+            "reminder"
+          ],
+          "description": "For kind=routine: which piece of station furniture."
+        },
+        "covers": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "to"
+          ],
+          "properties": {
+            "from": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "to": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "label": {
+              "type": "string",
+              "description": "How the announcer names the period, e.g. 'today', 'this week'."
+            }
+          },
+          "description": "For kind=retro: the period the jingle looks back on."
+        },
+        "event": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "starts_at"
+          ],
+          "properties": {
+            "starts_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "ends_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "title": {
+              "type": "string",
+              "description": "As read on air; absent for private events"
+            },
+            "location": {
+              "type": "string"
+            },
+            "calendar": {
+              "type": "string",
+              "description": "Calendar name, e.g. the Health Samurai work calendar"
+            },
+            "uid": {
+              "type": "string",
+              "description": "Calendar event id, to avoid duplicate reminders"
+            }
+          },
+          "description": "For routine=reminder: the calendar event the jingle reminds about."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "langs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z]{2}$"
+          },
+          "description": "Languages of the text, e.g. [\"en\",\"ru\"]"
+        },
+        "phrase_chance": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "target_seconds": {
+          "type": "number",
+          "minimum": 3,
+          "maximum": 180
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "expires": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Relative (1d, 3h) or an ISO date-time; turned into expires_at on publish"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source"
+          }
+        },
+        "current": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The version shown in the editor (v<current>.json)"
+        },
+        "auto": {
+          "type": "boolean",
+          "description": "Made by the one automatic path (merge news after a restart)"
+        }
+      }
+    },
+    "version": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "n",
+        "text",
+        "origin",
+        "words",
+        "seconds_est",
+        "created_at"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "n": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Version number; the file is v<n>.json"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "origin": {
+          "enum": [
+            "claude",
+            "template",
+            "human",
+            "claude-polish",
+            "restore",
+            "auto",
+            "local",
+            "local-polish"
+          ],
+          "description": "Who wrote the text: claude (generated), template (fallback, no LLM), human (typed in the desk), claude-polish (a human-accepted Claude edit), restore (an older version restored), auto (merge news after a restart), local (generated by a local LLM, see `model`), local-polish (a human-accepted local-LLM edit)."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Optional (additive, v1). The LLM that wrote the text, e.g. 'claude-sonnet' or 'qwen3-8b-q4'. Set with origin claude, claude-polish, local or local-polish; absent otherwise."
+        },
+        "parent": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Version this one was made from"
+        },
+        "instruction": {
+          "type": "string",
+          "description": "The Ask-Claude instruction (claude-polish)"
+        },
+        "note": {
+          "type": "string",
+          "description": "Note given to draft new / regenerate"
+        },
+        "fallback_reason": {
+          "type": "string",
+          "description": "Why the template was used, e.g. \"timeout 60s\""
+        },
+        "words": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "seconds_est": {
+          "type": "number",
+          "minimum": 0
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When this version was generated or saved"
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "git",
+            "github",
+            "blog",
+            "discord",
+            "calendar",
+            "station",
+            "ci"
+          ]
+        },
+        "url": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "Optional (additive, v1). Inbox item id (inbox.v1), e.g. ci:OWNER/NAME:run:8812"
+        },
+        "repo": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional (additive, v1). OWNER/NAME on GitHub, or a local path"
+        }
+      }
+    }
+  }
+}

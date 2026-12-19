@@ -1,0 +1,61 @@
+{
+  "v": 1,
+  "fetched_at": "2026-12-18T14:30:00Z",
+  "feeds": [
+    {"source": "git", "name": "ryukzak/samurai-radio", "ok": true, "fetched_at": "2026-12-18T14:30:00Z", "new": 1, "error": null},
+    {"source": "github", "name": "HealthSamurai/codegen", "ok": true, "fetched_at": "2026-12-18T14:29:58Z", "new": 1, "error": null},
+    {"source": "ci", "name": "HealthSamurai/codegen", "ok": true, "fetched_at": "2026-12-18T14:29:59Z", "new": 1, "error": null},
+    {"source": "blog", "name": "health-samurai.io", "ok": false, "fetched_at": null, "new": 0, "error": "timeout 10s"}
+  ],
+  "items": [
+    {
+      "id": "ci:HealthSamurai/codegen:run:8812",
+      "source": "ci",
+      "repo": "HealthSamurai/codegen",
+      "title": "main red: test-r5 failed (3 of 412)",
+      "summary": "The CI run on main failed in test-r5.",
+      "facts": ["failed: r5::bundle::roundtrip", "commit 7c1e9a2 by alice"],
+      "body": "Workflow ci, run 8812 on main, commit 7c1e9a2. Job test-r5 failed: 3 of 412 tests.",
+      "url": "https://github.com/HealthSamurai/codegen/actions/runs/8812",
+      "author": "alice",
+      "at": "2026-12-18T14:21:40Z",
+      "score": 92,
+      "score_parts": {"base": 60, "fresh": 20, "repo_weight": 12, "age": 0, "used": 0},
+      "kind_hint": "breaking",
+      "seconds_hint": 15,
+      "dedupe_key": "sha:7c1e9a2",
+      "folded": ["gh:HealthSamurai/codegen:pr:233"],
+      "state": "seen",
+      "used_in": [{"draft": "d-1218-1433-codegen-red", "script": "d-1218-1433-codegen-red-v2", "aired_at": null}]
+    },
+    {
+      "id": "gh:HealthSamurai/codegen:pr:233",
+      "source": "github",
+      "repo": "HealthSamurai/codegen",
+      "title": "Merged PR #233: R5 bundle roundtrip",
+      "facts": ["+412 -38", "2 reviewers"],
+      "url": "https://github.com/HealthSamurai/codegen/pull/233",
+      "author": "alice",
+      "at": "2026-12-18T13:58:02Z",
+      "score": 70,
+      "score_parts": {"base": 50, "fresh": 15, "repo_weight": 12, "age": 0, "used": -7},
+      "kind_hint": "news",
+      "seconds_hint": 20,
+      "dedupe_key": "sha:7c1e9a2",
+      "state": "new",
+      "used_in": []
+    },
+    {
+      "id": "git:ryukzak/samurai-radio:sha:4b0d2e1",
+      "source": "git",
+      "repo": "~/src/samurai-radio",
+      "title": "Merge track/player into master",
+      "summary": "Seek, playlist and resume landed on master.",
+      "at": "2026-12-18T12:05:00Z",
+      "score": 64,
+      "kind_hint": "news",
+      "seconds_hint": 15,
+      "state": "archived"
+    }
+  ]
+}

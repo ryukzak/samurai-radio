@@ -173,10 +173,6 @@ impl App {
         label(self.episode(), self.single_url)
     }
 
-    pub fn label_of(&self, index: usize) -> String {
-        label(&self.episodes[index], self.single_url)
-    }
-
     /// 1-based place of the current episode in the list, and the list's
     /// length: (3, 80) for "3 of 80".
     pub fn place(&self) -> (usize, usize) {
@@ -425,6 +421,18 @@ impl App {
         Some(Command::SeekTo(target))
     }
 
+    /// Sets the volume (a click or a drag on the volume slider); None
+    /// when it does not change.
+    pub fn set_volume(&mut self, volume: u32) -> Option<Command> {
+        let volume = volume.min(playlist::MAX_VOLUME);
+        if volume == self.volume {
+            return None;
+        }
+        self.volume = volume;
+        self.note(format!("volume {volume}"));
+        Some(Command::SetVolume(volume))
+    }
+
     /// A seek to `target` seconds (clamped like the arrow seeks): a click
     /// or a drag on the progress bar.
     pub fn seek_abs(&mut self, target: f64) -> Option<Command> {
@@ -433,7 +441,7 @@ impl App {
             return None;
         }
         let target = playlist::seek_target(0., target.max(0.), self.duration);
-        self.note(format!("seek {}", crate::tui::clock(target)));
+        self.note(format!("seek {}", crate::timefmt::clock(target)));
         self.pending_seek = Some((target, Instant::now()));
         self.position = target;
         Some(Command::SeekTo(target))
