@@ -45,7 +45,7 @@ echo
 echo "== 3. the same run again: nothing new"
 before=$(shasum "$DAY")
 plan --no-llm --now 2026-12-18T14:31:00Z 2>&1 | tail -1 | sed 's/^/    /'
-[ "$before" = "$(shasum "$DAY")" ] && echo "    day file byte-identical (no rev bump), scripts: $(ls "$H/scripts" | wc -l | tr -d ' ')"
+[ "$before" = "$(shasum "$DAY")" ] && echo "    day file byte-identical (no rev bump), scripts: $(find "$H/scripts" -type f | wc -l | tr -d ' ')"
 echo
 echo "== 4. the player (stand-in) marks 15:45 missed; at 16:01 the 16:15 news takes its stories"
 sed -i '' '/"id": "20261218-1545-news"/,/"source_ids"/ s/"state": "voicing",/"state": "missed", "reason": "late",/' "$DAY"

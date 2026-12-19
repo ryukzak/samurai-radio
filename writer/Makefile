@@ -28,7 +28,7 @@ test: build
 	python3 ../contracts/validate.py target/test-t3/routine target/test-t3/retro target/test-t3b/weather-out
 	python3 ../contracts/validate.py target/test-t3c/singles/out target/test-t3c/roundup/out target/test-t3c/when/out
 	python3 ../contracts/validate.py target/test-cal/reminder/scripts target/test-cal/watch/scripts target/test-cal/watch/state
-	for d in target/test-slots/*/; do python3 ../contracts/validate.py $$d/state $$d/scripts || exit 1; done
+	for d in target/test-slots/*/; do [ -d $$d/state ] || [ -d $$d/scripts ] || continue; python3 ../contracts/validate.py $$d/state $$d/scripts || exit 1; done
 	python3 ../contracts/validate.py target/test-t3d/config/scripts target/test-t3d/templates/singles target/test-t3d/templates/merged target/test-t3d/prompt/merged
 	python3 ../contracts/validate.py target/test-t3e/every/scripts target/test-t3e/every/merged target/test-t3e/claude/with-title/scripts target/test-t3e/claude/messy-title/scripts target/test-t3e/claude/no-title/scripts target/test-t3e/claude/plain-text/scripts
 	python3 ../contracts/validate.py target/test-w1/twice/scripts target/test-w1/fresh/scripts target/test-w1/fallback/scripts target/test-w1/settings/scripts

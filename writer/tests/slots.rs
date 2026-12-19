@@ -173,7 +173,10 @@ fn fills_the_lead_window_and_is_idempotent() {
     // The archived item (inbox/state.json) is never news.
     assert_eq!(
         n["source_ids"],
-        serde_json::json!(["ci:HealthSamurai/codegen:run:8812", "gh:HealthSamurai/codegen:pr:233"])
+        serde_json::json!([
+            "ci:HealthSamurai/codegen:run:8812",
+            "gh:HealthSamurai/codegen:pr:233"
+        ])
     );
     let t = slot(&h, "20261218-1600-routine-time_check");
     assert_eq!(t["state"], "voicing");
@@ -289,6 +292,26 @@ fn news_rules_gap_and_cap() {
     plan_at(&h, NOW, &[]);
     assert_eq!(slot(&h, "20261218-1545-news")["state"], "voicing");
 
+    // Merge news at 15:54 and 16:12: the gaps chain to 16:22, past the 15:45 window (16:00),
+    // so 15:45 is news_gap even though a later point is free.
+    let h = home("gap-chain");
+    plan_at(&h, "2026-12-18T14:00:00Z", &["--ahead", "1"]);
+    add(
+        &h,
+        merge_slot("20261218-1554-merge-abc1234", "2026-12-18T14:54:00Z"),
+    );
+    add(
+        &h,
+        merge_slot("20261218-1620-merge-def5678", "2026-12-18T15:20:00Z"),
+    );
+    plan_at(&h, NOW, &[]);
+    let n = slot(&h, "20261218-1545-news");
+    assert_eq!(
+        (n["state"].as_str(), n["reason"].as_str()),
+        (Some("skipped"), Some("news_gap")),
+        "{n}"
+    );
+
     // Cap 2 per hour, no gap: two news in the hour before -> 15:45 is news_cap.
     let h = home("cap");
     std::fs::write(
@@ -351,6 +374,49 @@ fn locked_slots_are_untouched_and_regenerate_makes_r2() {
     // --regenerate without --slot: a usage error.
     let out = cmd(&h, &["--no-llm", "--regenerate"]).output().unwrap();
     assert_eq!(out.status.code(), Some(64));
+}
+
+#[test]
+fn a_clock_change_never_touches_a_locked_slot() {
+    let h = home("locked-clock");
+    plan_at(&h, "2026-12-18T14:00:00Z", &["--ahead", "1"]);
+    let locked = "20261218-1630-routine-weather";
+    let open = "20261218-1645-news";
+    edit(&h, locked, |s| {
+        s["state"] = "voicing".into();
+        s["locked"] = true.into();
+        s["headline"] = "user text".into();
+        s["script_id"] = "slot-user-weather".into();
+    });
+    edit(&h, open, |s| {
+        s["state"] = "voicing".into();
+        s["script_id"] = "slot-open-news".into();
+    });
+    // The new clock drops :30 and :45.
+    std::fs::write(
+        h.join("config.toml"),
+        "[schedule]\n\n[[schedule.clock]]\nat = \"00\"\nkind = \"routine\"\nroutine = \"time_check\"\n\n\
+         [[schedule.clock]]\nat = \"15\"\nkind = \"news\"\n",
+    )
+    .unwrap();
+    plan_at(&h, NOW, &[]);
+    let l = slot(&h, locked);
+    assert_eq!(
+        (
+            l["state"].as_str(),
+            l["locked"].as_bool(),
+            l["headline"].as_str()
+        ),
+        (Some("voicing"), Some(true), Some("user text")),
+        "{l}"
+    );
+    assert!(l.get("reason").is_none_or(|r| r.is_null()), "{l}");
+    let o = slot(&h, open);
+    assert_eq!(
+        (o["state"].as_str(), o["reason"].as_str()),
+        (Some("skipped"), Some("superseded")),
+        "{o}"
+    );
 }
 
 #[test]
@@ -702,9 +768,9 @@ fn watch_fills_the_slots_every_minute() {
             .iter()
             .any(|f| f.starts_with("slot-") && f.contains("time_check"))
     });
-    let logtext = std::fs::read_to_string(h.join("watch.log")).unwrap();
-    assert!(
-        logtext.contains("plan: ") && logtext.contains("-> voicing"),
-        "{logtext}"
-    );
+    // The script is written before the day file and the log line: wait for the log too.
+    common::wait_for("the plan log line", 30, || {
+        let t = std::fs::read_to_string(h.join("watch.log")).unwrap_or_default();
+        t.contains("plan: ") && t.contains("-> voicing")
+    });
 }
