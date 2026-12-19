@@ -2,8 +2,10 @@
 //! the jingle's rolling headline under it.
 //!
 //! Music: "▶ #80 Title  ████████░░░░  23:10 / 1:04:07". While a jingle
-//! airs: "JINGLE · NEWS · 0:07 / 0:18  ██████░░░░", and the line under it
-//! scrolls the jingle's headline right to left ([`marquee`]). A click or
+//! airs: "JINGLE · NEWS · Viola Brandt · 0:07 / 0:18  ██████░░░░" (the
+//! speaker when the segment names one; a duet follows its line times),
+//! and the line under it scrolls the jingle's headline right to left
+//! ([`marquee`]), opening with who reads it ("VIOLA · ..."). A click or
 //! drag on the bar seeks the music, or the jingle while one airs.
 
 use std::time::{Duration, Instant};
@@ -93,8 +95,13 @@ pub fn draw_position(frame: &mut Frame, station: &Station, area: Rect) {
     let empty = style::dim();
     let mut parts: Vec<(Span<'static>, Option<Target>)> = vec![];
     let (prefix_w, time, ratio) = if let Some(j) = station.jingle_now() {
+        let who = j
+            .speaker
+            .as_ref()
+            .map(|s| format!("{s} · "))
+            .unwrap_or_default();
         let label = format!(
-            " JINGLE · {} · {} / {} · ←/→ ±5 s · k skip ",
+            " JINGLE · {} · {who}{} / {} · ←/→ ±5 s · k skip ",
             j.kind.replace('_', " ").to_uppercase(),
             clock(j.position),
             clock(j.duration)

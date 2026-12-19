@@ -499,13 +499,37 @@ fn jingle_line(p: &Panel, j: &Jingle, on: bool) -> Line<'static> {
     if j.origin == Origin::Library {
         title.push_str(" (library)");
     }
+    // Who reads it (cast): "Viola · title", a duet "Bus+Vio · title".
+    let cast = p.station.cast();
+    let who = match j.speakers.as_slice() {
+        [] => None,
+        [one] => Some((cast.call(one).to_string(), one)),
+        [lead, co, ..] => Some((cast.duet(lead, co), lead)),
+    };
     let badge = j.info.badge();
     let mut b = badge_span(&fit(&badge, kind_w - 2), j.info.kind);
     b.content = fit(&b.content, kind_w).into();
+    let (who_span, title_w) = match &who {
+        Some((text, id)) => {
+            let text = format!("{} ", fit(text, 8).trim_end());
+            let w = text.width();
+            (
+                Span::styled(
+                    text,
+                    Style::default()
+                        .fg(crate::schedule_view::speaker_color(cast, id))
+                        .patch(p.sel_style(on)),
+                ),
+                title_w.saturating_sub(w),
+            )
+        }
+        None => (Span::raw(""), title_w),
+    };
     Line::from(vec![
         Span::styled(if on { "▸ " } else { "  " }, p.sel_style(on)),
         b,
         Span::raw(" "),
+        who_span,
         Span::styled(fit(&title, title_w), p.sel_style(on)),
         Span::raw(" "),
         // Aired: when (✓). Not yet: when it was voiced (♪), else
@@ -592,6 +616,29 @@ fn jingle_text(p: &Panel, j: &Jingle) -> Vec<Line<'static>> {
     let times = times_of(j, p.local_now, p.hours);
     if !times.is_empty() {
         v.push(Line::from(Span::styled(times, dim())));
+    }
+    let cast = p.station.cast();
+    if !j.speakers.is_empty() {
+        let names: Vec<&str> = j.speakers.iter().map(|id| cast.name(id)).collect();
+        v.push(Line::from(Span::styled(
+            format!("read by {}", names.join(" & ")),
+            Style::default().fg(crate::schedule_view::speaker_color(cast, &j.speakers[0])),
+        )));
+    }
+    if !j.lines.is_empty() {
+        // A duet: each line under its speaker's name.
+        for (who, text) in &j.lines {
+            v.push(Line::from(vec![
+                Span::styled(
+                    format!("{}: ", cast.call(who).to_uppercase()),
+                    Style::default()
+                        .fg(crate::schedule_view::speaker_color(cast, who))
+                        .add_modifier(BOLD),
+                ),
+                Span::raw(text.clone()),
+            ]));
+        }
+        return v;
     }
     if let Some(ev) = &j.info.event {
         v.push(Line::from(Span::styled(

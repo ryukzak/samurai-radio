@@ -1,7 +1,8 @@
 //! The Programs picker's keys (`P`, docs/rundown-design.md P8.2, P8.3):
 //! ↑/↓ pick, Enter starts the program now (a second Enter confirms a
 //! switch when one is on air), S makes it start by itself at its start on
-//! its days (config.toml), x stops the program on air, Esc or P closes.
+//! its days (config.toml), H moves its hosts mode on (one, alternate,
+//! by_daypart; config.toml), x stops the program on air, Esc or P closes.
 //! And the meeting keys: E ends the meeting now, > extends it by 5
 //! minutes, C cancels its silence.
 
@@ -103,6 +104,31 @@ impl Ui {
                 if let Some(p) = self.programs.as_mut() {
                     p.said = Some(said);
                     p.confirm = None;
+                }
+                vec![]
+            }
+            KeyCode::Char('H') => {
+                let Some(name) = picked else { return vec![] };
+                let said = match desk.cycle_hosts(&name) {
+                    Ok(s) => s,
+                    Err(e) => e,
+                };
+                // A preset was copied into config.toml: the pick follows
+                // the copy (it is the one that changed).
+                let n_presets = desk.programs.presets.len();
+                let copy = desk
+                    .programs
+                    .user
+                    .iter()
+                    .position(|p| p.name() == name)
+                    .map(|i| n_presets + i);
+                self.station.say(said.clone());
+                if let Some(p) = self.programs.as_mut() {
+                    p.said = Some(said);
+                    p.confirm = None;
+                    if let Some(i) = copy {
+                        p.pick = i;
+                    }
                 }
                 vec![]
             }

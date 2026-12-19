@@ -91,6 +91,12 @@ pub struct Ui {
     clock: Arc<dyn Clock>,
     /// The Programs picker, while it is open (`P`).
     pub programs: Option<crate::schedule_view::ProgramPicker>,
+    /// `H` on a locked slot waits for a second `H` (its text is the
+    /// user's): the slot id.
+    pub speaker_confirm: Option<String>,
+    /// Hand-off targets already rewritten because their source did not
+    /// air (docs/cast-design.md 6.3), so each is asked for once.
+    pub retaken: std::collections::HashSet<String>,
 }
 
 impl Ui {
@@ -117,6 +123,8 @@ impl Ui {
             reschedule: None,
             clock: Arc::new(SystemClock),
             programs: None,
+            speaker_confirm: None,
+            retaken: std::collections::HashSet::new(),
         }
     }
 
@@ -204,6 +212,12 @@ impl Ui {
         let Some(config) = self.form.config("player") else {
             return vec![];
         };
+        // The cast ([station]) is read again for names on screen.
+        if let Some(desk) = self.station.slots.as_mut()
+            && let Some(path) = desk.config_path.clone()
+        {
+            desk.cast = crate::cast::Cast::load(&path);
+        }
         let new = PlayerSettings::from_config(&player_settings::descriptor(), config);
         if new == self.station.settings {
             if errors.is_empty() {
@@ -458,6 +472,8 @@ impl Ui {
     }
 }
 
+#[cfg(test)]
+mod cast_tests;
 #[cfg(test)]
 mod placeholder_tests;
 #[cfg(test)]

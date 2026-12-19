@@ -1,0 +1,542 @@
+//! The cast on screen (docs/cast-design.md 9): the contract's pending
+//! cast day (a Monday Workday, by_daypart, at 10:05) as a 170 x 60
+//! golden (tests/snapshots/ui-cast-170x60.txt, `UPDATE_SNAPSHOTS=1`
+//! rewrites it); speaker chips, hand-off arrows, the pin, the duet label,
+//! the header's hosts; NOW's name following a duet's line times; `H` on
+//! each kind of slot (the day file and the `plan` commands it asks for);
+//! the dangling take (6.3); `H` in the Programs picker.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Local, NaiveDate, Utc};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use unicode_width::UnicodeWidthStr;
+
+use super::*;
+use crate::clock::FixedClock;
+use crate::jobs::Jobs;
+use crate::slots::tests::local_at;
+use crate::slots::{ClockConfig, DayFile, Desk, Slot, SlotState};
+
+const SIGN_ON: &str = "20270111-0900-routine-sign_on";
+const NEWS_0945: &str = "20270111-0945-news";
+const TIME_1000: &str = "20270111-1000-routine-time_check";
+const NEWS_1015: &str = "20270111-1015-news";
+const NEWS_1045: &str = "20270111-1045-news";
+const RETRO: &str = "20270111-1730-retro";
+
+fn monday() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2027, 1, 11).unwrap()
+}
+
+fn t(h: u32, m: u32) -> DateTime<Utc> {
+    local_at(monday(), h, m)
+}
+
+fn pending(rel: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../contracts/fixtures/pending")
+        .join(rel)
+}
+
+/// The fixture's wall times (UTC+1) as this machine's local wall times.
+fn shift(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::String(s) => {
+            if let Ok(t) = DateTime::parse_from_rfc3339(s)
+                && s.ends_with('Z')
+            {
+                let wall = (t.with_timezone(&Utc) + chrono::TimeDelta::hours(1)).naive_utc();
+                let local = wall.and_local_timezone(Local).earliest().unwrap();
+                *s = crate::slots::utc_secs::text(&local.with_timezone(&Utc));
+            }
+        }
+        serde_json::Value::Array(a) => a.iter_mut().for_each(shift),
+        serde_json::Value::Object(o) => o.values_mut().for_each(shift),
+        _ => {}
+    }
+}
+
+fn cast_day() -> DayFile {
+    let mut v: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(pending("state/slots-2027-01-11.json")).unwrap())
+            .unwrap();
+    shift(&mut v);
+    serde_json::from_value(v).unwrap()
+}
+
+struct Rig {
+    ui: Ui,
+    home: std::path::PathBuf,
+    args: std::path::PathBuf,
+}
+
+fn rig(name: &str, at: DateTime<Utc>, edit: impl FnOnce(&mut DayFile)) -> Rig {
+    let (home, dirs) = crate::jingles::tests::seed(&format!("ui-cast-{name}"));
+    let path = crate::slots::store::path(&dirs.state, monday());
+    let mut made = cast_day();
+    edit(&mut made);
+    crate::slots::store::update(&path, || made, |_| false).unwrap();
+    let config = home.join("config.toml");
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../contracts/fixtures/config/cast.toml"),
+        &config,
+    )
+    .unwrap();
+    let clock = FixedClock(at);
+    let mut station = crate::compact_view::tests::station_of(crate::compact_view::tests::app());
+    station.dirs = dirs.clone();
+    let mut desk = Desk::new(dirs.state.clone(), ClockConfig::default());
+    desk.programs = crate::slots::program::Catalog::load(&config);
+    desk.cast = crate::cast::Cast::load(&config);
+    desk.config_path = Some(config);
+    let station = station.with_slots(desk, None, clock.0);
+    let mut studio = Studio::new(
+        dirs.clone(),
+        Jobs::new(home.join("logs"), dirs.scripts.clone()),
+        None,
+    );
+    // A stand-in writer: every `plan` it is asked for, one per line.
+    let bin = home.join("fake-writer.sh");
+    let args = home.join("args.txt");
+    std::fs::write(
+        &bin,
+        format!("#!/bin/sh\necho \"$@\" >> {}\n", args.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    studio.jobs.bins.insert("writer", bin);
+    let form = crate::form::tests::form_in(&home);
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut ui = Ui::new(station, studio, form, (170, 60), tx).with_clock(Arc::new(clock));
+    ui.studio.focus = crate::studio::Focus::Timeline;
+    Rig { ui, home, args }
+}
+
+impl Rig {
+    fn screen(&mut self, w: u16, h: u16) -> String {
+        self.ui.size = (w, h);
+        for line in self.ui.station.log_lines.iter_mut() {
+            line.0 = t(10, 5).with_timezone(&Local);
+        }
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal.draw(|f| self.ui.draw(f)).unwrap();
+        let buf = terminal.backend().buffer().clone();
+        let mut screen = String::new();
+        for y in 0..h {
+            let mut skip = 0;
+            let mut line = String::new();
+            for x in 0..w {
+                if skip > 0 {
+                    skip -= 1;
+                    continue;
+                }
+                let sym = buf[(x, y)].symbol();
+                skip = sym.width().saturating_sub(1);
+                line.push_str(sym);
+            }
+            screen.push_str(line.trim_end());
+            screen.push('\n');
+        }
+        screen
+    }
+
+    fn key(&mut self, code: KeyCode) {
+        self.ui.key(code, KeyModifiers::NONE, None);
+        self.screen(170, 60);
+    }
+
+    fn h_on(&mut self, id: &str) {
+        self.ui.studio.slot_pick = Some(id.into());
+        self.key(KeyCode::Char('H'));
+    }
+
+    fn slot(&self, id: &str) -> Slot {
+        let path = self.ui.station.slots.as_ref().unwrap().path.clone();
+        crate::slots::store::read(&path)
+            .unwrap()
+            .unwrap()
+            .get(id)
+            .unwrap()
+            .clone()
+    }
+
+    /// The `plan` commands the writer was asked for, sorted (they run in
+    /// parallel), once every job is done.
+    fn plans(&mut self, n: usize) -> Vec<String> {
+        let done = (0..250).any(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            self.ui.studio.tick(&mut self.ui.station, Instant::now());
+            !self.ui.studio.jobs.any_running()
+                && std::fs::read_to_string(&self.args).is_ok_and(|a| a.lines().count() >= n)
+        });
+        if n == 0 {
+            assert!(!self.args.exists(), "no plan expected");
+            return vec![];
+        }
+        assert!(done, "{:?}", self.ui.station.log_lines);
+        let mut v: Vec<String> = std::fs::read_to_string(&self.args)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn said(&self) -> String {
+        self.ui
+            .station
+            .log_lines
+            .back()
+            .map(|l| l.1.clone())
+            .unwrap_or_default()
+    }
+
+    fn done(self) {
+        std::fs::remove_dir_all(self.home).unwrap();
+    }
+}
+
+fn golden(name: &str, screen: &str) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("tests/snapshots/{name}.txt"));
+    if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+        std::fs::write(&path, screen).unwrap();
+    }
+    let want = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{}: {e} (UPDATE_SNAPSHOTS=1 writes it)", path.display()));
+    assert!(
+        screen == want,
+        "{name} differs from {}:\n{screen}",
+        path.display()
+    );
+}
+
+fn row<'a>(screen: &'a str, hhmm: &str) -> &'a str {
+    screen
+        .lines()
+        .find(|l| l.contains(&format!("┃ {hhmm} ")) || l.contains(&format!("┃▸{hhmm} ")))
+        .unwrap_or_else(|| panic!("no {hhmm} row in\n{screen}"))
+}
+
+#[test]
+fn the_cast_day_survives_a_read_modify_write_with_every_cast_field() {
+    let raw: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(pending("state/slots-2027-01-11.json")).unwrap())
+            .unwrap();
+    let day: DayFile = serde_json::from_value(raw.clone()).unwrap();
+    let mut want = raw.clone();
+    // An empty `blocks` is not written back (the same day).
+    want.as_object_mut().unwrap().remove("blocks");
+    assert_eq!(serde_json::to_value(&day).unwrap(), want);
+    let s = day.get(NEWS_0945).unwrap();
+    assert_eq!(s.speaker.as_deref(), Some("buster"));
+    assert_eq!(s.handoff_to.as_deref(), Some(TIME_1000));
+    assert_eq!(day.get(NEWS_1045).unwrap().speaker_pinned, Some(true));
+    assert_eq!(day.get(RETRO).unwrap().cohost.as_deref(), Some("viola"));
+    let p = day.program.as_ref().unwrap();
+    assert_eq!(p.hosts.as_deref(), Some("by_daypart"));
+    assert_eq!(p.dayparts[0].hosts.as_deref(), Some("alternate"));
+    // The strict readers take the cast segments and scripts.
+    for f in ["fx-013-handoff-news", "fx-014-retro-duet"] {
+        let seg: crate::segments::Segment = serde_json::from_slice(
+            &std::fs::read(pending(&format!("segments/{f}.segment.json"))).unwrap(),
+        )
+        .unwrap();
+        assert!(seg.speaker.is_some(), "{f}");
+    }
+}
+
+#[test]
+fn the_rundown_shows_speakers_hand_offs_pins_and_duets() {
+    let mut r = rig("snap", t(10, 5), |_| {});
+    let s = r.screen(170, 60);
+    golden("ui-cast-170x60", &s);
+    // The header: the program, the daypart, its hosts (alternate).
+    assert!(
+        s.contains("ON AIR: Workday · Morning show (Buster & Viola) · until 12:30"),
+        "{s}"
+    );
+    // 09:45 hands off to 10:00, 10:00 takes it.
+    assert!(row(&s, "09:45").contains("Buster →"), "{s}");
+    assert!(row(&s, "10:00").contains("→ Viola"), "{s}");
+    // Tentative, pinned, duet.
+    assert!(row(&s, "10:15").contains(" Buster "), "{s}");
+    assert!(row(&s, "10:45").contains("•Buster"), "{s}");
+    assert!(row(&s, "09:00").contains("Bus+Vio"), "{s}");
+    // The daypart rules name their hosts (by_daypart).
+    assert!(s.contains("Afternoon 13:30–17:00"), "{s}");
+    assert!(s.contains("· Viola"), "{s}");
+    // The picked row's second line: who and the hand-off.
+    r.ui.studio.slot_pick = Some(NEWS_0945.into());
+    let s = r.screen(170, 60);
+    assert!(s.contains("Buster Hale · hand-off to 10:00 (Viola)"), "{s}");
+    r.ui.studio.slot_pick = Some(NEWS_1045.into());
+    assert!(r.screen(170, 60).contains("Buster Hale (chosen by you)"));
+    r.ui.studio.slot_pick = Some(NEWS_1015.into());
+    assert!(r.screen(170, 60).contains("Buster Hale (tentative)"));
+    r.done();
+}
+
+#[test]
+fn rows_without_speakers_look_as_before() {
+    let mut r = rig("none", t(10, 5), |d| {
+        for s in d.slots.iter_mut() {
+            s.speaker = None;
+            s.cohost = None;
+            s.speaker_pinned = None;
+            s.handoff_to = None;
+        }
+    });
+    let s = r.screen(170, 60);
+    // No chip between the badge and the state word.
+    assert!(row(&s, "09:45").contains("● NEWS ready ·"), "{s}");
+    assert!(
+        row(&s, "10:00").contains("◐ ROUTINE·time_check voicing"),
+        "{s}"
+    );
+    assert!(row(&s, "09:00").contains("ROUTINE·sign_on aired"), "{s}");
+    r.done();
+}
+
+#[test]
+fn h_on_an_empty_slot_pins_the_other_speaker_and_writes_nothing() {
+    let mut r = rig("h-empty", t(10, 5), |_| {});
+    r.h_on(NEWS_1015);
+    let s = r.slot(NEWS_1015);
+    assert_eq!(s.speaker.as_deref(), Some("viola"));
+    assert_eq!(s.speaker_pinned, Some(true));
+    assert_eq!(s.state, SlotState::Empty);
+    assert_eq!(r.said(), "Viola will read 10:15 (chosen by you)");
+    assert!(row(&r.screen(170, 60), "10:15").contains("•Viola"));
+    assert_eq!(r.plans(0), Vec::<String>::new());
+    // Again: back to Buster, still pinned.
+    r.h_on(NEWS_1015);
+    assert_eq!(r.slot(NEWS_1015).speaker.as_deref(), Some("buster"));
+    r.done();
+}
+
+#[test]
+fn h_on_a_written_slot_rewrites_it_and_its_hand_off_source() {
+    let mut r = rig("h-written", t(9, 50), |_| {});
+    r.h_on(TIME_1000);
+    let s = r.slot(TIME_1000);
+    assert_eq!(s.speaker.as_deref(), Some("buster"));
+    assert_eq!(s.speaker_pinned, Some(true));
+    assert_eq!(
+        r.said(),
+        "Buster will read 10:00; rewriting 10:00 and 09:45"
+    );
+    assert_eq!(
+        r.plans(2),
+        vec![
+            format!("plan --slot {NEWS_0945} --json-progress --regenerate"),
+            format!("plan --slot {TIME_1000} --json-progress --regenerate"),
+        ]
+    );
+    r.done();
+}
+
+#[test]
+fn h_on_a_duet_swaps_lead_and_cohost() {
+    let mut r = rig("h-duet", t(10, 5), |_| {});
+    r.h_on(RETRO);
+    let s = r.slot(RETRO);
+    assert_eq!(s.speaker.as_deref(), Some("viola"));
+    assert_eq!(s.cohost.as_deref(), Some("buster"));
+    assert_eq!(
+        r.said(),
+        "Viola (with Buster) will read 17:30 (chosen by you)"
+    );
+    assert!(row(&r.screen(170, 60), "17:30").contains("•Vio+Bus"));
+    r.done();
+}
+
+#[test]
+fn h_on_a_locked_slot_asks_first() {
+    let mut r = rig("h-locked", t(9, 50), |d| {
+        d.get_mut(TIME_1000).unwrap().locked = true;
+    });
+    r.h_on(TIME_1000);
+    assert_eq!(
+        r.slot(TIME_1000).speaker.as_deref(),
+        Some("viola"),
+        "not yet"
+    );
+    assert!(
+        r.said().contains("H again rewrites it as Buster"),
+        "{}",
+        r.said()
+    );
+    // Any other key keeps it.
+    r.key(KeyCode::Down);
+    r.h_on(TIME_1000);
+    assert_eq!(r.slot(TIME_1000).speaker.as_deref(), Some("viola"));
+    // H, H: swapped and rewritten.
+    r.key(KeyCode::Char('H'));
+    assert_eq!(r.slot(TIME_1000).speaker.as_deref(), Some("buster"));
+    assert_eq!(r.plans(2).len(), 2);
+    r.done();
+}
+
+#[test]
+fn h_refuses_aired_and_skipped_slots() {
+    let mut r = rig("h-aired", t(10, 5), |d| {
+        let s = d.get_mut(NEWS_1015).unwrap();
+        s.state = SlotState::Skipped;
+        s.reason = Some(crate::slots::Reason::User);
+    });
+    r.h_on(SIGN_ON);
+    assert_eq!(r.slot(SIGN_ON).speaker.as_deref(), Some("buster"));
+    assert!(r.said().contains("already aired"), "{}", r.said());
+    r.h_on(NEWS_1015);
+    assert_eq!(r.slot(NEWS_1015).speaker.as_deref(), Some("buster"));
+    assert!(r.said().contains("skipped"), "{}", r.said());
+    assert_eq!(r.plans(0), Vec::<String>::new());
+    r.done();
+}
+
+#[test]
+fn a_skipped_hand_off_source_rewrites_its_take_once() {
+    // 09:45 hands off to 10:00 (voicing, 15 min away): 09:45 skipped.
+    let mut r = rig("retake", t(9, 45), |d| {
+        let s = d.get_mut(NEWS_0945).unwrap();
+        s.state = SlotState::Skipped;
+        s.reason = Some(crate::slots::Reason::User);
+    });
+    r.ui.retake_dangling();
+    assert_eq!(
+        r.said(),
+        "09:45 did not air: rewriting 10:00 so it thanks nobody"
+    );
+    r.ui.retake_dangling();
+    assert_eq!(
+        r.plans(1),
+        vec![format!(
+            "plan --slot {TIME_1000} --json-progress --regenerate"
+        )]
+    );
+    r.done();
+    // Less than 3 minutes before it airs: it stays.
+    let mut r = rig("retake-late", t(9, 58), |d| {
+        let s = d.get_mut(NEWS_0945).unwrap();
+        s.state = SlotState::Skipped;
+        s.reason = Some(crate::slots::Reason::User);
+    });
+    r.ui.retake_dangling();
+    assert_eq!(r.plans(0), Vec::<String>::new());
+    r.done();
+}
+
+#[test]
+fn now_names_the_speaker_and_follows_a_duets_line_times() {
+    let mut r = rig("now", t(10, 5), |_| {});
+    let seg: crate::segments::Segment = serde_json::from_slice(
+        &std::fs::read(pending("segments/fx-014-retro-duet.segment.json")).unwrap(),
+    )
+    .unwrap();
+    let mut at = |pos: f64| {
+        crate::studio_view::tests::put_on_air(&mut r.ui.station, "retro", None, "x", pos, 25.1);
+        if let crate::station::Air::Airing { item, .. } = &mut r.ui.station.air {
+            item.ready.as_mut().unwrap().segment = seg.clone();
+        }
+        r.ui.station.jingle_now().unwrap()
+    };
+    let j = at(1.0);
+    assert_eq!(j.speaker.as_deref(), Some("Buster Hale, with Viola"));
+    assert!(
+        j.headline.starts_with("BUSTER & VIOLA · "),
+        "{}",
+        j.headline
+    );
+    assert_eq!(
+        at(9.0).speaker.as_deref(),
+        Some("Viola Brandt, with Buster")
+    );
+    // In the gap after a line: still the one who just spoke.
+    assert_eq!(
+        at(16.1).speaker.as_deref(),
+        Some("Viola Brandt, with Buster")
+    );
+    assert_eq!(
+        at(21.0).speaker.as_deref(),
+        Some("Viola Brandt, with Buster")
+    );
+    assert_eq!(at(17.0).speaker.as_deref(), Some("Buster Hale, with Viola"));
+    let s = r.screen(170, 60);
+    assert!(
+        s.contains("JINGLE · RETRO · Buster Hale, with Viola · 0:17 / 0:25"),
+        "{s}"
+    );
+    // A single-voice segment: just the name.
+    let one: crate::segments::Segment = serde_json::from_slice(
+        &std::fs::read(pending("segments/fx-013-handoff-news.segment.json")).unwrap(),
+    )
+    .unwrap();
+    crate::studio_view::tests::put_on_air(&mut r.ui.station, "news", None, "x", 2.0, 10.);
+    if let crate::station::Air::Airing { item, .. } = &mut r.ui.station.air {
+        item.ready.as_mut().unwrap().segment = one;
+    }
+    let j = r.ui.station.jingle_now().unwrap();
+    assert_eq!(j.speaker.as_deref(), Some("Buster Hale"));
+    assert!(j.headline.starts_with("BUSTER · "), "{}", j.headline);
+    r.done();
+}
+
+#[test]
+fn the_studio_list_shows_who_reads_each_jingle() {
+    let mut r = rig("studio", t(10, 5), |_| {});
+    let dirs = r.ui.studio.dirs.clone();
+    for f in ["fx-013-handoff-news", "fx-014-retro-duet"] {
+        std::fs::copy(
+            pending(&format!("scripts/{f}.script.json")),
+            dirs.scripts.join(format!("{f}.script.json")),
+        )
+        .unwrap();
+    }
+    r.ui.studio.refresh();
+    let s = r.screen(170, 60);
+    let line = |needle: &str| {
+        s.lines()
+            .find(|l| l.contains(needle))
+            .unwrap_or_else(|| panic!("no {needle} in\n{s}"))
+            .to_string()
+    };
+    assert!(line("RETRO").contains("Bus+Vio "), "{s}");
+    assert!(s.contains("Buster "), "{s}");
+    // The duet's text: one line per speaker.
+    r.ui.studio.select(crate::studio::Sel::Jingle(
+        "script:fx-014-retro-duet".into(),
+    ));
+    let s = r.screen(170, 60);
+    assert!(s.contains("read by Buster Hale & Viola Brandt"), "{s}");
+    assert!(s.contains("BUSTER: Well, Viola, that's the week!"), "{s}");
+    assert!(s.contains("VIOLA: Not one, Buster?"), "{s}");
+    r.done();
+}
+
+#[test]
+fn h_in_the_programs_picker_moves_the_hosts_mode_on() {
+    let mut r = rig("picker", t(10, 5), |_| {});
+    r.key(KeyCode::Char('P'));
+    // Pick the preset focus-2h (first row, hosts one).
+    r.ui.programs.as_mut().unwrap().pick = 0;
+    let s = r.screen(170, 60);
+    assert!(s.contains("hosts: Buster · H changes it"), "{s}");
+    r.key(KeyCode::Char('H'));
+    let toml = std::fs::read_to_string(r.home.join("config.toml")).unwrap();
+    assert!(toml.contains("hosts = \"alternate\""), "{toml}");
+    // The cast and the other program are as they were.
+    assert!(toml.contains("name = \"Cast workday\""), "{toml}");
+    assert!(toml.contains("[[station.speakers]]"), "{toml}");
+    let s = r.screen(170, 60);
+    assert!(
+        s.contains("hosts: Buster & Viola take turns, Buster first · H changes it"),
+        "{s}"
+    );
+    r.done();
+}
