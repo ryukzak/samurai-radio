@@ -1,0 +1,17 @@
+# A user's [[program]] tables in config.toml (example): copy a preset, override a few keys.
+# The keys given replace the preset's (lists replace, they do not merge). At most one auto = true.
+
+[[program]]
+name = "My workday"
+preset = "workday"
+auto = true                  # starts by itself at 09:00 on Mon-Fri
+talk_cap_min_per_hour = 3
+mode = "auto"
+quiet = [{ from = "16:00", to = "16:20", label = "Tea" }]
+
+[[program]]
+name = "Deep work"
+preset = "focus-2h"
+length = "1h30m"
+news_every = 0               # no clock news; merge news still airs
+meetings = "remind"          # only the 5-minute reminder, the music plays on

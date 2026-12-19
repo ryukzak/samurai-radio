@@ -88,9 +88,14 @@
         "station_id",
         "weather",
         "time_check",
-        "reminder"
+        "reminder",
+        "sign_on",
+        "sign_off",
+        "tease",
+        "meeting_before",
+        "meeting_after"
       ],
-      "description": "For kind=routine: which piece of station furniture."
+      "description": "For kind=routine: which piece of station furniture. Programs (rundown, additive) add: sign_on (a program's opening; may name today's meetings from the calendar), sign_off (its closing), tease (\"what's on later\", from the calendar and the rundown), meeting_before (the calendar reminder a few minutes before a meeting block), meeting_after (\"welcome back, nice to see you again\" when a meeting block ends). Readers that do not know a value treat it as a routine without a name."
     },
     "covers": {
       "type": "object",
@@ -146,7 +151,7 @@
           "description": "Calendar event id, to avoid duplicate reminders"
         }
       },
-      "description": "For routine=reminder: the calendar event the jingle reminds about."
+      "description": "For routine=reminder, meeting_before, meeting_after: the calendar event the jingle is about (title only when it may be read: read_titles on and no deny word)."
     },
     "air_asap": {
       "type": "boolean",
