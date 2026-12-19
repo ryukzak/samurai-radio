@@ -1961,3 +1961,6 @@ fn action_json(a: &Action) -> serde_json::Value {
         Action::Delete { key } => json!({"do": "delete", "jingle": key}),
     }
 }
+
+#[cfg(test)]
+mod tests;
