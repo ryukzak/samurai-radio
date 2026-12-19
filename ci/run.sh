@@ -5,6 +5,7 @@
 #
 #   ci/run.sh                 everything
 #   ci/run.sh player          one crate: fmt, clippy, build, test, deny
+#   ci/run.sh integration     the station end to end: g3 (make demo-g3) and e2e (make demo-e2e), silent
 #   ci/run.sh contracts|shell|actions|hygiene|secrets
 #
 # Full logs: .ci-logs/<check>.log (gitignored).
@@ -77,6 +78,24 @@ crate() {
   fi
 }
 
+# shellcheck disable=SC2329 # invoked indirectly, through run()
+e2e() {
+  # The checkout's own writer (not the main checkout's, the script's default for demos).
+  (cd writer && cargo build --locked --release -q) || return 1
+  # shellcheck source=integration/lib_env.sh
+  . integration/lib_env.sh
+  E2E_WRITER="$(release_dir "$ROOT" writer)/radio-writer" SILENT=1 integration/tests/e2e_merge_news.sh
+}
+
+# The station end to end: g3 (station.sh against fake binaries) and e2e (a merge becomes news on
+# the air: station.sh, the real player and writer, a stub voice; mpv silent).
+integration() {
+  run "g3" env SILENT=1 integration/tests/g3_test.sh
+  if ! have mpv; then skip "e2e" "mpv missing"
+  elif ! have ffmpeg; then skip "e2e" "ffmpeg missing"
+  else run "e2e" e2e; fi
+}
+
 contracts() {
   run "contracts" python3 contracts/validate.py
   run "schemas" python3 ci/check_schemas.py
@@ -119,8 +138,9 @@ secrets() {
 TARGETS=${*:-all}
 for t in $TARGETS; do
   case $t in
-    all) for c in $CRATES; do crate "$c"; done; contracts; shell; actions; hygiene; secrets ;;
+    all) for c in $CRATES; do crate "$c"; done; integration; contracts; shell; actions; hygiene; secrets ;;
     player|writer|voice) crate "$t" ;;
+    integration) integration ;;
     contracts) contracts ;;
     shell) shell ;;
     actions) actions ;;

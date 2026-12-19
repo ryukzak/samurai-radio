@@ -1,0 +1,60 @@
+╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
+║ SAMURAI RADIO   ▶ Episode 78: Artist 78    off air    MANUAL   next: written by hand at ##:##                                           vol ▕███████░░░▏ 70   ##:##:## ║
+╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
+╭ NOW ─────────────────────────────────────────────────────────────────╮╭ JINGLE STUDIO ─────────────────────────────────────────────────────────────────────────────────╮
+│ PLAYING   vol 70   #78 · 3rd newest of 80                            ││ SCHEDULE (2)                                                                                   │
+│ ▶ Episode 78: Artist 78  █████████░░░░░░░░░░░░░░░░░  ##:## / #:##:## ││   after this track        ROUTINE·station id  station-id                voiced #:## (library)  │
+│                                                                      ││   at ##:## (in 12 min)    NEWS  written by hand                           text only - press v  │
+│ next jingle in 12 min ·  NEWS  written by hand · ##:##               ││                                                                                                │
+│ next episode in 41 min · #77 Artist 77 · ##:##                       ││ JINGLES (2/2)  newest first · library last · f all kinds · h aired shown                       │
+│ ready                                                                ││ ▸  NEWS                written by hand       ✎ just now        text only - press v             │
+╰──────────────────────────────────────────────────────────────────────╯│    ROUTINE·station id  station-id (library)                    voiced #:## (library)           │
+┏ TIMELINE ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓│                                                                                                │
+┃##:## ▶ #78 Artist 78 · PLAYING ##:## / #:##:##                    [+]┃│                                                                                                │
+┃##:##   ♪  NEWS  written by hand · text only - press v · ✎ just now[+]┃│                                                                                                │
+┃         “¡Buenas noches, señoras y señores! ¿Listos para la música?” ┃│                                                                                                │
+┃##:##   #78 continues from ##:##, ##:## left                       [+]┃│                                                                                                │
+┃##:##   ♪  ROUTINE·station id  station-id · voiced #:## (library)  [+]┃│                                                                                                │
+┃         “You're listening to Samurai Radio! ... Stay tuned!”         ┃│                                                                                                │
+┃##:##   #77 Artist 77 (#:##:##)                                    [+]┃│                                                                                                │
+┃##:##   #76 Artist 76 (#:##:##)                                    [+]┃│                                                                                                │
+┃##:##   #75 Artist 75 (#:##:##)                                    [+]┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│ ────────────────────────────────────────────────────────────────────────────────────────────── │
+┃                                                                      ┃│  NEWS  written by hand · hand-########-######                                                  │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛│ written ##:## (just now)                                                                       │
+╭ STATION ─────────────────────────────────────────────────────────────╮│ ¡Buenas noches, señoras y señores! ¿Listos para la música?                                     │
+│ writer  ready (on demand)                                            ││ Добрый вечер, дамы и господа. Это Самурай Радио, и сейчас прозвучит новая песня для            │
+│ voice   ready (on demand)                                            ││ программистов.                                                                                 │
+│ player  playing · manual · 2 scheduled                               ││                                                                                                │
+╰──────────────────────────────────────────────────────────────────────╯│                                                                                                │
+╭ LOG ─────────────────────────────────────────────────────────────────╮│                                                                                                │
+│ ##:##:## ready                                                       ││                                                                                                │
+│                                                                      ││                                                                                                │
+│                                                                      ││                                                                                                │
+│                                                                      ││                                                                                                │
+│                                                                      ││ › ready                                                                                        │
+│                                                                      ││ write: [g news] [i routine] [r retro] [w my own]                                               │
+│                                                                      ││ item:  [▶ air] [o listen] [t schedule] [e edit] [v voice] [R regen] [x delete]                 │
+│                                                                      ││ enter air now  ↑/↓ choose  x on a schedule row unschedules  esc back                           │
+╰──────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────╯
+space play/pause  ←/→ seek (jingle ±5s)  k skip jingle  n/b next/prev  +/- vol  p playlist  j studio  tab focus  ↑/↓ pick  a add here  [/] ±1 min  s settings  q quit

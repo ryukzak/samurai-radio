@@ -760,9 +760,10 @@ fn run(cli: Cli) -> Result<()> {
             out_dir,
             offline,
             words,
+            from,
             ..
         } => {
-            let now = Utc::now();
+            let now = parse_now(from.now.as_deref())?;
             let (g, _) = words.words_gen(&home, offline, true, &out_dir);
             progress::stage("collect", &format!("merges and tags since {sha}"));
             // The repos of config.toml (their local paths), then --repo.
@@ -818,9 +819,10 @@ fn run(cli: Cli) -> Result<()> {
             out_dir,
             offline,
             words,
+            from,
             ..
         } => {
-            let now = Utc::now();
+            let now = parse_now(from.now.as_deref())?;
             let (g, settings) = words.words_gen(&home, offline, true, &out_dir);
             let since = since.unwrap_or_else(|| format!("{}d", settings.since_days));
             let min_score = min_score.unwrap_or(settings.min_score);

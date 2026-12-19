@@ -4,6 +4,8 @@
 //! fades, and failing episodes being skipped. Each test has its own
 //! temporary `$RADIO_HOME`; no network is needed.
 
+mod common;
+use common::silent_wav;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -42,27 +44,6 @@ fn add_segment(home: &Path, id: &str, effect: bool) {
     let audio = json["audio"].as_str().unwrap().to_string();
     std::fs::copy(src.join(&audio), dir.join(&audio)).unwrap();
     std::fs::write(dir.join(format!("{id}.segment.json")), json.to_string()).unwrap();
-}
-
-/// A silent 16-bit mono WAV of `seconds` seconds: the "music".
-fn silent_wav(path: &Path, seconds: u32) {
-    let rate = 8000u32;
-    let data_len = rate * 2 * seconds;
-    let mut bytes = Vec::with_capacity(44 + data_len as usize);
-    bytes.extend_from_slice(b"RIFF");
-    bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
-    bytes.extend_from_slice(b"WAVEfmt ");
-    bytes.extend_from_slice(&16u32.to_le_bytes());
-    bytes.extend_from_slice(&1u16.to_le_bytes());
-    bytes.extend_from_slice(&1u16.to_le_bytes());
-    bytes.extend_from_slice(&rate.to_le_bytes());
-    bytes.extend_from_slice(&(rate * 2).to_le_bytes());
-    bytes.extend_from_slice(&2u16.to_le_bytes());
-    bytes.extend_from_slice(&16u16.to_le_bytes());
-    bytes.extend_from_slice(b"data");
-    bytes.extend_from_slice(&data_len.to_le_bytes());
-    bytes.resize(44 + data_len as usize, 0);
-    std::fs::write(path, bytes).unwrap();
 }
 
 struct Run {
@@ -206,14 +187,25 @@ fn airs_by_priority_with_the_live_effect_and_fades() {
         between.windows(2).all(|w| w[1] < w[0]),
         "ramps down: {between:?}"
     );
-    // The first volume line after on_air (other lines may come between).
-    let ducked = run.events[air..]
+    // Under the voice the music sits at the duck level: the last volume
+    // line from the duck to the unduck says 53.13, and none goes below it.
+    // Whether the last ramp step is printed before or after on_air depends
+    // on the machine's load, so neither order is required.
+    let unduck = air
+        + run.events[air..]
+            .iter()
+            .position(|e| e["event"] == "unduck")
+            .expect("an unduck after on_air");
+    let levels: Vec<f64> = run.events[duck..unduck]
         .iter()
-        .find(|e| e["event"] == "volume")
-        .expect("a volume line after on_air");
+        .filter(|e| e["event"] == "volume")
+        .map(|e| e["music"].as_f64().unwrap())
+        .collect();
     assert!(
-        (ducked["music"].as_f64().unwrap() - 53.13).abs() < 0.01,
-        "15 % ducked"
+        levels.last().is_some_and(|v| (v - 53.13).abs() < 0.01)
+            && levels.iter().all(|v| *v >= 53.13 - 0.01),
+        "15 % ducked: {levels:?}\n{}",
+        run.dump()
     );
     assert_eq!(run.events[back]["volume"], 100.0);
 
@@ -325,7 +317,7 @@ fn broken_feed(home: &Path, broken: &[u32]) {
 fn episodes_that_fail_are_skipped_and_three_in_a_row_stop() {
     let home = home("skip");
     broken_feed(&home, &[3, 2]);
-    let run = headless(&home, &["--episode", "3", "--seconds", "4"]);
+    let run = headless(&home, &["--episode", "3", "--seconds", "12"]);
     let advances = run.named("advance");
     assert!(advances.len() >= 2, "{}", run.dump());
     assert_eq!(

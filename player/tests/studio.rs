@@ -5,6 +5,8 @@
 //! the voice are the stand-ins in `demo/fake-bin`, which write fixture
 //! files.
 
+mod common;
+use common::silent_wav;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -313,27 +315,6 @@ fn a_set_but_missing_tool_binary_is_named() {
         run.dump()
     );
     std::fs::remove_dir_all(home).unwrap();
-}
-
-/// A silent 16-bit mono WAV of `seconds` seconds: the "music".
-fn silent_wav(path: &Path, seconds: u32) {
-    let rate = 8000u32;
-    let data_len = rate * 2 * seconds;
-    let mut bytes = Vec::with_capacity(44 + data_len as usize);
-    bytes.extend_from_slice(b"RIFF");
-    bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
-    bytes.extend_from_slice(b"WAVEfmt ");
-    bytes.extend_from_slice(&16u32.to_le_bytes());
-    bytes.extend_from_slice(&1u16.to_le_bytes());
-    bytes.extend_from_slice(&1u16.to_le_bytes());
-    bytes.extend_from_slice(&rate.to_le_bytes());
-    bytes.extend_from_slice(&(rate * 2).to_le_bytes());
-    bytes.extend_from_slice(&2u16.to_le_bytes());
-    bytes.extend_from_slice(&16u16.to_le_bytes());
-    bytes.extend_from_slice(b"data");
-    bytes.extend_from_slice(&data_len.to_le_bytes());
-    bytes.resize(44 + data_len as usize, 0);
-    std::fs::write(path, bytes).unwrap();
 }
 
 #[test]

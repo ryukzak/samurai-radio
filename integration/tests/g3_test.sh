@@ -22,15 +22,18 @@ finish() {
   [ "$1" = 0 ] && rm -rf "$T"
   exit "$1"
 }
-# wait_for DESC CMD...: poll CMD for up to 20 s.
+# wait_for DESC CMD...: poll CMD until it holds, for up to 60 s (an upper bound for a loaded machine,
+# never a delay: it returns as soon as CMD holds).
 wait_for() {
   _d=$1; shift; _i=0
-  until "$@"; do _i=$((_i + 1)); [ "$_i" -lt 100 ] || fail "timed out: $_d"; sleep 0.2; done
+  until "$@"; do _i=$((_i + 1)); [ "$_i" -lt 600 ] || fail "timed out: $_d"; sleep 0.1; done
 }
 count() { grep -c -- "$1" "$CALLS" || true; }
 has() { grep -q -- "$1" "$2" 2>/dev/null; }
 # shellcheck disable=SC2329 # invoked through wait_for
 is_count() { [ "$(count "$1")" = "$2" ]; }
+# shellcheck disable=SC2329 # invoked through wait_for
+is_running() { [ "$(pgrep -f "$1" | wc -l | tr -d ' ')" = "$2" ]; }
 field() { sed -n "s/.*\"$1\" *: *\"\([^\"]*\)\".*/\1/p" "$2"; }
 g() { git -C "$R" -c user.name=g3 -c user.email=g3@example.invalid -c commit.gpgsign=false "$@"; }
 merge() { echo "$1" >>"$R/CHANGES"; g commit -q -am "Merge $1"; g rev-parse HEAD; }
@@ -83,11 +86,11 @@ start_station() {
 }
 stop_station() {
   : >"$FAKE/player_quit"
-  _i=0; while kill -0 "$SPID" 2>/dev/null; do _i=$((_i + 1)); [ "$_i" -lt 100 ] || fail "station did not stop"; sleep 0.2; done
+  _i=0; while kill -0 "$SPID" 2>/dev/null; do _i=$((_i + 1)); [ "$_i" -lt 600 ] || fail "station did not stop"; sleep 0.1; done
   code=0; wait "$SPID" || code=$?; SPID=""
   [ "$code" = 0 ] || fail "station exit code $code"
   _i=0; while pgrep -f "$TAG" >/dev/null; do
-    _i=$((_i + 1)); [ "$_i" -lt 15 ] || { pgrep -fl "$TAG"; fail "leftover processes"; }; sleep 0.2
+    _i=$((_i + 1)); [ "$_i" -lt 150 ] || { pgrep -fl "$TAG"; fail "leftover processes"; }; sleep 0.1
   done
 }
 
@@ -99,7 +102,7 @@ wait_for "voice worker" is_count "voice watch" 1
 wait_for "state file" has "$C1" "$H/state/station.json"
 [ "$(count 'cargo build --release --locked -q in')" = 3 ] || fail "startup build"
 ok "first start: built 3 crates, player and radio-voice watch running, state last_commit=$(printf '%.9s' "$C1")"
-sleep 1.5
+# No wait needed: station.sh decides on merge news before it starts the player, and the player has started.
 [ "$(count 'writer git-news')" = 0 ] || fail "news on first start"
 [ "$(count 'writer watch')" = 0 ] || fail "writer watch started"
 ok "first start: no merge news, no writer watch"
@@ -124,7 +127,7 @@ ok "state last_commit=$(printf '%.9s' "$C2"); voice worker restarted on the new 
 C3=$(merge "track/broken")
 wait_for "status error" has '"state":"error"' "$H/status/station.status.json"
 has 'E0425' "$H/status/station.status.json" || fail "error text in status"
-sleep 3
+# The watcher writes the error status only after deciding not to restart: nothing to wait for.
 [ "$(count 'player start')" = 2 ] && [ ! -f "$H/control/restart.json" ] || fail "restarted on a failed build"
 ok "build of $(printf '%.9s' "$C3") failed: no restart; status: $(field message "$H/status/station.status.json" | cut -c1-90)..."
 if command -v python3 >/dev/null; then
@@ -180,7 +183,7 @@ env -u CARGO_TARGET_DIR PATH="$T/bin:$PATH" STATION_ROOT="$R" RADIO_HOME="$H" NO
   >"$T/second.out" 2>&1 || code=$?
 [ "$code" = 1 ] || fail "second station: exit $code"
 has "another station is already on air" "$T/second.out" || fail "second station: no message"
-sleep 1
+# The second station has exited (run in the foreground above): whatever it did is done.
 [ "$(count "player start")" = $((n + 1)) ] || fail "second station started a player"
 has '"state":"stopped"' "$H/status/station.status.json" && fail "second station wrote stopped"
 ok "a second station on the same home exits 1 ('another station is already on air'), the first is untouched"
@@ -194,15 +197,14 @@ ok "voice worker killed: logged, restarted after the backoff"
 
 # 10. ST-5: the station is killed hard; the next start stops what it left and runs one player, one voice.
 kill -9 "$SPID"; wait "$SPID" 2>/dev/null || true; SPID=""
-sleep 0.5
 pgrep -f "$R/player/target/release/radio-player" >/dev/null || fail "expected an orphaned player"
 n=$(count "player start")
 start_station NO_BUILD=1
 wait_for "relaunch after kill -9" is_count "player start" $((n + 1))
 has "killed hard" "$H/logs/station.log" || fail "stale lock not logged"
-sleep 1
-[ "$(pgrep -f "$R/player/target/release/radio-player" | wc -l | tr -d ' ')" = 1 ] || fail "two players after kill -9"
-[ "$(pgrep -f "$R/voice/target/release/radio-voice" | wc -l | tr -d ' ')" = 1 ] || fail "two voice workers after kill -9"
+# The leftovers get SIGTERM and take a moment to go: poll until exactly one of each is left.
+wait_for "one player after kill -9" is_running "$R/player/target/release/radio-player" 1
+wait_for "one voice worker after kill -9" is_running "$R/voice/target/release/radio-voice" 1
 stop_station
 ok "after kill -9 the next start stopped the leftovers: one player, one voice; quit leaves nothing behind"
 

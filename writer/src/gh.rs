@@ -18,7 +18,7 @@ pub struct GhCli;
 
 impl GhApi for GhCli {
     fn get(&self, path: &str) -> Result<Value> {
-        let out = Command::new("gh")
+        let out = Command::new(crate::sources::github::gh_bin())
             .args([
                 "api",
                 "-H",
@@ -40,7 +40,7 @@ impl GhApi for GhCli {
 /// `gh auth status`: Ok(login) if signed in to github.com. Only the account name is
 /// extracted; the rest of gh's output (which mentions the token) is never printed.
 pub fn auth_status() -> Result<String> {
-    let out = Command::new("gh")
+    let out = Command::new(crate::sources::github::gh_bin())
         .args(["auth", "status", "--hostname", "github.com"])
         .output()
         .context("run `gh` (is the GitHub CLI installed? https://cli.github.com)")?;

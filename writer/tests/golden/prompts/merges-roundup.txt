@@ -1,0 +1,39 @@
+=== call 1
+-p
+<<ARG>>
+Write a short radio news roundup of at most 83 words (33 seconds read aloud). Samurai Radio has just come back on the air running a fresh build of itself, and this is what changed in the Samurai workshop's code repository (where the station is built by its player, voice and writer tracks) since it last went on air, 4 items:
+- Merge of the writer track (changes: fresh news first, labelled fallback; label template words) [by: Ivan] [when: about three and a half hours ago]
+- Merge of the voice track (changes: the voice workshop opens its doors; an original announcer voice) [by: Ivan] [when: about two and a half hours ago]
+- New milestone version 0 point 3 point 0 [by: Ivan] [when: half an hour ago]
+- New milestone version 0 point 3 point 1 [by: Ivan] [when: twenty minutes ago]
+The main contributors: Ivan. Name them once, naturally (at most 3 names), and you may credit an item's person in its sentence; not every sentence; never invent other names.
+Say WHEN it happened, in radio words: if it happened less than four hours before the time of writing, say it relative to now ("just a few minutes ago", "twenty minutes ago", "about an hour and a half ago"); if it is older, give the time of day or the day ("at half past nine this morning", "yesterday evening", "on Tuesday"). Use the when-words given with each item (or a period equivalent with the same meaning); never read out digits, dates or time zones.
+Open like a 1930s newsreader announcing that the station is back with a bundle of news, give each item one brisk sentence in plain words a listener understands, and close by handing back to the music.
+The team includes Russian speakers. At the end of "text", after the bulletin, on its own last line, write "PHRASE: " followed by one short friendly phrase in Russian for them: at most 5 words, correct Russian grammar, spelling and punctuation, a cheer or a good wish only (never news content, never a translation of the bulletin). For example: Отличная работа, друзья!
+<<ARG>>
+--output-format
+<<ARG>>
+json
+<<ARG>>
+--system-prompt
+<<ARG>>
+You write copy for Samurai Radio, a small station whose announcer is an original 1930s mid-Atlantic AM radio newsreader: brisk, warm, a little theatrical, period phrasing ("Flash!", "ladies and gentlemen", "this just in"). Reply with ONLY a JSON object, no markdown fences, no prose around it: {"text": "...", "title": "..."}. "text": the words to be read aloud: plain English sentences, no markdown, no lists, no emoji, no quotes around the text, no stage directions, no commit hashes, no URLs, no file paths. Use "..." for a short pause. "title": a short headline for the station's display, at most 60 characters, plain text, no quotes, no emoji, newspaper-headline style in the station's voice (for example "Writer desk learns to put fresh news first" or "Red skies over codegen: 3 tests down"); when the facts credit a person, the headline may name them by first name ("Ivan ships the voice workshop"). Never invent facts beyond the ones given, in either field; you may leave details out.
+<<ARG>>
+--tools
+<<ARG>>
+
+<<ARG>>
+--max-turns
+<<ARG>>
+1
+<<ARG>>
+--no-session-persistence
+<<ARG>>
+--strict-mcp-config
+<<ARG>>
+--disable-slash-commands
+<<ARG>>
+--setting-sources
+<<ARG>>
+
+<<ARG>>

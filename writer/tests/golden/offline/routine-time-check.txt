@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "id": "routine-time-check-20261218-1930",
+  "kind": "routine",
+  "priority": 20,
+  "created_at": "<NOW>",
+  "expires_at": "2026-12-18T19:50:00Z",
+  "target_seconds": 6.0,
+  "text": "It's half past seven at Health Samurai ... and you are listening to Samurai Radio.",
+  "sources": [
+    {
+      "type": "station",
+      "title": "Time check"
+    },
+    {
+      "type": "station",
+      "title": "words: template (offline)"
+    }
+  ],
+  "routine": "time_check",
+  "origin": "template",
+  "title": "Time check: half past seven at Health Samurai"
+}

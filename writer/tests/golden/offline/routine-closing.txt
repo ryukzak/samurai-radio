@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "id": "routine-closing-20261218",
+  "kind": "routine",
+  "priority": 20,
+  "created_at": "<NOW>",
+  "expires_at": "2026-12-19T07:30:00Z",
+  "target_seconds": 12.0,
+  "text": "Good night, ladies and gentlemen! That brings our broadcast day to a close here at the Samurai workshop. Thank you for listening. Спокойной ночи, друзья! ... This is Samurai Radio, signing off.",
+  "sources": [
+    {
+      "type": "station",
+      "title": "Closing"
+    },
+    {
+      "type": "station",
+      "title": "words: template (offline)"
+    }
+  ],
+  "routine": "closing",
+  "origin": "template",
+  "title": "Samurai Radio signs off for the day"
+}

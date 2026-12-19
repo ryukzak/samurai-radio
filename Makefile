@@ -1,4 +1,4 @@
-.PHONY: validate ci install uninstall build-release demo-install radio station demo-g3 demo-e2e
+.PHONY: validate ci install uninstall build-release demo-install radio station demo-g3 demo-e2e demo-r0
 validate:
 	python3 contracts/validate.py
 
@@ -15,6 +15,15 @@ demo-g3:  ## G3 demo: the station supervisor against a throwaway repo and fake b
 demo-e2e:  ## E2E: a merge into master becomes news on the air (real station.sh, player, writer; stub voice, REAL=1 real voice; silent, ~1 min)
 	@SILENT=1 integration/tests/e2e_merge_news.sh
 
+demo-r0:  ## R0/R1 safety net: player air-test golden + screen snapshots, writer prompt/offline goldens, the de-flaked tests, g3 + e2e (silent, offline, ~3 min)
+	@echo "== player: headless air-test golden, TUI snapshots 80x24 + 170x60, pty tests (readiness waits)"
+	@cd player && cargo test --locked -q --test golden_air --test e2e_restart_pty --test mouse_pty
+	@cd player && cargo test --locked -q --lib screen_snapshots
+	@echo "== writer: golden prompts + offline scripts per generator, the de-flaked tests"
+	@cd writer && cargo test --locked -q --test golden --test cal --test config_weather --test sources --test llm --test llm_phrase --test watch
+	@echo "== integration: g3 + e2e"
+	@ci/run.sh integration
+
 jingle:  ## list jingles; NAME=<name>|all plays one; TEXT="..." speaks any text (VOICE=B|D SILENT=1 FRESH=1)
 	@if [ -n "$(TEXT)" ]; then integration/jingle.sh --text "$(TEXT)" --sting $${STING:-chime}; else integration/jingle.sh $(NAME); fi
 
@@ -27,7 +36,8 @@ demo-%:
 	done; echo "no demo-$* target yet"; exit 1
 
 # CI, locally: the same checks as .github/workflows/ci.yml (fmt, clippy -D warnings, build, test,
-# cargo-deny per crate; contracts; shellcheck; actionlint; publishing hygiene; gitleaks).
+# cargo-deny per crate; integration g3 + e2e; contracts; shellcheck; actionlint; publishing hygiene;
+# gitleaks).
 # Prints PASS/FAIL/SKIP per check; missing tools SKIP (STRICT=1 fails instead). Logs: .ci-logs/
 ci:  ## run every CI check locally before pushing
 	@ci/run.sh all
@@ -35,7 +45,7 @@ ci:  ## run every CI check locally before pushing
 demo-ci:  ## CI milestone demo: the full local CI run (same as make ci)
 	@ci/run.sh all
 
-ci-%:  ## one part: ci-player|ci-writer|ci-voice|ci-contracts|ci-shell|ci-actions|ci-hygiene|ci-secrets
+ci-%:  ## one part: ci-player|ci-writer|ci-voice|ci-integration|ci-contracts|ci-shell|ci-actions|ci-hygiene|ci-secrets
 	@ci/run.sh $*
 
 # Install (also what the Homebrew formula runs): the three crates --release, the `samurai-radio`

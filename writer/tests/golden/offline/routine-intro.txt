@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "id": "station-intro",
+  "kind": "routine",
+  "priority": 100,
+  "created_at": "<NOW>",
+  "expires_at": "2027-12-18T19:30:00Z",
+  "target_seconds": 10.0,
+  "text": "Good evening, ladies and gentlemen! Добрый вечер, друзья! This is Samurai Radio, bringing you the latest from the workshop. ... Stay tuned!",
+  "sources": [
+    {
+      "type": "station",
+      "title": "Station ident"
+    },
+    {
+      "type": "station",
+      "title": "words: template (offline)"
+    }
+  ],
+  "routine": "intro",
+  "origin": "template",
+  "title": "Good evening from Samurai Radio"
+}

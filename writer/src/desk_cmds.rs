@@ -100,8 +100,8 @@ pub struct FromFlags {
     /// With --from: a note for Claude ("mention the Kyoto room", "shorter").
     #[arg(long, requires = "from")]
     pub note: Option<String>,
-    /// Pretend it is this time (RFC 3339; tests).
-    #[arg(long, hide = true, requires = "from")]
+    /// Pretend it is this time (RFC 3339; tests). Also for git-news without --from.
+    #[arg(long, hide = true)]
     pub now: Option<String>,
 }
 

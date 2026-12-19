@@ -60,6 +60,8 @@ SQLite 3.55.0); no code change needed, `make test` passes.
 - Unmaintained transitive crates (`paste` via candle, `fxhash` via inquire): `unmaintained =
   "workspace"` reports only direct deps, so they do not fail.
 - Duplicate versions: `multiple-versions = "warn"`.
+- The toolchain is pinned (rust-toolchain.toml, 1.100.1; CI installs the same version, ci/hygiene.sh
+  checks they agree). Homebrew's rust ignores the file: a newer local clippy can still add lints.
 - voice: GitHub's macOS runners have no usable Metal GPU; the non-ignored tests do not touch it.
 - player `tests/seek_resume.rs` (was p2.rs) `resumes_the_saved_episode_a_little_early_and_saves_on_exit`
   (CI-6) failed once under load; made robust with a 6 s budget. Watch it until R1.

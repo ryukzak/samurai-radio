@@ -6,9 +6,9 @@
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
 
-const BIN: &str = env!("CARGO_BIN_EXE_radio-writer");
+mod common;
+use common::{BIN, wait_for};
 
 fn out_dir(name: &str) -> PathBuf {
     let d = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -225,11 +225,32 @@ impl Drop for Kill {
     }
 }
 
-fn wait_for(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
-    let t = Instant::now();
-    while !f() {
-        assert!(t.elapsed() < Duration::from_secs(secs), "timed out: {what}");
-        std::thread::sleep(Duration::from_millis(200));
+/// The watch worker's status line.
+fn status_message(home: &Path) -> String {
+    std::fs::read_to_string(home.join("status/writer.status.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v["message"].as_str().map(String::from))
+        .unwrap_or_default()
+}
+
+/// Waits until the worker has finished two more calendar polls, instead of sleeping for
+/// them: a far meeting is added, then removed, and each change shows in the status line only
+/// once a whole poll has run (a poll writes its reminders before it updates the line), so
+/// anything those polls would write is on disk by then. `upcoming`: the meetings ahead
+/// without the extra one; `written`: the reminders written so far (a duplicate would raise it).
+fn two_more_polls(f: &Path, doc: &mut Value, home: &Path, upcoming: usize, written: usize) {
+    let extra = serde_json::json!({"uid": "later@google.com", "calendar": "work",
+        "title": "Later sync", "starts_in_minutes": 120});
+    for (with, n) in [(true, upcoming + 1), (false, upcoming)] {
+        let events = doc["events"].as_array_mut().unwrap();
+        events.retain(|e| e["uid"] != "later@google.com");
+        if with {
+            events.push(extra.clone());
+        }
+        std::fs::write(f, serde_json::to_string_pretty(doc).unwrap()).unwrap();
+        let want = format!("calendar: {n} meeting(s) ahead, {written} reminder(s) written");
+        wait_for(&want, 20, || status_message(home).contains(&want));
     }
 }
 
@@ -278,7 +299,8 @@ fn watch_writes_each_reminder_once_and_retracts_a_moved_meeting() {
     );
     // Both work meetings within 15 minutes are due: the stand-up and the hidden one.
     wait_for("two reminders", 20, || scripts(&home).len() == 2);
-    std::thread::sleep(Duration::from_secs(3)); // three more polls
+    let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+    two_more_polls(&f, &mut doc, &home, 2, 2);
     let s = scripts(&home);
     assert_eq!(s.len(), 2, "written once each");
     let old = s
@@ -290,18 +312,17 @@ fn watch_writes_each_reminder_once_and_retracts_a_moved_meeting() {
         .to_string();
     // The stand-up moves 40 minutes later: its old (not voiced) script is deleted, the new
     // time is not due yet.
-    let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
     doc["events"][0]["starts_in_minutes"] = 52.into();
     std::fs::write(&f, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
     let gone = home.join("scripts").join(format!("{old}.script.json"));
     wait_for("old reminder retracted", 20, || !gone.exists());
-    std::thread::sleep(Duration::from_secs(2));
+    two_more_polls(&f, &mut doc, &home, 2, 2);
     assert_eq!(scripts(&home).len(), 1);
     // ... and moves back: the same reminder (same id) is written again, once.
     doc["events"][0]["starts_in_minutes"] = 12.into();
     std::fs::write(&f, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
     wait_for("reminder back after the move back", 20, || gone.exists());
-    std::thread::sleep(Duration::from_secs(2));
+    two_more_polls(&f, &mut doc, &home, 2, 3);
     assert_eq!(scripts(&home).len(), 2);
     let logtext = std::fs::read_to_string(home.join("watch.log")).unwrap();
     assert!(logtext.contains("moved or was cancelled"), "{logtext}");

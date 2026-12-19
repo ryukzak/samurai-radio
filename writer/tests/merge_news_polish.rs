@@ -544,9 +544,14 @@ fn clock_says(mins_ago: i64) -> (String, String) {
 fn merge_news_says_when_relative_under_four_hours_absolute_beyond() {
     let t = dir("when");
     let (r, base) = repo(&t);
-    // 90 minutes ago, yesterday, and fresh: three singles.
+    // 90 minutes ago, yesterday, and fresh: three singles. "Yesterday" is yesterday at local
+    // noon (12 to 36 hours ago): a fixed 26 hours ago is two days back before 02:00.
     let (d90, w90) = clock_says(90);
-    let (dy, wy) = clock_says(26 * 60);
+    let since_midnight = {
+        use chrono::{Local, Timelike};
+        Local::now().num_seconds_from_midnight() as i64 / 60
+    };
+    let (dy, wy) = clock_says(since_midnight + 12 * 60);
     assert_eq!(w90, "about an hour and a half ago");
     assert!(
         wy.starts_with("yesterday") || wy.starts_with("early yesterday"),

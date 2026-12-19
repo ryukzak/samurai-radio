@@ -1,0 +1,32 @@
+{
+  "created_at": "<NOW>",
+  "expires_at": "2026-12-21T14:30:00Z",
+  "id": "breaking-1218-1430-master-still-red",
+  "kind": "breaking",
+  "origin": "template",
+  "priority": 90,
+  "sources": [
+    {
+      "id": "ci:acme/codegen:run:9001",
+      "repo": "acme/codegen",
+      "title": "master still red: CI failed, 2 commits in a row",
+      "type": "ci",
+      "url": "https://github.com/acme/codegen/actions/runs/9010"
+    },
+    {
+      "id": "gh:acme/codegen:pr:233",
+      "repo": "acme/codegen",
+      "title": "PR #233 merged: TS: emit enums for bound value sets",
+      "type": "github",
+      "url": "https://github.com/acme/codegen/pull/233"
+    },
+    {
+      "title": "words: template (offline)",
+      "type": "station"
+    }
+  ],
+  "target_seconds": 26.0,
+  "text": "Flash! This just in from the Samurai workshop ... The codegen test bench went red on the main line just a few minutes ago. ... At codegen, a pull request was merged about two hours ago: emit enums for bound value sets. ... Hats off to Alice! ... Now, back to the music!",
+  "title": "master still red: CI failed, 2 commits in a row (+1 more)",
+  "v": 1
+}
