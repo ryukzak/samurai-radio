@@ -2,6 +2,7 @@
 //! and run it through the 1930s AM radio chain.
 
 mod audio;
+mod cast;
 mod cfgfile;
 mod config;
 mod fsutil;
@@ -463,7 +464,7 @@ fn cmd_render(path: &Path, out_dir: &Path, device: &str) -> Result<()> {
     guard_one_shot(out_dir, &s.id);
     let mut engine = render::Engine::load(device)?;
     let t = Instant::now();
-    let seg = render::render_script(&mut engine, &s, &cfg, out_dir)?;
+    let seg = render::render_script(&mut engine, &s, &cfg, out_dir)?.segment;
     log(&format!(
         "rendered {} in {:.1} s: {:.2} s audio, {} LUFS",
         s.id,
@@ -491,6 +492,9 @@ fn cmd_preview(text: &str, device: &str) -> Result<()> {
         text: text.to_string(),
         routine: None,
         covers: None,
+        speaker: None,
+        voice: None,
+        lines: None,
         desk: Default::default(),
     };
     if s.text.trim().is_empty() {
@@ -498,7 +502,7 @@ fn cmd_preview(text: &str, device: &str) -> Result<()> {
     }
     guard_one_shot(&dir, &s.id);
     let mut engine = render::Engine::load(device)?;
-    let seg = render::render_script(&mut engine, &s, &cfg, &dir)?;
+    let seg = render::render_script(&mut engine, &s, &cfg, &dir)?.segment;
     println!("{}", dir.join(seg.audio).display());
     Ok(())
 }

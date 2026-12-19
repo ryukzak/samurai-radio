@@ -159,6 +159,9 @@ pub fn segment(j: &Jingle, id: &str, duration: f64, lufs: f64) -> Segment {
         effect: None,
         routine: None,
         covers: None,
+        speaker: None,
+        voice: None,
+        lines: None,
         desk: Default::default(),
     }
 }

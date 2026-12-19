@@ -26,6 +26,8 @@ pub struct Config {
     pub sting_retro: Choice,
     pub loudness_lufs: f64,
     pub bake_effect: bool,
+    /// The `[station]` cast (speaker id -> reference and speed); the default cast when absent.
+    pub cast: Vec<crate::cast::Speaker>,
 }
 
 impl Default for Config {
@@ -46,6 +48,7 @@ impl Default for Config {
             sting_retro: Choice::Chime,
             loudness_lufs: -16.0,
             bake_effect: true,
+            cast: crate::cast::default_cast(),
         }
     }
 }
@@ -343,11 +346,15 @@ impl Config {
                 None => msg,
             }
         })?;
-        match doc.get("voice") {
-            None => Ok((Config::default(), Report::default())),
-            Some(toml::Value::Table(t)) => Ok(Config::from_table(t, last)),
-            Some(v) => Err(format!("voice = {v} must be a table ([voice])")),
-        }
+        let (mut c, mut r) = match doc.get("voice") {
+            None => (Config::default(), Report::default()),
+            Some(toml::Value::Table(t)) => Config::from_table(t, last),
+            Some(v) => return Err(format!("voice = {v} must be a table ([voice])")),
+        };
+        let (cast, errors) = crate::cast::from_toml(&doc, &last.cast);
+        c.cast = cast;
+        r.errors.extend(errors);
+        Ok((c, r))
     }
 
     /// Settings v1 descriptor for the TUI.
