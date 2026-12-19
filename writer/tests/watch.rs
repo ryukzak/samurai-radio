@@ -139,6 +139,8 @@ impl Worker {
             .unwrap();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_radio-writer"));
         cmd.arg("--home").arg(home).arg("watch");
+        // S2: no slot filling here (its scripts would join the counts); tests/slots.rs.
+        cmd.arg("--no-plan");
         if offline {
             cmd.arg("--offline");
         }

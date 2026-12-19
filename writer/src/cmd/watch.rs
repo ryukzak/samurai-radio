@@ -20,6 +20,9 @@ pub struct WatchFlags {
     /// Use the built-in templates, never the Claude CLI.
     #[arg(long)]
     offline: bool,
+    /// S2: do not fill the day's slots (by default the worker runs `plan` every minute).
+    #[arg(long)]
+    no_plan: bool,
 }
 
 pub fn watch(home: &Path, f: WatchFlags) -> Result<()> {
@@ -27,6 +30,7 @@ pub fn watch(home: &Path, f: WatchFlags) -> Result<()> {
         repos,
         interval,
         offline,
+        no_plan,
     } = f;
     let stop = Arc::new(AtomicBool::new(false));
     for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
@@ -43,6 +47,7 @@ pub fn watch(home: &Path, f: WatchFlags) -> Result<()> {
             interval,
             offline,
             start_repo,
+            plan: !no_plan,
         },
         stop,
     )?;

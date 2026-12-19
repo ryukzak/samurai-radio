@@ -3,10 +3,8 @@
 
 use crate::script::{Family, Kind, Routine, Script};
 use crate::stings::Choice;
+use crate::voices;
 use serde_json::{Value, json};
-
-/// Station voices shipped in `voice/ref/` (`station-<X>.wav` + `.txt`).
-pub const VOICES: &[&str] = &["B", "D"];
 
 /// Effective voice settings: the `[voice]` table of `$RADIO_HOME/config.toml`.
 #[derive(Debug, Clone, PartialEq)]
@@ -227,6 +225,16 @@ impl Config {
     /// wrong type, out of range or not one of the choices is an error and keeps `last`'s value
     /// (the last good one); an unknown key is a warning.
     pub fn from_table(table: &toml::Table, last: &Config) -> (Config, Report) {
+        Config::from_table_with(table, last, &voices::available())
+    }
+
+    /// `from_table` with the `voice` choices given (`voices::available()` scans the reference
+    /// folder: every `station-<NAME>.wav` + `.txt` pair there is a choice).
+    pub fn from_table_with(
+        table: &toml::Table,
+        last: &Config,
+        voice_choices: &[String],
+    ) -> (Config, Report) {
         let mut c = Config::default();
         let mut r = Report::default();
         let known = |k: &str| {
@@ -240,11 +248,11 @@ impl Config {
         }
         if let Some(v) = table.get("voice") {
             match v.as_str() {
-                Some(s) if VOICES.contains(&s) => c.voice = s.to_string(),
+                Some(s) if voice_choices.iter().any(|x| x == s) => c.voice = s.to_string(),
                 _ => {
                     c.voice = last.voice.clone();
                     r.errors.push(format!(
-                        "[voice] voice = {v} is not one of {VOICES:?}; keeping {}",
+                        "[voice] voice = {v} is not one of {voice_choices:?}; keeping {}",
                         c.voice
                     ))
                 }
@@ -347,8 +355,8 @@ impl Config {
         let d = Config::default();
         let mut settings = vec![json!({
             "key": "voice", "label": "Station voice", "group": "Delivery", "type": "choice",
-            "default": d.voice, "choices": VOICES, "live": false,
-            "help": "Which station reference to clone: B (station voice) or D (alternative)."
+            "default": d.voice, "choices": voices::available(), "live": false,
+            "help": "Which station reference to clone: B (station voice), D (alternative), or any other station-<NAME> pair in voice/ref/."
         })];
         settings.push(json!({
             "key": "language", "label": "Language", "group": "Delivery", "type": "choice",
@@ -468,6 +476,17 @@ mod tests {
             Config::from_config_toml("[player]\nhiss = 0.5\n", &Config::default()).unwrap();
         assert_eq!(c, Config::default());
         assert!(Config::from_config_toml("voice = 3", &Config::default()).is_err());
+    }
+
+    #[test]
+    fn dropped_in_reference_becomes_a_voice_choice() {
+        let choices: Vec<String> = ["B", "D", "F1"].iter().map(|s| s.to_string()).collect();
+        let t: toml::Table = toml::from_str("voice = \"F1\"").unwrap();
+        let (c, r) = Config::from_table_with(&t, &Config::default(), &choices);
+        assert_eq!((c.voice.as_str(), r), ("F1", Report::default()));
+        let t: toml::Table = toml::from_str("voice = \"F2\"").unwrap();
+        let (c, r) = Config::from_table_with(&t, &Config::default(), &choices);
+        assert_eq!((c.voice.as_str(), r.errors.len()), ("B", 1));
     }
 
     #[test]
