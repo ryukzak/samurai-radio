@@ -209,7 +209,10 @@ impl ClockConfig {
             tz,
             rev: 0,
             clock_hash: Some(self.hash()),
+            program: None,
+            blocks: vec![],
             slots,
+            extra: Default::default(),
         };
         day.sort();
         day

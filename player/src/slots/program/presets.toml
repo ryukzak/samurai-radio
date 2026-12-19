@@ -1,0 +1,100 @@
+# The four built-in program presets (contracts/slots.v1.schema.json $defs/program), written out.
+# Same content as programs.json. Both the writer and the player ship these as built-in templates;
+# a user's [[program]] in config.toml copies one with `preset = "<id>"` and overrides keys
+# (see programs.user.toml). Keys left out here take the defaults listed in the schema.
+# Times: "HH:MM" local, "+H:MM" after the program start, "-H:MM" before its end.
+# Kept apart from config.toml so the tracks' config parsers see it only when they read programs.
+
+# focus-2h: a short focus session. Little talk: news only when something is new.
+[[program]]
+name = "2h focus"
+start = "now"
+length = "2h"
+mode = "manual"
+sign_on = true
+sign_off = true
+news_every = 30              # :15 and :45, skipped when nothing is new
+news_style = "brief"
+top_of_hour = true           # station id + time at :00
+weather_every = 0
+talk_cap_min_per_hour = 3    # the lowest the TUI offers; the preset is meant to be near-silent
+merge_news = true
+meetings = "silence"
+end_with = "none"
+
+# half-day-4h: news twice an hour, weather at the start and two hours in, a retro before the sign-off.
+[[program]]
+name = "4h half day"
+start = "now"
+length = "4h"
+mode = "manual"
+news_at = ["15", "45"]
+news_style = "brief"
+top_of_hour = true
+weather_at = ["+0:05", "+2:05"]
+talk_cap_min_per_hour = 4
+meetings = "silence"
+end_with = "day_retro"
+end_with_at = "-0:15"
+
+# long-6h: the half day plus weather every two hours and a "what's on later" tease in hour three.
+[[program]]
+name = "6h"
+start = "now"
+length = "6h"
+mode = "manual"
+news_at = ["15", "45"]
+news_style = "brief"
+top_of_hour = true
+weather_every = 2            # +0:05, +2:05, +4:05
+tease_at = ["+2:30"]         # calendar + the rest of the rundown
+talk_cap_min_per_hour = 4
+meetings = "silence"
+end_with = "day_retro"
+end_with_at = "-0:15"
+
+# workday: 09:00-18:00 Mon-Fri, four dayparts, lunch quiet, week retro on Fridays.
+[[program]]
+name = "Workday"
+start = "09:00"
+end = "18:00"
+days = ["mon", "tue", "wed", "thu", "fri"]
+mode = "manual"
+sign_on = true               # 09:00: good morning + today's meetings from the calendar
+sign_off = true              # 18:00
+news_every = 30
+news_style = "brief"
+top_of_hour = true
+talk_cap_min_per_hour = 4
+merge_news = true
+meetings = "silence"         # MEETING block: fade out, reminder 5 min before, welcome back after
+meeting_before_minutes = 5
+meeting_after = true
+end_with = "week_retro_fri"  # day retro Mon-Thu, week retro on Friday
+hosts = "one"
+
+[[program.daypart]]
+name = "Morning show"
+from = "09:00"
+to = "12:30"
+news_every = 30
+
+[[program.daypart]]
+name = "Lunch"
+from = "12:30"
+to = "13:30"
+quiet = true                 # music only
+
+[[program.daypart]]
+name = "Afternoon"
+from = "13:30"
+to = "17:00"
+news_every = 60              # :30
+weather_at = ["15:00"]
+
+[[program.daypart]]
+name = "Wrap-up"
+from = "17:00"
+to = "18:00"
+news_every = 30
+retro_at = "17:30"

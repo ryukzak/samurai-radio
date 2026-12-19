@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod clock;
 pub mod migrate;
+pub mod program;
 pub mod rules;
 pub mod store;
 
@@ -127,6 +128,12 @@ pub enum Reason {
     Expired,
     Superseded,
     OffHours,
+    /// Held by a meeting block (planned silence).
+    Meeting,
+    /// Held by a quiet block (music only).
+    Quiet,
+    /// The hour's talk would go over the program's talk cap.
+    TalkCap,
 }
 
 impl Reason {
@@ -143,6 +150,9 @@ impl Reason {
             Reason::Expired => "expired",
             Reason::Superseded => "superseded",
             Reason::OffHours => "off hours",
+            Reason::Meeting => "meeting",
+            Reason::Quiet => "quiet",
+            Reason::TalkCap => "talk cap",
         }
     }
 }
@@ -213,9 +223,12 @@ pub mod utc_secs {
     }
 }
 
+/// Fields this build does not know, kept as they are on every rewrite
+/// (docs/rundown-design.md P9: the next additive change needs no dance).
+pub type Extra = serde_json::Map<String, serde_json::Value>;
+
 /// One planned airing (slot v1). Field order follows the schema.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Slot {
     pub id: String,
     #[serde(with = "utc_secs")]
@@ -251,6 +264,19 @@ pub struct Slot {
     pub event_uid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<Anchor>,
+    /// The program that made it (programs, docs/rundown-design.md P5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    /// The daypart it falls in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daypart: Option<String>,
+    /// meeting_before / meeting_after: their meeting; a held slot: the
+    /// block that holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_id: Option<String>,
+    /// Talk length for the talk cap (an estimate until voiced).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<f64>,
     #[serde(
         default,
         with = "utc_secs::opt",
@@ -263,6 +289,8 @@ pub struct Slot {
         skip_serializing_if = "Option::is_none"
     )]
     pub aired_at: Option<DateTime<Utc>>,
+    #[serde(flatten, default, skip_serializing_if = "Extra::is_empty")]
+    pub extra: Extra,
 }
 
 /// A soft slot's window when the file has none.
@@ -301,8 +329,13 @@ impl Slot {
             source_ids: vec![],
             event_uid: None,
             anchor: None,
+            program: None,
+            daypart: None,
+            block_id: None,
+            seconds: None,
             updated_at: None,
             aired_at: None,
+            extra: Extra::new(),
         }
     }
 
@@ -366,7 +399,6 @@ impl Slot {
 
 /// `state/slots-YYYY-MM-DD.json` (day_file v1).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct DayFile {
     pub v: u32,
     pub date: String,
@@ -375,7 +407,15 @@ pub struct DayFile {
     pub rev: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock_hash: Option<String>,
+    /// The program on air (absent: none, the [schedule] clock).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<program::DayProgram>,
+    /// Meeting and quiet blocks, sorted by `starts_at`, then id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<program::Block>,
     pub slots: Vec<Slot>,
+    #[serde(flatten, default, skip_serializing_if = "Extra::is_empty")]
+    pub extra: Extra,
 }
 
 impl DayFile {
