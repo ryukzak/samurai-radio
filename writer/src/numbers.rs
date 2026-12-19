@@ -135,9 +135,20 @@ fn whole(s: &str) -> String {
         .unwrap_or_else(|_| digit_by_digit(&s))
 }
 
-/// "0.3.1" -> "zero point three point one".
+/// "0.3.1" -> "zero point three point one", "1.0.0" -> "one point oh point oh" (as a newsreader
+/// says a version).
 fn dotted(s: &str) -> String {
-    s.split('.').map(whole).collect::<Vec<_>>().join(" point ")
+    s.split('.')
+        .enumerate()
+        .map(|(i, p)| {
+            if i > 0 && p == "0" {
+                "oh".into()
+            } else {
+                whole(p)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" point ")
 }
 
 /// One number token of [`TOKEN`] in words.
@@ -332,7 +343,7 @@ mod tests {
             s("Release v1.2 landed."),
             "Release version one point two landed."
         );
-        assert_eq!(s("The 1.0.0 tag."), "The one point zero point zero tag.");
+        assert_eq!(s("The 1.0.0 tag."), "The one point oh point oh tag.");
         assert_eq!(s("At 7:30 and 10:00."), "At seven thirty and ten o'clock.");
         assert_eq!(s("At 9:05."), "At nine oh five.");
         assert_eq!(s("It grew 2.5 times."), "It grew two point five times.");
