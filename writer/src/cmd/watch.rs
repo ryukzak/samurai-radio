@@ -1,0 +1,50 @@
+//! `watch`: the long-running git news worker (stops on SIGTERM / SIGINT).
+
+use anyhow::{Context, Result};
+use clap::Args;
+use radio_writer::gitlog;
+use radio_writer::watch::{self, WatchArgs};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+#[derive(Args)]
+pub struct WatchFlags {
+    /// Repo to watch (repeatable). Default: the repo the worker was started in.
+    /// The paths of config.toml [[writer.repos]] win when set.
+    #[arg(long = "repo")]
+    repos: Vec<PathBuf>,
+    /// Seconds between scans (default 60; the `interval_seconds` setting wins when set).
+    #[arg(long)]
+    interval: Option<u64>,
+    /// Use the built-in templates, never the Claude CLI.
+    #[arg(long)]
+    offline: bool,
+}
+
+pub fn watch(home: &Path, f: WatchFlags) -> Result<()> {
+    let WatchFlags {
+        repos,
+        interval,
+        offline,
+    } = f;
+    let stop = Arc::new(AtomicBool::new(false));
+    for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
+        signal_hook::flag::register(sig, stop.clone()).context("install signal handler")?;
+    }
+    let start_repo = std::env::current_dir()
+        .ok()
+        .and_then(|d| gitlog::Repo::open(&d).ok())
+        .map(|r| r.path);
+    watch::run(
+        WatchArgs {
+            home: home.to_path_buf(),
+            repos,
+            interval,
+            offline,
+            start_repo,
+        },
+        stop,
+    )?;
+    Ok(())
+}
