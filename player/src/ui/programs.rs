@@ -114,11 +114,15 @@ impl Ui {
         }
     }
 
-    /// E / > / C: on the meeting of the picked row (else the one active
-    /// now, else the next).
+    /// E / > / C: on the meeting of the picked row when the RUNDOWN has
+    /// the keys (else the one on now, else the next).
     pub(super) fn meeting_key(&mut self, c: char) -> Vec<Out> {
         let utc = self.clock.utc();
-        let near = self.studio.slot_pick.clone();
+        let near = self
+            .studio
+            .slot_pick
+            .clone()
+            .filter(|_| self.schedule_focused());
         let outs = self.station.meeting_key(c, near.as_deref(), utc);
         self.station.slots_soon();
         outs

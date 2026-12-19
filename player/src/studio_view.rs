@@ -258,13 +258,25 @@ fn draw_header(
             Span::styled(play, red().add_modifier(BOLD)),
             Some(Target::PlayPause),
         ),
-        (
+    ];
+    // With a program on air its line takes the room of the episode's
+    // title (NOW has it) and of the "off air" lamp.
+    let program = station
+        .slots
+        .as_ref()
+        .is_some_and(|d| d.program_on_air(view.local.with_timezone(&Utc)).is_some());
+    if !program {
+        left.push((
             Span::styled(app.now_playing(), Style::default().add_modifier(BOLD)),
             None,
-        ),
-        (Span::raw("   "), None),
-        (lamp, None),
-        (Span::raw("   "), None),
+        ));
+        left.push((Span::raw("   "), None));
+    }
+    if !program || station.on_air().is_some() {
+        left.push((lamp, None));
+        left.push((Span::raw("   "), None));
+    }
+    left.extend([
         (
             Span::styled(
                 mode,
@@ -275,7 +287,7 @@ fn draw_header(
             ),
             Some(Target::AirMode),
         ),
-    ];
+    ]);
     left.extend(crate::schedule_view::header_parts(
         station,
         view.local.with_timezone(&Utc),

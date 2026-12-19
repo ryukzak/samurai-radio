@@ -1,0 +1,290 @@
+//! Programs on the screen (docs/rundown-design.md P7.4, P8): the contract
+//! fixture day (a Friday Workday at 14:12, inside the Sprint review) as
+//! 170 x 60 and 80 x 30 golden files (tests/snapshots/ui-program-*.txt,
+//! `UPDATE_SNAPSHOTS=1` rewrites them); the picker's keys (start now,
+//! the switch confirm, S writing `auto` in config.toml, x); E / > / C on
+//! the RUNDOWN.
+
+use std::sync::Arc;
+
+use chrono::{DateTime, Local, NaiveDate, Utc};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use unicode_width::UnicodeWidthStr;
+
+use super::*;
+use crate::clock::FixedClock;
+use crate::jobs::Jobs;
+use crate::slots::program::{BlockState, Catalog};
+use crate::slots::tests::local_at;
+use crate::slots::{ClockConfig, DayFile, Desk};
+use crate::station::blocks::Silence;
+
+fn friday() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2027, 1, 8).unwrap()
+}
+
+fn t(h: u32, m: u32) -> DateTime<Utc> {
+    local_at(friday(), h, m)
+}
+
+/// The contract fixture's day, moved to this machine's time zone: the
+/// fixture's wall times (UTC+1) become local wall times, so the screen
+/// is the same in any zone.
+fn fixture_day() -> DayFile {
+    fn shift(v: &mut serde_json::Value) {
+        match v {
+            serde_json::Value::String(s) => {
+                if let Ok(t) = DateTime::parse_from_rfc3339(s)
+                    && s.ends_with('Z')
+                {
+                    let wall = (t.with_timezone(&Utc) + chrono::TimeDelta::hours(1)).naive_utc();
+                    let local = wall.and_local_timezone(Local).earliest().unwrap();
+                    *s = crate::slots::utc_secs::text(&local.with_timezone(&Utc));
+                }
+            }
+            serde_json::Value::Array(a) => a.iter_mut().for_each(shift),
+            serde_json::Value::Object(o) => o.values_mut().for_each(shift),
+            _ => {}
+        }
+    }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../contracts/fixtures/state/slots-2027-01-08.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    shift(&mut v);
+    serde_json::from_value(v).unwrap()
+}
+
+struct Rig {
+    ui: Ui,
+    home: std::path::PathBuf,
+}
+
+fn rig(name: &str, at: DateTime<Utc>, edit: impl FnOnce(&mut DayFile)) -> Rig {
+    let (home, dirs) = crate::jingles::tests::seed(&format!("ui-program-{name}"));
+    let path = crate::slots::store::path(&dirs.state, friday());
+    let mut made = fixture_day();
+    edit(&mut made);
+    crate::slots::store::update(&path, || made, |_| false).unwrap();
+    let clock = FixedClock(at);
+    let mut station = crate::compact_view::tests::station_of(crate::compact_view::tests::app());
+    station.dirs = dirs.clone();
+    let mut desk = Desk::new(dirs.state.clone(), ClockConfig::default());
+    desk.config_path = Some(home.join("config.toml"));
+    let station = station.with_slots(desk, None, clock.0);
+    let studio = Studio::new(
+        dirs.clone(),
+        Jobs::new(home.join("logs"), dirs.scripts.clone()),
+        None,
+    );
+    let form = crate::form::tests::form_in(&home);
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let ui = Ui::new(station, studio, form, (170, 60), tx).with_clock(Arc::new(clock));
+    Rig { ui, home }
+}
+
+/// Inside the Sprint review at 14:12: the silence the station holds.
+fn in_the_meeting(r: &mut Rig) {
+    r.ui.station.pin_silence(Silence {
+        block: "20270108-1400-meeting-5e1f0a2b".into(),
+        title: "Sprint review".into(),
+        starts_at: t(14, 0),
+        ends_at: t(14, 45),
+        music_held: true,
+        paused_at: r.ui.station.app.position,
+        welcome: None,
+    });
+    r.ui.station.app.paused = true;
+    r.ui.station.app.state = crate::app::State::Paused;
+}
+
+impl Rig {
+    fn screen(&mut self, w: u16, h: u16) -> String {
+        self.ui.size = (w, h);
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal.draw(|f| self.ui.draw(f)).unwrap();
+        let buf = terminal.backend().buffer().clone();
+        let mut screen = String::new();
+        for y in 0..h {
+            let mut skip = 0;
+            let mut line = String::new();
+            for x in 0..w {
+                if skip > 0 {
+                    skip -= 1;
+                    continue;
+                }
+                let sym = buf[(x, y)].symbol();
+                skip = sym.width().saturating_sub(1);
+                line.push_str(sym);
+            }
+            screen.push_str(line.trim_end());
+            screen.push('\n');
+        }
+        screen
+    }
+
+    fn key(&mut self, code: KeyCode) -> Vec<Out> {
+        let outs = self.ui.key(code, KeyModifiers::NONE, None);
+        self.screen(170, 60);
+        outs
+    }
+
+    fn day(&self) -> DayFile {
+        let path = self.ui.station.slots.as_ref().unwrap().path.clone();
+        crate::slots::store::read(&path).unwrap().unwrap()
+    }
+}
+
+fn golden(name: &str, screen: &str) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("tests/snapshots/{name}.txt"));
+    if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+        std::fs::write(&path, screen).unwrap();
+    }
+    let want = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{}: {e} (UPDATE_SNAPSHOTS=1 writes it)", path.display()));
+    assert!(screen == want, "{name} differs from {}:\n{screen}", path.display());
+}
+
+#[test]
+fn program_snapshots_at_170x60_and_80x30() {
+    for (w, h) in [(170u16, 60u16), (80, 30)] {
+        let mut r = rig(&format!("snap-{w}"), t(14, 12), |_| {});
+        in_the_meeting(&mut r);
+        r.ui.studio.focus = crate::studio::Focus::Timeline;
+        let screen = r.screen(w, h);
+        assert_eq!(screen, r.screen(w, h), "the same twice");
+        golden(&format!("ui-program-{w}x{h}"), &screen);
+        std::fs::remove_dir_all(r.home).unwrap();
+    }
+}
+
+#[test]
+fn the_rundown_shows_the_program_its_dayparts_blocks_and_held_rows() {
+    let mut r = rig("panel", t(14, 12), |_| {});
+    in_the_meeting(&mut r);
+    let s = r.screen(170, 60);
+    println!("{s}");
+    for part in [
+        "ON AIR: Workday · Afternoon · until 17:00",
+        "■ MEETING Sprint review · until 14:45",
+        "talk 0:00/4:00 this hour",
+        "── now 14:12 · silence · music paused at 23:10",
+        "RUNDOWN · Fri 8 Jan · Workday 09:00–18:00 · talk cap 4 min/h",
+        "── Afternoon 13:30–17:00 · news :30 · weather 15:00",
+        "┌ 14:00–14:45 MEETING Sprint review · silence · active",
+        "│ 14:00 – ROUTINE·time_check held: meeting",
+        "│ 14:07 ● NEWS HARD merge ready · Merged: program presets contract",
+        "└ 14:45 ● ROUTINE·meeting_after HARD reminder ready",
+        "┌ 16:30–16:50 MEETING a meeting · silence · upcoming",
+        "■ SILENCE · Sprint review 14:00–14:45 · 12/45 min · paused at 23:10",
+        "14:45 welcome back (ready) → music → 1 held · E end  > +5  C cancel",
+        "on a MEETING: E end now > extend C cancel silence   P programs",
+        "–skipped/held",
+    ] {
+        assert!(s.contains(part), "missing `{part}`");
+    }
+    // The ribbon: meetings █, lunch ░, now ▲.
+    let ribbon = s.lines().find(|l| l.contains(" 09 ") && l.contains('▲')).unwrap();
+    assert!(ribbon.contains('█') && ribbon.contains('░'), "{ribbon}");
+    std::fs::remove_dir_all(r.home).unwrap();
+}
+
+#[test]
+fn the_picker_starts_switches_schedules_and_stops() {
+    let mut r = rig("picker", t(14, 12), |_| {});
+    r.key(KeyCode::Char('P'));
+    let s = r.screen(170, 60);
+    println!("{s}");
+    for part in [
+        "PROGRAMS",
+        "ON AIR  Workday · started 09:00 (picked here) · ends 18:00 · now: Afternoon until 17:00",
+        "2h focus",
+        "4h half day",
+        "▸ Workday",
+        "09:00–18:00",
+        ":15 :45 / :30",
+        "MEETING a meeting 16:30–16:50 · silence · reminder 16:25 · welcome back 16:50",
+        "Enter start now (ends 18:00)",
+    ] {
+        assert!(s.contains(part), "missing `{part}`");
+    }
+    // ↑ to 6h, Enter: asks first (Workday is on air), Enter again switches.
+    r.key(KeyCode::Up);
+    r.key(KeyCode::Enter);
+    assert!(r.screen(170, 60).contains("Enter again: stop Workday and start 6h"));
+    assert_eq!(r.day().program.unwrap().name, "Workday");
+    r.key(KeyCode::Enter);
+    assert!(r.ui.programs.is_none(), "closed");
+    let d = r.day();
+    let p = d.program.as_ref().unwrap();
+    assert_eq!(p.name, "6h");
+    assert_eq!(p.started_at, t(14, 12));
+    assert!(d.get("20270108-1412-routine-sign_on").is_some());
+    assert!(
+        d.blocks
+            .iter()
+            .filter(|b| b.id.contains("meeting") && b.starts_at > t(14, 12))
+            .all(|b| b.state == BlockState::Cancelled),
+        "the old program's future meetings went with it"
+    );
+    // S on Workday: a [[program]] with auto = true in config.toml.
+    r.key(KeyCode::Char('P'));
+    r.key(KeyCode::Down);
+    r.key(KeyCode::Char('S'));
+    let text = std::fs::read_to_string(r.home.join("config.toml")).unwrap();
+    println!("{text}");
+    let c = Catalog::from_text(&text);
+    let w = c.user.iter().find(|p| p.name() == "Workday").unwrap();
+    assert!(w.auto() && w.preset.as_deref() == Some("workday"));
+    assert!(r.screen(170, 60).contains("Workday starts by itself at 09:00"));
+    // S on a "now" preset says why not.
+    r.key(KeyCode::Home);
+    r.ui.programs.as_mut().unwrap().pick = 0;
+    r.key(KeyCode::Char('S'));
+    assert!(r.screen(170, 60).contains("2h focus starts \"now\""));
+    // x stops the program on air.
+    r.key(KeyCode::Char('x'));
+    let d = r.day();
+    assert!(d.program.as_ref().unwrap().stopped_at.is_some());
+    assert!(r.ui.programs.is_none());
+    std::fs::remove_dir_all(r.home).unwrap();
+}
+
+#[test]
+fn meeting_keys_on_the_rundown() {
+    let mut r = rig("meeting-keys", t(14, 12), |_| {});
+    in_the_meeting(&mut r);
+    r.ui.studio.focus = crate::studio::Focus::Timeline;
+    r.key(KeyCode::Char('>'));
+    let d = r.day();
+    let b = d.block("20270108-1400-meeting-5e1f0a2b").unwrap();
+    assert_eq!(b.ends_at, t(14, 50));
+    assert!(b.locked);
+    assert_eq!(d.get("20270108-1445-reminder-5e1f0a2b-after").unwrap().at, t(14, 50));
+    r.key(KeyCode::Char('E'));
+    let d = r.day();
+    assert_eq!(d.block("20270108-1400-meeting-5e1f0a2b").unwrap().ends_at, t(14, 12));
+    // C on the next meeting (picked by its reminder row).
+    r.ui.studio.slot_pick = Some("20270108-1625-reminder-9c3d7e10".into());
+    r.ui.station.pin_silence(Silence {
+        block: "none".into(),
+        title: String::new(),
+        starts_at: t(0, 0),
+        ends_at: t(0, 0),
+        music_held: false,
+        paused_at: 0.,
+        welcome: None,
+    });
+    let mut r2 = rig("meeting-keys-c", t(14, 50), |_| {});
+    r2.ui.studio.focus = crate::studio::Focus::Timeline;
+    r2.ui.studio.slot_pick = Some("20270108-1625-reminder-9c3d7e10".into());
+    r2.key(KeyCode::Char('C'));
+    let d = r2.day();
+    let b = d.block("20270108-1630-meeting-9c3d7e10").unwrap();
+    assert_eq!((b.state, b.locked), (BlockState::Cancelled, true));
+    let n = d.get("20270108-1630-news").unwrap();
+    assert_eq!(n.state, crate::slots::SlotState::Empty, "back to its rules");
+    std::fs::remove_dir_all(r.home).unwrap();
+    std::fs::remove_dir_all(r2.home).unwrap();
+}

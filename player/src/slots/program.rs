@@ -1289,24 +1289,19 @@ impl DayFile {
         self.sort();
     }
 
-    /// The meeting a user key acts on: the one active now, else the one
-    /// holding (or announced by) slot `near`, else the next one.
+    /// The meeting a user key acts on: the one holding (or announced by)
+    /// slot `near`, else the one on now, else the next one.
     pub fn meeting_for(&self, near: Option<&str>, utc: DateTime<Utc>) -> Option<&Block> {
         let live = |b: &&Block| b.silence() && b.state != BlockState::Done;
-        if let Some(b) = self
-            .blocks
-            .iter()
-            .filter(live)
-            .find(|b| b.state == BlockState::Active || b.covers(utc))
-        {
-            return Some(b);
-        }
         if let Some(s) = near.and_then(|id| self.get(id)) {
             let by_id = s.block_id.as_deref().and_then(|id| self.block(id));
             let by_time = self.blocks.iter().filter(live).find(|b| b.covers(s.at));
             if let Some(b) = by_id.filter(|b| live(b)).or(by_time) {
                 return Some(b);
             }
+        }
+        if let Some(b) = self.blocks.iter().filter(live).find(|b| b.covers(utc)) {
+            return Some(b);
         }
         self.blocks.iter().filter(live).find(|b| b.ends_at > utc)
     }

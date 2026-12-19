@@ -111,7 +111,16 @@ pub fn draw_at(
                 .add_modifier(BOLD),
         ),
     ];
-    if let Some(next) = next_text(station, utc) {
+    let program = crate::schedule_view::compact_title(station, utc);
+    if let Some(p) = &program {
+        title.push(Span::styled(
+            format!("  {p}"),
+            Style::default().fg(Color::Magenta).add_modifier(BOLD),
+        ));
+    }
+    if station.silence().is_none()
+        && let Some(next) = next_text(station, utc)
+    {
         title.push(Span::styled(
             format!("  {next}"),
             Style::default().fg(Color::Yellow),

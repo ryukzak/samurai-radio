@@ -905,7 +905,7 @@ pub fn header_parts(station: &Station, utc: DateTime<Utc>) -> Vec<(Span<'static>
         Some(d) => (format!(" · {}", d.name), d.to),
         None => (String::new(), p.ends_at),
     };
-    out.push((Span::raw("   "), None));
+    out.push((Span::raw("  "), None));
     out.push((
         Span::styled(
             format!(" ON AIR: {}{part} · until {} ", p.name, hm(until)),
@@ -917,21 +917,21 @@ pub fn header_parts(station: &Station, utc: DateTime<Utc>) -> Vec<(Span<'static>
         Some(Target::Key(KeyCode::Char('P'))),
     ));
     if let Some(s) = station.silence() {
-        out.push((Span::raw("   "), None));
+        out.push((Span::raw("  "), None));
         out.push((
             Span::styled(
-                format!("■ MEETING {} · silent until {}", s.title, hm(s.ends_at)),
+                format!("■ MEETING {} · until {}", s.title, hm(s.ends_at)),
                 Style::default().fg(Color::Red).add_modifier(BOLD),
             ),
             Some(Target::Pane(crate::mouse::Pane::Timeline)),
         ));
     }
     if let (Some(day), Some(part)) = (desk.day.as_ref(), desk.part_at(utc, utc)) {
-        out.push((Span::raw("   "), None));
+        out.push((Span::raw("  "), None));
         out.push((
             Span::styled(
                 format!(
-                    "talk {} / {} this hour",
+                    "talk {}/{} this hour",
                     program::mmss(program::aired_talk(day, utc)),
                     program::mmss(part.talk_cap_seconds())
                 ),
@@ -955,7 +955,7 @@ pub fn silence_lines(
     let total = (s.ends_at - s.starts_at).num_seconds().max(1);
     let gone = (utc - s.starts_at).num_seconds().clamp(0, total);
     let first = format!(
-        "■ SILENCE · meeting {} {}–{} · {} / {} min · music paused at {}",
+        "■ SILENCE · {} {}–{} · {}/{} min · paused at {}",
         s.title,
         hm(s.starts_at),
         hm(s.ends_at),
@@ -977,14 +977,14 @@ pub fn silence_lines(
         })
         .count();
     let mut second = format!(
-        "{} welcome back ({}) → music fades in",
+        "{} welcome back ({}) → music",
         hm(s.ends_at),
         welcome.map(|w| w.state.word()).unwrap_or("none")
     );
     if held > 0 {
         second.push_str(&format!(" → {held} held"));
     }
-    second.push_str(" · E end now  > +5 min  C cancel");
+    second.push_str(" · E end  > +5  C cancel");
     Some([
         Line::from(Span::styled(
             fit(&first, width),
@@ -1227,7 +1227,7 @@ pub fn draw_programs(
     lines.push(Line::from(Span::styled(
         fit(
             &format!(
-                "  PRESETS {:<20}{:<13}{:<16}{:<18}{:<10}meetings",
+                "  PRESETS {:<22}{:<13}{:<16}{:<18}{:<10}meetings",
                 "", "length", "news", "weather", "talk cap"
             ),
             width,
@@ -1331,4 +1331,15 @@ pub fn draw_programs(
         (Span::raw(" close"), Some(Target::Key(KeyCode::Esc))),
     ];
     frame.render_widget(Paragraph::new(hot_line(keys, parts)), keys);
+}
+
+/// The compact header's program: "Workday · Afternoon", during a meeting
+/// "Workday · ■ MEETING until 14:45".
+pub fn compact_title(station: &Station, utc: DateTime<Utc>) -> Option<String> {
+    let p = station.slots.as_ref()?.program_on_air(utc)?;
+    Some(match (station.silence(), p.daypart_at(utc)) {
+        (Some(s), _) => format!("{} · ■ MEETING until {}", p.name, hm(s.ends_at)),
+        (None, Some(d)) => format!("{} · {}", p.name, d.name),
+        (None, None) => format!("{} until {}", p.name, hm(p.ends_at)),
+    })
 }

@@ -377,4 +377,10 @@ impl Station {
     pub fn silence(&self) -> Option<&Silence> {
         self.silence.as_ref()
     }
+
+    /// Tests: a silence as the station would hold it (no ticking).
+    #[cfg(test)]
+    pub fn pin_silence(&mut self, s: Silence) {
+        self.silence = Some(s);
+    }
 }
