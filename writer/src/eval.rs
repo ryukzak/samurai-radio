@@ -708,6 +708,125 @@ pub fn report(runs: &[Run], plan: &Plan, writer_peak_mb: u64, started: DateTime<
     s
 }
 
+/// L3 (plan L4): the blind A/B kit's ten cases: news, breaking, roundup, retro, routine closing,
+/// reminder, polish, one Russian phrase, one Spanish phrase, merge news.
+pub const AB_CASES: [&str; 10] = [
+    "news-back-voice",
+    "breaking-release-031",
+    "roundup-back",
+    "retro-day",
+    "routine-closing",
+    "routine-reminder",
+    "polish-player",
+    "breaking-voice-merge-ru",
+    "news-back-release-es",
+    "breaking-writer-merge",
+];
+
+/// One A/B script: the words as they would air, written by `backend`.
+#[derive(Debug, Clone, Serialize)]
+pub struct AbScript {
+    pub case: String,
+    pub backend: String,
+    pub path: std::path::PathBuf,
+    /// Tries until the station's checks passed (a failed try would have aired the template).
+    pub tries: u32,
+    pub pass: bool,
+}
+
+/// The kind and routine a case's script gets (script v1 kinds).
+fn ab_kind(c: &Case) -> (&'static str, Option<&'static str>) {
+    match c.kind.as_str() {
+        "breaking" => (news::KIND_BREAKING, None),
+        "retro" => (news::KIND_RETRO, None),
+        "routine" if c.id.contains("reminder") => (news::KIND_ROUTINE, Some("reminder")),
+        "routine" if c.id.contains("closing") => (news::KIND_ROUTINE, Some("closing")),
+        "routine" => (news::KIND_ROUTINE, Some("intro")),
+        "polish" if c.polish_kind == "routine" => (news::KIND_ROUTINE, Some("reminder")),
+        _ => (news::KIND_NEWS, None),
+    }
+}
+
+/// Write the A/B kit's scripts into `dir`: each of [`AB_CASES`] by each backend, as it would
+/// air (the judged words, a phrase applied, numbers in words), as script v1
+/// `ab-<case>-<n>.json` (`n` = the backend's index, so the file names do not tell who wrote
+/// it). A reply that fails the station's checks is asked again (up to `tries` times).
+pub fn ab_scripts(
+    backends: &[Under],
+    cfg: &LlmCfg,
+    dir: &std::path::Path,
+    tries: u32,
+    progress: &dyn Fn(&str),
+) -> Result<Vec<AbScript>> {
+    std::fs::create_dir_all(dir)?;
+    let all = cases()?;
+    let mut out = vec![];
+    let now = Utc::now();
+    for (bi, u) in backends.iter().enumerate() {
+        local::stop();
+        let m = backend_of(u, cfg);
+        let label = u.label();
+        for id in AB_CASES {
+            let c = all
+                .iter()
+                .find(|c| c.id == id)
+                .with_context(|| format!("no eval case {id}"))?;
+            let mut r = run_one(m.as_ref(), &label, c, 1);
+            let mut n = 1;
+            while !r.pass && n < tries {
+                n += 1;
+                r = run_one(m.as_ref(), &label, c, n);
+            }
+            progress(&format!(
+                "{label:<16} {id:<26} {} after {n} tr{}: {}",
+                if r.pass { "pass" } else { "FAIL" },
+                if n == 1 { "y" } else { "ies" },
+                crate::util::truncate(&crate::util::one_line(&r.text), 90)
+            ));
+            let (kind, routine) = ab_kind(c);
+            let sid = format!("ab-{id}-{bi}");
+            let mut s = news::Script::new(
+                sid.clone(),
+                kind,
+                news::PRIORITY_NEWS,
+                now,
+                chrono::Duration::days(30),
+                c.target_seconds.unwrap_or(20.0),
+                r.text.clone(),
+                vec![crate::script::Source::new("station", format!("A/B case {id}"))],
+            )
+            .title(r.title.clone().or_else(|| Some(id.to_string())));
+            if let Some(rt) = routine {
+                s = s.routine(rt);
+            }
+            let origin = match u {
+                Under::Claude => llm::Origin::Claude,
+                Under::Local(_) => llm::Origin::Local,
+            };
+            news::label(&mut s, origin, None);
+            if c.kind == "polish" {
+                s.origin = Some(
+                    match origin {
+                        llm::Origin::Local => "local-polish",
+                        _ => "claude-polish",
+                    }
+                    .into(),
+                );
+            }
+            let path = news::write_script(dir, &s)?;
+            out.push(AbScript {
+                case: id.into(),
+                backend: label.clone(),
+                path,
+                tries: n,
+                pass: r.pass,
+            });
+        }
+        local::stop();
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

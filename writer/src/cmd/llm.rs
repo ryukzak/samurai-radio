@@ -22,6 +22,11 @@ pub struct EvalFlags {
     /// Seconds one reply may take (the local model's load included).
     #[arg(long, default_value_t = 90)]
     timeout_secs: u64,
+    /// L3: instead of the eval, write the blind A/B kit's scripts into this folder: the ten A/B
+    /// cases by each backend, as they would air, one script v1 each (ab-<case>-<backend index>),
+    /// and ab-scripts.json listing them.
+    #[arg(long)]
+    ab_scripts: Option<PathBuf>,
 }
 
 /// `llm-serve`: one JSON request per stdin line until --idle-secs pass without one.
@@ -37,6 +42,7 @@ pub fn eval_cmd(f: EvalFlags) -> Result<()> {
         only,
         report,
         timeout_secs,
+        ab_scripts,
     } = f;
     let report = report.as_path();
     use radio_writer::eval;
@@ -45,6 +51,17 @@ pub fn eval_cmd(f: EvalFlags) -> Result<()> {
         .filter(|s| !s.trim().is_empty())
         .map(eval::Under::parse)
         .collect::<Result<Vec<_>>>()?;
+    if let Some(dir) = ab_scripts {
+        let cfg = radio_writer::llm::LlmCfg {
+            timeout_secs,
+            ..Default::default()
+        };
+        let made = eval::ab_scripts(&backends, &cfg, &dir, seeds.max(1), &|l| eprintln!("{l}"))?;
+        let list = dir.join("ab-scripts.json");
+        std::fs::write(&list, serde_json::to_string_pretty(&made)?)?;
+        println!("{} scripts in {}; list {}", made.len(), dir.display(), list.display());
+        return Ok(());
+    }
     let plan = eval::Plan {
         backends,
         seeds: seeds.max(1),
