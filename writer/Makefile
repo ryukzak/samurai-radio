@@ -43,13 +43,14 @@ test: build
 demo-l0: build
 	./demo_l0.sh $(abspath $(BIN)) $(ONLINE)
 
-# L1 spike: the local backend (Qwen3-1.7B GGUF, mistral.rs on Metal, JSON-schema constrained).
+# L1 spike: the local backend (GGUF, mistral.rs on Metal, JSON-schema constrained).
 # Offline and quick by default; LOCAL=1 runs 20 generations by the model with measurements
-# (needs scripts/fetch_llm.sh first: 1.75 GB into ~/.samurai-radio/models/llm/).
+# (needs scripts/fetch_llm.sh qwen3-4b first: 2.5 GB into ~/.samurai-radio/models/llm/;
+# MODEL=qwen3-1.7b for the L1 model).
 demo-l1: build
 	caffeinate -i ./demo_l1.sh $(abspath $(BIN)) $(LOCAL) $(MODEL)
 
-# L2: `radio-writer eval`: Qwen3-1.7B and Qwen3-4B (local, each in its llm-serve child) against
+# L2: `radio-writer eval`: the local models present (Qwen3-4B; Qwen3-1.7B if fetched), each in its llm-serve child, against
 # the signed-in claude on 33 frozen cases x 3 runs, judged by the station's own checks, with
 # latency and memory; the plan's pass bar per local model. Writes out/llm-eval.md (+ .json) and
 # prints the summary. Silent (no audio), ~15 min. Needs both models (scripts/fetch_llm.sh

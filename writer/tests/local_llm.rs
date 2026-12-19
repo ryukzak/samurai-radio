@@ -189,6 +189,8 @@ fn the_child_answers_stays_warm_and_exits_when_idle() {
         max_tokens: 200,
         ..cfg()
     });
+    // (The in-process tests before this one leave ~2 GB in this test process: measure growth.)
+    let before = rss_mb();
     let w = l
         .complete(llm::SYSTEM_PROMPT, "A one-sentence station ident.", None)
         .unwrap();
@@ -208,11 +210,14 @@ fn the_child_answers_stays_warm_and_exits_when_idle() {
     assert!(!local::loaded(), "the child exited after 3 s idle");
     assert_eq!(local::rss_mb_of(pid), 0, "its memory is gone");
     eprintln!(
-        "child pid {pid}: load {:.2} s, RSS {child_rss} MB (peak {} MB); writer RSS {mine} MB",
+        "child pid {pid}: load {:.2} s, RSS {child_rss} MB (peak {} MB); writer RSS {before} -> {mine} MB",
         s1.load_secs.unwrap(),
         s1.peak_mb
     );
-    assert!(mine < 500, "the writer never maps the model ({mine} MB)");
+    assert!(
+        mine < before + 200,
+        "the writer never maps the model ({before} -> {mine} MB)"
+    );
 }
 
 /// L2: concurrent replies take turns (the L1 in-process slot failed one with "channel

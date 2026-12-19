@@ -30,8 +30,8 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-/// The recommended model's name.
-pub const DEFAULT_MODEL: &str = "qwen3-1.7b";
+/// The recommended model (L2 eval: Qwen3-4B passes the pass bar, 1.7B does not).
+pub const DEFAULT_MODEL: &str = "qwen3-4b";
 
 /// Known model names and their files in `$RADIO_HOME/models/llm/` (`scripts/fetch_llm.sh NAME`).
 pub const MODELS: &[(&str, &str)] = &[
@@ -824,12 +824,15 @@ mod tests {
     #[test]
     fn model_names_and_paths() {
         let p = model_path("").unwrap();
-        assert!(p.ends_with("models/llm/Qwen3-1.7B-Q8_0.gguf"), "{p:?}");
-        assert_eq!(model_path("Qwen3-1.7B").unwrap(), p);
         assert!(
-            model_path("qwen3-4b")
+            p.ends_with("models/llm/Qwen3-4B-Instruct-2507-Q4_K_M.gguf"),
+            "{p:?}"
+        );
+        assert_eq!(model_path("Qwen3-4B").unwrap(), p);
+        assert!(
+            model_path("qwen3-1.7b")
                 .unwrap()
-                .ends_with("models/llm/Qwen3-4B-Instruct-2507-Q4_K_M.gguf")
+                .ends_with("models/llm/Qwen3-1.7B-Q8_0.gguf")
         );
         assert_eq!(model_path("/x/y.gguf").unwrap(), PathBuf::from("/x/y.gguf"));
         assert!(model_path("gpt-9").unwrap_err().contains("qwen3-1.7b"));

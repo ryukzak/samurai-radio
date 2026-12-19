@@ -269,7 +269,7 @@ enum Cmd {
     /// (scripts/fetch_llm.sh) and, for claude, the signed-in CLI. The default backend is untouched.
     Eval {
         /// Comma separated: claude, local:<model> (qwen3-1.7b, qwen3-4b, or a .gguf path).
-        #[arg(long, default_value = "local:qwen3-1.7b,local:qwen3-4b,claude")]
+        #[arg(long, default_value = "local:qwen3-4b,claude")]
         backends: String,
         /// Runs per case and backend.
         #[arg(long, default_value_t = 3)]

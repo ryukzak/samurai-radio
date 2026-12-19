@@ -415,6 +415,9 @@ pub struct Summary {
     pub child_rss_mb: Option<u64>,
     /// Checks failed, by name.
     pub failed: Vec<(String, usize)>,
+    /// Not in the rubric, a quality note: aired words (not polish) with digits in them ("version
+    /// 0.3.1"), which the prompts ask to say in words.
+    pub digits: usize,
 }
 
 impl Summary {
@@ -487,6 +490,11 @@ pub fn summarize(runs: &[Run], backends: &[Under]) -> Vec<Summary> {
                     .filter_map(|r| Some(r.stats.as_ref()?.rss_mb))
                     .max(),
                 failed,
+                digits: rs
+                    .iter()
+                    .filter(|r| r.kind != "polish" && !r.fallback)
+                    .filter(|r| r.text.chars().any(|c| c.is_ascii_digit()))
+                    .count(),
             }
         })
         .collect()
@@ -532,9 +540,9 @@ pub fn table(sums: &[Summary], writer_peak_mb: u64) -> String {
     let mut s = String::new();
     let _ = writeln!(
         s,
-        "| backend | runs | rubric pass | template fallback | median s | p90 s | max s | gen tok/s | load s | model process peak / after reply MB | checks failed |"
+        "| backend | runs | rubric pass | template fallback | median s | p90 s | max s | gen tok/s | load s | model process peak / after reply MB | checks failed | digits read out |"
     );
-    let _ = writeln!(s, "|---|---|---|---|---|---|---|---|---|---|---|");
+    let _ = writeln!(s, "|---|---|---|---|---|---|---|---|---|---|---|---|");
     for x in sums {
         let loads = if x.load_secs.is_empty() {
             "-".into()
@@ -557,7 +565,7 @@ pub fn table(sums: &[Summary], writer_peak_mb: u64) -> String {
         };
         let _ = writeln!(
             s,
-            "| {} | {} | {:.1}% ({}) | {:.1}% ({}) | {:.1} | {:.1} | {:.1} | {} | {} | {} | {} |",
+            "| {} | {} | {:.1}% ({}) | {:.1}% ({}) | {:.1} | {:.1} | {:.1} | {} | {} | {} | {} | {} |",
             x.backend,
             x.runs,
             x.pass_pct(),
@@ -571,7 +579,8 @@ pub fn table(sums: &[Summary], writer_peak_mb: u64) -> String {
                 .map_or("-".into(), |t| format!("{t:.1}")),
             loads,
             mem,
-            failed
+            failed,
+            x.digits
         );
     }
     let _ = writeln!(
