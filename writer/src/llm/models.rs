@@ -424,6 +424,26 @@ mod tests {
         assert!(matches!(state_at(&pin, &p, true), State::BadHash(_)));
     }
 
+    /// A download that would leave under 12 GB free is refused before any byte is fetched.
+    #[test]
+    fn a_download_too_big_for_the_disk_is_refused() {
+        let pin = Pin {
+            name: "huge",
+            repo: "x/y",
+            revision: "0123456789012345678901234567890123456789",
+            file: "huge.gguf",
+            sha256: "00",
+            bytes: 1 << 52,
+            note: "",
+        };
+        let d = tempfile::tempdir().unwrap();
+        let mut lines = vec![];
+        let e = download(&pin, d.path(), &mut |l| lines.push(l.to_string())).unwrap_err();
+        assert!(e.to_string().starts_with("refusing"), "{e}");
+        assert!(lines[0].contains("disk free"), "{lines:?}");
+        assert!(!d.path().join("huge.gguf.part").exists());
+    }
+
     #[test]
     fn free_space_is_known() {
         assert!(free_bytes(Path::new("/nonexistent/deeper/x")).unwrap() > 0);
@@ -445,5 +465,33 @@ mod tests {
             t.contains("backend") && t.contains("missing") && t.contains("fix:"),
             "{t}"
         );
+    }
+
+    /// The real download path on a small pinned file (network; `cargo test -- --ignored`):
+    /// a fresh fetch, then a resume from a cut `.part`, both checked by sha256.
+    #[test]
+    #[ignore]
+    fn downloads_and_resumes_a_small_pinned_file() {
+        let pin = Pin {
+            name: "readme",
+            repo: "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+            revision: "a06e946bb6b655725eafa393f4a9745d460374c9",
+            file: "README.md",
+            sha256: "c18c2d01645e709fcc0bfd593291d3dc43e51873f5af170a082c36ccd95988c3",
+            bytes: 11207,
+            note: "",
+        };
+        let d = tempfile::tempdir().unwrap();
+        let mut lines = vec![];
+        let p = download(&pin, d.path(), &mut |l| lines.push(l.to_string())).unwrap();
+        assert_eq!(state_at(&pin, &p, true), State::Ok);
+        assert!(lines[0].contains("11207 bytes"), "{lines:?}");
+        let body = std::fs::read(&p).unwrap();
+        std::fs::remove_file(&p).unwrap();
+        std::fs::write(d.path().join("README.md.part"), &body[..5000]).unwrap();
+        let mut lines = vec![];
+        let p = download(&pin, d.path(), &mut |l| lines.push(l.to_string())).unwrap();
+        assert!(lines.iter().any(|l| l.contains("resuming")), "{lines:?}");
+        assert_eq!(std::fs::read(&p).unwrap(), body);
     }
 }
