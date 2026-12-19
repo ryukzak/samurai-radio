@@ -303,6 +303,18 @@ fn the_schedule_panel_shows_slots_music_and_now() {
     std::fs::remove_dir_all(r.home).unwrap();
 }
 
+/// The SCHEDULE row drawn picked (`▸hh:mm`), on the wide screen.
+fn picked_row(r: &mut Rig) -> String {
+    let screen = r.screen(170, 60);
+    let picked = |l: &str| {
+        let i = l.find('▸')?;
+        let after: Vec<char> = l[i..].chars().skip(1).take(5).collect();
+        (after.len() == 5 && after[2] == ':' && after[0].is_ascii_digit())
+            .then(|| l[i..].to_string())
+    };
+    screen.lines().find_map(picked).unwrap_or_default()
+}
+
 #[test]
 fn slot_keys_change_the_day_file() {
     let mut r = rig("keys");
@@ -312,19 +324,25 @@ fn slot_keys_change_the_day_file() {
         None,
         "the next slot is shown picked"
     );
-    // The first ↓ picks the next slot (14:15), the second the one after.
-    r.key(KeyCode::Down);
-    assert_eq!(
-        r.ui.studio.slot_pick.as_deref(),
-        Some("20261218-1415-news"),
-        "first ↓ starts at the next slot"
+    assert!(
+        picked_row(&mut r).contains("14:15"),
+        "the next slot (14:15) is highlighted: {}",
+        picked_row(&mut r)
     );
+    // The first ↓ moves the highlight to the slot after the next one.
     r.key(KeyCode::Down);
     assert_eq!(
         r.ui.studio.slot_pick.as_deref(),
-        Some("20261218-1418-migrated-3")
+        Some("20261218-1418-migrated-3"),
+        "first ↓ moves past the highlighted next slot"
+    );
+    assert!(
+        picked_row(&mut r).contains("14:18"),
+        "{}",
+        picked_row(&mut r)
     );
     r.key(KeyCode::Up);
+    assert_eq!(r.ui.studio.slot_pick.as_deref(), Some("20261218-1415-news"));
     let id = "20261218-1415-news";
     // L locks, L again unlocks.
     r.key(KeyCode::Char('L'));
