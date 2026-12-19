@@ -28,7 +28,7 @@ use std::time::SystemTime;
 
 use anyhow::{Context as _, Result, bail};
 
-use crate::settings::{Descriptor, Kind, Setting};
+use crate::settings::{Descriptor, Kind, Setting, SettingValue};
 
 /// The file's name under `$RADIO_HOME`.
 pub const FILE: &str = "config.toml";
@@ -59,6 +59,104 @@ pub fn read_track(path: &Path, track: &str) -> Result<toml::Table> {
         Ok(text) => track_table(&text, track),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(toml::Table::new()),
         Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
+    }
+}
+
+/// `$RADIO_HOME/config.toml` (one file for every track; each reads its
+/// own table).
+pub fn config_path(_track: &str) -> PathBuf {
+    path()
+}
+
+/// A track's table of `config.toml` (unknown keys included).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Config {
+    pub path: PathBuf,
+    pub track: String,
+    pub table: toml::Table,
+}
+
+impl Config {
+    /// Reads the track's table; a missing file or table is empty (all
+    /// defaults). A broken file is an error (it is not overwritten
+    /// blindly).
+    pub fn load(path: &Path, track: &str) -> Result<Self> {
+        Ok(Self {
+            path: path.to_path_buf(),
+            track: track.to_string(),
+            table: read_track(path, track)?,
+        })
+    }
+
+    fn raw(&self, key: &str) -> Option<&toml::Value> {
+        match key.split_once('.') {
+            Some((table, key)) => self.table.get(table)?.as_table()?.get(key),
+            None => self.table.get(key),
+        }
+    }
+
+    /// The setting's value: the file's if it fits, else the default.
+    pub fn value(&self, setting: &Setting) -> SettingValue {
+        self.raw(&setting.key)
+            .and_then(|v| setting.read_toml(v))
+            .unwrap_or_else(|| setting.default_value())
+    }
+
+    /// True if the file sets this key (to a fitting value).
+    pub fn is_set(&self, setting: &Setting) -> bool {
+        self.raw(&setting.key)
+            .and_then(|v| setting.read_toml(v))
+            .is_some()
+    }
+
+    pub fn set(&mut self, setting: &Setting, value: &SettingValue) {
+        let value = setting.to_toml(value);
+        match setting.key.split_once('.') {
+            Some((table, key)) => {
+                let entry = self
+                    .table
+                    .entry(table.to_string())
+                    .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+                if !entry.is_table() {
+                    *entry = toml::Value::Table(toml::Table::new());
+                }
+                if let toml::Value::Table(t) = entry {
+                    t.insert(key.to_string(), value);
+                }
+            }
+            None => {
+                self.table.insert(setting.key.clone(), value);
+            }
+        }
+    }
+
+    /// Forgets the key: the default applies again.
+    pub fn reset(&mut self, setting: &Setting) {
+        match setting.key.split_once('.') {
+            Some((table, key)) => {
+                if let Some(toml::Value::Table(t)) = self.table.get_mut(table) {
+                    t.remove(key);
+                    if t.is_empty() {
+                        self.table.remove(table);
+                    }
+                }
+            }
+            None => {
+                self.table.remove(&setting.key);
+            }
+        }
+    }
+
+    /// Writes the track's changed keys into the file (format-preserving,
+    /// tmp + rename).
+    pub fn save(&self) -> Result<()> {
+        save_track(&self.path, &self.track, None, &self.table)
+    }
+
+    /// Like [`Config::save`], with comments from the descriptor for keys
+    /// set for the first time.
+    pub fn save_with(&self, d: &Descriptor) -> Result<()> {
+        save_track(&self.path, &self.track, Some(d), &self.table)
     }
 }
 

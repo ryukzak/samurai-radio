@@ -682,9 +682,6 @@ fn set_ids(rows: &mut [Row]) {
     }
 }
 
-/// The default for the `jingle_age_relative_hours` player setting.
-pub const AGE_RELATIVE_HOURS: f64 = 4.;
-
 /// "~" when a time is only a guess (a segment file's mtime, for segments
 /// written before `created_at` / `voiced_at`).
 pub fn guess_mark(guessed: bool) -> &'static str {
@@ -845,7 +842,7 @@ mod tests {
                 progress: &progress,
                 pending: &[],
                 episodes_ahead: 3,
-                age_hours: AGE_RELATIVE_HOURS,
+                age_hours: crate::player_settings::AGE_RELATIVE_HOURS,
             })
         };
         let plan_with = |schedule: &Schedule, position: f64| plan_at(schedule, position, now);
@@ -996,7 +993,7 @@ mod tests {
             progress: &progress,
             pending: &[],
             episodes_ahead: 2,
-            age_hours: AGE_RELATIVE_HOURS,
+            age_hours: crate::player_settings::AGE_RELATIVE_HOURS,
         };
         let p = plan(&input);
         let t = texts(&p);
@@ -1101,7 +1098,7 @@ mod tests {
             progress: &progress,
             pending: &[],
             episodes_ahead: 0,
-            age_hours: AGE_RELATIVE_HOURS,
+            age_hours: crate::player_settings::AGE_RELATIVE_HOURS,
         });
         let t = texts(&p);
         assert!(
@@ -1146,7 +1143,7 @@ mod tests {
             progress: &progress,
             pending: &[],
             episodes_ahead: 1,
-            age_hours: AGE_RELATIVE_HOURS,
+            age_hours: crate::player_settings::AGE_RELATIVE_HOURS,
         });
         let n = p.rows.len();
         add_placeholders(

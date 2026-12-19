@@ -4,6 +4,7 @@
 
 use std::time::Instant;
 
+use chrono::Utc;
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -12,6 +13,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Cell, Paragraph, Row, Table};
 
 use crate::app::{App, View};
 use crate::mouse::{self, Pane, Target};
+use crate::schedule::When;
 use crate::station::Station;
 use crate::style::{self, BOLD, dim, red, state_color};
 use crate::timefmt::clock;
@@ -20,6 +22,33 @@ use crate::timefmt::clock;
 fn progress_text(app: &App) -> String {
     let total = app.duration.map(clock).unwrap_or_else(|| "--:--".into());
     format!("{} / {}", clock(app.position), total)
+}
+
+/// "next: weather after this track", "next: news at 14:30".
+/// A timed entry due before this track ends comes first (as in the
+/// timeline), else the first after-track entry.
+pub fn next_text(station: &Station) -> Option<String> {
+    let app = &station.app;
+    let left = app.duration.unwrap_or(app.position).max(app.position) - app.position;
+    let track_end = if station.between_tracks() {
+        Utc::now()
+    } else {
+        Utc::now() + chrono::TimeDelta::milliseconds((left.max(0.) * 1000.) as i64)
+    };
+    let timed = station.schedule.timed().into_iter().next();
+    let after = station.schedule.after_track().into_iter().next();
+    let e = match (timed, after) {
+        (Some(t), Some(a)) => match t.when {
+            When::At { at } if at <= track_end => t,
+            _ => a,
+        },
+        (t, a) => t.or(a)?,
+    };
+    Some(match e.when {
+        When::AfterTrack => format!("next: {} after this track", e.title),
+        When::BeforeEpisode { ref label, .. } => format!("next: {} before {label}", e.title),
+        When::At { at } => format!("next: {} at {}", e.title, crate::timefmt::hm(at)),
+    })
 }
 
 /// The list needs this many rows (with its border) to be worth showing
@@ -55,7 +84,7 @@ pub fn draw(frame: &mut Frame, station: &mut Station, now: Instant) -> usize {
                 .add_modifier(BOLD),
         ),
     ];
-    if let Some(next) = crate::studio_view::next_text(station) {
+    if let Some(next) = next_text(station) {
         title.push(Span::styled(
             format!("  {next}"),
             Style::default().fg(Color::Yellow),

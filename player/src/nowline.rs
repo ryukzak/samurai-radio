@@ -17,7 +17,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::mouse::{Target, hot_line};
 use crate::station::Station;
-use crate::studio_view::fit;
+use crate::style::fit;
 use crate::style::{self, BOLD};
 use crate::timefmt::clock;
 

@@ -17,9 +17,10 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 use crate::app::State;
+use crate::compact_view::next_text;
 use crate::form::Form;
 use crate::jingles::{Jingle, Origin};
 use crate::kind::Kind;
@@ -28,7 +29,7 @@ use crate::schedule::When;
 use crate::station::Station;
 use crate::status::Status;
 use crate::studio::{Dialog, Field, Focus, Menu, Sel, Studio};
-use crate::style::{self, BOLD, dim, red};
+use crate::style::{self, BOLD, dim, fit, red};
 use crate::timefmt;
 use crate::timeline::{self, Plan, Tone};
 
@@ -36,28 +37,6 @@ use crate::timeline::{self, Plan, Tone};
 pub const WIDE_FROM: u16 = 120;
 /// The left column's width on the wide screen.
 pub const LEFT_COLUMNS: u16 = 72;
-
-/// `s` cut to `width` display columns (with "…") and padded to it.
-pub fn fit(s: &str, width: usize) -> String {
-    let mut out = String::new();
-    let mut used = 0;
-    let total = s.width();
-    for c in s.chars() {
-        let w = c.width().unwrap_or(0);
-        if total > width && used + w + 1 > width {
-            out.push('…');
-            used += 1;
-            break;
-        }
-        if used + w > width {
-            break;
-        }
-        out.push(c);
-        used += w;
-    }
-    out.push_str(&" ".repeat(width.saturating_sub(used)));
-    out
-}
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
@@ -122,33 +101,6 @@ pub fn badge_span(badge: &str, kind: Kind) -> Span<'static> {
             .bg(kind_color(kind, badge))
             .add_modifier(BOLD),
     )
-}
-
-/// "next: weather after this track", "next: news at 14:30".
-/// A timed entry due before this track ends comes first (as in the
-/// timeline), else the first after-track entry.
-pub fn next_text(station: &Station) -> Option<String> {
-    let app = &station.app;
-    let left = app.duration.unwrap_or(app.position).max(app.position) - app.position;
-    let track_end = if station.between_tracks() {
-        Utc::now()
-    } else {
-        Utc::now() + chrono::TimeDelta::milliseconds((left.max(0.) * 1000.) as i64)
-    };
-    let timed = station.schedule.timed().into_iter().next();
-    let after = station.schedule.after_track().into_iter().next();
-    let e = match (timed, after) {
-        (Some(t), Some(a)) => match t.when {
-            When::At { at } if at <= track_end => t,
-            _ => a,
-        },
-        (t, a) => t.or(a)?,
-    };
-    Some(match e.when {
-        When::AfterTrack => format!("next: {} after this track", e.title),
-        When::BeforeEpisode { ref label, .. } => format!("next: {} before {label}", e.title),
-        When::At { at } => format!("next: {} at {}", e.title, timefmt::hm(at)),
-    })
 }
 
 /// Everything the wide screen needs besides the station and studio.

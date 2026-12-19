@@ -266,14 +266,14 @@ pub fn run_until(
     let _ = crate::config::ensure(&crate::home::radio_home(), &[&player]);
     let mut form = Form::new(vec![Tab::ready(
         player,
-        &crate::settings::config_path("player"),
+        &crate::config::config_path("player"),
         None,
     )]);
     if air.on {
         let mut saved = press(&mut form, "air_mode", FormKey::Right, 1);
         saved.extend(press(&mut form, "min_gap_minutes", FormKey::Left, 60));
         saved.extend(press(&mut form, "hiss", FormKey::Left, 2));
-        let path = crate::settings::config_path("player");
+        let path = crate::config::config_path("player");
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         air.settings_written = !saved.is_empty()
             && text.contains("min_gap_minutes = 0")
