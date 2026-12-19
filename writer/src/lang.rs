@@ -237,24 +237,31 @@ pub fn phrase_request(p: &Pick) -> String {
     )
 }
 
-/// Split claude's reply into (bulletin, phrase line if any).
+/// Split a model's reply into (bulletin, phrase line if any). The marker is `PHRASE:` at the
+/// start of a line (any case, markdown bullets tolerated), or, L2, an upper-case `PHRASE:` inside
+/// a line ("... back to the music. PHRASE: Удачи, друзья!", as a small model writes it): the rest
+/// of that line is the phrase, and the marker never reaches the spoken text.
 pub fn split_phrase(raw: &str) -> (String, Option<String>) {
     let mut body = Vec::new();
     let mut phrase = None;
+    let take = |s: &str| {
+        s.trim_matches(|c: char| c == '*' || c == '_' || c.is_whitespace())
+            .to_string()
+    };
     for line in raw.lines() {
         let l = line.trim().trim_start_matches(['*', '_', '-', ' ']);
         if l.get(..7)
             .is_some_and(|h| h.eq_ignore_ascii_case("phrase:"))
         {
-            phrase = Some(
-                l[7..]
-                    .trim()
-                    .trim_end_matches(['*', '_'])
-                    .trim()
-                    .to_string(),
-            );
+            phrase = Some(take(&l[7..]));
+        } else if let Some(i) = line.find("PHRASE:") {
+            let head = line[..i].trim_end().trim_end_matches(['*', '_']).trim_end();
+            if !head.is_empty() {
+                body.push(head.to_string());
+            }
+            phrase = Some(take(&line[i + 7..]));
         } else {
-            body.push(line);
+            body.push(line.to_string());
         }
     }
     (body.join("\n"), phrase)
@@ -312,6 +319,17 @@ mod tests {
         assert_eq!(b, "Flash! News.\nBack to the music!");
         assert_eq!(p.as_deref(), Some("Удачи, друзья!"));
         assert_eq!(split_phrase("Just news.").1, None);
+        // L2: the marker inside the last line (seen from the 1.7B model).
+        let (b, p) = split_phrase(
+            "Flash! The writer track landed. Back to the music! PHRASE: Удачи, друзья!",
+        );
+        assert_eq!(b, "Flash! The writer track landed. Back to the music!");
+        assert_eq!(p.as_deref(), Some("Удачи, друзья!"));
+        let (b, p) = split_phrase("Flash! News.\n\n**PHRASE:** ¡Ánimo, equipo!");
+        assert_eq!(b, "Flash! News.\n");
+        assert_eq!(p.as_deref(), Some("¡Ánimo, equipo!"));
+        // A lower-case "phrase:" inside a sentence is just words.
+        assert_eq!(split_phrase("His favourite phrase: carry on.").1, None);
     }
 
     #[test]
