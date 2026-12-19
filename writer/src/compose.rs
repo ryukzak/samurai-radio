@@ -327,6 +327,14 @@ pub fn write(
     let id = script::fresh_slot(out_dir, home, &base)?;
     v["id"] = json!(id);
     v["origin"] = json!(origin.as_str());
+    match origin.model() {
+        Some(m) => v["model"] = json!(m),
+        None => {
+            if let Some(o) = v.as_object_mut() {
+                o.remove("model");
+            }
+        }
+    }
     let mut srcs: Vec<Value> = v["sources"]
         .as_array()
         .cloned()

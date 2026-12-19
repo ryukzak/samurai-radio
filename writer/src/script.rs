@@ -41,6 +41,9 @@ pub struct Script {
     /// [`label`] when the script is written.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// L3: the model that wrote the words (script v1 `model`), set by [`label`] for local words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// T3e: the headline the player rolls along the position line while the jingle airs
     /// (at most [`crate::headline::MAX_CHARS`] characters; never read on air).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -82,6 +85,7 @@ impl Script {
             covers: None,
             air_asap: false,
             origin: None,
+            model: None,
             title: None,
         }
     }
@@ -166,9 +170,10 @@ pub fn is_words_note(kind: &str, title: &str) -> bool {
     kind == "station" && title.starts_with(WORDS_NOTE)
 }
 
-/// Set `origin` and add (or replace) the words note of [`words_note`].
+/// Set `origin` (and `model`, L3) and add (or replace) the words note of [`words_note`].
 pub fn label(s: &mut Script, origin: Origin, fallback_reason: Option<&str>) {
     s.origin = Some(origin.as_str().into());
+    s.model = origin.model();
     s.sources.retain(|x| !is_words_note(&x.kind, &x.title));
     s.sources.push(Source {
         kind: "station".into(),

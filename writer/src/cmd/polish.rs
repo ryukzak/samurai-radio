@@ -120,6 +120,9 @@ pub fn polish_cmd(home: &Path, f: PolishFlags) -> Result<()> {
             if progress::json() {
                 let mut v = serde_json::to_value(&p)?;
                 v["origin"] = serde_json::json!(p.origin);
+                if let Some(m) = &p.model {
+                    v["model"] = serde_json::json!(m);
+                }
                 v["target_seconds"] = serde_json::json!(target);
                 progress::done(v);
             } else {

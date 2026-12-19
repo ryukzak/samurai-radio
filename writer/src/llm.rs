@@ -36,6 +36,15 @@ pub enum Origin {
 }
 
 impl Origin {
+    /// L3: the model that wrote words of this origin (script v1 `model`): the local model of
+    /// the last local reply; `None` for claude (the CLI's own choice) and the template.
+    pub fn model(self) -> Option<String> {
+        match self {
+            Origin::Local => local::last_model(),
+            _ => None,
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Origin::Claude => "claude",

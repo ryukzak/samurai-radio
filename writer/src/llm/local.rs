@@ -63,6 +63,26 @@ pub fn model_path(model: &str) -> Result<PathBuf, String> {
         .join(file))
 }
 
+/// The model's name as scripts record it (script v1 `model`): the lower-case file stem, e.g.
+/// `qwen3-4b-instruct-2507-q4_k_m`; the configured name when it is not a known one.
+pub fn model_label(model: &str) -> String {
+    match model_path(model) {
+        Ok(p) => p
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_lowercase())
+            .unwrap_or_else(|| model.trim().to_lowercase()),
+        Err(_) => model.trim().to_lowercase(),
+    }
+}
+
+static LAST_MODEL: Mutex<Option<String>> = Mutex::new(None);
+
+/// The model of the last local reply in this process ([`model_label`]): what a script written
+/// with `origin: local` records as its `model`.
+pub fn last_model() -> Option<String> {
+    LAST_MODEL.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// Where the model runs.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Mode {
@@ -128,6 +148,7 @@ impl Llm for Local {
         prompt: &str,
         cancel: Option<&AtomicBool>,
     ) -> Result<String> {
+        *LAST_MODEL.lock().unwrap_or_else(|e| e.into_inner()) = Some(model_label(&self.cfg.model));
         let ask = Ask {
             shape: match shape {
                 Reply::Words => "words".into(),
@@ -836,6 +857,42 @@ mod tests {
         );
         assert_eq!(model_path("/x/y.gguf").unwrap(), PathBuf::from("/x/y.gguf"));
         assert!(model_path("gpt-9").unwrap_err().contains("qwen3-1.7b"));
+    }
+
+    /// L3: local words carry the model's name (script v1 `model`), and `origin: local`.
+    #[test]
+    fn local_words_name_their_model() {
+        assert_eq!(model_label(""), "qwen3-4b-instruct-2507-q4_k_m");
+        assert_eq!(model_label("qwen3-1.7b"), "qwen3-1.7b-q8_0");
+        assert_eq!(model_label("/x/My-Model.gguf"), "my-model");
+        let l = Local {
+            cfg: LlmCfg {
+                model: "/nonexistent/test-model.gguf".into(),
+                ..Default::default()
+            },
+            mode: Mode::InProcess,
+        };
+        assert!(l.complete("s", "p", None).is_err());
+        assert_eq!(Origin::Local.model().as_deref(), Some("test-model"));
+        assert_eq!(Origin::Claude.model(), None);
+        let mut s = crate::script::Script::new(
+            "x",
+            "news",
+            50,
+            chrono::Utc::now(),
+            chrono::Duration::hours(1),
+            20.0,
+            "Words.".into(),
+            vec![],
+        );
+        crate::script::label(&mut s, Origin::Local, None);
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(
+            (v["origin"].as_str(), v["model"].as_str()),
+            (Some("local"), Some("test-model"))
+        );
+        crate::script::label(&mut s, Origin::Template, Some("x"));
+        assert!(serde_json::to_value(&s).unwrap().get("model").is_none());
     }
 
     #[test]

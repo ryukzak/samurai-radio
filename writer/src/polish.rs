@@ -69,6 +69,10 @@ pub struct Polished {
     /// plain JSON.
     #[serde(skip)]
     pub origin: &'static str,
+    /// L3: the local model that polished it (draft v1 `model`; the `--json` done line); `None`
+    /// for claude.
+    #[serde(skip)]
+    pub model: Option<String>,
 }
 
 #[derive(Debug)]
@@ -364,6 +368,7 @@ pub fn polish_with(
             llm::Origin::Local => "local-polish",
             o => o.as_str(),
         },
+        model: m.origin().model(),
     })
 }
 

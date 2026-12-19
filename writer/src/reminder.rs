@@ -58,6 +58,9 @@ pub struct ReminderScript {
     /// Short human title for the studio; never read on air.
     pub title: String,
     pub origin: &'static str,
+    /// L3: the local model that wrote the words (script v1 `model`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// L3: one number-words helper for the writer ([`crate::numbers`]).
@@ -224,6 +227,7 @@ pub fn script(
         },
         title,
         origin: w.origin.as_str(),
+        model: w.origin.model(),
     };
     (rs, w.byline())
 }
