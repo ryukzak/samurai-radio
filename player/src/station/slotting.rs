@@ -188,7 +188,7 @@ impl Station {
             self.log(
                 out,
                 format!("slot {}", n.text),
-                json!({"event": "slot", "id": n.id, "state": n.state, "reason": n.reason}),
+                json!({"event": "slot", "id": n.id, "state": n.state, "reason": n.reason, "text": n.text}),
             );
         }
     }
