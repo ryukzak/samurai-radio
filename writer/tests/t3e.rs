@@ -128,11 +128,21 @@ fn stub(t: &Path, result: &str) -> PathBuf {
     fake
 }
 
+/// A fixed-offset zone where it is now about 14:00, so the workshop's commits (at most five
+/// hours old) are always on today's local date and in this week, whatever the real clock
+/// says: retro day/week cut at local midnight. (Etc/GMT-N is UTC+N.)
+fn afternoon_tz() -> String {
+    use chrono::Timelike;
+    let off = 14 - chrono::Utc::now().hour() as i32; // -9..=14
+    format!("Etc/GMT{:+}", -off)
+}
+
 fn run(home: &Path, claude: Option<&Path>, args: &[&str]) -> Output {
     let out = Command::new(BIN)
         .arg("--home")
         .arg(home)
         .args(args)
+        .env("TZ", afternoon_tz())
         .env(
             "RADIO_WRITER_CLAUDE",
             claude.unwrap_or(Path::new("/nonexistent/claude")),
