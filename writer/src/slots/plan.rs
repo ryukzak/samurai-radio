@@ -15,6 +15,8 @@ use super::clock::Schedule;
 use super::day::{self, DayFile, Flock, Slot};
 use super::program::{Programs, Running};
 use super::rundown::{self, MeetingEv};
+use super::speakers;
+use crate::cast::{self, Station};
 use crate::news::{self, Gen};
 use crate::sources::Item;
 use anyhow::{Context, Result};
@@ -67,6 +69,9 @@ pub struct Opts {
     /// `--slot`: only these (any time).
     pub slots: Vec<String>,
     pub regenerate: bool,
+    /// With `regenerate`: keep the old script's words, change only the speaker and voice (the
+    /// player's swap of a user-edited slot, docs/cast-design.md 9.3).
+    pub keep_text: bool,
     pub date: Option<NaiveDate>,
     pub dry_run: bool,
     /// Template words, no model.
@@ -87,6 +92,7 @@ impl Opts {
             horizon: Horizon::Lead,
             slots: vec![],
             regenerate: false,
+            keep_text: false,
             date: None,
             dry_run: false,
             no_llm: false,
@@ -178,6 +184,10 @@ pub fn run(home: &Path, opts: &Opts, sink: &mut dyn FnMut(&Value)) -> Result<Sum
     if live_other && !opts.dry_run {
         return Err(Busy.into());
     }
+    let station = read_cfg(home)
+        .settings
+        .cast_emit
+        .then(|| Station::load_or_default(home));
     let programs = match Programs::load(home) {
         Ok(p) => Some(p),
         Err(e) => {
@@ -198,6 +208,8 @@ pub fn run(home: &Path, opts: &Opts, sink: &mut dyn FnMut(&Value)) -> Result<Sum
         weather: None,
         ledger: Ledger::load(home),
         ledger_dirty: false,
+        station,
+        last_handoff: None,
         sum: Summary::default(),
     };
     let r = p.run_all(sink);
@@ -229,6 +241,10 @@ struct Planner<'a> {
     weather: Option<std::result::Result<WeatherNow, String>>,
     ledger: Ledger,
     ledger_dirty: bool,
+    /// Cast (docs/cast-design.md): the `[station]` cast when `[writer] cast_emit` is on.
+    station: Option<Station>,
+    /// The slot the last written script passes the microphone to.
+    last_handoff: Option<String>,
     sum: Summary,
 }
 
@@ -360,6 +376,7 @@ impl Planner<'_> {
         let programs = self.programs.clone();
         let events = self.events.clone().flatten();
         let today = local_date(now) == date;
+        let station = self.station.clone();
         let fix = |d: &mut DayFile| {
             match &programs {
                 Some(ps) => {
@@ -386,6 +403,9 @@ impl Planner<'_> {
                         s.note = Some("a writer run stopped while working on it".into());
                     }
                 }
+            }
+            if let Some(st) = &station {
+                cast_pass(d, st, programs.as_ref());
             }
         };
         if self.opts.dry_run {
@@ -1187,6 +1207,8 @@ impl Planner<'_> {
         let srcs: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
         let was = slot.state.clone();
         let est = self.estimate(slot);
+        let station = self.station.clone();
+        let programs = self.programs.clone();
         if !regen {
             // planned, then writing (two writes: a reader sees each step).
             let mut ok = false;
@@ -1204,6 +1226,10 @@ impl Planner<'_> {
                         s.seconds = Some(est);
                     }
                     ok = true;
+                }
+                // Cast: a planned slot is talk now (a roundup with 3+ stories becomes a duet).
+                if ok && let Some(st) = &station {
+                    cast_pass(d, st, programs.as_ref());
                 }
             })?;
             if !ok {
@@ -1226,6 +1252,7 @@ impl Planner<'_> {
         sink(
             &json!({"v": 1, "event": "slot", "id": id, "state": day::WRITING, "headline": headline}),
         );
+        self.last_handoff = None;
         let made = self.write_script(slot, &items);
         let made = match made {
             Ok(m) => m,
@@ -1254,8 +1281,13 @@ impl Planner<'_> {
         };
         let title = made.title.clone().unwrap_or(headline.clone());
         let mut kept = false;
+        let cast_on = self.station.is_some();
+        let handoff = self.last_handoff.clone();
         let (d, _) = self.update(date, |d| {
             let Some(s) = d.slot_mut(&id) else { return };
+            if cast_on && (regen || (s.state == day::WRITING && !s.locked)) {
+                s.handoff_to = handoff.clone();
+            }
             if regen {
                 s.script_id = Some(made.id.clone());
                 s.headline = Some(crate::util::truncate(&title, 160));
@@ -1314,7 +1346,33 @@ impl Planner<'_> {
     fn write_script(&mut self, slot: &Slot, items: &[Item]) -> Result<news::Made> {
         let at = slot.at_utc().context("slot without a valid at")?;
         let real_now = self.now();
-        let (mut v, by) = self.words(slot, items, at)?;
+        let turn = self.cast_turn(slot)?;
+        let (mut v, by) = if self.opts.keep_text {
+            self.kept_words(slot)?
+        } else {
+            if let Some((_, pre, duet)) = &turn {
+                self.generator();
+                let g = self.gen_cache.as_mut().expect("gen");
+                g.preamble = Some(pre.clone());
+                g.duet = duet.clone();
+                *g.lines_out.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
+            let r = self.words(slot, items, at);
+            let lines = self.gen_cache.as_mut().and_then(|g| {
+                g.preamble = None;
+                g.duet = None;
+                g.lines_out.lock().unwrap_or_else(|e| e.into_inner()).take()
+            });
+            let (mut v, by) = r?;
+            if let Some((t, _, duet)) = &turn {
+                self.apply_cast(&mut v, slot, t, duet.is_some().then_some(lines).flatten(), by.origin);
+            }
+            (v, by)
+        };
+        if let Some((t, _, _)) = &turn {
+            v["speaker"] = json!(t.speaker.id);
+            v["voice"] = json!(t.speaker.voice);
+        }
         if self.cancelled() {
             anyhow::bail!("cancelled");
         }
@@ -1341,6 +1399,175 @@ impl Planner<'_> {
             by.origin,
             by.fallback,
         )
+    }
+
+    /// Cast: who reads `slot` and how (speaker, duet, hand-off, take), from the day file as it
+    /// is now, with the prompt's persona + rundown preamble. `None`: cast off, or no speaker.
+    fn cast_turn(
+        &mut self,
+        slot: &Slot,
+    ) -> Result<Option<(speakers::Turn, String, Option<crate::duet::Duet>)>> {
+        let Some(st) = self.station.clone() else {
+            return Ok(None);
+        };
+        let at = slot.at_utc().context("slot without a valid at")?;
+        let d = if self.opts.dry_run {
+            self.cur_day.clone()
+        } else {
+            day::read(&self.home, local_date(at))?.or_else(|| self.cur_day.clone())
+        };
+        let Some(d) = d else { return Ok(None) };
+        let Some(s) = d.slot(&slot.id).cloned() else {
+            return Ok(None);
+        };
+        let hour = |t: DateTime<Utc>| rundown::hour_of(&Local, t);
+        let Some(t) = speakers::turn(&d, &st, &s, &hour) else {
+            return Ok(None);
+        };
+        let langs = read_cfg(&self.home).settings.languages;
+        let duet = t.cohost.clone().map(|co| crate::duet::Duet {
+            lead: t.speaker.clone(),
+            cohost: co,
+            occasion: speakers::occasion(&s, true).unwrap_or("retro").to_string(),
+            langs: langs.clone(),
+        });
+        let pre = format!(
+            "{}\n{}",
+            cast::persona(&st, &t.speaker, &langs),
+            speakers::context(&d, &st, &s, &t, &Local)
+        );
+        self.last_handoff = t.handoff.as_ref().map(|(b, _)| b.clone());
+        Ok(Some((t, pre, duet)))
+    }
+
+    /// Cast: the words as the speaker says them: a duet's lines (text = them joined), the
+    /// template's take and self-naming, the hand-off sentence (a model that left it out gets
+    /// the template one).
+    fn apply_cast(
+        &mut self,
+        v: &mut Value,
+        slot: &Slot,
+        t: &speakers::Turn,
+        lines: Option<Vec<crate::duet::Line>>,
+        origin: news::Origin,
+    ) {
+        let template = origin == news::Origin::Template;
+        let langs = read_cfg(&self.home).settings.languages;
+        let mut lines = lines.unwrap_or_else(|| {
+            vec![crate::duet::Line {
+                speaker: t.speaker.id.clone(),
+                text: v["text"].as_str().unwrap_or("").to_string(),
+            }]
+        });
+        let furniture = matches!(slot.kind.as_str(), "routine" | "retro");
+        if furniture && let Some(l) = lines.first_mut() {
+            l.text = news::no_flash(l.text.clone());
+        }
+        let first = lines.first_mut().expect("a line");
+        if template {
+            let ident = t.names_self
+                && matches!(
+                    slot.routine.as_deref(),
+                    Some("sign_on" | "time_check" | "station_id" | "intro")
+                )
+                && !first.text.contains(&t.speaker.name);
+            if ident {
+                first.text = format!("{} here. {}", t.speaker.name, first.text);
+            }
+            if let Some(a) = &t.take {
+                first.text = format!("{} {}", cast::take_en(a), first.text);
+            }
+            // A single-voice sign-on greets in a team language, in the speaker's gender.
+            if t.cohost.is_none()
+                && slot.routine.as_deref() == Some("sign_on")
+                && let Some(l) = langs.first()
+            {
+                first.text = format!("{} {}", first.text.trim_end(), cast::hello(*l, &t.speaker));
+            }
+        }
+        if let Some((b, to)) = &t.handoff {
+            let last = lines.last_mut().expect("a line");
+            let what = self
+                .cur_day
+                .as_ref()
+                .and_then(|d| d.slot(b))
+                .and_then(|x| cast::handoff_what(&x.kind, x.routine.as_deref()));
+            last.text = with_handoff(&last.text, to, what, template);
+        }
+        if t.cohost.is_some() && lines.len() >= 2 {
+            v["text"] = json!(crate::duet::joined(&lines));
+            v["lines"] = Value::Array(
+                lines
+                    .iter()
+                    .map(|l| {
+                        let mut o = json!({"speaker": l.speaker, "text": l.text});
+                        if let Some(vc) = self.station.as_ref().and_then(|s| s.voice_of(&l.speaker)) {
+                            o["voice"] = json!(vc);
+                        }
+                        o
+                    })
+                    .collect(),
+            );
+        } else {
+            v["text"] = json!(lines.into_iter().map(|l| l.text).collect::<Vec<_>>().join("\n\n"));
+        }
+    }
+
+    /// `--keep-text`: the old script's words with the slot's speaker now (a duet's lines
+    /// follow the new lead and co-host).
+    fn kept_words(&mut self, slot: &Slot) -> Result<(Value, news::Byline)> {
+        let old_id = slot
+            .script_id
+            .clone()
+            .context("--keep-text: the slot has no script yet")?;
+        let path = crate::compose::script_path(&self.home.join("scripts"), &old_id);
+        let old: Value = serde_json::from_str(
+            &std::fs::read_to_string(&path)
+                .with_context(|| format!("--keep-text: read {}", path.display()))?,
+        )
+        .with_context(|| format!("{} is not a script JSON", path.display()))?;
+        let mut v = old.clone();
+        if let Some(o) = v.as_object_mut() {
+            for k in ["replaces", "draft", "air_asap", "model"] {
+                o.remove(k);
+            }
+        }
+        let old_lead = old["speaker"].as_str().map(String::from);
+        if let (Some(lines), Some(lead)) = (old["lines"].as_array(), slot.speaker.clone()) {
+            let co = slot.cohost.clone();
+            let st = self.station.clone().unwrap_or_default();
+            let new: Vec<Value> = lines
+                .iter()
+                .map(|l| {
+                    let was = l["speaker"].as_str().map(String::from);
+                    let who = if was == old_lead {
+                        lead.clone()
+                    } else {
+                        co.clone()
+                            .unwrap_or_else(|| st.next_after(&lead).id.clone())
+                    };
+                    let mut o = json!({"speaker": who, "text": l["text"]});
+                    if let Some(vc) = st.voice_of(&who) {
+                        o["voice"] = json!(vc);
+                    }
+                    o
+                })
+                .collect();
+            v["lines"] = Value::Array(new);
+        }
+        self.last_handoff = slot.handoff_to.clone();
+        let origin = match old["origin"].as_str() {
+            Some("claude") => news::Origin::Claude,
+            Some("local") => news::Origin::Local,
+            _ => news::Origin::Template,
+        };
+        Ok((
+            v,
+            news::Byline {
+                origin,
+                fallback: None,
+            },
+        ))
     }
 
     /// The words for a slot, as a script v1 JSON (id, times and air hint set by the caller).
@@ -1665,6 +1892,65 @@ impl Planner<'_> {
             .next()
             .or_else(|| self.opts.cwd_repo.clone())
     }
+}
+
+/// A team-language phrase paragraph ("Удачи, друзья!", "¡Ánimo, equipo!") at the end.
+fn is_phrase(p: &str) -> bool {
+    let p = p.trim();
+    p.split_whitespace().count() <= 8
+        && (p.chars().any(|c| ('\u{400}'..='\u{4ff}').contains(&c)) || p.starts_with('¡'))
+}
+
+/// The words with the hand-off as the last spoken sentence (before a team-language phrase
+/// paragraph). A template's "Now, back to the music!" gives way to it; a model's words keep
+/// theirs when they already pass to the next host by name.
+pub fn with_handoff(text: &str, to: &cast::Speaker, what: Option<&str>, template: bool) -> String {
+    let (body, phrase) = match text.rsplit_once("\n\n") {
+        Some((b, p)) if is_phrase(p) => (b.trim_end().to_string(), Some(p.trim().to_string())),
+        _ => (text.trim_end().to_string(), None),
+    };
+    let tail: String = {
+        let c: Vec<char> = body.chars().collect();
+        c[c.len().saturating_sub(160)..].iter().collect()
+    };
+    let body = if !template && tail.contains(&to.call) {
+        body
+    } else {
+        let line = cast::handoff_en(to, what);
+        let mut sents = crate::duet::sentences(&body);
+        if template
+            && sents
+                .last()
+                .is_some_and(|x| x.to_lowercase().contains("back to the music"))
+        {
+            sents.pop();
+            let b = sents.join(" ");
+            let b = b.trim_end().trim_end_matches("...").trim_end().to_string();
+            format!("{b} ... {line}")
+        } else {
+            format!("{body} {line}")
+        }
+    };
+    match phrase {
+        Some(p) => format!("{body}\n\n{p}"),
+        None => body,
+    }
+}
+
+/// The cast pass of a day file (docs/cast-design.md 4): the program's hosts resolved into the
+/// day file's `program`, then a speaker on every talk slot that is not final.
+pub fn cast_pass(d: &mut DayFile, st: &Station, programs: Option<&Programs>) {
+    let r = programs.and_then(|ps| rundown::running_of(d, ps, &Local));
+    if let Some(r) = &r {
+        speakers::resolve_program(d, r);
+    }
+    let roundup = |s: &Slot| -> bool {
+        let (Some(r), Some(at)) = (&r, s.at_utc()) else {
+            return false;
+        };
+        s.program.is_some() && r.inside(at) && r.part_at(at).s.news_style == "roundup"
+    };
+    speakers::assign(d, st, &roundup);
 }
 
 /// config.toml as the writer reads it, without creating or migrating the file (a dry run

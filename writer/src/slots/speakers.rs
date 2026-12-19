@@ -219,6 +219,10 @@ pub fn handoff(
     }
     // 3.
     let b_at = b.at_utc().ok_or(NoHandoff::NoNextTalk)?;
+    if b_at <= a_at {
+        // Same minute (a news and a welcome back): no passing within one break.
+        return Err(NoHandoff::NoNextTalk);
+    }
     if b_at - a_at > Duration::minutes(st.handoff_max_gap_minutes as i64) {
         return Err(NoHandoff::TooFar);
     }
@@ -415,19 +419,15 @@ pub fn context<Tz: TimeZone>(
             continue;
         }
         let what = match (b.kind.as_str(), &b.title) {
-            ("meeting", Some(tt)) => format!("MEETING {tt}"),
-            ("meeting", None) => "MEETING".to_string(),
-            (_, _) => format!("QUIET {}", b.label.clone().unwrap_or_default()),
-        };
-        rows.push((
-            bs,
-            format!(
-                "  {}  {} (silence until {})",
-                hm(tz, bs),
-                what.trim_end(),
+            ("meeting", Some(tt)) => format!("MEETING {tt} (silence until {})", hm(tz, be)),
+            ("meeting", None) => format!("MEETING (silence until {})", hm(tz, be)),
+            (_, _) => format!(
+                "QUIET {} (music only until {})",
+                b.label.clone().unwrap_or_default(),
                 hm(tz, be)
             ),
-        ));
+        };
+        rows.push((bs, format!("  {}  {}", hm(tz, bs), what.replace("  ", " "))));
     }
     rows.sort_by_key(|r| r.0);
     let mut o = String::from("RUNDOWN (local times):\n");

@@ -25,6 +25,10 @@ pub struct PlanFlags {
     /// the old script); works on a locked slot and keeps it locked.
     #[arg(long)]
     regenerate: bool,
+    /// With --regenerate: keep the old script's words, change only the speaker and voice (cast:
+    /// the studio swapped the speaker of a user-edited slot).
+    #[arg(long, requires = "regenerate")]
+    keep_text: bool,
     /// Plan another day's file (YYYY-MM-DD). Without --until/--ahead: the whole day.
     #[arg(long, value_name = "YYYY-MM-DD")]
     date: Option<String>,
@@ -152,6 +156,7 @@ pub fn plan_cmd(home: &Path, f: PlanFlags) -> Result<()> {
     }
     o.slots = f.slots;
     o.regenerate = f.regenerate;
+    o.keep_text = f.keep_text;
     o.date = match &f.date {
         Some(d) => Some(
             NaiveDate::parse_from_str(d, "%Y-%m-%d")
