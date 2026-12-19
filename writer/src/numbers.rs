@@ -344,7 +344,11 @@ mod tests {
         assert_eq!(s("In 2026 we ship."), "In twenty twenty-six we ship.");
         assert_eq!(s("Qwen3 on a 4B model."), "Qwen three on a four B model.");
         assert_eq!(s("No digits here."), "No digits here.");
-        for t in ["v0.3.1, 7:30, 2.5, 21st, 95%, 1,200, Qwen3-4B, 007, 12345678901234567890"] {
+        for t in [
+            "v0.3.1, 7:30, 2.5, 21st",
+            "95%, 1,200, Qwen3-4B, 007",
+            "12345678901234567890",
+        ] {
             assert!(!has_digits(&s(t), &[]), "{}", s(t));
         }
     }
