@@ -109,7 +109,7 @@ impl Ui {
         self.station.seek_to(target, time_pos, Instant::now())
     }
 
-    fn focus(&mut self, focus: Focus) {
+    pub(super) fn focus(&mut self, focus: Focus) {
         if self.wide() {
             self.studio.focus = focus;
         }
@@ -218,6 +218,12 @@ impl Ui {
                 let code = if more { KeyCode::Right } else { KeyCode::Left };
                 self.key(code, none, time_pos)
             }
+            Target::SlotRow(id) => self.click_slot_row(id, double),
+            Target::ScheduleKey(code) => {
+                self.focus(Focus::Timeline);
+                self.key(code, none, time_pos)
+            }
+            Target::AirMode => self.toggle_air_mode(),
             Target::AddAt(index) => {
                 self.focus(Focus::Timeline);
                 self.add_here(Some(index));

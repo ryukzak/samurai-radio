@@ -35,6 +35,8 @@ pub enum JobKind {
     Regenerate(String),
     /// Rendering this script id.
     Render(String),
+    /// `plan --slot <id>` (true: `--regenerate`): the writer fills a slot.
+    Plan(String, bool),
 }
 
 impl JobKind {
@@ -52,6 +54,8 @@ impl JobKind {
             JobKind::Retro(p) => format!("retro {p}"),
             JobKind::Regenerate(id) => format!("regenerate {id}"),
             JobKind::Render(id) => format!("render {id}"),
+            JobKind::Plan(id, false) => format!("fill {id}"),
+            JobKind::Plan(id, true) => format!("regenerate {id}"),
         }
     }
 }
@@ -500,6 +504,20 @@ pub fn retro_args(period: &str, repo: Option<&Path>, out: &Path) -> Vec<String> 
     }
     v.push("--out-dir".into());
     v.push(out.display().to_string());
+    v
+}
+
+/// `radio-writer plan --slot <id> --json-progress [--regenerate]`.
+pub fn plan_args(slot: &str, regenerate: bool) -> Vec<String> {
+    let mut v: Vec<String> = vec![
+        "plan".into(),
+        "--slot".into(),
+        slot.into(),
+        "--json-progress".into(),
+    ];
+    if regenerate {
+        v.push("--regenerate".into());
+    }
     v
 }
 

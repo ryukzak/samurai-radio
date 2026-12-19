@@ -362,7 +362,15 @@ fn run(mut args: Args) -> Result<ExitCode> {
     .with_schedule(Schedule::load(&schedule::default_path()))
     .with_history(radio_player::station::history_path())
     .with_asap(radio_player::asap::default_path());
-    let mut station = station;
+    let mut station = if radio_player::slots::enabled_by_env() {
+        station.with_slots(
+            radio_player::slots::Desk::default_desk(),
+            Some(&schedule::default_path()),
+            chrono::Utc::now(),
+        )
+    } else {
+        station
+    };
     match &marker {
         Some(m) if m.paused => {
             station.back_after_update_paused(m.banner(), std::time::Instant::now());

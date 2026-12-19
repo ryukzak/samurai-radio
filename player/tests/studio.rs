@@ -347,9 +347,24 @@ fn a_saved_schedule_airs_after_a_restart_and_manual_mode_leaves_segments_alone()
             .all(|e| e["id"] == "lib-station-id-F" && e["scheduled"] == true)
     );
     assert_eq!(run.named("aired").len(), 2, "{}", run.dump());
-    assert_eq!(
-        read(&home.join("state/player-schedule.json"))["entries"],
-        json!([])
+    // On the program clock the old file moved into today's day file as two
+    // migrated slots (renamed .migrated), and both slots aired.
+    assert!(!home.join("state/player-schedule.json").exists());
+    assert!(home.join("state/player-schedule.json.migrated").exists());
+    let day = std::fs::read_dir(home.join("state"))
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .find(|p| {
+            let n = p.file_name().unwrap().to_string_lossy().to_string();
+            n.starts_with("slots-") && n.ends_with(".json")
+        })
+        .expect("a day file");
+    let slots = read(&day)["slots"].as_array().unwrap().clone();
+    let migrated: Vec<&Value> = slots.iter().filter(|s| s["origin"] == "migrated").collect();
+    assert_eq!(migrated.len(), 2, "{slots:?}");
+    assert!(
+        migrated.iter().all(|s| s["state"] == "aired"),
+        "{migrated:?}"
     );
     // fx-002 waited in segments/ the whole time: manual mode never aired it.
     assert!(

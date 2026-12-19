@@ -33,6 +33,7 @@ use crate::timeline::Plan;
 
 mod click;
 mod keys;
+mod slots;
 
 /// Two clicks on the same thing within this long are a double-click.
 pub const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -438,5 +439,7 @@ impl Ui {
     }
 }
 
+#[cfg(test)]
+mod slot_tests;
 #[cfg(test)]
 mod tests;

@@ -1,7 +1,7 @@
 # Samurai Radio, track 1: the player.
 CARGO ?= cargo
 
-.PHONY: build test demo-r6 demo-r7 demo-r8 demo-r9 demo-roll demo-pfx demo-pfx-headless demo-p2-headless demo-p3-headless demo-p3b-headless demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
+.PHONY: demo-slots-player demo-slots-tui build test demo-r6demo-r7 demo-r8 demo-r9 demo-roll demo-pfx demo-pfx-headless demo-p2-headless demo-p3-headless demo-p3b-headless demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
 
 build:
 	$(CARGO) build --release
@@ -289,3 +289,38 @@ demo-small-headless:
 	RADIO_HOME=$$H FAKE_VOICE_SECONDS=1 FAKE_VOICE_FAIL=station demo/fake-bin/radio-voice watch 2>/dev/null & W=$$!; \
 	sleep 5; kill $$W; sleep 1.2; echo "--- fake worker: status/voice.status.json"; cat $$H/status/voice.status.json; \
 	ls $$H/segments | grep 'fx-00[135]'; python3 ../contracts/validate.py $$H/status $$H/segments; rc=$$?; rm -rf $$H; exit $$rc
+
+# S3 "The SCHEDULE replaces the timeline" (program clock, docs/slots-design.md).
+# Silent and offline (~3 min): the slot unit tests (clock expansion, flock,
+# news rules, migration), the station's slot driver headless (soft at the
+# track end inside the window, over the mix, hard at its time, MANUAL vs
+# AUTO, skip, missed, ready when voiced, merge news, air now), the SCHEDULE
+# panel (snapshots 170x60 + 80x30, keys, clicks, A, F/R run the writer),
+# then the real binary headless in a throwaway RADIO_HOME: the stand-in
+# writer (examples/fake_slot_writer: `plan`) fills two slots due in the next
+# minutes, the stand-in voice voices them, the player airs both in AUTO,
+# and contracts/validate.py checks every file written. The interactive
+# version: make demo-slots-tui.
+demo-slots-player:
+	@$(CARGO) build --release --quiet --bin radio-player --examples
+	@echo "=== slots: clock, day file, flock, news rules, migration"
+	@$(CARGO) test --quiet --lib -- --test-threads=1 --nocapture slots:: 2>&1 | grep -v '^$$'
+	@echo "=== the station's slot driver (headless, fake clock)"
+	@$(CARGO) test --quiet --lib -- --test-threads=1 station::slot_tests 2>&1 | grep -E '^test |test result'
+	@echo "=== the SCHEDULE panel: snapshots, keys, clicks"
+	@$(CARGO) test --quiet --lib -- --test-threads=1 ui::slot_tests 2>&1 | grep -E '^test |test result'
+	@echo "=== the real player, headless and silent, on a live clock"
+	@caffeinate -i sh demo/slots-headless.sh
+
+# The station TUI on the program clock, in a throwaway RADIO_HOME
+# (demo/slots-home.sh): two slots in the next minutes, the stand-in writer
+# (F fills a slot, R regenerates it) and the stand-in voice worker. Tab to
+# the SCHEDULE, try ↑/↓ Enter F R e L X m a h, A for AUTO. AO=null is silent.
+demo-slots-tui:
+	@$(CARGO) build --release --quiet --bin radio-player --examples
+	@H=$$(sh demo/slots-home.sh manual); \
+	RADIO_HOME=$$H FAKE_VOICE_SECONDS=$${FAKE_VOICE_SECONDS:-3} demo/fake-bin/radio-voice watch 2>$$H/fake-voice.log & W=$$!; \
+	trap 'kill $$W 2>/dev/null' EXIT INT TERM; \
+	RADIO_HOME=$$H RADIO_WRITER_BIN=$$PWD/target/release/examples/fake_slot_writer RADIO_VOICE_BIN=$$PWD/demo/fake-bin/radio-voice \
+	  ./target/release/radio-player --url $$H/music.wav $(if $(AO),--ao $(AO)); \
+	kill $$W 2>/dev/null; echo "RADIO_HOME was $$H (a throwaway folder: delete it when done)"; ls $$H/state

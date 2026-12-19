@@ -126,7 +126,7 @@ impl Ui {
             },
             Some(Dialog::Menu(_)) => self.menu_key(code, time_pos),
             Some(Dialog::Playlist) => self.playlist_key(code, time_pos),
-            Some(Dialog::Overlay) | None => self.screen_key(code, wide),
+            Some(Dialog::Overlay) | None => self.screen_key(code, mods, wide),
         };
         match step {
             Step::Done(outs) => outs,
@@ -184,7 +184,17 @@ impl Ui {
 
     /// No dialog (or the studio overlay): the screen keys, then the
     /// timeline's (focused, wide), then the studio's.
-    fn screen_key(&mut self, code: KeyCode, wide: bool) -> Step {
+    fn screen_key(&mut self, code: KeyCode, mods: KeyModifiers, wide: bool) -> Step {
+        // A: MANUAL / AUTO (no dialog open).
+        if code == KeyCode::Char('A') && self.studio.dialog.is_none() {
+            return Step::Done(self.toggle_air_mode());
+        }
+        // The SCHEDULE (program clock) has its own keys when focused.
+        if self.schedule_focused()
+            && let Some(outs) = self.schedule_key(code, mods)
+        {
+            return Step::Done(outs);
+        }
         self.sync_pick();
         if self.refuse_without_pick(code) {
             return Step::Done(vec![]);

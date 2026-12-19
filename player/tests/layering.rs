@@ -17,6 +17,7 @@ const VIEWS: &[&str] = &[
     "studio_view",
     "settings_view",
     "nowline",
+    "schedule_view",
     "style",
     "timefmt",
 ];

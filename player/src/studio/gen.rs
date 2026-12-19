@@ -187,6 +187,43 @@ impl Studio {
                 logs.push(json!({"event": "regenerated", "id": id, "ok": ok, "message": text}));
                 station.say(text);
             }
+            JobKind::Plan(id, again) => {
+                station.slots_soon();
+                let what = if *again { "regenerate" } else { "fill" };
+                if !d.ok {
+                    let text = format!("{what} {id} failed: {}", d.message);
+                    logs.push(
+                        json!({"event": "slot_plan", "id": id, "ok": false, "message": text}),
+                    );
+                    station.say(text);
+                    return;
+                }
+                self.refresh();
+                // The voice worker voices new scripts by itself; without it
+                // the studio starts the voice, as for any jingle it writes.
+                let mut voicing = vec![];
+                for path in &d.new_scripts {
+                    let sid = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|n| n.trim_end_matches(jingles::SCRIPT_SUFFIX).to_string())
+                        .unwrap_or_default();
+                    if self.worker.is_none() && !sid.is_empty() {
+                        let args = jobs::render_args(path, &self.dirs.segments);
+                        if self.jobs.start(JobKind::Render(sid.clone()), args).is_ok() {
+                            self.auto_voice.insert(sid.clone());
+                            voicing.push(sid);
+                        }
+                    }
+                }
+                let text = if voicing.is_empty() {
+                    format!("{what} {id}: {}", d.message)
+                } else {
+                    format!("{what} {id}: voicing {}", voicing.join(", "))
+                };
+                logs.push(json!({"event": "slot_plan", "id": id, "ok": true, "message": text}));
+                station.say(text);
+            }
             kind => {
                 // Only one job of a kind runs at a time: this write is the
                 // one waiting for it.

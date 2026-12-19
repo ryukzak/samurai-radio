@@ -1,0 +1,30 @@
+╔══════════════════════════════════════════════════════════════════════════════╗
+║         SAMURAI RADIO  MANUAL  next: 14:15 NEWS ready, waits for you         ║
+║                                                                              ║
+║  NOW PLAYING · music for programming   #78 · 3rd newest of 80                ║
+║  ▶ Episode 78: Artist 78  ████████████░░░░░░░░░░░░░░░░░░░░  23:10 / 1:04:07  ║
+║                                                                              ║
+║                                                                              ║
+║  state: PLAYING   vol ▕███████░░░▏ 70                                        ║
+║                                                                              ║
+║                                                                              ║
+║   EPISODES · newest first · playing #78 · 3rd newest of 80 ────────────────  ║
+║     80 Artist 80                                                    1:01:20  ║
+║     79 Artist 79                                                    1:01:19  ║
+║  ▶  78 Artist 78                                        now 23:10 / 1:04:07  ║
+║     77 Artist 77                                                    1:01:17  ║
+║     76 Artist 76                                                    1:01:16  ║
+║     75 Artist 75                                                    1:01:15  ║
+║     74 Artist 74                                                    1:01:14  ║
+║     73 Artist 73                                                    1:01:13  ║
+║     72 Artist 72                                                    1:01:12  ║
+║     71 Artist 71                                                    1:01:11  ║
+║     70 Artist 70                                                    1:01:10  ║
+║     69 Artist 69                                                    1:01:09  ║
+║     68 Artist 68                                                    1:01:08  ║
+║     67 Artist 67                                                    1:01:07  ║
+║     66 Artist 66                                                    1:01:06  ║
+║     65 Artist 65                                                    1:01:05  ║
+║  space play/pause  ←/→ -30s/+30s  n/b next/prev  +/- volume  j studio        ║
+║  ↑/↓ select enter play it  l/p list  s settings  q quit  feed: fetched now   ║
+╚══════════════════════════════════════════════════════════════════════════════╝

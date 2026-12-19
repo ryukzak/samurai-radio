@@ -27,6 +27,7 @@ use crate::transition::{Curve, factor};
 
 mod air;
 mod airing;
+mod slotting;
 pub use air::{Air, Break, How, OnAir};
 
 /// How often `segments/` is read while nothing airs.
@@ -245,6 +246,8 @@ pub struct Station {
     banner: Option<(String, Instant)>,
     /// Restarted while paused: start the music paused (AIR-4).
     start_paused: bool,
+    /// The program clock's day file (None: the old free schedule).
+    pub slots: Option<crate::slots::Desk>,
 }
 
 /// A played stretch shorter than this, closed by a seek, is not kept.
@@ -314,6 +317,7 @@ impl Station {
             next_asap: now,
             banner: None,
             start_paused: false,
+            slots: None,
         }
     }
 
@@ -977,6 +981,11 @@ impl Station {
                 let back = self
                     .schedule
                     .add(&e.jingle, &e.title, &e.kind, when, &e.said, e.added_at);
+                if let Some(desk) = self.slots.as_mut()
+                    && let Some(id) = desk.links.remove(&e.n)
+                {
+                    desk.links.insert(back.n, id);
+                }
                 self.log(
                     &mut out,
                     format!("{} was cut short: it airs again on the next start", e.title),
@@ -1015,5 +1024,7 @@ pub fn jingle_graph(sound: Option<String>, gain_db: f64) -> Option<String> {
 #[cfg(test)]
 mod trace;
 
+#[cfg(test)]
+mod slot_tests;
 #[cfg(test)]
 mod tests;

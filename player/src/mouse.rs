@@ -95,6 +95,12 @@ pub enum Target {
     MenuItem(usize),
     /// The [+] on timeline row `i`: add a jingle at its place.
     AddAt(usize),
+    /// A SCHEDULE row: the slot (its id).
+    SlotRow(String),
+    /// A SCHEDULE key or button: focuses the SCHEDULE, then presses it.
+    ScheduleKey(KeyCode),
+    /// The header's [MANUAL|auto]: toggles the air mode.
+    AirMode,
 }
 
 /// The clickable rectangles of one drawn screen, bottom first.
@@ -129,7 +135,9 @@ impl Hits {
                 Target::Cancel => return None,
                 Target::Volume | Target::VolumeBar => Wheel::Volume,
                 Target::Pane(p) => Wheel::Pane(*p),
-                Target::TimelineRow { .. } | Target::AddAt(_) => Wheel::Pane(Pane::Timeline),
+                Target::TimelineRow { .. } | Target::AddAt(_) | Target::SlotRow(_) => {
+                    Wheel::Pane(Pane::Timeline)
+                }
                 Target::StudioRow(_) => Wheel::Pane(Pane::Studio),
                 Target::PlaylistRow(_) => Wheel::Pane(Pane::Playlist),
                 Target::SettingRow(_) | Target::Slider { .. } | Target::SettingToggle(_) => {

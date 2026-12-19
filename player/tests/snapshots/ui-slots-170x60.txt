@@ -1,0 +1,60 @@
+╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
+║ SAMURAI RADIO   ▶ Episode 78: Artist 78    off air    MANUAL   slots: 2 ready, 2 voicing, 2 writing   next: 14:15 NEWS ready, waits for vol ▕███████░░░▏ 70   14:11:00 ║
+╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
+╭ NOW ─────────────────────────────────────────────────────────────────╮╭ JINGLE STUDIO ─────────────────────────────────────────────────────────────────────────────────╮
+│ PLAYING   vol 70   #78 · 3rd newest of 80                            ││ SCHEDULE (0)                                                                                   │
+│ ▶ Episode 78: Artist 78  █████████░░░░░░░░░░░░░░░░░  23:10 / 1:04:07 ││   nothing scheduled · t on a jingle, or a in the timeline to add one there                     │
+│                                                                      ││                                                                                                │
+│ next slot 14:15  NEWS  ready · waits for you (MANUAL), Enter airs it ││ JINGLES (1/1)  newest first · library last · f all kinds · h aired shown                       │
+│ next episode in 41 min · #77 Artist 77 · 14:51                       ││ ▸  ROUTINE·station id  station-id (library)                    voiced 0:02 (library)           │
+│                                                                      ││                                                                                                │
+╰──────────────────────────────────────────────────────────────────────╯│                                                                                                │
+┏ SCHEDULE · Fri 18 Dec · clock 09-18 · lead 45 min ━━━━━━━━━━━━━━━━━━━┓│                                                                                                │
+┃  ▲ 14 earlier   [h] hide past                                        ┃│                                                                                                │
+┃ 12:30 – ROUTINE·weather skipped: nothing changed                     ┃│                                                                                                │
+┃ 12:45 – NEWS skipped: nothing new                                    ┃│                                                                                                │
+┃ 13:00 ✓ ROUTINE·time_check aired · One o'clock, Samurai … aired 13:03┃│                                                                                                │
+┃ 13:12 ✓ NEWS HARD merge aired · Merged: p-lane airing st… aired 13:12┃│                                                                                                │
+┃ 13:15 – NEWS skipped: news gap (merge news at 13:12)                 ┃│                                                                                                │
+┃ 13:30 – ROUTINE·weather skipped: nothing changed                     ┃│                                                                                                │
+┃ 13:45 ✗ NEWS missed: late                                            ┃│                                                                                                │
+┃ 14:00 ✓ ROUTINE·time_check aired · station id + time      aired 14:04┃│                                                                                                │
+┃ ── now 14:11 ────────────────────────────────────────────────────────┃│                                                                                                │
+┃       ♪ #78 Artist 78 · mix on now, ends ~14:51                      ┃│                                                                                                │
+┃▸14:15 ● NEWS ready · codegen 0.9 released; sansara CI back to green  ┃│                                                                                                │
+┃       soft until 14:30 · over the mix · waits for you (MANUAL)       ┃│                                                                                                │
+┃ 14:18 ● ROUTINE·station_id migrated ready · Station id (was: … locked┃│                                                                                                │
+┃ 14:25 ◐ ROUTINE·reminder HARD reminder voicing · Daily stand-up at … ┃│                                                                                                │
+┃ 14:30 ◐ ROUTINE·weather writing · sansara: 2 red runs since 13:30    ┃│                                                                                                │
+┃ 14:40 ○ NEWS user planned · Birthday shout-out                       ┃│                                                                                                │
+┃ 14:45 ◐ NEWS voicing · codegen docs site (edited)              locked┃│                                                                                                │
+┃       ♪ #77 Artist 77 · mix ~14:51–15:53                             ┃│                                                                                                │
+┃ 15:00 · ROUTINE·time_check empty · station id + time                 ┃│                                                                                                │
+┃ 15:15 · NEWS empty                                                   ┃│                                                                                                │
+┃ 15:30 · ROUTINE·weather empty · repo & CI weather                    ┃│                                                                                                │
+┃ 15:45 · NEWS empty                                                   ┃│                                                                                                │
+┃       ♪ #76 Artist 76 · mix ~15:53–16:54                             ┃│                                                                                                │
+┃ 16:00 · ROUTINE·time_check empty · station id + time                 ┃│                                                                                                │
+┃ 16:15 · NEWS empty                                                   ┃│                                                                                                │
+┃ 16:30 · ROUTINE·weather empty · repo & CI weather                    ┃│                                                                                                │
+┃ 16:45 · NEWS empty                                                   ┃│                                                                                                │
+┃  ▼ 4 later (17:00 ROUTINE·time_check … 17:45 NEWS)                   ┃│                                                                                                │
+┃✓aired ●ready ◐writing/voicing ○planned ·empty –skipped ✗missed       ┃│ ────────────────────────────────────────────────────────────────────────────────────────────── │
+┃Enter air now F fill R regen e edit L lock X skip m move a add        ┃│  ROUTINE·station id  station-id · lib-station-id-B                                             │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛│ You're listening to Samurai Radio! ... Stay tuned!                                             │
+╭ STATION ─────────────────────────────────────────────────────────────╮│                                                                                                │
+│ writer                                                               ││                                                                                                │
+│ voice                                                                ││                                                                                                │
+│ player  playing · manual · 0 scheduled                               ││                                                                                                │
+╰──────────────────────────────────────────────────────────────────────╯│                                                                                                │
+╭ LOG ─────────────────────────────────────────────────────────────────╮│                                                                                                │
+│                                                                      ││                                                                                                │
+│                                                                      ││                                                                                                │
+│                                                                      ││                                                                                                │
+│                                                                      ││                                                                                                │
+│                                                                      ││                                                                                                │
+│                                                                      ││ write: [g news] [i routine] [r retro] [w my own]                                               │
+│                                                                      ││ item:  [▶ air] [o listen] [t schedule] [e edit] [v voice] [R regen] [x delete]                 │
+│                                                                      ││ enter air now  ↑/↓ choose  x on a schedule row unschedules  esc back                           │
+╰──────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────╯
+space play/pause  ←/→ seek (jingle ±5s)  k skip jingle  n/b next/prev  +/- vol  p playlist  j studio  tab focus  ↑/↓ pick slot  A auto on/off  s settings  q quit

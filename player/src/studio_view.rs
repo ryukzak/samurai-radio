@@ -178,7 +178,18 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
     mouse::add(now_area, Target::Pane(Pane::Now));
     mouse::add(timeline_area, Target::Pane(Pane::Timeline));
     draw_now(frame, station, &plan, view, now_area);
-    draw_timeline(frame, &plan, studio, timeline_area);
+    if station.slots_on() {
+        // The program clock: the SCHEDULE takes the TIMELINE's place.
+        crate::schedule_view::draw(
+            frame,
+            station,
+            studio,
+            view.local.with_timezone(&Utc),
+            timeline_area,
+        );
+    } else {
+        draw_timeline(frame, &plan, studio, timeline_area);
+    }
     mouse::add(studio_area, Target::Pane(Pane::Studio));
     mouse::add(station_area, Target::Pane(Pane::Station));
     mouse::add(log_area, Target::Pane(Pane::Log));
@@ -192,7 +203,7 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
     );
     draw_station(frame, station, studio, view, station_area);
     draw_log(frame, station, studio, log_area);
-    draw_keys(frame, keys);
+    draw_keys(frame, keys, station.slots_on());
     draw_dialogs(frame, station, studio, view)
 }
 
@@ -262,9 +273,16 @@ fn draw_header(
                     .bg(Color::Cyan)
                     .add_modifier(BOLD),
             ),
-            None,
+            Some(Target::AirMode),
         ),
     ];
+    if let Some(counts) = crate::schedule_view::header_counts(station) {
+        left.push((Span::raw("   "), None));
+        left.push((
+            Span::styled(counts, Style::default().fg(Color::Green)),
+            Some(Target::Pane(Pane::Timeline)),
+        ));
+    }
     if let Some(banner) = station.banner(view.now) {
         left.push((Span::raw("   "), None));
         left.push((
@@ -376,7 +394,14 @@ fn draw_now(frame: &mut Frame, station: &Station, plan: &Plan, view: &View, area
     frame.render_widget(Paragraph::new(hot_line(state, spans)), state);
     crate::nowline::draw_position(frame, station, position);
     crate::nowline::draw_headline(frame, station, headline, view.now);
+    let slot_line = crate::schedule_view::next_line(station, view.local.with_timezone(&Utc));
     let next_line = match &plan.next_jingle {
+        _ if station.slots_on() => slot_line.unwrap_or_else(|| {
+            Line::from(Span::styled(
+                "no slot ahead today · a adds one in the SCHEDULE",
+                dim(),
+            ))
+        }),
         Some((at, badge, title)) => {
             let kind = plan
                 .rows
@@ -657,10 +682,10 @@ fn draw_log(frame: &mut Frame, station: &Station, studio: &Studio, area: Rect) {
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
-fn draw_keys(frame: &mut Frame, area: Rect) {
+fn draw_keys(frame: &mut Frame, area: Rect, slots: bool) {
     let style = Style::default().fg(Color::Black).bg(Color::Gray);
     let mut spans = vec![];
-    for (k, what) in [
+    let clock_keys = [
         ("space", "play/pause"),
         ("←/→", "seek (jingle ±5s)"),
         ("k", "skip jingle"),
@@ -669,17 +694,35 @@ fn draw_keys(frame: &mut Frame, area: Rect) {
         ("p", "playlist"),
         ("j", "studio"),
         ("tab", "focus"),
-        ("↑/↓", "pick"),
-        ("a", "add here"),
-        ("[/]", "±1 min"),
+        ("↑/↓", "pick slot"),
+        ("A", "auto on/off"),
         ("s", "settings"),
         ("q", "quit"),
-    ] {
+    ];
+    let keys: &[(&'static str, &str)] = if slots { &clock_keys } else { &FREE_KEYS };
+    for (k, what) in keys.iter().copied() {
         spans.extend(key_parts(k, style, mouse::code_of));
         spans.push((Span::raw(format!(" {what}  ")), None));
     }
     frame.render_widget(Paragraph::new(hot_line(area, spans)), area);
 }
+
+/// The key bar on the free schedule (no program clock).
+const FREE_KEYS: [(&str, &str); 13] = [
+    ("space", "play/pause"),
+    ("←/→", "seek (jingle ±5s)"),
+    ("k", "skip jingle"),
+    ("n/b", "next/prev"),
+    ("+/-", "vol"),
+    ("p", "playlist"),
+    ("j", "studio"),
+    ("tab", "focus"),
+    ("↑/↓", "pick"),
+    ("a", "add here"),
+    ("[/]", "±1 min"),
+    ("s", "settings"),
+    ("q", "quit"),
+];
 
 #[cfg(test)]
 pub(crate) mod tests;

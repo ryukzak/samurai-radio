@@ -37,6 +37,7 @@ impl Station {
         if now >= self.next_asap {
             self.next_asap = now + SCAN_EVERY;
             self.asap_tick(utc, &mut out);
+            self.slots_tick(utc, &mut out);
         }
         self.pause_when_faded(now, &mut out);
         self.skip_fade_step(now, &mut out);
@@ -181,7 +182,8 @@ impl Station {
 
     /// Auto mode reads `segments/`; the hold line says why nothing airs.
     fn idle_scan(&mut self, now: Instant, utc: DateTime<Utc>, out: &mut Vec<Out>) {
-        if self.settings.air_mode == AirMode::Auto {
+        // On the program clock only slots air by themselves.
+        if self.settings.air_mode == AirMode::Auto && !self.slots_on() {
             self.scan(now, utc, out);
         } else {
             self.hold = None;
@@ -598,7 +600,8 @@ impl Station {
                     how: Some(item.how),
                 });
                 self.done.insert(ready.segment.id.clone());
-                self.report_aired(&item, ready, aired_at, played, &end, out);
+                let aired = self.report_aired(&item, ready, aired_at, played, &end, out);
+                self.slot_after_air(&item, aired_at, aired);
             }
             None => {
                 let text = format!("{} done", item.id);
@@ -622,7 +625,7 @@ impl Station {
         played: f64,
         end: &air::End,
         out: &mut Vec<Out>,
-    ) {
+    ) -> bool {
         let id = &ready.segment.id;
         if !(end.completed() || end.skipped() || played > 0.5) {
             let why = end.error().unwrap_or("it did not play");
@@ -632,9 +635,10 @@ impl Station {
                 text,
                 json!({"event": "skipped", "id": id, "reason": why}),
             );
-            return;
+            return false;
         }
         let reason = item.aired_reason();
+        let mut aired = false;
         match segments::write_aired(
             &self.spool.aired,
             &ready.segment,
@@ -643,6 +647,7 @@ impl Station {
             end.completed(),
         ) {
             Ok(path) => {
+                aired = true;
                 let text = if end.skipped() {
                     format!("skipped {id} at {}", crate::timefmt::clock(played))
                 } else if item.asap {
@@ -672,6 +677,7 @@ impl Station {
                 );
             }
         }
+        aired
     }
 
     /// After a segment: the break-out (static tail) when the static runs
