@@ -22,6 +22,7 @@ use crate::player_settings::{self, PlayerSettings};
 use crate::schedule::When;
 use crate::settings_view;
 use crate::station::{Out, Station};
+use crate::status::Status;
 use crate::studio::{
     Action, Dialog, Editor, Focus, Handled, Menu, MenuDo, Pick, Sel, Slot, Studio,
 };
@@ -68,6 +69,9 @@ pub struct Ui {
     /// A settings change was saved by us (the file watch should not
     /// reload it as an outside change).
     pub own_write: bool,
+    /// The status files as last read ([`Ui::sense`]): the screen draws
+    /// from this, never from the disk.
+    pub status: Status,
     preview_tx: Sender<PreviewResult>,
     last_click: Option<(Target, Instant)>,
     drag: Option<Drag>,
@@ -94,6 +98,7 @@ impl Ui {
             page: 10,
             hits: Hits::default(),
             own_write: false,
+            status: Status::default(),
             preview_tx,
             last_click: None,
             drag: None,
@@ -106,9 +111,15 @@ impl Ui {
         self.size.0 >= WIDE_FROM
     }
 
+    /// Reads the status files under `home` (once per tick, before
+    /// [`Ui::draw`]). The voice worker is read by [`Studio::tick`].
+    pub fn sense(&mut self, home: &Path) {
+        self.status = Status::read(home, Utc::now());
+    }
+
     /// Draws the screen for the frame's size and keeps its clickable
-    /// places.
-    pub fn draw(&mut self, f: &mut Frame, home: &Path) {
+    /// places, from state only (see [`Ui::sense`]).
+    pub fn draw(&mut self, f: &mut Frame) {
         let area = f.area();
         self.size = (area.width, area.height);
         let wide = self.wide();
@@ -117,7 +128,7 @@ impl Ui {
             form: &self.form,
             now: Instant::now(),
             local: chrono::Local::now(),
-            home,
+            status: &self.status,
         };
         let station = &mut self.station;
         let studio = &self.studio;
@@ -1107,11 +1118,20 @@ mod tests {
     }
 
     impl Rig {
+        /// What the event loop reads once per tick before it draws: the
+        /// voice worker (read by [`Studio::tick`] there) and the status
+        /// files.
+        fn sense(&mut self) {
+            self.ui.studio.sense_worker();
+            let home = self.home.clone();
+            self.ui.sense(&home);
+        }
+
         /// Draws on a 170 × 60 buffer; returns the screen as text.
         fn draw(&mut self) -> String {
             let mut terminal = Terminal::new(TestBackend::new(170, 60)).unwrap();
-            let home = self.home.clone();
-            terminal.draw(|f| self.ui.draw(f, &home)).unwrap();
+            self.sense();
+            terminal.draw(|f| self.ui.draw(f)).unwrap();
             let buf = terminal.backend().buffer().clone();
             let mut out = String::new();
             for y in 0..60 {
@@ -1907,8 +1927,8 @@ mod tests {
         let draw80 = |r: &mut Rig| {
             r.ui.size = (80, 30);
             let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
-            let home = r.home.clone();
-            terminal.draw(|f| r.ui.draw(f, &home)).unwrap();
+            r.sense();
+            terminal.draw(|f| r.ui.draw(f)).unwrap();
         };
         draw80(&mut r);
         let (bar, _) = r.find(|t| *t == Target::VolumeBar);
@@ -1931,8 +1951,8 @@ mod tests {
                 20.,
             );
             let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
-            let home = r.home.clone();
-            terminal.draw(|f| r.ui.draw(f, &home)).unwrap();
+            r.sense();
+            terminal.draw(|f| r.ui.draw(f)).unwrap();
             let (bar, _) = r.find(|t| matches!(t, Target::Progress { .. }));
             let col = 1. / f64::from(bar.width);
             let at = |outs: &[Out]| {
@@ -1976,7 +1996,8 @@ mod tests {
             println!("  {w}x{h}: drag to ({end},{y}) -> jingle at {t:.1} s of 20");
             // Once it ended the same bar seeks the music again.
             r.ui.station.air = crate::station::Air::Idle;
-            terminal.draw(|f| r.ui.draw(f, &home)).unwrap();
+            r.sense();
+            terminal.draw(|f| r.ui.draw(f)).unwrap();
             let (bar, _) = r.find(|t| matches!(t, Target::Progress { .. }));
             let outs = r.ui.mouse(
                 MouseEvent {
@@ -2151,8 +2172,8 @@ mod tests {
         let mut r = rig("compact");
         r.ui.size = (100, 34);
         let mut terminal = Terminal::new(TestBackend::new(100, 34)).unwrap();
-        let home = r.home.clone();
-        terminal.draw(|f| r.ui.draw(f, &home)).unwrap();
+        r.sense();
+        terminal.draw(|f| r.ui.draw(f)).unwrap();
         let (bar, _) = r.find(|t| matches!(t, Target::Progress { .. }));
         let outs = r.ui.mouse(
             MouseEvent {
@@ -3172,8 +3193,8 @@ mod tests {
         r.ui.size = (100, 34);
         r.ui.studio.dialog = Some(Dialog::Overlay);
         let mut terminal = Terminal::new(TestBackend::new(100, 34)).unwrap();
-        let home = r.home.clone();
-        terminal.draw(|f| r.ui.draw(f, &home)).unwrap();
+        r.sense();
+        terminal.draw(|f| r.ui.draw(f)).unwrap();
         let buf = terminal.backend().buffer().clone();
         let text: String = (0..34)
             .map(|y| {
@@ -3397,8 +3418,8 @@ mod tests {
             let mut r = rig(&format!("snapshot-{w}"));
             r.ui.size = (w, h);
             let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
-            let home = r.home.clone();
-            terminal.draw(|f| r.ui.draw(f, &home)).unwrap();
+            r.sense();
+            terminal.draw(|f| r.ui.draw(f)).unwrap();
             let buf = terminal.backend().buffer().clone();
             let mut screen = String::new();
             for y in 0..h {

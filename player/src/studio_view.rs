@@ -8,7 +8,6 @@
 //! Widths are display widths (`unicode-width`), so Cyrillic, accents and
 //! ¡ ¿ line up and wrap.
 
-use std::path::Path;
 use std::time::Instant;
 
 use chrono::{DateTime, Local, Utc};
@@ -27,6 +26,7 @@ use crate::kind::Kind;
 use crate::mouse::{self, Pane, Target, hot_line, key_parts};
 use crate::schedule::When;
 use crate::station::Station;
+use crate::status::Status;
 use crate::studio::{Dialog, Field, Focus, Menu, Sel, Studio};
 use crate::style::{self, BOLD, dim, red};
 use crate::timefmt;
@@ -156,7 +156,8 @@ pub struct View<'a> {
     pub form: &'a Form,
     pub now: Instant,
     pub local: DateTime<Local>,
-    pub home: &'a Path,
+    /// The status files, as last read ([`Status::read`]).
+    pub status: &'a Status,
 }
 
 /// Plans the timeline for the screen.
@@ -210,9 +211,7 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
     let [now_area, timeline_area, station_area, log_area] = Layout::vertical([
         Constraint::Length(8),
         Constraint::Min(10),
-        Constraint::Length(
-            5 + u16::from(update_line(view.home, view.local.with_timezone(&Utc)).is_some()),
-        ),
+        Constraint::Length(5 + u16::from(view.status.update.is_some())),
         Constraint::Length(10),
     ])
     .areas(left);
@@ -1370,65 +1369,20 @@ pub fn draw_studio(
     );
 }
 
-/// One line per worker from `status/<track>.status.json` (or
-/// `<track>.json`), else "ready (on demand)".
-pub fn worker_line(home: &Path, track: &str, now: DateTime<Utc>) -> (String, bool) {
-    let dir = home.join("status");
-    let file = [format!("{track}.status.json"), format!("{track}.json")]
-        .into_iter()
-        .map(|n| dir.join(n))
-        .find(|p| p.is_file());
-    let Some(v) = file
-        .and_then(|p| std::fs::read(p).ok())
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-    else {
-        return ("ready (on demand)".into(), true);
-    };
-    let state = v["state"].as_str().unwrap_or("?");
-    let message = match v["counters"]["queue"].as_u64() {
-        Some(q) => {
-            let m = v["message"].as_str().unwrap_or("");
-            // The voice says ", N queued" itself; the queue is shown up front instead.
-            let m = m
-                .rsplit_once(", ")
-                .filter(|(_, t)| t.ends_with(" queued"))
-                .map_or(m, |(h, _)| h);
-            format!("queue {q} · {m}")
-        }
-        None => v["message"].as_str().unwrap_or("").to_string(),
-    };
-    let age = v["updated_at"]
-        .as_str()
-        .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-        .map(|t| (now - t.with_timezone(&Utc)).num_seconds());
-    match age {
-        Some(a) if a > 90 => (
-            format!(
-                "stale: {state} · {message} ({} ago)",
-                timefmt::minutes_text(a as f64)
-            ),
-            false,
-        ),
-        Some(a) => (format!("{state} · {message} ({a} s ago)"), state != "error"),
-        None => (format!("{state} · {message}"), state != "error"),
-    }
-}
-
 fn draw_station(frame: &mut Frame, station: &Station, studio: &Studio, view: &View, area: Rect) {
     let block = panel("STATION", false);
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let utc = view.local.with_timezone(&Utc);
     let width = inner.width.saturating_sub(12) as usize;
     let mut lines = vec![];
-    if let Some((text, ok)) = update_line(view.home, utc) {
+    if let Some((text, ok)) = view.status.update.clone() {
         lines.push(Line::from(vec![
             Span::styled(fit("update", 8), Style::default().add_modifier(BOLD)),
             Span::styled(fit(&text, width), if ok { Style::default() } else { red() }),
         ]));
     }
     for track in ["writer", "voice"] {
-        let (mut text, ok) = worker_line(view.home, track, utc);
+        let (mut text, ok) = view.status.worker(track).clone();
         let running: Vec<String> = studio
             .jobs
             .summary(view.now)
@@ -1529,50 +1483,6 @@ fn draw_keys(frame: &mut Frame, area: Rect) {
     frame.render_widget(Paragraph::new(hot_line(area, spans)), area);
 }
 
-/// The live station (make station): "on master a71ee43 since 14:33 · building 5d1c2e0…",
-/// "error: build failed …". None when the station supervisor is not running.
-pub fn update_line(home: &Path, now: DateTime<Utc>) -> Option<(String, bool)> {
-    let bytes = std::fs::read(home.join("status/station.status.json")).ok()?;
-    let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    let state = v["state"].as_str().unwrap_or("?");
-    if state == "stopped" {
-        return None;
-    }
-    let message = v["message"].as_str().unwrap_or("");
-    let since = std::fs::read(home.join("state/station.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .map(|s| {
-            let commit: String = s["last_commit"]
-                .as_str()
-                .unwrap_or("")
-                .chars()
-                .take(7)
-                .collect();
-            let at = s["last_start"]
-                .as_str()
-                .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-                .map(timefmt::hm)
-                .unwrap_or_default();
-            format!("master {commit} since {at} · ")
-        })
-        .unwrap_or_default();
-    let age = v["updated_at"]
-        .as_str()
-        .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-        .map(|t| (now - t.with_timezone(&Utc)).num_seconds())
-        .unwrap_or(0);
-    let stale = if age > 300 {
-        " (station not answering)"
-    } else {
-        ""
-    };
-    Some((
-        format!("{since}{state} · {message}{stale}"),
-        state != "error" && stale.is_empty(),
-    ))
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1582,6 +1492,7 @@ pub(crate) mod tests {
     use crate::studio::Studio;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use std::path::Path;
 
     pub(crate) fn render(
         station: &mut Station,
@@ -1590,6 +1501,7 @@ pub(crate) mod tests {
         w: u16,
         h: u16,
     ) -> String {
+        let status = Status::read(home, Utc::now());
         let form = Form::new(vec![]);
         let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
         terminal
@@ -1598,7 +1510,7 @@ pub(crate) mod tests {
                     form: &form,
                     now: Instant::now(),
                     local: Local::now(),
-                    home,
+                    status: &status,
                 };
                 if w >= WIDE_FROM {
                     draw_wide(f, station, studio, &view);

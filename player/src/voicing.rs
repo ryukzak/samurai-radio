@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, Utc};
 
 use crate::jingles::{Jingle, Origin};
-use crate::studio::VoiceWorker;
+use crate::status::VoiceWorker;
 use crate::timefmt::clock;
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];

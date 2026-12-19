@@ -305,7 +305,7 @@ pub fn placeholders(dirs: &Dirs, started: DateTime<Utc>, now: DateTime<Utc>) -> 
         let worker = dirs
             .scripts
             .parent()
-            .and_then(|h| crate::studio::VoiceWorker::read(h, now));
+            .and_then(|h| crate::status::VoiceWorker::read(h, now));
         match worker {
             Some(w) if w.current.as_deref() == Some(id) => rows.push(format!(
                 "merge news: 🎙 voicing now {} s · {title}",

@@ -29,6 +29,7 @@ pub mod settings;
 pub mod settings_view;
 pub mod state;
 pub mod station;
+pub mod status;
 pub mod studio;
 pub mod studio_view;
 pub mod style;

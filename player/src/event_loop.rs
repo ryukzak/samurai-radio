@@ -154,7 +154,8 @@ pub fn run(
                 save(&ui.station, deck, state_path);
                 last_save = Instant::now();
             }
-            terminal.draw(|f| ui.draw(f, &home))?;
+            ui.sense(&home);
+            terminal.draw(|f| ui.draw(f))?;
             let wait = if ui.station.busy(now) || ui.studio.jobs.any_running() {
                 RAMP_TICK
             } else if ui.station.jingle_now().is_some() {
