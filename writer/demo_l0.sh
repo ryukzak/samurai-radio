@@ -7,7 +7,7 @@
 #   2. backend = "template" with RADIO_WRITER_CLAUDE=/bin/false: templates labelled with the
 #      reason, and a logging stub proves nothing calls out; polish refuses (exit 4);
 #   3. the old `use_claude = false`: the same templates, its old reason;
-#   4. backend = "local" (a stub until L1): alone = the template with its reason; with
+#   4. backend = "local" with a missing model file: alone = the template with its reason; with
 #      fallback = ["claude"] = words by claude;
 #   5. a failing claude (/bin/false) with the default config: the template, reason as today;
 #   6. the self-documented [writer.llm] section and its descriptor keys (settings --schema).
@@ -72,11 +72,11 @@ cfg "[writer]" "languages = \"\"" "use_claude = false"
 RADIO_WRITER_CLAUDE=$STUB intro
 
 echo
-echo "== 4. backend = \"local\" (a stub until L1)"
-cfg "[writer]" "languages = \"\"" "" "[writer.llm]" "backend = \"local\""
+echo "== 4. backend = \"local\" without its model (L1: make demo-l1 runs the model)"
+cfg "[writer]" "languages = \"\"" "" "[writer.llm]" "backend = \"local\"" "model = \"$T/none.gguf\""
 echo "-- alone: the template, with the local backend's reason"
 RADIO_WRITER_CLAUDE=$STUB intro
-cfg "[writer]" "languages = \"\"" "" "[writer.llm]" "backend = \"local\"" "fallback = [\"claude\"]"
+cfg "[writer]" "languages = \"\"" "" "[writer.llm]" "backend = \"local\"" "model = \"$T/none.gguf\"" "fallback = [\"claude\"]"
 echo "-- with fallback = [\"claude\"]: claude writes the words"
 RADIO_WRITER_CLAUDE=$STUB intro
 
