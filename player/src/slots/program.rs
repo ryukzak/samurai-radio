@@ -1126,8 +1126,55 @@ impl DayFile {
             }
         }
         self.program = Some(p.clone());
+        self.reconcile_program(utc);
         self.sort_blocks();
         self.sort();
+    }
+
+    /// After a switch (P6.2): the old program's slots that stay (aired,
+    /// skipped, or ready for the user to air) are no longer the day's
+    /// program's, so `program` is cleared and a daypart the new program
+    /// lacks too. An open old slot at the minute and kind of a new one
+    /// is superseded by it.
+    fn reconcile_program(&mut self, utc: DateTime<Utc>) {
+        let Some(p) = self.program.as_ref() else {
+            return;
+        };
+        let name = p.name.clone();
+        let parts: Vec<String> = p.dayparts.iter().map(|d| d.name.clone()).collect();
+        let new: Vec<(DateTime<Utc>, String, Option<String>)> = self
+            .slots
+            .iter()
+            .filter(|s| s.program.as_deref() == Some(name.as_str()))
+            .map(|s| (floor_minute(s.at), s.kind.clone(), s.routine.clone()))
+            .collect();
+        for s in self.slots.iter_mut() {
+            let Some(old) = s.program.clone().filter(|n| *n != name) else {
+                continue;
+            };
+            let twin = new
+                .iter()
+                .any(|(at, k, r)| *at == floor_minute(s.at) && *k == s.kind && *r == s.routine);
+            if twin && !s.state.closed() {
+                s.state = SlotState::Skipped;
+                s.reason = Some(Reason::Superseded);
+                s.note = Some(format!("{name} started"));
+            }
+            if s.note.is_none() {
+                s.note = Some(format!("from {old}"));
+            }
+            s.program = None;
+            if s.daypart.as_ref().is_some_and(|d| !parts.contains(d)) {
+                s.daypart = None;
+            }
+            s.updated_at = Some(utc);
+        }
+        for b in self.blocks.iter_mut() {
+            if b.daypart.as_ref().is_some_and(|d| !parts.contains(d)) {
+                b.daypart = None;
+                b.updated_at = Some(utc);
+            }
+        }
     }
 
     /// Stops the program on air (P6.2): `stopped_at`; its future clock
@@ -1142,10 +1189,12 @@ impl DayFile {
         p.stopped_at = Some(utc);
         let name = p.name.clone();
         self.slots.retain_mut(|s| {
+            // Future slots, and open ones not written yet (an empty
+            // sign-on of this very minute must not air after a stop).
             let ours = s.origin == Origin::Clock
                 && s.program.as_deref() == Some(name.as_str())
-                && s.at > utc
-                && !s.state.closed();
+                && !s.state.closed()
+                && (s.at > utc || matches!(s.state, SlotState::Empty | SlotState::Planned));
             if !ours {
                 return true;
             }

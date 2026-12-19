@@ -9,6 +9,7 @@
 set -eu
 H=$(sh demo/programs-home.sh 70 60)
 export RADIO_HOME="$H"
+# shellcheck source=/dev/null
 . "$H/meeting.env"
 FW=./target/release/examples/fake_slot_writer
 at() { date -r "$1" +%H:%M:%S; }

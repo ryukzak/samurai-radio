@@ -244,6 +244,46 @@ impl Rig {
     }
 }
 
+/// The day file on disk passes the contract: contracts/validate.py when
+/// python3 + jsonschema are there, and its cross-field rules in Rust
+/// (every slot's program is the day's, dayparts and blocks exist).
+fn valid(r: &Rig) {
+    let d = r.on_disk();
+    let prog = d.program.as_ref();
+    let parts: Vec<&str> = prog
+        .map(|p| p.dayparts.iter().map(|d| d.name.as_str()).collect())
+        .unwrap_or_default();
+    for s in &d.slots {
+        if let Some(n) = &s.program {
+            assert_eq!(Some(n), prog.map(|p| &p.name), "slot {}", s.id);
+        }
+        if let Some(dp) = &s.daypart {
+            assert!(parts.contains(&dp.as_str()), "slot {} daypart {dp}", s.id);
+        }
+        if let Some(b) = &s.block_id {
+            assert!(d.block(b).is_some(), "slot {} block {b}", s.id);
+        }
+    }
+    for b in &d.blocks {
+        if let Some(dp) = &b.daypart {
+            assert!(parts.contains(&dp.as_str()), "block {} daypart {dp}", b.id);
+        }
+    }
+    let path = &r.s.slots.as_ref().unwrap().path;
+    let validate = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../contracts/validate.py");
+    if let Ok(out) = std::process::Command::new("python3")
+        .arg(&validate)
+        .arg(path.parent().unwrap())
+        .output()
+    {
+        let text = String::from_utf8_lossy(&out.stdout).to_string()
+            + &String::from_utf8_lossy(&out.stderr);
+        if !text.contains("No module named") {
+            assert!(out.status.success(), "{text}");
+        }
+    }
+}
+
 fn meeting_silence_in(mode: AirMode) {
     let mut r = rig(
         &format!("silence-{mode:?}"),
@@ -488,16 +528,31 @@ fn start_switch_stop_and_auto_start() {
     let d = r.on_disk();
     assert_eq!(d.program.as_ref().unwrap().name, "2h focus");
     assert!(d.get("20261218-1407-routine-sign_on").is_some());
+    valid(&r);
+    // Switch within the sign-on's minute window: the old, still empty
+    // sign-on goes; nothing left names the old program.
+    let out = r.s.start_program("4h half day", t(14, 8));
+    r.take(&out, t(14, 8));
+    let d = r.on_disk();
+    let old = d.get("20261218-1407-routine-sign_on");
+    assert!(old.is_none_or(|s| s.state.closed()), "{old:?}");
+    assert!(d.slots.iter().all(|s| s.program.as_deref() != Some("2h focus")));
+    valid(&r);
+    let out = r.s.start_program("2h focus", t(14, 20));
+    r.take(&out, t(14, 20));
+    valid(&r);
     let out = r.s.start_program("4h half day", t(14, 20));
     r.take(&out, t(14, 20));
     let d = r.on_disk();
     assert_eq!(d.program.as_ref().unwrap().name, "4h half day");
     assert!(d.get("20261218-1607-routine-sign_off").is_none());
+    valid(&r);
     let out = r.s.stop_program(t(14, 30));
     r.take(&out, t(14, 30));
     assert!(r.when("program_stop").is_some());
     let d = r.on_disk();
     assert!(d.program.as_ref().unwrap().stopped_at.is_some());
+    valid(&r);
     assert!(
         d.get("20261218-1500-routine-time_check")
             .unwrap()
