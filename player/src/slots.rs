@@ -277,6 +277,19 @@ pub struct Slot {
     /// Talk length for the talk cap (an estimate until voiced).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seconds: Option<f64>,
+    /// Who reads it (cast): a speaker id, the lead of a duet. Set by the
+    /// writer's assignment pass; the player sets it on a swap (`H`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
+    /// A duet's second speaker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cohost: Option<String>,
+    /// The user chose the speaker (`H`): the writer never changes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_pinned: Option<bool>,
+    /// Its script ends by passing the microphone to this later slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff_to: Option<String>,
     #[serde(
         default,
         with = "utc_secs::opt",
@@ -333,6 +346,10 @@ impl Slot {
             daypart: None,
             block_id: None,
             seconds: None,
+            speaker: None,
+            cohost: None,
+            speaker_pinned: None,
+            handoff_to: None,
             updated_at: None,
             aired_at: None,
             extra: Extra::new(),
@@ -506,6 +523,8 @@ pub struct Desk {
     pub programs: program::Catalog,
     /// config.toml, where the picker's S writes `auto` (None: nowhere).
     pub config_path: Option<PathBuf>,
+    /// The station's cast (`[station]`, else the default): names on screen.
+    pub cast: crate::cast::Cast,
 }
 
 impl Desk {
@@ -521,6 +540,7 @@ impl Desk {
             error: None,
             programs: program::Catalog::builtin(),
             config_path: None,
+            cast: crate::cast::Cast::builtin(),
         }
     }
 
@@ -530,6 +550,7 @@ impl Desk {
         let config = ClockConfig::load(&path);
         let mut desk = Self::new(crate::home::radio_home().join("state"), config);
         desk.programs = program::Catalog::load(&path);
+        desk.cast = crate::cast::Cast::load(&path);
         desk.config_path = Some(path);
         desk
     }
@@ -794,6 +815,81 @@ impl Desk {
         })
     }
 
+    /// H: the next cast member reads this slot (a duet: lead and cohost
+    /// swap), pinned (docs/cast-design.md 9.3). Refused for an aired,
+    /// skipped or missed slot.
+    pub fn swap_speaker(&mut self, id: &str, utc: DateTime<Utc>) -> Result<Swap, String> {
+        let cast = self.cast.clone();
+        let mut out: Result<Swap, String> = Err(format!("{id}: gone"));
+        self.edit(|d| {
+            let Some(s) = d.get(id) else { return false };
+            match s.state {
+                SlotState::Aired => {
+                    out = Err(format!("{id} already aired: its speaker stays"));
+                    return false;
+                }
+                SlotState::Skipped | SlotState::Missed => {
+                    out = Err(format!("{id} is {}: nobody reads it", s.state.word()));
+                    return false;
+                }
+                _ => {}
+            }
+            let from = s.speaker.clone();
+            let (to, cohost) = match (&s.speaker, &s.cohost) {
+                (Some(lead), Some(co)) => (co.clone(), Some(lead.clone())),
+                (Some(lead), None) => match cast.next_after(lead) {
+                    Some(n) => (n.to_string(), None),
+                    None => {
+                        out = Err("the cast is empty".into());
+                        return false;
+                    }
+                },
+                // No speaker yet: the writer's default is the lead, so
+                // the swap gives it to the one after the lead.
+                (None, _) => match cast.lead().and_then(|l| cast.next_after(l)) {
+                    Some(n) => (n.to_string(), s.cohost.clone()),
+                    None => {
+                        out = Err("the cast is empty".into());
+                        return false;
+                    }
+                },
+            };
+            if cohost.as_deref() == Some(to.as_str()) || (from.as_deref() == Some(to.as_str())) {
+                out = Err("only one speaker in the cast: nobody to swap with".into());
+                return false;
+            }
+            let written = s.script_id.is_some()
+                && matches!(
+                    s.state,
+                    SlotState::Writing | SlotState::Voicing | SlotState::Ready
+                );
+            // The neighbours whose texts name the old speaker: the slot
+            // that hands off to this one, and the one this hands off to.
+            let mut neighbours = vec![];
+            for x in &d.slots {
+                let linked = x.handoff_to.as_deref() == Some(id)
+                    || s.handoff_to.as_deref() == Some(x.id.as_str());
+                if linked && x.id != id && x.script_id.is_some() && !x.state.closed() {
+                    neighbours.push(x.id.clone());
+                }
+            }
+            let s = d.get_mut(id).expect("found above");
+            s.speaker = Some(to.clone());
+            s.cohost = cohost.clone();
+            s.speaker_pinned = Some(true);
+            s.updated_at = Some(utc);
+            out = Ok(Swap {
+                from,
+                to,
+                cohost,
+                regenerate: written,
+                neighbours,
+            });
+            true
+        });
+        out
+    }
+
     /// e: the user edits the slot's text: it is theirs now.
     pub fn lock(&mut self, id: &str, utc: DateTime<Utc>) -> bool {
         self.edit(|d| {
@@ -911,10 +1007,49 @@ impl Desk {
         Ok(format!("{name} starts by itself at {start} ({days})"))
     }
 
+    /// H in the picker: program `name`'s hosts mode moves on (one ->
+    /// alternate -> by_daypart), saved in config.toml (a preset is copied
+    /// into a new `[[program]]`). It applies from the next start.
+    pub fn cycle_hosts(&mut self, name: &str) -> Result<String, String> {
+        let p = self
+            .programs
+            .find(name)
+            .cloned()
+            .ok_or_else(|| format!("no program called {name}"))?;
+        let to = program::next_hosts(p.hosts(), !p.dayparts().is_empty());
+        let path = self
+            .config_path
+            .clone()
+            .ok_or_else(|| "no config.toml".to_string())?;
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let preset = p.builtin.then(|| p.preset.clone()).flatten();
+        let new =
+            program::set_hosts(&text, name, preset.as_deref(), to).map_err(|e| format!("{e:#}"))?;
+        crate::config::write_file(&path, new.as_bytes()).map_err(|e| format!("{e:#}"))?;
+        self.programs = program::Catalog::load(&path);
+        let host = p.cfg.part.host.as_deref();
+        Ok(format!(
+            "{name}: hosts = {to} ({}); from its next start",
+            self.cast.hosts_text(to, host)
+        ))
+    }
+
     /// The meeting a user key acts on (see [`DayFile::meeting_for`]).
     pub fn meeting_for(&self, near: Option<&str>, utc: DateTime<Utc>) -> Option<&program::Block> {
         self.day.as_ref()?.meeting_for(near, utc)
     }
+}
+
+/// What an `H` swap did (see [`Desk::swap_speaker`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Swap {
+    pub from: Option<String>,
+    pub to: String,
+    pub cohost: Option<String>,
+    /// The slot has a script: the writer writes it again as `to`.
+    pub regenerate: bool,
+    /// Hand-off neighbours with a script that names the old speaker.
+    pub neighbours: Vec<String>,
 }
 
 /// The next slot that may still air: the first open one whose deadline

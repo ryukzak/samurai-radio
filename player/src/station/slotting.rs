@@ -80,6 +80,15 @@ impl Station {
         self.slots.is_some()
     }
 
+    /// The station's cast (the default one off the program clock).
+    pub fn cast(&self) -> &crate::cast::Cast {
+        static DEFAULT: std::sync::OnceLock<crate::cast::Cast> = std::sync::OnceLock::new();
+        match &self.slots {
+            Some(d) => &d.cast,
+            None => DEFAULT.get_or_init(crate::cast::Cast::builtin),
+        }
+    }
+
     /// When the episode on now ends, if it plays and its length is known.
     /// None when no track end will come by itself: paused, between
     /// tracks, ENDED (the end of the playlist or a single file), failed,

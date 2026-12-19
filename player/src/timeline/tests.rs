@@ -92,6 +92,8 @@ fn jingle(key: &str, kind: &str, title: &str, text: &str) -> Jingle {
         script: None,
         segment_json: None,
         ready: None,
+        speakers: vec![],
+        lines: vec![],
     }
 }
 

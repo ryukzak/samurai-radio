@@ -188,6 +188,8 @@ mod tests {
             script: Some(PathBuf::from(format!("{id}.script.json"))),
             segment_json: None,
             ready: None,
+            speakers: vec![],
+            lines: vec![],
         }
     }
 

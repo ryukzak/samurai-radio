@@ -49,6 +49,28 @@ pub struct Segment {
     /// When the voice rendered it (optional, RFC 3339).
     #[serde(default)]
     pub voiced_at: Option<String>,
+    /// Who reads it (cast): a speaker id, the lead of a duet.
+    #[serde(default)]
+    pub speaker: Option<String>,
+    /// The voice reference it was rendered with.
+    #[serde(default)]
+    pub voice: Option<String>,
+    /// A duet: 2 to 4 lines, with where each is in the audio.
+    #[serde(default)]
+    pub lines: Vec<SpeakerLine>,
+}
+
+/// One line of a two-voice jingle (segment v1 `$defs/line`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SpeakerLine {
+    pub speaker: String,
+    pub text: String,
+    #[serde(default)]
+    pub voice: Option<String>,
+    #[serde(default)]
+    pub start_seconds: Option<f64>,
+    #[serde(default)]
+    pub end_seconds: Option<f64>,
 }
 
 impl Segment {
@@ -65,6 +87,32 @@ impl Segment {
             v["event"] = e.clone();
         }
         crate::kind::KindInfo::from_json(&v)
+    }
+
+    /// Who is speaking `position` seconds in: the line whose times hold
+    /// it (between two lines: the one before), else the lead.
+    pub fn speaker_at(&self, position: f64) -> Option<&str> {
+        let mut now = None;
+        for l in &self.lines {
+            match l.start_seconds {
+                Some(s) if s <= position => now = Some(l.speaker.as_str()),
+                Some(_) => break,
+                None => {}
+            }
+        }
+        now.or(self.lines.first().map(|l| l.speaker.as_str()))
+            .or(self.speaker.as_deref())
+    }
+
+    /// Everyone who speaks in it, lead first.
+    pub fn speakers(&self) -> Vec<&str> {
+        let mut v: Vec<&str> = self.speaker.as_deref().into_iter().collect();
+        for l in &self.lines {
+            if !v.contains(&l.speaker.as_str()) {
+                v.push(&l.speaker);
+            }
+        }
+        v
     }
 
     /// True for `"effect": "am_1930s"`: dry speech the player treats live.

@@ -183,6 +183,9 @@ pub(crate) fn put_on_air(
         event: None,
         created_at: None,
         voiced_at: None,
+        speaker: None,
+        voice: None,
+        lines: vec![],
     };
     station.air = Air::Airing {
         item: OnAir {
