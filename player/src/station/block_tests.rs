@@ -270,7 +270,8 @@ fn valid(r: &Rig) {
         }
     }
     let path = &r.s.slots.as_ref().unwrap().path;
-    let validate = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../contracts/validate.py");
+    let validate =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../contracts/validate.py");
     if let Ok(out) = std::process::Command::new("python3")
         .arg(&validate)
         .arg(path.parent().unwrap())
@@ -536,7 +537,11 @@ fn start_switch_stop_and_auto_start() {
     let d = r.on_disk();
     let old = d.get("20261218-1407-routine-sign_on");
     assert!(old.is_none_or(|s| s.state.closed()), "{old:?}");
-    assert!(d.slots.iter().all(|s| s.program.as_deref() != Some("2h focus")));
+    assert!(
+        d.slots
+            .iter()
+            .all(|s| s.program.as_deref() != Some("2h focus"))
+    );
     valid(&r);
     let out = r.s.start_program("2h focus", t(14, 20));
     r.take(&out, t(14, 20));
@@ -574,4 +579,103 @@ fn start_switch_stop_and_auto_start() {
     );
     assert!(d.get("20261218-0900-routine-sign_on").is_some());
     std::fs::remove_dir_all(&r.dir).unwrap();
+}
+
+/// Two meetings in one silence (P6.6 step 5): the Sprint review
+/// 14:30-14:50 and a second one from `from` to `to`, joined (a gap under
+/// meeting_join_gap_minutes) or overlapping. The first welcome back and
+/// the second reminder are ready (as if the writer had not seen the
+/// join): they are skipped, the music stays paused through the gap, and
+/// one welcome back at the second's end brings it back.
+fn joined_meetings(name: &str, from: DateTime<Utc>, to: DateTime<Utc>) {
+    let hm = |t: DateTime<Utc>| t.with_timezone(&Local).format("%H%M").to_string();
+    let second = format!("20261218-{}-meeting-d351gn", hm(from));
+    let before2 = format!(
+        "20261218-{}-reminder-d351gn",
+        hm(from - chrono::TimeDelta::minutes(5))
+    );
+    let after2 = format!("20261218-{}-reminder-d351gn-after", hm(to));
+    let (b2, a2, sec) = (before2.clone(), after2.clone(), second.clone());
+    let mut r = rig(name, AirMode::Auto, self::t(14, 24), move |d| {
+        focus_with_meeting(d);
+        let mut m = meeting(&sec, from, to);
+        m.title = Some("Design sync".into());
+        m.event_uid = Some("fixture-design-sync".into());
+        d.blocks.push(m);
+        let mut before = ready_slot(
+            &b2,
+            from - chrono::TimeDelta::minutes(5),
+            "routine",
+            Hardness::Hard,
+            Origin::Reminder,
+        );
+        before.routine = Some("meeting_before".into());
+        before.block_id = Some(sec.clone());
+        before.event_uid = Some("fixture-design-sync".into());
+        let mut after = ready_slot(&a2, to, "routine", Hardness::Hard, Origin::Reminder);
+        after.routine = Some("meeting_after".into());
+        after.block_id = Some(sec.clone());
+        after.event_uid = Some("fixture-design-sync".into());
+        d.slots.extend([before, after]);
+        d.sort();
+        d.sort_blocks();
+    });
+    r.run(ts(14, 29, 50), ts(14, 30, 5));
+    assert!(r.s.app.paused, "the first meeting paused the music");
+    let end = to + chrono::TimeDelta::seconds(30);
+    for m in 31..49 {
+        r.tick(t(14, m));
+    }
+    r.run(t(14, 49), end);
+    let joined = r.when("meeting_joined").expect("the meetings join");
+    assert_eq!(joined, "14:50:00");
+    let to_s = hms(to);
+    let resume = r.when("mpv pause false").expect("the music comes back");
+    assert!(resume > to_s, "only after the second meeting: {resume}");
+    let loud: Vec<&(String, f64)> = r
+        .volumes
+        .iter()
+        .filter(|(t, v)| *v > 0. && t.as_str() > "14:30:00" && *t < to_s)
+        .collect();
+    assert!(loud.is_empty(), "no music between the meetings: {loud:?}");
+    let aired: Vec<String> = r
+        .log
+        .iter()
+        .filter(|(t, w)| w.starts_with("on_air") && t.as_str() > "14:30:00")
+        .map(|(t, w)| format!("{t} {w}"))
+        .collect();
+    println!("  aired after 14:30: {aired:?}");
+    assert!(
+        aired[0].ends_with(&after2),
+        "one welcome back first: {aired:?}"
+    );
+    assert!(aired[0].as_str() >= to_s.as_str());
+    for (id, why) in [
+        (AFTER, "first welcome back"),
+        (before2.as_str(), "second reminder"),
+    ] {
+        let s = r.slot(id);
+        assert_eq!(
+            (s.state, s.reason),
+            (SlotState::Skipped, Some(Reason::Meeting)),
+            "{why}"
+        );
+    }
+    assert_eq!(r.slot(&after2).state, SlotState::Aired);
+    assert_eq!(r.slot(MERGE).state, SlotState::Aired, "after the music");
+    assert_eq!(r.block(MEETING).state, BlockState::Done);
+    assert_eq!(r.block(&second).state, BlockState::Done);
+    assert!(r.s.silence().is_none());
+    valid(&r);
+    std::fs::remove_dir_all(&r.dir).unwrap();
+}
+
+#[test]
+fn joined_meetings_share_one_silence() {
+    joined_meetings("joined", t(14, 55), t(15, 10));
+}
+
+#[test]
+fn overlapping_meetings_share_one_silence() {
+    joined_meetings("overlap", t(14, 45), t(15, 5));
 }

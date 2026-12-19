@@ -539,6 +539,11 @@ impl Program {
         self.cfg.meeting_fade_seconds.unwrap_or(6)
     }
 
+    /// Meetings closer than this share one silence (P6.6 step 5).
+    pub fn meeting_join_gap_minutes(&self) -> u32 {
+        self.cfg.meeting_join_gap_minutes.unwrap_or(10)
+    }
+
     pub fn after_end(&self) -> &str {
         self.cfg.after_end.as_deref().unwrap_or("music")
     }

@@ -99,6 +99,50 @@ pub fn soft_hold<'a>(s: &Slot, blocks: &'a [Block]) -> Option<&'a Block> {
         .find(|b| (b.silence() || b.kind == BlockKind::Quiet) && program::holds(b, s))
 }
 
+/// The meeting that joins `b`'s silence when `b` ends (P6.6 step 5): a
+/// live silence block, not over, that starts before `b`'s end plus the
+/// join gap (overlapping ones too); the earliest.
+fn joined<'a>(
+    day: &'a DayFile,
+    b: &Block,
+    gap: TimeDelta,
+    utc: DateTime<Utc>,
+) -> Option<&'a Block> {
+    day.blocks
+        .iter()
+        .filter(|n| {
+            n.id != b.id
+                && n.silence()
+                && n.state != BlockState::Done
+                && n.starts_at < b.ends_at + gap
+                && n.ends_at > utc
+        })
+        .min_by_key(|n| (n.starts_at, n.id.clone()))
+}
+
+/// The first meeting's welcome back and the next one's reminder do not
+/// air when the meetings join (the writer skips them too; this covers a
+/// join it did not see, e.g. a meeting extended into the next).
+fn skip_joined(desk: &mut Desk, first: &str, next: &str, utc: DateTime<Utc>) {
+    desk.edit(|d| {
+        let mut changed = false;
+        for s in d.slots.iter_mut() {
+            let id = s.block_id.as_deref();
+            let r = s.routine.as_deref();
+            let after = id == Some(first) && r == Some("meeting_after");
+            let before = id == Some(next) && r == Some("meeting_before");
+            if (after || before) && !s.state.closed() && !s.locked {
+                s.state = SlotState::Skipped;
+                s.reason = Some(Reason::Meeting);
+                s.note = Some("meetings joined: one silence".into());
+                s.updated_at = Some(utc);
+                changed = true;
+            }
+        }
+        changed
+    });
+}
+
 impl Station {
     /// The music goes away for a meeting (P7.1).
     fn silence_on(
@@ -214,6 +258,11 @@ impl Station {
             .running(utc)
             .map(|p| p.meeting_fade_seconds())
             .unwrap_or(6);
+        let gap = TimeDelta::minutes(i64::from(
+            desk.running(utc)
+                .map(|p| p.meeting_join_gap_minutes())
+                .unwrap_or(10),
+        ));
         let mut states: Vec<(String, BlockState)> = vec![];
         let mine = self.silence.as_ref().map(|s| s.block.clone());
         for b in day.blocks.iter().filter(|b| b.live()) {
@@ -275,7 +324,35 @@ impl Station {
                         s.ends_at = b.ends_at;
                         s.title = b.name();
                     }
-                    if sil.welcome.is_none() && utc >= b.ends_at {
+                    let next = (sil.welcome.is_none() && utc >= b.ends_at && !b.locked)
+                        .then(|| joined(&day, b, gap, utc))
+                        .flatten();
+                    if let Some(n) = next {
+                        // Joined meetings (P6.6 step 5): one silence over
+                        // both; no welcome back between, no second reminder.
+                        states.push((b.id.clone(), BlockState::Done));
+                        if n.state != BlockState::Active {
+                            states.push((n.id.clone(), BlockState::Active));
+                        }
+                        skip_joined(desk, &b.id, &n.id, utc);
+                        if let Some(s) = self.silence.as_mut() {
+                            s.block = n.id.clone();
+                            s.title = n.name();
+                            s.starts_at = n.starts_at;
+                            s.ends_at = n.ends_at;
+                        }
+                        let text = format!(
+                            "meeting {} over; {} joins: silent until {}",
+                            b.name(),
+                            n.name(),
+                            program::hm(n.ends_at)
+                        );
+                        self.log(
+                            out,
+                            text,
+                            json!({"event": "meeting_joined", "block": b.id, "next": n.id, "until": crate::slots::utc_secs::text(&n.ends_at)}),
+                        );
+                    } else if sil.welcome.is_none() && utc >= b.ends_at {
                         if let Some(s) = self.silence.as_mut() {
                             s.welcome = Some(utc);
                         }
