@@ -8,8 +8,8 @@ set -eu
 H=$(sh demo/slots-home.sh auto)
 export RADIO_HOME="$H"
 FW=./target/release/examples/fake_slot_writer
-echo "== RADIO_HOME=$H; [schedule] in config.toml:"
-sed -n '/^\[\[schedule.clock\]\]/,$p' "$H/config.toml" | grep -E '^(at|kind|routine)' | paste - - - 2>/dev/null | sed 's/^/  /' || true
+echo "== RADIO_HOME=$H; the clock in config.toml [schedule] (every day, all day):"
+grep -E '^(at|kind|routine|window_minutes) =' "$H/config.toml" | tr '\n' ' ' | sed 's/at = /\n  at = /g'; echo
 echo "== 1. the writer fills the slots due in the next 5 min (radio-writer plan --ahead 5, stand-in)"
 FAKE_PLAN_SLEEP=0.2 $FW plan --ahead 5 --json-progress | sed 's/^/  /'
 echo "== 2. the voice voices their scripts (stand-in radio-voice render)"

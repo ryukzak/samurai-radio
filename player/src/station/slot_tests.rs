@@ -411,3 +411,77 @@ fn air_now_in_the_studio_logs_a_user_slot() {
     assert_eq!(user[0].segment_id.as_deref(), Some("fx-003-station-id"));
     std::fs::remove_dir_all(r.dir).unwrap();
 }
+
+#[test]
+fn a_row_taken_off_or_moved_in_the_studio_changes_its_slot() {
+    let mut r = rig("studio-rows", AirMode::Manual, |_| {});
+    r.tick(t(14, 12));
+    let now = t(14, 12);
+    // t in the studio: "in 10 min" and "in 20 min" rows become user slots.
+    let a =
+        r.s.schedule
+            .add(
+                "lib:fx-003-station-id",
+                "station id",
+                "station_id",
+                When::At {
+                    at: now + chrono::TimeDelta::minutes(10),
+                },
+                "in 10 min",
+                now,
+            )
+            .n;
+    let b =
+        r.s.schedule
+            .add(
+                "lib:fx-003-station-id",
+                "station id",
+                "station_id",
+                When::At {
+                    at: now + chrono::TimeDelta::minutes(20),
+                },
+                "in 20 min",
+                now,
+            )
+            .n;
+    r.tick(now);
+    let users = |r: &Rig| -> Vec<crate::slots::Slot> {
+        r.s.slots
+            .as_ref()
+            .unwrap()
+            .slots()
+            .iter()
+            .filter(|s| s.origin == Origin::User)
+            .cloned()
+            .collect()
+    };
+    assert_eq!(users(&r).len(), 2);
+    assert!(
+        users(&r)
+            .iter()
+            .all(|s| s.hardness == Hardness::Hard && s.state == SlotState::Ready && s.locked)
+    );
+    // ] moves the first row 5 min later: its slot follows.
+    r.s.schedule.set_when(
+        a,
+        When::At {
+            at: now + chrono::TimeDelta::minutes(15),
+        },
+        "at 14:27",
+    );
+    r.tick(now);
+    assert!(
+        users(&r).iter().any(|s| s.at == t(14, 27)),
+        "{:?}",
+        users(&r)
+    );
+    // x takes the second row off: its slot goes.
+    r.s.schedule.remove(b);
+    r.tick(now);
+    assert_eq!(users(&r).len(), 1);
+    // The first still airs at 14:27 (a user slot airs in MANUAL too).
+    assert!(r.until_on_air(t(14, 27)));
+    r.jingle_ends();
+    assert_eq!(users(&r)[0].state, SlotState::Aired);
+    std::fs::remove_dir_all(r.dir).unwrap();
+}

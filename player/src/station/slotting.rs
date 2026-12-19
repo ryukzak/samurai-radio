@@ -258,8 +258,28 @@ impl Station {
             }
             let entry = self.schedule.entries.iter().find(|e| e.n == n).cloned();
             let Some(entry) = entry else {
-                // Aired (or dropped by the airing machine): forget the link.
+                // Not on air and not aired (that drops the link): the user
+                // took the row off in the studio (x), or its jingle is gone.
+                // A user's own slot goes; another is skipped.
                 desk.links.remove(&n);
+                desk.edit(|d| {
+                    let Some(i) = d.slots.iter().position(|s| s.id == id) else {
+                        return false;
+                    };
+                    if d.slots[i].state.closed() {
+                        return false;
+                    }
+                    if matches!(d.slots[i].origin, Origin::User | Origin::Migrated) {
+                        d.slots.remove(i);
+                    } else {
+                        let s = &mut d.slots[i];
+                        s.state = SlotState::Skipped;
+                        s.reason = Some(Reason::User);
+                        s.note = Some("taken off in the studio".into());
+                        s.updated_at = Some(utc);
+                    }
+                    true
+                });
                 continue;
             };
             let slot = desk.slot(&id).cloned();
@@ -278,12 +298,10 @@ impl Station {
                     desk.links.remove(&n);
                 }
                 Some(s) => match entry.when {
-                    When::At { at } if s.hard() && at != s.at && s.origin != Origin::Merge => {
-                        self.schedule.set_when(
-                            n,
-                            When::At { at: s.at },
-                            &format!("slot {}", crate::timefmt::hm(s.at.with_timezone(&Local))),
-                        );
+                    // Moved in the studio ([ ] { } or a drag): the slot
+                    // follows its row (a slot moved with m is unarmed first).
+                    When::At { at } if s.hard() && at != s.at => {
+                        desk.set_at(&s.id, Some(at), 0, utc);
                     }
                     When::AfterTrack if s.anchor.is_none() && s.deadline() <= utc => {
                         self.schedule
