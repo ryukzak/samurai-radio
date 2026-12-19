@@ -51,6 +51,7 @@ pub mod reminder;
 pub mod retro;
 pub mod routine;
 pub mod score;
+pub mod script;
 pub mod settings;
 pub mod setup;
 pub mod sources;

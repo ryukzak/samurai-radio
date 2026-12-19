@@ -6,58 +6,12 @@ use crate::gitlog::{GitEvent, GitKind, Repo};
 use crate::lang::{self, DayPart, Lang, Pick};
 use crate::llm;
 use crate::speak;
-use crate::util::write_atomic;
 use crate::when::{self, Clock};
 use anyhow::Result;
-use chrono::{DateTime, Duration, Local, SecondsFormat, Timelike, Utc};
-use serde::Serialize;
+use chrono::{DateTime, Duration, Local, Timelike, Utc};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Source {
-    #[serde(rename = "type")]
-    pub kind: String,
-    pub title: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Script {
-    pub v: u32,
-    pub id: String,
-    pub kind: String,
-    pub priority: u32,
-    pub created_at: String,
-    pub expires_at: String,
-    pub target_seconds: f64,
-    pub text: String,
-    pub sources: Vec<Source>,
-    /// For kind `routine`: intro, closing, station_id, weather, time_check.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub routine: Option<String>,
-    /// For kind `retro`: the period it looks back on.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub covers: Option<Covers>,
-    /// T3c: air as soon as it is voiced, even in manual mode (the merge news after a restart).
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub air_asap: bool,
-    /// W1: who wrote the words, script v1's optional `origin` (`claude` | `template`), set by
-    /// [`label`] when the script is written.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub origin: Option<String>,
-    /// T3e: the headline the player rolls along the position line while the jingle airs
-    /// (at most [`crate::headline::MAX_CHARS`] characters; never read on air).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Covers {
-    pub from: String,
-    pub to: String,
-    pub label: String,
-}
 
 /// Kinds and priorities (contracts/README.md, "Jingle kinds").
 pub const KIND_ROUTINE: &str = "routine";
@@ -76,6 +30,12 @@ pub const DEFAULT_BREAKING_SCORE: u32 = 85;
 pub(crate) use crate::length::words_for;
 /// Where the words came from (script v1 `origin`).
 pub use crate::llm::Origin;
+pub(crate) use crate::script::ts;
+/// The script builder and writer live in [`crate::script`].
+pub use crate::script::{
+    Covers, Made, Script, Source, WORDS_NOTE, fresh_id, id_taken, label, words_note, write_fresh,
+    write_script,
+};
 
 /// The words of one [`Gen::text`] call: what to read, who wrote them, their headline, and why
 /// they are a template when they are one.
@@ -329,138 +289,6 @@ pub fn no_flash(text: String) -> String {
         return text;
     }
     speak::capital(rest)
-}
-
-pub(crate) fn ts(t: DateTime<Utc>) -> String {
-    t.to_rfc3339_opts(SecondsFormat::Secs, true)
-}
-
-pub fn write_script(dir: &Path, s: &Script) -> Result<PathBuf> {
-    let path = dir.join(format!("{}.script.json", s.id));
-    let mut json = serde_json::to_string_pretty(s)?;
-    json.push('\n');
-    write_atomic(&path, json.as_bytes())?;
-    Ok(path)
-}
-
-/// W1: the `sources[]` note that tells any reader where the words came from and, for a
-/// template, why (script v1 `origin` says only claude / template; the reason has no field): `{"type":"station","title":"words: claude"}` or
-/// `{"type":"station","title":"words: template (claude timed out after 90 s)"}`. It goes last,
-/// so the player's title (the first source) is unchanged.
-pub const WORDS_NOTE: &str = "words: ";
-
-pub fn words_note(origin: Origin, fallback_reason: Option<&str>) -> String {
-    match (origin, fallback_reason) {
-        (Origin::Template, Some(r)) => format!("{WORDS_NOTE}template ({r})"),
-        (o, _) => format!("{WORDS_NOTE}{}", o.as_str()),
-    }
-}
-
-/// Set `origin` and add (or replace) the words note of [`words_note`].
-pub fn label(s: &mut Script, origin: Origin, fallback_reason: Option<&str>) {
-    s.origin = Some(origin.as_str().into());
-    s.sources
-        .retain(|x| !(x.kind == "station" && x.title.starts_with(WORDS_NOTE)));
-    s.sources.push(Source {
-        kind: "station".into(),
-        title: words_note(origin, fallback_reason),
-    });
-}
-
-/// Whether a script id is taken: a script in `out_dir`, or a segment / aired file in the spool
-/// (`home`, and the `segments/` and `aired/` next to `out_dir`). The voice skips a script whose
-/// segment exists, so reusing an id would leave the old audio on air.
-pub fn id_taken(id: &str, out_dir: &Path, home: &Path) -> bool {
-    let mut places = vec![out_dir.join(format!("{id}.script.json"))];
-    let mut roots = vec![home.to_path_buf()];
-    if let Some(parent) = out_dir.parent() {
-        roots.push(parent.to_path_buf());
-    }
-    for r in roots {
-        places.push(r.join("segments").join(format!("{id}.segment.json")));
-        places.push(r.join("aired").join(format!("{id}.aired.json")));
-    }
-    places.iter().any(|p| p.exists())
-}
-
-/// W1: a fresh script id: `base` when it is free, else `base-<4 hex>` (from the clock and the
-/// process id; tried until free). Pressing "g" twice gives two files, never an overwrite.
-pub fn fresh_id(base: &str, out_dir: &Path, home: &Path) -> String {
-    if !id_taken(base, out_dir, home) {
-        return base.to_string();
-    }
-    use sha2::{Digest, Sha256};
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    for i in 0u32.. {
-        let mut h = Sha256::new();
-        h.update(format!("{base}\0{nanos}\0{}\0{i}", std::process::id()).as_bytes());
-        let hex: String = h
-            .finalize()
-            .iter()
-            .take(2)
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        let id = format!("{base}-{hex}");
-        if !id_taken(&id, out_dir, home) {
-            return id;
-        }
-    }
-    unreachable!()
-}
-
-/// One written script, for the human summary and the `done` JSON line.
-#[derive(Debug, Clone, Serialize)]
-pub struct Made {
-    pub path: PathBuf,
-    pub id: String,
-    pub kind: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub routine: Option<String>,
-    pub origin: &'static str,
-    pub fallback_reason: Option<String>,
-    pub words: usize,
-    pub seconds: f64,
-    pub target_seconds: f64,
-    /// T3e: the headline (script `title`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-}
-
-/// W1: write `s` under a fresh id ([`fresh_id`]) with its words note ([`label`]); never
-/// overwrites. Exits 2 instead when a cancel came in.
-pub fn write_fresh(
-    out_dir: &Path,
-    home: &Path,
-    mut s: Script,
-    origin: Origin,
-    fallback_reason: Option<String>,
-) -> Result<Made> {
-    crate::progress::check_cancel();
-    crate::progress::stage("write", &s.id);
-    std::fs::create_dir_all(out_dir)?;
-    s.id = fresh_id(&s.id, out_dir, home);
-    label(&mut s, origin, fallback_reason.as_deref());
-    let path = write_script(out_dir, &s)?;
-    let words = s.text.split_whitespace().count();
-    Ok(Made {
-        path,
-        id: s.id.clone(),
-        kind: s.kind.clone(),
-        routine: s.routine.clone(),
-        origin: origin.as_str(),
-        fallback_reason: if origin == Origin::Template {
-            fallback_reason
-        } else {
-            None
-        },
-        words,
-        seconds: crate::length::seconds_for(words),
-        target_seconds: s.target_seconds,
-        title: s.title.clone(),
-    })
 }
 
 pub fn intro(g: &Gen, now: DateTime<Utc>) -> (Script, Byline) {
