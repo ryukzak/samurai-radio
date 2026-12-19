@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod asap;
+pub mod clock;
 pub mod compact_view;
 pub mod config;
 pub mod deck;

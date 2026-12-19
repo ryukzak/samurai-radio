@@ -4,6 +4,7 @@
 //! mpv; tests draw it on a test buffer and inject keys and mouse events.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
@@ -12,7 +13,8 @@ use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 use crate::app::{Key, View};
-use crate::compact_view::draw;
+use crate::clock::{Clock, SystemClock};
+use crate::compact_view::draw_at;
 use crate::deck::{PreviewResult, spawn_preview};
 use crate::form::{Form, FormKey, FormOut};
 use crate::home::news_repo;
@@ -80,6 +82,8 @@ pub struct Ui {
     /// The schedule entry a "reschedule" replaces once the new time is
     /// chosen.
     reschedule: Option<u64>,
+    /// The wall clock (pinned in tests, see [`Ui::with_clock`]).
+    clock: Arc<dyn Clock>,
 }
 
 impl Ui {
@@ -104,7 +108,14 @@ impl Ui {
             drag: None,
             drag_column: None,
             reschedule: None,
+            clock: Arc::new(SystemClock),
         }
+    }
+
+    /// The same UI reading the time from `clock`.
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
     }
 
     pub fn wide(&self) -> bool {
@@ -114,7 +125,7 @@ impl Ui {
     /// Reads the status files under `home` (once per tick, before
     /// [`Ui::draw`]). The voice worker is read by [`Studio::tick`].
     pub fn sense(&mut self, home: &Path) {
-        self.status = Status::read(home, Utc::now());
+        self.status = Status::read(home, self.clock.utc());
     }
 
     /// Draws the screen for the frame's size and keeps its clickable
@@ -127,7 +138,7 @@ impl Ui {
         let view = WideView {
             form: &self.form,
             now: Instant::now(),
-            local: chrono::Local::now(),
+            local: self.clock.local(),
             status: &self.status,
         };
         let station = &mut self.station;
@@ -138,7 +149,7 @@ impl Ui {
             settings_view::draw(f, &self.form, station, Instant::now());
             0
         } else {
-            let shown = draw(f, station, Instant::now());
+            let shown = draw_at(f, station, Instant::now(), self.clock.utc());
             let dialog = draw_dialogs(f, station, studio, &view);
             if studio.dialog == Some(Dialog::Playlist) {
                 dialog
@@ -228,7 +239,7 @@ impl Ui {
             &self.station,
             &self.studio,
             Instant::now(),
-            chrono::Local::now(),
+            self.clock.local(),
             3,
         )
     }
@@ -392,10 +403,12 @@ impl Ui {
             .map(|t| t.with_timezone(&Utc));
         let base = match e.when {
             When::At { at } => planned.unwrap_or(at).max(at),
-            When::AfterTrack | When::BeforeEpisode { .. } => planned.unwrap_or_else(Utc::now),
+            When::AfterTrack | When::BeforeEpisode { .. } => {
+                planned.unwrap_or_else(|| self.clock.utc())
+            }
         };
         let at = (base + chrono::TimeDelta::minutes(minutes))
-            .max(Utc::now() + chrono::TimeDelta::seconds(5));
+            .max(self.clock.utc() + chrono::TimeDelta::seconds(5));
         self.act(Action::Move {
             n,
             when: When::At { at },
@@ -467,13 +480,13 @@ impl Ui {
         };
         let (mut outs, _) = self
             .studio
-            .act(a, &mut self.station, Instant::now(), Utc::now());
+            .act(a, &mut self.station, Instant::now(), self.clock.utc());
         if let Some(n) = replaces {
             let (more, _) = self.studio.act(
                 Action::Unschedule { n },
                 &mut self.station,
                 Instant::now(),
-                Utc::now(),
+                self.clock.utc(),
             );
             outs.extend(more);
         }
@@ -518,7 +531,7 @@ impl Ui {
                 }
             }
             Some(Dialog::Schedule(_)) => {
-                if let Handled::Act(a) = self.studio.picker_key(code, Utc::now()) {
+                if let Handled::Act(a) = self.studio.picker_key(code, self.clock.utc()) {
                     action = Some(a);
                 } else {
                     return vec![];
@@ -989,9 +1002,13 @@ impl Ui {
         if let Some(n) = planned
             && !voiced
         {
-            self.station
-                .schedule
-                .set_when(n, When::At { at: Utc::now() }, "now (when voiced)");
+            self.station.schedule.set_when(
+                n,
+                When::At {
+                    at: self.clock.utc(),
+                },
+                "now (when voiced)",
+            );
         }
         let outs = self.act(Action::AirNow { key });
         let refused = outs
