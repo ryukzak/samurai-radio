@@ -1,7 +1,7 @@
 # Samurai Radio, track 1: the player.
 CARGO ?= cargo
 
-.PHONY: demo-slots-player demo-slots-tui build test demo-r6demo-r7 demo-r8 demo-r9 demo-roll demo-pfx demo-pfx-headless demo-p2-headless demo-p3-headless demo-p3b-headless demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
+.PHONY: demo-placeholder demo-slots-player demo-slots-tui build test demo-r6demo-r7 demo-r8 demo-r9 demo-roll demo-pfx demo-pfx-headless demo-p2-headless demo-p3-headless demo-p3b-headless demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
 
 build:
 	$(CARGO) build --release
@@ -324,3 +324,19 @@ demo-slots-tui:
 	RADIO_HOME=$$H RADIO_WRITER_BIN=$$PWD/target/release/examples/fake_slot_writer RADIO_VOICE_BIN=$$PWD/demo/fake-bin/radio-voice \
 	  ./target/release/radio-player --url $$H/music.wav $(if $(AO),--ao $(AO)); \
 	kill $$W 2>/dev/null; echo "RADIO_HOME was $$H (a throwaway folder: delete it when done)"; ls $$H/state
+
+# "On adding a new jingle, add it immediately as a placeholder." Silent and
+# offline (~1.5 min, needs tmux): the TUI-buffer tests for every way a
+# jingle is added (g, i, r, w, R in the studio; F, R, Enter, double-click, a
+# in the SCHEDULE; "add a jingle here"; merge news; a calendar reminder):
+# the row is on the very next frame, keeps its place and pick through
+# writing -> voicing -> ready, a failure keeps its row with the reason and
+# a retry key. Then the real station TUI in a detached tmux (--ao null,
+# stand-in writer and voice, a throwaway RADIO_HOME), keys pressed by the
+# script, the rows captured after each key (demo/placeholder-tmux.sh).
+demo-placeholder:
+	@$(CARGO) build --release --quiet --bin radio-player --examples
+	@echo "=== the TUI buffer, every way a jingle is added (stand-in writer and voice behind gates)"
+	@$(CARGO) test --lib -- --test-threads=1 --nocapture ui::placeholder_tests 2>&1 | grep -E '^  |^test |test result' | sed 's/^test ui::placeholder_tests::/== /; s/ \.\.\. /\n/'
+	@echo "=== the real TUI in tmux (silent)"
+	@sh demo/placeholder-tmux.sh

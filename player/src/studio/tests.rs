@@ -223,7 +223,7 @@ fn act_generate_at_a_slot_waits_in_a_row_then_lands_scheduled_and_voiced() {
     );
     assert_eq!(r.studio.pending.len(), 1);
     let p = &r.studio.pending[0];
-    assert_eq!((p.id, p.slot.said.as_str()), (1, "after this track"));
+    assert_eq!((p.id, p.place().as_str()), (1, "after this track"));
     assert!(p.dir.ends_with("state/gen/1") && p.dir.is_dir());
     let logs = r.settle();
     assert!(
@@ -241,7 +241,7 @@ fn act_generate_at_a_slot_waits_in_a_row_then_lands_scheduled_and_voiced() {
 }
 
 #[test]
-fn act_generate_without_a_slot_has_no_row() {
+fn act_generate_without_a_slot_has_a_selected_row_that_turns_into_the_jingle() {
     let mut r = rig("generate", None);
     let (_, log) = r.act(Action::Generate {
         what: Gen::Retro("week".into()),
@@ -252,8 +252,25 @@ fn act_generate_without_a_slot_has_no_row() {
         json!({"event": "studio", "ok": true, "message": "retro week: writing…",
             "action": {"do": "generate", "job": "retro week", "at": null}})
     );
+    // Its row is there at once, picked, in the list's first jingle place.
+    assert_eq!(r.studio.pending.len(), 1);
+    let id = r.studio.pending[0].id;
+    assert_eq!(r.studio.selected, Some(Sel::Pending(id)));
+    assert_eq!(r.studio.rows(&r.station)[0], Sel::Pending(id));
+    assert!(
+        r.studio.pending[0]
+            .state(Instant::now())
+            .contains("writing… 0 s")
+    );
+    r.settle();
     assert!(r.studio.pending.is_empty());
-    assert!(!r.dir.join("state/gen").exists());
+    assert!(!r.dir.join("state/gen/1").exists());
+    // The selection is on the written jingle, in the same row.
+    let Some(Sel::Jingle(key)) = r.studio.selected.clone() else {
+        panic!("{:?}", r.studio.selected)
+    };
+    assert!(key.starts_with("script:retro-week-"), "{key}");
+    assert_eq!(r.studio.rows(&r.station)[0], Sel::Jingle(key));
 }
 
 #[test]

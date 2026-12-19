@@ -1614,10 +1614,13 @@ fn an_older_writer_says_command_not_available() {
     r.ui.studio.focus = Focus::Timeline;
     r.ui.pick_row(&plan, i);
     // x asks first, the second x drops it.
+    // The retro's failed row (no place) is in the studio list too.
+    let before = r.ui.studio.pending.len();
     r.press(KeyCode::Char('x'));
-    assert_eq!(r.ui.studio.pending.len(), 1, "the first x only asks");
+    assert_eq!(r.ui.studio.pending.len(), before, "the first x only asks");
     r.press(KeyCode::Char('x'));
-    assert!(r.ui.studio.pending.is_empty());
+    assert_eq!(r.ui.studio.pending.len(), before - 1);
+    assert!(r.ui.studio.pending.iter().all(|p| p.slot.is_none()));
 }
 
 /// The fake writer, slowed per command: `routine` sleeps `routine_s`,
