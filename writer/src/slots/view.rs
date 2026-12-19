@@ -15,7 +15,7 @@ fn hm<Tz: TimeZone>(tz: &Tz, t: DateTime<Utc>) -> String {
         .to_string()
 }
 
-fn what(s: &Slot) -> String {
+pub fn what(s: &Slot) -> String {
     match (s.kind.as_str(), s.routine.as_deref()) {
         ("routine", Some("meeting_before")) => "meeting reminder".into(),
         ("routine", Some("meeting_after")) => "welcome back".into(),

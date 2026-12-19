@@ -45,6 +45,9 @@ pub struct WatchSettings {
     pub people: crate::people::PeopleCfg,
     /// R3: `[writer.llm]`: who writes the words (see [`WatchSettings::backend`]).
     pub llm: crate::llm::LlmCfg,
+    /// Cast (docs/cast-design.md): speakers per slot, persona prompts, hand-offs, duets, and the
+    /// script fields `speaker` / `voice` / `lines`. Off until the voice and the player read them.
+    pub cast_emit: bool,
 }
 
 impl WatchSettings {
@@ -91,6 +94,7 @@ impl Default for WatchSettings {
             retro_weekly_day: "fri".into(),
             people: Default::default(),
             llm: Default::default(),
+            cast_emit: false,
         }
     }
 }
@@ -154,7 +158,9 @@ fn flat_descriptor() -> Value {
             { "key": "retro_daily_at", "label": "Daily retro at", "group": "Retro", "type": "text", "default": d.retro_daily_at,
               "live": false, "help": "Local time (HH:MM) of the look back at the day. Not automatic yet: run `radio-writer retro --period day` from the studio." },
             { "key": "retro_weekly_day", "label": "Weekly retro on", "group": "Retro", "type": "choice", "default": d.retro_weekly_day,
-              "choices": WEEKDAYS, "live": false, "help": "Day of the look back at the week (at the daily retro time). Not automatic yet: run `radio-writer retro --period week`." }
+              "choices": WEEKDAYS, "live": false, "help": "Day of the look back at the week (at the daily retro time). Not automatic yet: run `radio-writer retro --period week`." },
+            { "key": "cast_emit", "label": "Cast: named speakers", "group": "Words", "type": "bool", "default": d.cast_emit,
+              "live": false, "help": "The two hosts of [station] (default Buster Hale and Viola Brandt) take turns, pass the microphone and share duets; scripts carry speaker, voice and lines. Needs a voice and a player that read them." }
         ]
     })
 }
@@ -198,6 +204,7 @@ const KEYS: &[(&str, KeyKind)] = &[
     ("relative_hours", KeyKind::Num(0.0, 168.0)),
     ("retro_daily_at", KeyKind::Text),
     ("retro_weekly_day", KeyKind::Choice(&WEEKDAYS)),
+    ("cast_emit", KeyKind::Bool),
 ];
 
 /// Keys of the `[writer]` table that are sub-tables, not settings.
@@ -388,6 +395,9 @@ pub fn from_table(
     }
     if let Some(b) = t.get("quiet_start").and_then(|v| v.as_bool()) {
         s.quiet_start = b;
+    }
+    if let Some(b) = t.get("cast_emit").and_then(|v| v.as_bool()) {
+        s.cast_emit = b;
     }
     if let Some(n) = num(t, "roundup_min_events") {
         s.roundup_min_events = n.round() as usize;

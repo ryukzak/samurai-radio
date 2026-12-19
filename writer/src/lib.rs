@@ -25,11 +25,13 @@
 
 pub mod blog;
 pub mod calendar;
+pub mod cast;
 pub mod cfgfile;
 pub mod collect;
 pub mod compose;
 pub mod config;
 pub mod desk;
+pub mod duet;
 pub mod eval;
 pub mod event;
 pub mod filter;

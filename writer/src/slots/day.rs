@@ -71,6 +71,18 @@ pub struct Slot {
     /// Talk length: the writer's estimate, then the segment's real duration (player).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seconds: Option<f64>,
+    /// Cast (docs/cast-design.md 4): who reads it (the duet lead), set by the assignment pass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
+    /// Cast: a duet's second speaker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cohost: Option<String>,
+    /// Cast: the user chose the speaker (player key H); the writer never changes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_pinned: Option<bool>,
+    /// Cast: this slot's script passes the microphone to that later slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff_to: Option<String>,
     /// Fields this writer does not know (a newer contract): kept on every rewrite.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -116,6 +128,10 @@ impl Slot {
             daypart: None,
             block_id: None,
             seconds: None,
+            speaker: None,
+            cohost: None,
+            speaker_pinned: None,
+            handoff_to: None,
             extra: Default::default(),
         }
     }
@@ -155,6 +171,7 @@ impl Slot {
         self.reason = None;
         self.note = None;
         self.source_ids.clear();
+        self.handoff_to = None;
     }
 
     /// "14:15" in the local time zone.
@@ -202,6 +219,11 @@ pub struct DayProgram {
     pub hash: String,
     #[serde(default)]
     pub dayparts: Vec<DayPart>,
+    /// Cast: the resolved hosts mode and program host (for the header).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosts: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -215,6 +237,9 @@ pub struct DayPart {
     pub quiet: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    /// Cast: the daypart's hosts mode (one | alternate), with program hosts = by_daypart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosts: Option<String>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
