@@ -1,0 +1,3 @@
+# Tests (goldens, snapshots) were recorded in CET; pin the zone so CI (UTC) sees the same local times.
+[env]
+TZ = { value = "Europe/Madrid", force = false }

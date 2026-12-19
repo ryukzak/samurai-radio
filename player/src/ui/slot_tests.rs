@@ -18,7 +18,7 @@ use crate::slots::{
     Anchor, AnchorKind, ClockConfig, DayFile, Desk, Hardness, Origin, Reason, Slot, SlotState,
 };
 
-fn t(h: u32, m: u32) -> DateTime<Utc> {
+pub(super) fn t(h: u32, m: u32) -> DateTime<Utc> {
     local_at(friday(), h, m)
 }
 
@@ -143,13 +143,13 @@ fn day() -> DayFile {
     d
 }
 
-struct Rig {
-    ui: Ui,
-    home: std::path::PathBuf,
-    t: Instant,
+pub(super) struct Rig {
+    pub(super) ui: Ui,
+    pub(super) home: std::path::PathBuf,
+    pub(super) t: Instant,
 }
 
-fn rig(name: &str) -> Rig {
+pub(super) fn rig(name: &str) -> Rig {
     let (home, dirs) = crate::jingles::tests::seed(&format!("ui-slots-{name}"));
     let path = crate::slots::store::path(&dirs.state, friday());
     let made = day();
@@ -178,7 +178,7 @@ fn rig(name: &str) -> Rig {
 }
 
 impl Rig {
-    fn screen(&mut self, w: u16, h: u16) -> String {
+    pub(super) fn screen(&mut self, w: u16, h: u16) -> String {
         self.ui.size = (w, h);
         // The LOG's times: the pinned clock's.
         for line in self.ui.station.log_lines.iter_mut() {
@@ -206,7 +206,7 @@ impl Rig {
         screen
     }
 
-    fn key(&mut self, code: KeyCode) -> Vec<Out> {
+    pub(super) fn key(&mut self, code: KeyCode) -> Vec<Out> {
         self.key_with(code, KeyModifiers::NONE)
     }
 
@@ -216,7 +216,7 @@ impl Rig {
         outs
     }
 
-    fn slot(&self, id: &str) -> Slot {
+    pub(super) fn slot(&self, id: &str) -> Slot {
         // From disk: what the writer would read.
         let path = self.ui.station.slots.as_ref().unwrap().path.clone();
         crate::slots::store::read(&path)
@@ -227,7 +227,7 @@ impl Rig {
             .clone()
     }
 
-    fn click(&mut self, target: &Target, double: bool) -> Vec<Out> {
+    pub(super) fn click(&mut self, target: &Target, double: bool) -> Vec<Out> {
         self.screen(170, 60);
         let r = self
             .ui
@@ -288,7 +288,9 @@ fn the_schedule_panel_shows_slots_music_and_now() {
         "▸14:15 ● NEWS ready · codegen 0.9 released; sansara CI back to green",
         "soft until 14:30 · over the mix · waits for you (MANUAL)",
         "14:18 ● ROUTINE·station_id migrated ready · Station id (was:",
-        "14:25 ◐ ROUTINE·reminder HARD reminder voicing · Daily stand-up at",
+        "14:25 ◐ ROUTINE·reminder HARD reminder voicing… · Daily stand-up at",
+        "14:30 ◐ ROUTINE·weather writing… · sansara: 2 red runs since 13:30",
+        "ROUTINE·weather     slot 14:30 · sansara: 2 red runs since 13:30  writing…",
         "14:40 ○ NEWS user planned · Birthday shout-out",
         "locked",
         "✓aired ●ready ◐writing/voicing ○planned ·empty –skipped/held ✗missed",
@@ -430,7 +432,7 @@ fn f_runs_the_writer_plan_for_the_slot() {
         r.ui.studio.tick(&mut r.ui.station, Instant::now());
         args.exists() && !r.ui.studio.jobs.any_running()
     });
-    assert!(done);
+    assert!(done, "{:?}", r.ui.station.log_lines);
     let said = std::fs::read_to_string(&args).unwrap();
     println!("  writer ran: radio-writer {}", said.trim());
     assert_eq!(

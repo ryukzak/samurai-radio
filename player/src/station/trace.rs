@@ -18,6 +18,48 @@ use crate::schedule::When;
 use crate::segments::tests::{at, fixtures};
 use crate::settings::tests::temp_dir;
 
+/// Rewrites every RFC 3339 time in `text` to UTC ("…Z"), so a trace or a
+/// history written in the machine's local time compares the same on a Mac
+/// in CET and on CI in UTC.
+pub(crate) fn utc_stamps(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    'scan: while !rest.is_empty() {
+        // A time starts with a 4-digit year and "-MM-DDT".
+        if rest.len() >= 20
+            && rest.as_bytes()[..4].iter().all(u8::is_ascii_digit)
+            && &rest[4..5] == "-"
+            && rest.as_bytes().get(10) == Some(&b'T')
+        {
+            for len in (20..=35).rev() {
+                if let Some(t) = rest
+                    .get(..len)
+                    .and_then(|cand| chrono::DateTime::parse_from_rfc3339(cand).ok())
+                {
+                    out.push_str(
+                        &t.with_timezone(&chrono::Utc)
+                            .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
+                    );
+                    rest = &rest[len..];
+                    continue 'scan;
+                }
+            }
+        }
+        let c = rest.chars().next().expect("not empty");
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    out
+}
+
+#[test]
+fn utc_stamps_normalizes_offsets() {
+    assert_eq!(
+        utc_stamps(r#"{"at":"2026-12-18T13:00:00+01:00","x":"2026-12-18T12:00:00Z"} 2026x"#),
+        r#"{"at":"2026-12-18T12:00:00Z","x":"2026-12-18T12:00:00Z"} 2026x"#
+    );
+}
+
 const NOW: &str = "2026-12-18T12:00:00Z";
 
 struct T {
@@ -622,7 +664,7 @@ fn the_airing_trace_is_unchanged() {
         std::fs::write(&golden, &text).unwrap();
     }
     let want = std::fs::read_to_string(&golden).unwrap_or_default();
-    if text != want {
+    if utc_stamps(&text) != utc_stamps(&want) {
         let got = std::env::temp_dir().join("station-trace.got.txt");
         std::fs::write(&got, &text).unwrap();
         panic!(

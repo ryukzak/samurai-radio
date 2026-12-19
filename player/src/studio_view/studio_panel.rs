@@ -261,9 +261,77 @@ fn entry_when(when: &When, local_now: DateTime<Local>) -> String {
     }
 }
 
+/// A row of the JINGLES list: a jingle being written (its placeholder,
+/// selectable: it turns into the jingle), one the writer or the station
+/// is making by itself (a slot it fills, merge news: shown, not picked),
+/// or a jingle.
+enum Row<'a> {
+    Pending(&'a crate::studio::Pending),
+    Making {
+        info: Box<crate::kind::KindInfo>,
+        title: String,
+        state: String,
+    },
+    Jingle(&'a Jingle),
+}
+
+/// What is being written without a studio job: RUNDOWN slots the writer
+/// is writing (its own plan, a calendar reminder) and merge news.
+fn making(p: &Panel) -> Vec<Row<'static>> {
+    let utc = p.local_now.with_timezone(&Utc);
+    let mut rows = vec![];
+    for text in &p.station.asap.placeholders {
+        if text.ends_with("writing…") {
+            let secs = p.station.asap.asked.map(|t| (utc - t).num_seconds().max(0));
+            rows.push(Row::Making {
+                info: Box::new(crate::kind::KindInfo::of("news")),
+                title: "merge news".into(),
+                state: match secs {
+                    Some(n) => format!("{} writing… {n} s", SPINNER[n as usize % SPINNER.len()]),
+                    None => "writing…".into(),
+                },
+            });
+        }
+    }
+    let kind = p.studio.kind_shown();
+    if let Some(desk) = &p.station.slots {
+        for s in desk.slots() {
+            if s.state != crate::slots::SlotState::Writing
+                || p.studio.pending_for_slot(&s.id).is_some()
+                || crate::slots::migrate::jingle_for(s, &p.studio.list).is_some()
+            {
+                continue;
+            }
+            let info = crate::studio::slot_info(s);
+            if kind.is_some_and(|k| info.kind != k) {
+                continue;
+            }
+            let secs = s.updated_at.map(|t| (utc - t).num_seconds().max(0));
+            rows.push(Row::Making {
+                info: Box::new(info),
+                title: format!(
+                    "slot {} · {}",
+                    timefmt::hm(s.at.with_timezone(&Local)),
+                    s.headline
+                        .clone()
+                        .or_else(|| s.label.clone())
+                        .unwrap_or_else(|| s.badge().to_lowercase()),
+                ),
+                state: match secs {
+                    Some(n) => format!("{} writing… {n} s", SPINNER[n as usize % SPINNER.len()]),
+                    None => "writing…".into(),
+                },
+            });
+        }
+    }
+    rows
+}
+
 /// JINGLES: the title with the filters, then the list (it keeps its
 /// scroll; it moves only to keep the selection in view, so a click does
-/// not shift the rows under the mouse, tui-1).
+/// not shift the rows under the mouse, tui-1). The jingles being written
+/// come first, right above where the written jingle will be (newest
+/// first).
 fn draw_jingles(frame: &mut Frame, p: &Panel, list: Rect) {
     let studio = p.studio;
     let [list_title, list_rows] =
@@ -273,14 +341,20 @@ fn draw_jingles(frame: &mut Frame, p: &Panel, list: Rect) {
         Paragraph::new(jingles_title(studio, shown.len(), list_title)),
         list_title,
     );
+    // What the writer makes by itself first, then the studio's writes
+    // (newest first): a write that lands is the first jingle, in its row.
+    let mut rows: Vec<Row> = making(p);
+    rows.extend(studio.visible_pending().into_iter().map(Row::Pending));
+    rows.extend(shown.iter().map(|j| Row::Jingle(j)));
     let visible = list_rows.height as usize;
-    let sel_jingle = match &p.selected {
-        Some(Sel::Jingle(k)) => shown.iter().position(|j| &j.key == k),
-        _ => None,
-    };
-    let top = scroll_top(&studio.list_top, sel_jingle, visible, shown.len());
+    let sel_row = rows.iter().position(|r| match (r, &p.selected) {
+        (Row::Jingle(j), Some(Sel::Jingle(k))) => &j.key == k,
+        (Row::Pending(w), Some(Sel::Pending(id))) => w.id == *id,
+        _ => false,
+    });
+    let top = scroll_top(&studio.list_top, sel_row, visible, rows.len());
     let mut lines = vec![];
-    if shown.is_empty() {
+    if rows.is_empty() {
         lines.push(Line::from(Span::styled(
             if studio.list.is_empty() {
                 "  no jingles yet · g news · i routine · r retro · w write your own"
@@ -290,18 +364,89 @@ fn draw_jingles(frame: &mut Frame, p: &Panel, list: Rect) {
             dim(),
         )));
     }
-    for (i, j) in shown.iter().enumerate().skip(top).take(visible) {
-        mouse::add(
-            Rect {
-                y: list_rows.y + (i - top) as u16,
-                height: 1,
-                ..list_rows
-            },
-            Target::StudioRow(Sel::Jingle(j.key.clone())),
-        );
-        lines.push(jingle_line(p, j, sel_jingle == Some(i)));
+    for (i, row) in rows.iter().enumerate().skip(top).take(visible) {
+        let area = Rect {
+            y: list_rows.y + (i - top) as u16,
+            height: 1,
+            ..list_rows
+        };
+        let on = sel_row == Some(i);
+        match row {
+            Row::Jingle(j) => {
+                mouse::add(area, Target::StudioRow(Sel::Jingle(j.key.clone())));
+                lines.push(jingle_line(p, j, on));
+            }
+            Row::Pending(w) => {
+                mouse::add(area, Target::StudioRow(Sel::Pending(w.id)));
+                let style = if w.failed.is_some() {
+                    red()
+                } else {
+                    Style::default().fg(Color::Yellow)
+                };
+                // No place: what it is says it all (room for a reason).
+                let title = match (&w.slot, &w.slot_id) {
+                    (None, None) => w.what(),
+                    _ => format!("{} · {}", w.what(), place_of(p, w)),
+                };
+                lines.push(making_line(p, &w.info, &title, &w.state(p.now), style, on));
+            }
+            Row::Making { info, title, state } => {
+                lines.push(making_line(
+                    p,
+                    info,
+                    title,
+                    state,
+                    Style::default().fg(Color::Yellow),
+                    false,
+                ));
+            }
+        }
     }
     frame.render_widget(Paragraph::new(lines), list_rows);
+}
+
+/// Where a write goes: its slot's time now (a moved slot keeps its id),
+/// else [`crate::studio::Pending::place`].
+fn place_of(p: &Panel, w: &crate::studio::Pending) -> String {
+    if w.slot.is_some() {
+        return w.place();
+    }
+    w.slot_id
+        .as_ref()
+        .and_then(|id| p.station.slots.as_ref()?.slot(id))
+        .map(|s| format!("slot {}", timefmt::hm(s.at.with_timezone(&Local))))
+        .unwrap_or_else(|| w.place())
+}
+
+/// A row being written: the kind badge, what and where, its live state
+/// (wider than a jingle's: the reason of a failure fits).
+fn making_line(
+    p: &Panel,
+    info: &crate::kind::KindInfo,
+    title: &str,
+    state: &str,
+    style: Style,
+    on: bool,
+) -> Line<'static> {
+    let kind_w = 20;
+    // The title as long as it is (up to the jingles' title and mark
+    // columns), the rest for the state: a failure's reason fits.
+    let title_w = title
+        .width()
+        .min(p.width.saturating_sub(kind_w + 28))
+        .max(10);
+    let state_w = p.width.saturating_sub(kind_w + title_w + 5);
+    let badge = info.badge();
+    let mut b = badge_span(&fit(&badge, kind_w - 2), info.kind);
+    b.content = fit(&b.content, kind_w).into();
+    Line::from(vec![
+        Span::styled(if on { "▸ " } else { "  " }, p.sel_style(on)),
+        b,
+        Span::raw(" "),
+        Span::styled(fit(title, title_w), p.sel_style(on)),
+        Span::raw("  "),
+        Span::styled(fit(state, state_w), style),
+    ])
 }
 
 /// "JINGLES (2/2)  newest first · library last · f all kinds · h aired
@@ -396,6 +541,34 @@ fn draw_text(frame: &mut Frame, p: &Panel, text: Rect) {
             v
         }
         (None, Some(j)) => jingle_text(p, j),
+        (None, None) if let Some(w) = p.selected.as_ref().and_then(|s| studio.pending_of(s)) => {
+            vec![
+                Line::from(vec![
+                    badge_span(&w.info.badge(), w.info.kind),
+                    Span::styled(
+                        format!(" {} ", w.what()),
+                        Style::default().add_modifier(BOLD),
+                    ),
+                    Span::styled(format!("· {}", place_of(p, w)), dim()),
+                ]),
+                Line::from(Span::styled(
+                    w.state(p.now),
+                    if w.failed.is_some() {
+                        red()
+                    } else {
+                        Style::default().fg(Color::Yellow)
+                    },
+                )),
+                Line::from(Span::styled(
+                    if w.failed.is_some() {
+                        "R writes it again · x removes the row"
+                    } else {
+                        "the text shows here when the writer is done · x drops it"
+                    },
+                    dim(),
+                )),
+            ]
+        }
         (None, None) => vec![Line::from(Span::styled(
             "select a jingle to read its text",
             dim(),

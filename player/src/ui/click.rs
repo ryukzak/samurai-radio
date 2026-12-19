@@ -303,7 +303,7 @@ impl Ui {
         self.focus(Focus::Studio);
         let entry = match &sel {
             Sel::Entry(n) => Some(*n),
-            Sel::Jingle(_) => None,
+            Sel::Jingle(_) | Sel::Pending(_) => None,
         };
         self.studio.select(sel);
         if !double {
@@ -442,7 +442,7 @@ impl Ui {
                 };
                 let entry = match sel {
                     Sel::Entry(n) => Some(n),
-                    Sel::Jingle(_) => None,
+                    Sel::Jingle(_) | Sel::Pending(_) => None,
                 };
                 (entry, j.key.clone())
             }

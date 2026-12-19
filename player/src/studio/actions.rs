@@ -37,8 +37,13 @@ pub enum Action {
         n: u64,
         when: When,
     },
-    /// A jingle being written for a place: forget it (its row goes).
+    /// A jingle being written: forget it (its row goes).
     DropPending {
+        id: u64,
+    },
+    /// A jingle that failed to be written: the same write again, in its
+    /// row.
+    RetryPending {
         id: u64,
     },
     Write {
@@ -125,13 +130,16 @@ impl Studio {
         utc: DateTime<Utc>,
     ) -> (Vec<Out>, serde_json::Value) {
         let did = match &action {
-            Action::GitNews => self.git_news(),
-            Action::Intro => self.generate(&Gen::Routine("intro".into()), &None).into(),
-            Action::Generate { what, slot } => self.generate(what, slot).into(),
+            Action::GitNews => self.git_news(station, utc),
+            Action::Intro => self
+                .generate(&Gen::Routine("intro".into()), &None, station, utc)
+                .into(),
+            Action::Generate { what, slot } => self.generate(what, slot, station, utc).into(),
             Action::Regenerate { key } => self.regenerate(key),
             Action::Preview { key } => self.preview(key, station, now),
             Action::Move { n, when } => move_entry(*n, when, station),
-            Action::DropPending { id } => self.drop_pending(*id),
+            Action::DropPending { id } => self.drop_pending(*id, station, utc),
+            Action::RetryPending { id } => self.retry(*id).into(),
             Action::Write { kind, text, slot } => self.write(kind, text, slot, utc),
             Action::Edit { key, text } => self.edit(key, text),
             Action::Voice { key } => self.voice(key),
@@ -147,7 +155,7 @@ impl Studio {
         log["action"] = action_json(&action);
         let mut more = vec![];
         if let Some((id, slot)) = did.landed {
-            self.land(&id, &slot, station, &mut more);
+            self.land(&id, &slot, station, &mut more, utc);
         }
         if !more.is_empty() {
             log["then"] = json!(more);
@@ -156,17 +164,17 @@ impl Studio {
     }
 
     /// `g`: git news, text only.
-    fn git_news(&mut self) -> Did {
+    fn git_news(&mut self, station: &mut Station, utc: DateTime<Utc>) -> Did {
         match self.repo.clone() {
             Some(repo) => {
-                let (ok, m) = self.generate(&Gen::News, &None);
+                let (ok, m) = self.generate(&Gen::News, &None, station, utc);
                 if ok {
                     (true, format!("git-news: reading {}...", repo.display())).into()
                 } else {
                     (false, m).into()
                 }
             }
-            None => self.generate(&Gen::News, &None).into(),
+            None => self.generate(&Gen::News, &None, station, utc).into(),
         }
     }
 
@@ -229,20 +237,29 @@ impl Studio {
         did
     }
 
-    /// Forgets a write for a place (its row goes).
-    fn drop_pending(&mut self, id: u64) -> Did {
+    /// Forgets a write (its row goes; a user slot made for it too).
+    fn drop_pending(&mut self, id: u64, station: &mut Station, utc: DateTime<Utc>) -> Did {
         let Some(i) = self.pending.iter().position(|p| p.id == id) else {
             return (false, "that write is gone".to_string()).into();
         };
         let p = self.pending.remove(i);
+        if self.selected == Some(Sel::Pending(id)) {
+            self.selected = None;
+        }
         // A job still running writes into a dir that is gone: its script
         // is never scheduled.
-        let _ = std::fs::remove_dir_all(&p.dir);
-        (
-            true,
-            format!("{} for {}: removed", p.job.name(), p.slot.said),
-        )
-            .into()
+        if p.what.is_some() {
+            let _ = std::fs::remove_dir_all(&p.dir);
+            if let (Some(sid), Some(desk)) = (&p.slot_id, station.slots.as_mut())
+                && desk
+                    .slot(sid)
+                    .is_some_and(|s| s.state == crate::slots::SlotState::Empty)
+            {
+                desk.skip(sid, utc);
+                station.slots_soon();
+            }
+        }
+        (true, format!("{} for {}: removed", p.job.name(), p.place())).into()
     }
 
     /// A new script, by hand; with a slot it lands there (voiced and
@@ -425,6 +442,7 @@ fn action_json(a: &Action) -> serde_json::Value {
             json!({"do": "move", "entry": n, "to": Slot::of(when.clone()).said})
         }
         Action::DropPending { id } => json!({"do": "drop_pending", "id": id}),
+        Action::RetryPending { id } => json!({"do": "retry", "id": id}),
         Action::Write { kind, text, slot } => {
             json!({"do": "write", "kind": kind, "text": text, "at": slot_json(slot)})
         }

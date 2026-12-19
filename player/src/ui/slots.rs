@@ -8,7 +8,7 @@
 use chrono::{DateTime, TimeDelta};
 
 use super::*;
-use crate::jobs::{self, JobKind};
+use crate::jobs::JobKind;
 use crate::settings::SettingValue;
 use crate::slots::{Hardness, SlotState};
 
@@ -251,9 +251,19 @@ impl Ui {
         crate::slots::migrate::jingle_for(s, &self.studio.list).cloned()
     }
 
-    /// F / R: `radio-writer plan --slot ID [--regenerate]`.
+    /// F / R: `radio-writer plan --slot ID [--regenerate]`. F on a slot
+    /// whose studio write failed (a jingle added at a place) writes it
+    /// again in its row.
     pub(super) fn fill_slot(&mut self, id: &str, regenerate: bool) {
         let utc = self.clock.utc();
+        if !regenerate
+            && let Some(p) = self.studio.pending_for_slot(id)
+            && p.what.is_some()
+        {
+            let pid = p.id;
+            self.act(Action::RetryPending { id: pid });
+            return;
+        }
         let Some(s) = self
             .station
             .slots
@@ -276,12 +286,10 @@ impl Ui {
         if let Some(desk) = self.station.slots.as_mut() {
             desk.reopen(id, utc);
         }
+        // Its row says "writing…" from this frame on (the RUNDOWN and the
+        // studio list), whatever the writer has put in the day file yet.
         let kind = JobKind::Plan(id.to_string(), regenerate);
-        let text = match self
-            .studio
-            .jobs
-            .start(kind.clone(), jobs::plan_args(id, regenerate))
-        {
+        let text = match self.studio.fill_slot(&s, regenerate) {
             Ok(()) => format!("{}: the writer is on it", kind.name()),
             Err(e) => format!("{}: {e}", kind.name()),
         };
@@ -315,7 +323,7 @@ impl Ui {
 
     /// a: a user slot 5 minutes after the picked one (or from now). The
     /// jingle picked in the studio goes in it (ready, locked); none picked:
-    /// an empty news slot the writer fills (F).
+    /// a news slot the writer fills at once (`plan --slot`).
     fn add_slot(&mut self, after: Option<String>) -> Vec<Out> {
         let utc = self.clock.utc();
         let base = after
@@ -350,11 +358,15 @@ impl Ui {
         if let Some(id) = made {
             self.station.say(match &jingle {
                 Some(j) => format!("{id}: {} goes on air there", j.title),
-                None => format!("{id}: an empty slot (F asks the writer to fill it)"),
+                None => format!("{id}: a news slot, the writer fills it now"),
             });
-            self.studio.slot_pick = Some(id);
+            self.studio.slot_pick = Some(id.clone());
             self.studio.timeline_follow = true;
             self.station.slots_soon();
+            // A new jingle: written now, its row says so from this frame.
+            if jingle.is_none() {
+                self.fill_slot(&id, false);
+            }
         }
         vec![]
     }

@@ -50,7 +50,7 @@ mod menu;
 
 pub use actions::Action;
 pub use editor::{CLOSING_AT, Draft, Editor, Field, Picker, RETRO_AT, suggest};
-pub use r#gen::{Gen, Pending, Slot};
+pub use r#gen::{Gen, Pending, SPINNER, Slot, slot_info};
 pub use menu::{Menu, MenuDo};
 
 /// A row of the studio's list.
@@ -58,6 +58,8 @@ pub use menu::{Menu, MenuDo};
 pub enum Sel {
     Entry(u64),
     Jingle(String),
+    /// A jingle being written ([`Pending::id`]): its placeholder row.
+    Pending(u64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -331,7 +333,21 @@ impl Studio {
             .collect()
     }
 
-    /// The rows: schedule entries, then the visible jingles.
+    /// The jingles being written the list shows (newest first, as the
+    /// jingles below them: a written one takes the same place).
+    pub fn visible_pending(&self) -> Vec<&Pending> {
+        let kind = self.kind_shown();
+        let mut v: Vec<&Pending> = self
+            .pending
+            .iter()
+            .filter(|p| kind.is_none_or(|k| p.info.kind == k))
+            .collect();
+        v.sort_by_key(|p| std::cmp::Reverse(p.id));
+        v
+    }
+
+    /// The rows: schedule entries, the jingles being written, then the
+    /// visible jingles.
     pub fn rows(&self, station: &Station) -> Vec<Sel> {
         station
             .schedule
@@ -339,11 +355,31 @@ impl Studio {
             .iter()
             .map(|e| Sel::Entry(e.n))
             .chain(
+                self.visible_pending()
+                    .into_iter()
+                    .map(|p| Sel::Pending(p.id)),
+            )
+            .chain(
                 self.visible()
                     .into_iter()
                     .map(|j| Sel::Jingle(j.key.clone())),
             )
             .collect()
+    }
+
+    /// The pending write a row is, if it is one.
+    pub fn pending_of(&self, sel: &Sel) -> Option<&Pending> {
+        match sel {
+            Sel::Pending(id) => self.pending.iter().find(|p| p.id == *id),
+            _ => None,
+        }
+    }
+
+    /// The pending write filling this RUNDOWN slot, if any.
+    pub fn pending_for_slot(&self, slot: &str) -> Option<&Pending> {
+        self.pending
+            .iter()
+            .find(|p| p.slot_id.as_deref() == Some(slot))
     }
 
     /// What runs or failed per script, for the timeline and the list.
@@ -359,9 +395,10 @@ impl Studio {
     pub fn pending_rows(&self, now: Instant) -> Vec<PendingRow> {
         self.pending
             .iter()
-            .map(|p| PendingRow {
+            .filter_map(|p| Some((p, p.slot.as_ref()?)))
+            .map(|(p, slot)| PendingRow {
                 id: p.id,
-                when: p.slot.when.clone(),
+                when: slot.when.clone(),
                 info: p.info.clone(),
                 state: match &p.failed {
                     Some(why) => format!("failed: {why} · x removes"),
@@ -391,6 +428,7 @@ impl Studio {
     fn jingle_of(&self, sel: &Sel, station: &Station) -> Option<&Jingle> {
         match sel {
             Sel::Jingle(key) => self.find(key),
+            Sel::Pending(_) => None,
             Sel::Entry(n) => {
                 let e = station.schedule.entries.iter().find(|e| e.n == *n)?;
                 self.find(&e.jingle)

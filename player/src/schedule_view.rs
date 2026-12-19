@@ -15,6 +15,8 @@
 //!
 //! Draws from state only (the station's cached day file).
 
+use std::time::Instant;
+
 use chrono::{DateTime, Local, TimeDelta, Utc};
 use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
@@ -29,7 +31,7 @@ use crate::player_settings::AirMode;
 use crate::slots::program::{self, Block as RBlock, BlockKind, BlockState};
 use crate::slots::{Hardness, Origin, Slot, SlotState};
 use crate::station::{Past, Station};
-use crate::studio::{Focus, Studio};
+use crate::studio::{Focus, SPINNER, Studio};
 use crate::style::{BOLD, dim, fit};
 use crate::timefmt::clock;
 
@@ -95,7 +97,7 @@ pub fn airs_by_itself(s: &Slot, mode: AirMode) -> bool {
 }
 
 /// The picked row's second line: how it will air (or did).
-pub fn how_it_airs(s: &Slot, station: &Station, utc: DateTime<Utc>) -> String {
+pub fn how_it_airs(s: &Slot, station: &Station, studio: &Studio, utc: DateTime<Utc>) -> String {
     let mode = station.settings.air_mode;
     let armed = station
         .slots
@@ -113,6 +115,12 @@ pub fn how_it_airs(s: &Slot, station: &Station, utc: DateTime<Utc>) -> String {
             if let Some(n) = &s.note {
                 parts.push(n.clone());
             }
+        }
+        _ if studio
+            .pending_for_slot(&s.id)
+            .is_some_and(|p| p.failed.is_some()) =>
+        {
+            parts.push("F writes it again (the writer failed: the reason is above)".into());
         }
         SlotState::Skipped | SlotState::Missed => {
             parts.push(s.summary());
@@ -150,10 +158,101 @@ pub fn how_it_airs(s: &Slot, station: &Station, utc: DateTime<Utc>) -> String {
     parts.join(" · ")
 }
 
+/// A spinner frame for `secs` seconds (ten frames a second).
+fn spin(millis: i64) -> &'static str {
+    SPINNER[(millis.max(0) / 100) as usize % SPINNER.len()]
+}
+
+/// "⠋ 12 s" since `since` (None: nothing known).
+fn ticking(since: Option<DateTime<Utc>>, utc: DateTime<Utc>) -> String {
+    match since {
+        Some(t) => {
+            let ms = (utc - t).num_milliseconds().max(0);
+            format!(" {} {} s", spin(ms), ms / 1000)
+        }
+        None => String::new(),
+    }
+}
+
+/// What a slot being made shows live, instead of its state word: the
+/// glyph, the words, their colour.
+pub struct Live {
+    pub glyph: &'static str,
+    pub text: String,
+    pub style: Style,
+}
+
+/// The live state of a slot being written or voiced: "writing… ⠋ 3 s"
+/// from the key press on (a studio write or fill runs for it, whatever
+/// the day file says yet), "voicing… ⠋ 12 s" / "voicing… queued #2",
+/// or "failed: <why>" (the picked row's second line: F writes it again).
+/// None: its state word says it all.
+pub fn live(s: &Slot, studio: &Studio, utc: DateTime<Utc>) -> Option<Live> {
+    let writing = |text: String| Live {
+        glyph: SlotState::Writing.glyph(),
+        text,
+        style: Style::default().fg(Color::Yellow),
+    };
+    let failed = |why: &str, retry: &str| Live {
+        glyph: SlotState::Missed.glyph(),
+        text: if retry.is_empty() {
+            format!("failed: {why}")
+        } else {
+            format!("failed: {why} · {retry}")
+        },
+        style: Style::default().fg(Color::Red),
+    };
+    if let Some(p) = studio.pending_for_slot(&s.id) {
+        if let Some(why) = &p.failed {
+            // The picked row's second line says F writes it again.
+            return Some(failed(why, ""));
+        }
+        if !matches!(s.state, SlotState::Voicing | SlotState::Aired) {
+            let secs = Instant::now().saturating_duration_since(p.started);
+            return Some(writing(format!(
+                "writing… {} {} s",
+                SPINNER[(secs.as_millis() / 100) as usize % SPINNER.len()],
+                secs.as_secs()
+            )));
+        }
+    }
+    match s.state {
+        SlotState::Writing => Some(writing(format!("writing…{}", ticking(s.updated_at, utc)))),
+        SlotState::Voicing => {
+            use crate::voicing::Label;
+            let j = crate::slots::migrate::jingle_for(s, &studio.list);
+            let label = j.map(|j| studio.voice_queue(Instant::now()).label(j));
+            Some(match label {
+                Some(Label::Voicing { seconds, .. }) => Live {
+                    glyph: SlotState::Voicing.glyph(),
+                    text: format!(
+                        "voicing… {} {seconds} s",
+                        SPINNER[seconds as usize % SPINNER.len()]
+                    ),
+                    style: Style::default().fg(Color::Yellow),
+                },
+                Some(Label::Queued(n)) => Live {
+                    glyph: SlotState::Voicing.glyph(),
+                    text: format!("voicing… queued #{n}"),
+                    style: Style::default().fg(Color::Yellow),
+                },
+                Some(Label::Failed(why)) => failed(&format!("voice: {why}"), "R writes it again"),
+                _ => Live {
+                    glyph: SlotState::Voicing.glyph(),
+                    text: format!("voicing…{}", ticking(s.updated_at, utc)),
+                    style: Style::default().fg(Color::Yellow),
+                },
+            })
+        }
+        _ => None,
+    }
+}
+
 /// A slot's row: `HH:MM G BADGE [HARD origin] state · headline   locked`
 /// (`bracket`: "│ " or "└ " inside a meeting).
 fn slot_line(
     s: &Slot,
+    live: Option<Live>,
     width: usize,
     picked: bool,
     now: DateTime<Utc>,
@@ -180,8 +279,10 @@ fn slot_line(
             },
         ),
         Span::styled(
-            format!("{} ", s.state.glyph()),
-            glyph_style(s.state).patch(base),
+            format!("{} ", live.as_ref().map_or(s.state.glyph(), |l| l.glyph)),
+            live.as_ref()
+                .map_or(glyph_style(s.state), |l| l.style)
+                .patch(base),
         ),
         Span::styled(s.badge(), base.fg(kind_color(s)).add_modifier(BOLD)),
     ];
@@ -207,7 +308,25 @@ fn slot_line(
     };
     let used: usize = spans.iter().map(|x| x.content.width()).sum();
     let room = width.saturating_sub(used + right.width() + 2);
-    spans.push(Span::styled(format!(" {}", fit(&s.summary(), room)), base));
+    match live {
+        Some(l) => {
+            let what = s
+                .headline
+                .clone()
+                .or_else(|| s.label.clone())
+                .or_else(|| s.brief.clone())
+                .map(|w| format!(" · {w}"))
+                .unwrap_or_default();
+            let text = fit(&l.text, room.min(l.text.width()));
+            let rest = room.saturating_sub(text.width());
+            spans.push(Span::styled(
+                format!(" {text}"),
+                if picked { base } else { l.style },
+            ));
+            spans.push(Span::styled(fit(&what, rest), base));
+        }
+        None => spans.push(Span::styled(format!(" {}", fit(&s.summary(), room)), base)),
+    }
     spans.push(Span::styled(
         format!(" {right}"),
         base.add_modifier(Modifier::DIM),
@@ -232,6 +351,8 @@ enum Item<'a> {
     Open(&'a RBlock),
     /// A meeting's `└` line when it has no welcome back.
     Close(&'a RBlock),
+    /// Merge news being written or voiced (no slot yet).
+    Merge(String),
 }
 
 /// The live meeting whose bracket `s` sits in: the rows it holds (by
@@ -263,6 +384,36 @@ fn daypart_text(station: &Station, d: &program::DayPart, utc: DateTime<Utc>) -> 
         }
     }
     t
+}
+
+/// Merge news on its way, as a RUNDOWN row right under now: `  now  ◐
+/// NEWS HARD merge writing… ⠋ 12 s` (its slot comes when it is voiced).
+fn merge_line(
+    text: &str,
+    asked: Option<DateTime<Utc>>,
+    utc: DateTime<Utc>,
+    width: usize,
+) -> Line<'static> {
+    let rest = text.strip_prefix("merge news: ").unwrap_or(text);
+    let rest = if rest == "writing…" {
+        format!("writing…{}", ticking(asked, utc))
+    } else {
+        rest.to_string()
+    };
+    let used = 6 + 2 + 4 + 11;
+    Line::from(vec![
+        Span::styled("  now ", Style::default().fg(Color::Cyan)),
+        Span::styled(
+            format!("{} ", SlotState::Writing.glyph()),
+            Style::default().fg(Color::Yellow),
+        ),
+        Span::styled("NEWS", Style::default().fg(Color::Cyan).add_modifier(BOLD)),
+        Span::styled(" HARD merge", Style::default().fg(Color::Yellow)),
+        Span::styled(
+            format!(" {}", fit(&rest, width.saturating_sub(used + 1))),
+            Style::default().fg(Color::Yellow),
+        ),
+    ])
 }
 
 /// The panel's lines (unscrolled) and the index of the now rule.
@@ -352,6 +503,9 @@ pub fn lines(
         }
     }
     items.push((utc, 2, Item::Now));
+    for text in &station.asap.placeholders {
+        items.push((utc, 2, Item::Merge(text.clone())));
+    }
     // The mix on now, then the next two.
     let app = &station.app;
     if !app.episodes.is_empty() {
@@ -422,10 +576,10 @@ pub fn lines(
                 };
                 out.push(SLine {
                     slot: Some(s.id.clone()),
-                    line: slot_line(s, width, picked, utc, bracket),
+                    line: slot_line(s, live(s, studio, utc), width, picked, utc, bracket),
                 });
                 if picked {
-                    let how = how_it_airs(s, station, utc);
+                    let how = how_it_airs(s, station, studio, utc);
                     let moving = studio
                         .slot_move
                         .as_ref()
@@ -443,6 +597,10 @@ pub fn lines(
                     });
                 }
             }
+            Item::Merge(text) => out.push(SLine {
+                slot: None,
+                line: merge_line(&text, station.asap.asked, utc, width),
+            }),
             Item::Music(text, style) => out.push(SLine {
                 slot: None,
                 line: music_line(&text, width, style),

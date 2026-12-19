@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-const WEEKDAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+pub const WEEKDAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
 /// One `[[schedule.clock]]` entry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -188,7 +188,7 @@ fn hours_range(s: &str) -> Result<(u32, u32)> {
     }
 }
 
-fn day_name(w: Weekday) -> &'static str {
+pub fn day_name(w: Weekday) -> &'static str {
     WEEKDAYS[w.num_days_from_monday() as usize]
 }
 
@@ -376,7 +376,10 @@ impl Schedule {
             tz: off,
             rev: 0,
             clock_hash: Some(self.hash()),
+            program: None,
+            blocks: vec![],
             slots: self.expand(date, tz),
+            extra: Default::default(),
         }
     }
 

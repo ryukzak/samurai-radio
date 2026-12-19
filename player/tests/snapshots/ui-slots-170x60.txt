@@ -6,8 +6,8 @@
 │ ▶ Episode 78: Artist 78  █████████░░░░░░░░░░░░░░░░░  23:10 / 1:04:07 ││   nothing scheduled · t on a jingle, or a in the timeline to add one there                     │
 │                                                                      ││                                                                                                │
 │ next slot 14:15  NEWS  ready · waits for you (MANUAL), Enter airs it ││ JINGLES (1/1)  newest first · library last · f all kinds · h aired shown                       │
-│ next episode in 41 min · #77 Artist 77 · 14:51                       ││ ▸  ROUTINE·station id  station-id (library)                    voiced 0:02 (library)           │
-│                                                                      ││                                                                                                │
+│ next episode in 41 min · #77 Artist 77 · 14:51                       ││    ROUTINE·weather     slot 14:30 · sansara: 2 red runs since 13:30  writing…                  │
+│                                                                      ││ ▸  ROUTINE·station id  station-id (library)                    voiced 0:02 (library)           │
 ╰──────────────────────────────────────────────────────────────────────╯│                                                                                                │
 ┏ RUNDOWN · Fri 18 Dec · clock 09-18 · lead 45 min ━━━━━━━━━━━━━━━━━━━━┓│                                                                                                │
 ┃  ▲ 14 earlier   [h] hide past                                        ┃│                                                                                                │
@@ -24,10 +24,10 @@
 ┃▸14:15 ● NEWS ready · codegen 0.9 released; sansara CI back to green  ┃│                                                                                                │
 ┃       soft until 14:30 · over the mix · waits for you (MANUAL)       ┃│                                                                                                │
 ┃ 14:18 ● ROUTINE·station_id migrated ready · Station id (was: … locked┃│                                                                                                │
-┃ 14:25 ◐ ROUTINE·reminder HARD reminder voicing · Daily stand-up at … ┃│                                                                                                │
-┃ 14:30 ◐ ROUTINE·weather writing · sansara: 2 red runs since 13:30    ┃│                                                                                                │
+┃ 14:25 ◐ ROUTINE·reminder HARD reminder voicing… · Daily stand-up at… ┃│                                                                                                │
+┃ 14:30 ◐ ROUTINE·weather writing… · sansara: 2 red runs since 13:30   ┃│                                                                                                │
 ┃ 14:40 ○ NEWS user planned · Birthday shout-out                       ┃│                                                                                                │
-┃ 14:45 ◐ NEWS voicing · codegen docs site (edited)              locked┃│                                                                                                │
+┃ 14:45 ◐ NEWS voicing… · codegen docs site (edited)             locked┃│                                                                                                │
 ┃       ♪ #77 Artist 77 · mix ~14:51–15:53                             ┃│                                                                                                │
 ┃ 15:00 · ROUTINE·time_check empty · station id + time                 ┃│                                                                                                │
 ┃ 15:15 · NEWS empty                                                   ┃│                                                                                                │

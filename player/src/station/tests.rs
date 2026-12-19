@@ -1390,7 +1390,9 @@ fn an_old_history_file_loads_and_is_written_back_the_same() {
     let back: Value = serde_json::to_value(&s.history).unwrap();
     let mut old: Value = serde_json::from_str(OLD).unwrap();
     old[1]["how"] = Value::Null;
-    assert_eq!(back, old);
+    // Times are written in local time: compare them as instants (CI is UTC).
+    let utc = |v: &Value| super::trace::utc_stamps(&v.to_string());
+    assert_eq!(utc(&back), utc(&old));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
