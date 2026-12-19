@@ -164,8 +164,12 @@ pub fn run(home: &Path, opts: &Opts, sink: &mut dyn FnMut(&Value)) -> Result<Sum
     }
     // Single instance. A dry run only looks: it holds the lock for a moment to tell a dead
     // run's leftovers from a live one's.
-    let lock = Flock::try_take(&lock_path(home))?;
-    let live_other = lock.is_none();
+    let lock = if opts.dry_run && !lock_path(home).exists() {
+        None // nobody ever planned here; a dry run creates nothing
+    } else {
+        Flock::try_take(&lock_path(home))?
+    };
+    let live_other = lock.is_none() && lock_path(home).exists();
     if live_other && !opts.dry_run {
         return Err(Busy.into());
     }
@@ -509,7 +513,7 @@ impl Planner<'_> {
 
     fn update(&self, date: NaiveDate, f: impl FnOnce(&mut DayFile)) -> Result<(DayFile, bool)> {
         let sched = self.sched.clone();
-        day::update(&self.home, date, Utc::now().max(self.now()), || sched.new_day(date, &Local), f)
+        day::update(&self.home, date, self.now(), || sched.new_day(date, &Local), f)
     }
 
     // ------------------------------------------------------------ policies
@@ -713,7 +717,7 @@ impl Planner<'_> {
     }
 
     fn refresh_inbox(&self) -> Result<Option<crate::sources::ItemsFile>> {
-        let cfg = crate::cfgfile::load_or_exit(&self.home)?;
+        let cfg = read_cfg(&self.home);
         let t = crate::sources::targets(&cfg, self.opts.cwd_repo.as_deref());
         if t.is_empty() {
             return Ok(None);
@@ -738,7 +742,7 @@ impl Planner<'_> {
 
     fn gather_weather(&self) -> std::result::Result<WeatherNow, String> {
         use crate::weather;
-        let wc = crate::cfgfile::load_or_exit(&self.home).map_err(|e| format!("{e:#}"))?;
+        let wc = read_cfg(&self.home);
         let mut entries = wc.repos.clone();
         if entries.is_empty()
             && let Some(r) = &self.opts.cwd_repo
@@ -830,7 +834,7 @@ impl Planner<'_> {
 
     fn generator(&mut self) -> &Gen {
         if self.gen_cache.is_none() {
-            let s = crate::settings::load(&self.home);
+            let s = read_cfg(&self.home).settings;
             let mut g = Gen::from_settings(&s, self.opts.no_llm);
             let scripts = self.home.join("scripts");
             if !g.offline {
@@ -972,7 +976,7 @@ impl Planner<'_> {
 
     fn write_script(&mut self, slot: &Slot, items: &[Item]) -> Result<news::Made> {
         let at = slot.at_utc().context("slot without a valid at")?;
-        let real_now = Utc::now().max(self.now());
+        let real_now = self.now();
         let (mut v, by) = self.words(slot, items, at)?;
         if self.cancelled() {
             anyhow::bail!("cancelled");
@@ -1002,7 +1006,7 @@ impl Planner<'_> {
         let routine = slot.routine.clone();
         let kind = slot.kind.clone();
         let brief = slot.brief.clone();
-        let target_news = crate::settings::load(&self.home).target_seconds;
+        let target_news = read_cfg(&self.home).settings.target_seconds;
         if kind == "news" || kind == "breaking" {
             if items.is_empty() {
                 let b = brief.clone().unwrap_or_else(|| "station news".into());
@@ -1084,10 +1088,24 @@ impl Planner<'_> {
     }
 
     fn retro_repo(&self) -> Option<PathBuf> {
-        crate::cfgfile::load_or_exit(&self.home)
-            .ok()
-            .and_then(|c| c.local_paths().into_iter().next())
+        read_cfg(&self.home).local_paths().into_iter().next()
             .or_else(|| self.opts.cwd_repo.clone())
     }
 }
 
+
+/// config.toml as the writer reads it, without creating or migrating the file (a dry run
+/// writes nothing). Missing or bad file: the defaults (a bad file is reported once).
+pub fn read_cfg(home: &Path) -> crate::cfgfile::WriterConfig {
+    let base = crate::settings::WatchSettings::default();
+    match std::fs::read_to_string(crate::cfgfile::path(home)) {
+        Ok(t) => match crate::cfgfile::parse(&t, &base) {
+            Ok((c, _)) => c,
+            Err(e) => {
+                eprintln!("plan: {e}; using the default settings");
+                crate::cfgfile::WriterConfig::defaults(&base)
+            }
+        },
+        Err(_) => crate::cfgfile::WriterConfig::defaults(&base),
+    }
+}
