@@ -91,6 +91,18 @@ impl OnAir {
     pub fn between(&self) -> bool {
         self.how == How::AfterTrack
     }
+
+    /// aired/'s log reason: "asap" (merge news), "scheduled" (a row),
+    /// "direct".
+    pub fn aired_reason(&self) -> &'static str {
+        if self.asap {
+            "asap"
+        } else if self.entry.is_some() {
+            "scheduled"
+        } else {
+            "direct"
+        }
+    }
 }
 
 /// The airing phase.

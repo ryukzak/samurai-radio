@@ -1485,152 +1485,161 @@ impl Station {
     /// The segment ended (or failed, or the player quits): write aired/,
     /// bring the music back.
     fn finish(&mut self, end: air::End, now: Instant, out: &mut Vec<Out>) {
+        // (Any other phase is dropped too: an end while ducking or
+        // restoring leaves the station idle, as it always did.)
         let Air::Airing {
             item,
             aired_at,
             played,
-            position: pos,
+            position,
             ..
         } = std::mem::replace(&mut self.air, Air::Idle)
         else {
             return;
         };
-        let completed = end.completed();
-        let skipped = end.skipped();
-        let error = end.error().map(str::to_string);
         // A skip is recorded where it was cut.
-        let played = if skipped { pos } else { played };
-        if item.ready.is_some() {
-            self.remember(Past::Jingle {
-                at: aired_at.with_timezone(&Local),
-                id: item.id.clone(),
-                kind: item.kind.clone(),
-                title: item.title.clone(),
-                seconds: if completed {
-                    played.max(
-                        item.ready
-                            .as_ref()
-                            .map_or(0., |r| r.segment.duration_seconds),
-                    )
-                } else {
-                    played
-                },
-                completed,
-                how: Some(item.how),
-            });
-        }
-        let reason = if item.asap {
-            "asap"
-        } else if item.entry.is_some() {
-            "scheduled"
-        } else {
-            "direct"
-        };
+        let played = if end.skipped() { position } else { played };
         match &item.ready {
             Some(ready) => {
-                self.done.insert(ready.segment.id.clone());
-                let played = if completed {
+                let played = if end.completed() {
                     played.max(ready.segment.duration_seconds)
                 } else {
                     played
                 };
-                if completed || skipped || played > 0.5 {
-                    match segments::write_aired(
-                        &self.spool.aired,
-                        &ready.segment,
-                        aired_at,
-                        played,
-                        completed,
-                    ) {
-                        Ok(path) => {
-                            let text = if skipped {
-                                format!(
-                                    "skipped {} at {}",
-                                    ready.segment.id,
-                                    crate::timefmt::clock(played)
-                                )
-                            } else if reason == "asap" {
-                                format!("aired {} ({})", ready.segment.id, crate::asap::LABEL)
-                            } else {
-                                format!("aired {}", ready.segment.id)
-                            };
-                            self.log(
-                                out,
-                                text,
-                                json!({
-                                    "event": "aired",
-                                    "reason": reason,
-                                    "id": ready.segment.id,
-                                    "file": path.display().to_string(),
-                                    "played_seconds": round2(played),
-                                    "completed": completed,
-                                }),
-                            );
-                        }
-                        Err(e) => {
-                            let text = format!("aired/ not written: {e:#}");
-                            self.log(out, text, json!({"event": "error", "id": ready.segment.id, "message": format!("{e:#}")}));
-                        }
-                    }
-                } else {
-                    let why = error.unwrap_or_else(|| "it did not play".into());
-                    let text = format!("could not air {}: {why}", ready.segment.id);
-                    self.log(
-                        out,
-                        text,
-                        json!({"event": "skipped", "id": ready.segment.id, "reason": why}),
-                    );
-                }
+                self.remember(Past::Jingle {
+                    at: aired_at.with_timezone(&Local),
+                    id: item.id.clone(),
+                    kind: item.kind.clone(),
+                    title: item.title.clone(),
+                    seconds: played,
+                    completed: end.completed(),
+                    how: Some(item.how),
+                });
+                self.done.insert(ready.segment.id.clone());
+                self.report_aired(&item, ready, aired_at, played, &end, out);
             }
             None => {
                 let text = format!("{} done", item.id);
                 self.log(
                     out,
                     text,
-                    json!({"event": "preview_done", "id": item.id, "error": error}),
+                    json!({"event": "preview_done", "id": item.id, "error": end.error()}),
                 );
             }
         }
-        if self.noise_on && self.settings.transition.on {
-            // The break-out: static tail, then the music (or the next
-            // episode) while the static fades.
-            let t = self.settings.transition.clone();
-            let (env, back_at) =
-                t.break_out(now, self.duck.at(now), self.noise.at(now), item.between());
-            if !item.between() {
-                self.duck = env.music;
-            }
-            self.noise = env.noise;
-            self.sweep = env.sweep;
-            let until = if item.between() {
-                back_at
-            } else {
-                self.duck.ends_at()
-            };
-            self.air = Air::Restoring {
-                until,
-                between: item.between(),
-            };
+        self.bring_music_back(item.between(), now, out);
+    }
+
+    /// aired/ gets the segment (played to its end, skipped, or cut after
+    /// half a second); one that did not play is reported, not written.
+    fn report_aired(
+        &mut self,
+        item: &OnAir,
+        ready: &segments::Ready,
+        aired_at: DateTime<Utc>,
+        played: f64,
+        end: &air::End,
+        out: &mut Vec<Out>,
+    ) {
+        let id = &ready.segment.id;
+        if !(end.completed() || end.skipped() || played > 0.5) {
+            let why = end.error().unwrap_or("it did not play");
+            let text = format!("could not air {id}: {why}");
             self.log(
                 out,
-                "static tail, music coming back",
-                json!({
-                    "event": "unduck",
-                    "style": "break_out",
-                    "between_tracks": item.between(),
-                    "static_out": t.static_out,
-                    "music_return": if item.between() { 0. } else { t.music_return },
-                    "tuning_sweep": t.tuning_sweep,
-                    "seconds": round2(until.saturating_duration_since(now).as_secs_f64()),
-                }),
+                text,
+                json!({"event": "skipped", "id": id, "reason": why}),
             );
             return;
         }
-        // No break-in (off, or switched off mid-air): any static fades.
+        let reason = item.aired_reason();
+        match segments::write_aired(
+            &self.spool.aired,
+            &ready.segment,
+            aired_at,
+            played,
+            end.completed(),
+        ) {
+            Ok(path) => {
+                let text = if end.skipped() {
+                    format!("skipped {id} at {}", crate::timefmt::clock(played))
+                } else if item.asap {
+                    format!("aired {id} ({})", crate::asap::LABEL)
+                } else {
+                    format!("aired {id}")
+                };
+                self.log(
+                    out,
+                    text,
+                    json!({
+                        "event": "aired",
+                        "reason": reason,
+                        "id": id,
+                        "file": path.display().to_string(),
+                        "played_seconds": round2(played),
+                        "completed": end.completed(),
+                    }),
+                );
+            }
+            Err(e) => {
+                let text = format!("aired/ not written: {e:#}");
+                self.log(
+                    out,
+                    text,
+                    json!({"event": "error", "id": id, "message": format!("{e:#}")}),
+                );
+            }
+        }
+    }
+
+    /// After a segment: the break-out (static tail) when the static runs
+    /// and the break-in is on, else the plain unduck.
+    fn bring_music_back(&mut self, between: bool, now: Instant, out: &mut Vec<Out>) {
+        if self.noise_on && self.settings.transition.on {
+            self.break_out(between, now, out);
+        } else {
+            self.unduck(between, now, out);
+        }
+    }
+
+    /// The break-out: static tail, then the music (or the next episode)
+    /// while the static fades.
+    fn break_out(&mut self, between: bool, now: Instant, out: &mut Vec<Out>) {
+        let t = self.settings.transition.clone();
+        let (env, back_at) = t.break_out(now, self.duck.at(now), self.noise.at(now), between);
+        if !between {
+            self.duck = env.music;
+        }
+        self.noise = env.noise;
+        self.sweep = env.sweep;
+        let until = if between {
+            back_at
+        } else {
+            self.duck.ends_at()
+        };
+        self.air = Air::Restoring { until, between };
+        self.log(
+            out,
+            "static tail, music coming back",
+            json!({
+                "event": "unduck",
+                "style": "break_out",
+                "between_tracks": between,
+                "static_out": t.static_out,
+                "music_return": if between { 0. } else { t.music_return },
+                "tuning_sweep": t.tuning_sweep,
+                "seconds": round2(until.saturating_duration_since(now).as_secs_f64()),
+            }),
+        );
+    }
+
+    /// No break-in (off, or switched off mid-air): any static fades and
+    /// the music comes back up; between episodes the break goes on.
+    fn unduck(&mut self, between: bool, now: Instant, out: &mut Vec<Out>) {
         self.noise = Ramp::new(self.noise.at(now), 0., now, MIN_DUCK).into();
         self.sweep = Curve::hold(0., now);
-        if item.between() {
-            // The music was stopped, not ducked: the break goes on.
+        if between {
+            // The music was stopped, not ducked.
             self.air = Air::Idle;
             return;
         }
