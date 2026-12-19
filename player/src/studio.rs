@@ -123,7 +123,7 @@ impl Slot {
     pub fn of(when: When) -> Self {
         let said = match &when {
             When::AfterTrack => "after this track".to_string(),
-            When::At { at } => format!("at {}", at.with_timezone(&Local).format("%H:%M")),
+            When::At { at } => format!("at {}", crate::timefmt::hm(*at)),
             When::BeforeEpisode { label, .. } => format!("before {label}"),
         };
         Self { when, said }

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -18,7 +18,8 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::mouse::{Target, hot_line};
 use crate::station::Station;
 use crate::studio_view::fit;
-use crate::tui::clock;
+use crate::style::{self, BOLD};
+use crate::timefmt::clock;
 
 /// How fast the headline scrolls, in columns a second.
 pub const MARQUEE_CPS: f64 = 8.;
@@ -26,8 +27,6 @@ pub const MARQUEE_CPS: f64 = 8.;
 pub const MARQUEE_GAP: &str = "  ·  ";
 /// The bar is never narrower than this (else the title goes).
 const MIN_BAR: usize = 8;
-
-const BOLD: Modifier = Modifier::BOLD;
 
 /// `text` (one line) in exactly `width` display columns, scrolled
 /// `elapsed × MARQUEE_CPS` columns to the left and looping with
@@ -90,8 +89,8 @@ fn bar(ratio: f64, width: usize) -> (String, String) {
 /// the seek target.
 pub fn draw_position(frame: &mut Frame, station: &Station, area: Rect) {
     let width = area.width as usize;
-    let red = Style::default().fg(Color::Red);
-    let empty = Style::default().fg(Color::DarkGray);
+    let red = style::red();
+    let empty = style::dim();
     let mut parts: Vec<(Span<'static>, Option<Target>)> = vec![];
     let (prefix_w, time, ratio) = if let Some(j) = station.jingle_now() {
         let label = format!(
@@ -103,16 +102,7 @@ pub fn draw_position(frame: &mut Frame, station: &Station, area: Rect) {
         let label = fit(&label, width.saturating_sub(MIN_BAR + 2).max(1));
         let label = label.trim_end().to_string() + " ";
         let w = label.width();
-        parts.push((
-            Span::styled(
-                label,
-                Style::default()
-                    .fg(Color::White)
-                    .bg(Color::Red)
-                    .add_modifier(BOLD),
-            ),
-            None,
-        ));
+        parts.push((Span::styled(label, style::on_air()), None));
         parts.push((Span::raw(" "), None));
         let ratio = if j.duration > 0. {
             j.position / j.duration

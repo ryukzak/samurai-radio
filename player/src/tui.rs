@@ -23,31 +23,12 @@ use crate::mouse::{self, Pane, Target};
 use crate::player_settings::PlayerSettings;
 use crate::station::{Out, Station};
 use crate::studio::Studio;
+use crate::style::{self, BOLD, dim, red, state_color};
+use crate::timefmt::clock;
 use crate::ui::Ui;
 
 /// How often the resume point is saved while playing.
 pub const SAVE_EVERY: Duration = Duration::from_secs(10);
-
-fn state_color(state: &State) -> Color {
-    match state {
-        State::Loading | State::Buffering => Color::Yellow,
-        State::Playing => Color::Green,
-        State::Paused => Color::Cyan,
-        State::Ended => Color::Gray,
-        State::Error(_) => Color::Red,
-    }
-}
-
-/// "1:04:07" / "4:05".
-pub fn clock(seconds: f64) -> String {
-    let s = seconds.max(0.).floor() as u64;
-    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
-}
 
 /// "23:10 / 1:04:07".
 fn progress_text(app: &App) -> String {
@@ -80,12 +61,6 @@ pub fn key_of(code: KeyCode, modifiers: KeyModifiers) -> Option<Key> {
     })
 }
 
-const BOLD: Modifier = Modifier::BOLD;
-
-fn dim() -> Style {
-    Style::default().fg(Color::DarkGray)
-}
-
 /// The list needs this many rows (with its border) to be worth showing
 /// under now playing.
 const MIN_LIST_ROWS: u16 = 5;
@@ -96,7 +71,7 @@ pub fn draw(frame: &mut Frame, station: &mut Station, now: Instant) -> usize {
     let outer = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Double)
-        .border_style(Style::default().fg(Color::Red));
+        .border_style(red());
     let area = outer.inner(frame.area());
     frame.render_widget(outer, frame.area());
 
@@ -109,10 +84,7 @@ pub fn draw(frame: &mut Frame, station: &mut Station, now: Instant) -> usize {
     .areas(area);
 
     let mut title = vec![
-        Span::styled(
-            "SAMURAI RADIO",
-            Style::default().fg(Color::Red).add_modifier(BOLD),
-        ),
+        Span::styled("SAMURAI RADIO", red().add_modifier(BOLD)),
         Span::raw("  "),
         Span::styled(
             station.settings.air_mode.label(),
@@ -188,10 +160,7 @@ fn draw_now_playing(frame: &mut Frame, station: &Station, area: Rect, now: Insta
     frame.render_widget(Paragraph::new(air_line(station, now)), air);
     if let Some(e) = &app.last_error {
         frame.render_widget(
-            Paragraph::new(Span::styled(
-                format!("mpv: {e}"),
-                Style::default().fg(Color::Red),
-            )),
+            Paragraph::new(Span::styled(format!("mpv: {e}"), red())),
             error,
         );
     }
@@ -244,13 +213,7 @@ fn status_line(app: &App, now: Instant) -> Line<'static> {
 pub(crate) fn air_line(station: &Station, now: Instant) -> Line<'static> {
     if let Some(item) = station.on_air() {
         let mut spans = vec![
-            Span::styled(
-                " ON AIR ",
-                Style::default()
-                    .fg(Color::White)
-                    .bg(Color::Red)
-                    .add_modifier(BOLD),
-            ),
+            Span::styled(" ON AIR ", style::on_air()),
             Span::raw(format!(" {} · {}", item.kind, item.id)),
         ];
         if item.effect {
@@ -276,7 +239,7 @@ pub fn now_line(station: &Station, now: Instant) -> Line<'static> {
     line.spans.splice(
         0..0,
         [
-            Span::styled("▶ ", Style::default().fg(Color::Red).add_modifier(BOLD)),
+            Span::styled("▶ ", red().add_modifier(BOLD)),
             Span::styled(app.now_playing(), Style::default().add_modifier(BOLD)),
             Span::raw(format!("   {}   ", progress_text(app))),
         ],
@@ -285,10 +248,7 @@ pub fn now_line(station: &Station, now: Instant) -> Line<'static> {
         line.spans.push(Span::raw("   "));
         line.spans.push(Span::styled(
             format!(" ON AIR {} ", item.id),
-            Style::default()
-                .fg(Color::White)
-                .bg(Color::Red)
-                .add_modifier(BOLD),
+            style::on_air(),
         ));
     }
     line
@@ -727,14 +687,6 @@ pub(crate) mod tests {
         for e in expected {
             assert!(screen.contains(e), "missing {e:?} in\n{screen}");
         }
-    }
-
-    #[test]
-    fn clocks() {
-        assert_eq!(clock(0.), "0:00");
-        assert_eq!(clock(65.9), "1:05");
-        assert_eq!(clock(3847.), "1:04:07");
-        assert_eq!(clock(-3.), "0:00");
     }
 
     #[test]

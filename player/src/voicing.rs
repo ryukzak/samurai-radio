@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 
 use crate::jingles::{Jingle, Origin};
 use crate::studio::VoiceWorker;
-use crate::tui::clock;
+use crate::timefmt::clock;
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 

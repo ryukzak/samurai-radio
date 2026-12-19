@@ -1778,8 +1778,8 @@ mod tests {
         assert!((at / d - 0.5).abs() <= col, "{at} of {d}");
         println!(
             "  -> seek to {} of {}",
-            crate::tui::clock(at),
-            crate::tui::clock(d)
+            crate::timefmt::clock(at),
+            crate::timefmt::clock(d)
         );
         // Drag to a quarter, then release.
         let quarter = bar.x + bar.width / 4;
@@ -1792,7 +1792,7 @@ mod tests {
             "the same column: no second seek"
         );
         assert!((at / d - 0.25).abs() <= col, "{at}");
-        println!("  -> scrub to {}", crate::tui::clock(at));
+        println!("  -> scrub to {}", crate::timefmt::clock(at));
         r.event(MouseEventKind::Up(MouseButton::Left), quarter, y);
         assert!(
             r.event(MouseEventKind::Drag(MouseButton::Left), bar.x, y)

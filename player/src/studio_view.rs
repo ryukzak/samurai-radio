@@ -28,22 +28,14 @@ use crate::mouse::{self, Pane, Target, hot_line, key_parts};
 use crate::schedule::When;
 use crate::station::Station;
 use crate::studio::{Dialog, Field, Focus, Menu, Sel, Studio};
+use crate::style::{self, BOLD, dim, red};
+use crate::timefmt;
 use crate::timeline::{self, Plan, Tone};
 
 /// From this many columns the wide screen is drawn.
 pub const WIDE_FROM: u16 = 120;
 /// The left column's width on the wide screen.
 pub const LEFT_COLUMNS: u16 = 72;
-
-const BOLD: Modifier = Modifier::BOLD;
-
-fn dim() -> Style {
-    Style::default().fg(Color::DarkGray)
-}
-
-fn red() -> Style {
-    Style::default().fg(Color::Red)
-}
 
 /// `s` cut to `width` display columns (with "…") and padded to it.
 pub fn fit(s: &str, width: usize) -> String {
@@ -155,11 +147,7 @@ pub fn next_text(station: &Station) -> Option<String> {
     Some(match e.when {
         When::AfterTrack => format!("next: {} after this track", e.title),
         When::BeforeEpisode { ref label, .. } => format!("next: {} before {label}", e.title),
-        When::At { at } => format!(
-            "next: {} at {}",
-            e.title,
-            at.with_timezone(&Local).format("%H:%M")
-        ),
+        When::At { at } => format!("next: {} at {}", e.title, timefmt::hm(at)),
     })
 }
 
@@ -589,13 +577,7 @@ fn draw_header(
         .areas(inner);
     let app = &station.app;
     let lamp = if let Some(item) = station.on_air() {
-        Span::styled(
-            format!(" ON AIR · {} ", item.title),
-            Style::default()
-                .fg(Color::White)
-                .bg(Color::Red)
-                .add_modifier(BOLD),
-        )
+        Span::styled(format!(" ON AIR · {} ", item.title), style::on_air())
     } else {
         Span::styled(" off air ", dim())
     };
@@ -753,7 +735,7 @@ fn draw_now(frame: &mut Frame, station: &Station, plan: &Plan, view: &View, area
             Line::from(vec![
                 Span::raw("next jingle "),
                 Span::styled(
-                    timeline::relative(*at, view.local),
+                    timefmt::relative(*at, view.local),
                     Style::default().add_modifier(BOLD),
                 ),
                 Span::raw(" · "),
@@ -771,7 +753,7 @@ fn draw_now(frame: &mut Frame, station: &Station, plan: &Plan, view: &View, area
         Some((at, label)) => Line::from(vec![
             Span::raw("next episode "),
             Span::styled(
-                timeline::relative(*at, view.local),
+                timefmt::relative(*at, view.local),
                 Style::default().add_modifier(BOLD),
             ),
             Span::styled(format!(" · {label} · {}", at.format("%H:%M")), dim()),
@@ -938,8 +920,8 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
 fn times_of(j: &Jingle, now: DateTime<Local>, hours: f64) -> String {
     let one = |what: &str, at: Option<DateTime<Utc>>, guessed: bool| {
         at.map(|t| {
-            let clock = timeline::clock_time(t, now);
-            let age = timeline::written(t, now, hours);
+            let clock = timefmt::clock_time(t, now);
+            let age = timefmt::written(t, now, hours);
             let mark = timeline::guess_mark(guessed);
             if age == clock {
                 format!("{what} {mark}{clock}")
@@ -1118,7 +1100,7 @@ pub fn draw_studio(
                 format!(
                     "at {}{day} ({})",
                     at.format("%H:%M"),
-                    timeline::relative(at, local_now)
+                    timefmt::relative(at, local_now)
                 )
             }
         };
@@ -1282,9 +1264,7 @@ pub fn draw_studio(
                     format!(
                         "event: {} · {}{}",
                         ev.title.clone().unwrap_or_else(|| "(private)".into()),
-                        ev.starts_at
-                            .map(|t| t.with_timezone(&Local).format("%H:%M").to_string())
-                            .unwrap_or_default(),
+                        ev.starts_at.map(timefmt::hm).unwrap_or_default(),
                         ev.calendar
                             .as_ref()
                             .map(|c| format!(" · {c}"))
@@ -1422,7 +1402,7 @@ pub fn worker_line(home: &Path, track: &str, now: DateTime<Utc>) -> (String, boo
         Some(a) if a > 90 => (
             format!(
                 "stale: {state} · {message} ({} ago)",
-                timeline::minutes_text(a as f64)
+                timefmt::minutes_text(a as f64)
             ),
             false,
         ),
@@ -1569,7 +1549,7 @@ pub fn update_line(home: &Path, now: DateTime<Utc>) -> Option<(String, bool)> {
             let at = s["last_start"]
                 .as_str()
                 .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-                .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
+                .map(timefmt::hm)
                 .unwrap_or_default();
             format!("master {commit} since {at} · ")
         })
@@ -1935,7 +1915,7 @@ pub(crate) mod tests {
         );
         studio.refresh();
         studio.focus = Focus::Studio;
-        let five_h = timeline::clock_time(now - chrono::TimeDelta::hours(5), Local::now());
+        let five_h = timefmt::clock_time(now - chrono::TimeDelta::hours(5), Local::now());
         let s = render(&mut station, &studio, &home, 170, 60);
         for part in [
             // The studio list: voiced, else written.

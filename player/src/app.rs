@@ -441,7 +441,7 @@ impl App {
             return None;
         }
         let target = playlist::seek_target(0., target.max(0.), self.duration);
-        self.note(format!("seek {}", crate::tui::clock(target)));
+        self.note(format!("seek {}", crate::timefmt::clock(target)));
         self.pending_seek = Some((target, Instant::now()));
         self.position = target;
         Some(Command::SeekTo(target))
