@@ -41,4 +41,5 @@ for w in "$LIB"/lib-*-B.wav; do
 done
 echo "== on air: news-flash"
 scripts/play.sh "$LIB/lib-news-flash-B.wav"
-[ "$bad" = 0 ] && echo "R11 demo: PASS" || { echo "R11 demo: FAIL"; exit 1; }
+if [ "$bad" != 0 ]; then echo "R11 demo: FAIL"; exit 1; fi
+echo "R11 demo: PASS"
