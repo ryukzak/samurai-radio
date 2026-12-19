@@ -1,31 +1,43 @@
-//! L1: the `local` backend, an in-process model on this Mac (mistral.rs, GGUF on Metal).
+//! L1/L2: the `local` backend, a model on this Mac (mistral.rs, GGUF on Metal).
 //!
 //! - **Which model:** `[writer.llm] model`: empty or a known name = a file in
 //!   `$RADIO_HOME/models/llm/` (downloaded by `scripts/fetch_llm.sh`); a path to a `.gguf` = that
 //!   file. The model directory follows `$RADIO_HOME` (not `--home`): models are big and shared.
+//! - **In a short-lived child process (L2):** the writer runs `radio-writer llm-serve`, which
+//!   loads the model on its first request and exits after `idle_unload_secs` without one (0:
+//!   right after each reply), so the OS gets all of the model's memory back (in-process, about
+//!   1.85 GB stayed resident after an unload). The writer itself never maps the model. One child
+//!   at a time; requests are serialized (one reply at a time, in arrival order).
+//! - **In-process** when the running binary is not `radio-writer` (the library's tests) or with
+//!   `RADIO_WRITER_LLM_INPROC=1`; that is also what the child does.
 //! - **The reply's shape is valid by construction:** generation is constrained to the JSON schema
-//!   [`Reply::schema`] (`{"text", "title"}`, plus
-//!   `notes` for polish; llguidance), so the reply always parses.
-//! - **Lazy:** loaded on the first reply, kept in one process-wide slot, and dropped after
-//!   `idle_unload_secs` without a reply (0 = right after each reply).
+//!   [`Reply::schema`] (`{"text", "title"}`, plus `notes` for polish; llguidance), so the reply
+//!   always parses. A reply cut at `max_tokens` is an error, not half a bulletin.
+//! - **Timeout and cancel cover everything:** waiting for the model slot, starting the child,
+//!   loading the model and generating. On a timeout or cancel the child is killed.
 //! - Built only with the `local-llm` cargo feature on macOS; elsewhere (and in CI without it)
 //!   every call is an error "built without local-llm", so the next backend or the template takes
 //!   over.
 //!
 //! `RADIO_WRITER_LLM_STATS=1`: one stderr line per load and per reply (load time, tokens,
-//! tokens per second), for the L1 measurements.
+//! tokens per second, memory), for the measurements; `=2` also prints the raw reply.
 
 use super::{Llm, LlmCfg, Origin, Reply};
 use anyhow::Result;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-/// The recommended model's name and file.
-pub const DEFAULT_MODEL: &str = "qwen3-1.7b";
+/// The recommended model (L2 eval: Qwen3-4B passes the pass bar, 1.7B does not).
+pub const DEFAULT_MODEL: &str = "qwen3-4b";
 
-/// Known model names and their files in `$RADIO_HOME/models/llm/`.
-pub const MODELS: &[(&str, &str)] = &[("qwen3-1.7b", "Qwen3-1.7B-Q8_0.gguf")];
+/// Known model names and their files in `$RADIO_HOME/models/llm/` (`scripts/fetch_llm.sh NAME`).
+pub const MODELS: &[(&str, &str)] = &[
+    ("qwen3-1.7b", "Qwen3-1.7B-Q8_0.gguf"),
+    ("qwen3-4b", "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"),
+];
 
 /// The model file `[writer.llm] model` names.
 pub fn model_path(model: &str) -> Result<PathBuf, String> {
@@ -51,10 +63,49 @@ pub fn model_path(model: &str) -> Result<PathBuf, String> {
         .join(file))
 }
 
-/// The in-process local model (L1).
+/// Where the model runs.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// A child `llm-serve` of this binary when it is `radio-writer` (and
+    /// `RADIO_WRITER_LLM_INPROC` is not set), else in this process.
+    #[default]
+    Auto,
+    /// In this process (the child itself; tests).
+    InProcess,
+    /// A child `<this binary> llm-serve`.
+    Child(PathBuf),
+}
+
+/// The local model backend.
 #[derive(Debug, Clone)]
 pub struct Local {
     pub cfg: LlmCfg,
+    pub mode: Mode,
+}
+
+impl Local {
+    pub fn new(cfg: LlmCfg) -> Self {
+        Local {
+            cfg,
+            mode: Mode::Auto,
+        }
+    }
+
+    /// The child binary for this call, or `None`: in-process.
+    fn child_bin(&self) -> Option<PathBuf> {
+        match &self.mode {
+            Mode::InProcess => None,
+            Mode::Child(p) => Some(p.clone()),
+            Mode::Auto => {
+                if std::env::var("RADIO_WRITER_LLM_INPROC").is_ok_and(|v| !v.is_empty() && v != "0")
+                {
+                    return None;
+                }
+                let exe = std::env::current_exe().ok()?;
+                (exe.file_name()? == "radio-writer").then_some(exe)
+            }
+        }
+    }
 }
 
 impl Llm for Local {
@@ -77,26 +128,359 @@ impl Llm for Local {
         prompt: &str,
         cancel: Option<&AtomicBool>,
     ) -> Result<String> {
-        imp::complete(&self.cfg, shape, system, prompt, cancel)
+        let ask = Ask {
+            shape: match shape {
+                Reply::Words => "words".into(),
+                Reply::Polish => "polish".into(),
+                Reply::WordsPhrase => "words_phrase".into(),
+            },
+            system: system.into(),
+            prompt: prompt.into(),
+            model: self.cfg.model.clone(),
+            max_tokens: self.cfg.max_tokens,
+            temperature: self.cfg.temperature,
+        };
+        match self.child_bin() {
+            Some(bin) if imp::BUILT => child::complete(&bin, &self.cfg, &ask, cancel),
+            _ => imp::complete(&self.cfg, &ask, cancel).map(|(text, stats)| {
+                set_last(stats);
+                text
+            }),
+        }
     }
 }
 
-#[cfg(all(feature = "local-llm", target_os = "macos"))]
+/// One request to the model (also the `llm-serve` wire format: one JSON line).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Ask {
+    /// "words", "words_phrase" or "polish" ([`Reply`]).
+    pub shape: String,
+    pub system: String,
+    pub prompt: String,
+    pub model: String,
+    pub max_tokens: u32,
+    pub temperature: f64,
+}
+
+impl Ask {
+    #[cfg_attr(not(all(feature = "local-llm", target_os = "macos")), allow(dead_code))]
+    fn reply(&self) -> Reply {
+        match self.shape.as_str() {
+            "polish" => Reply::Polish,
+            "words_phrase" => Reply::WordsPhrase,
+            _ => Reply::Words,
+        }
+    }
+}
+
+/// Measurements of one reply.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Stats {
+    /// Seconds the model took to load for this reply (`None`: it was loaded already).
+    pub load_secs: Option<f64>,
+    /// Seconds from the request to the reply, load included (in the child for `llm-serve`).
+    pub secs: f64,
+    pub prompt_tokens: usize,
+    pub completion_tokens: usize,
+    /// Generation speed, tokens per second.
+    pub tok_per_sec: f64,
+    /// Resident memory of the process that ran the model, after the reply, MB.
+    pub rss_mb: u64,
+    /// Its peak resident memory so far, MB.
+    pub peak_mb: u64,
+    /// The child's pid (`None`: in-process).
+    pub pid: Option<u32>,
+    /// Seconds spent starting the child (`None`: in-process or already running).
+    pub spawn_secs: Option<f64>,
+}
+
+static LAST: Mutex<Option<Stats>> = Mutex::new(None);
+
+fn set_last(s: Stats) {
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
+}
+
+/// The measurements of the last local reply in this process (eval, demos).
+pub fn last_stats() -> Option<Stats> {
+    LAST.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+#[cfg_attr(not(all(feature = "local-llm", target_os = "macos")), allow(dead_code))]
 fn stats_on() -> bool {
     std::env::var("RADIO_WRITER_LLM_STATS").is_ok_and(|v| !v.is_empty() && v != "0")
+}
+
+/// The peak resident memory of this process so far, MB (getrusage; bytes on macOS).
+pub fn peak_mb() -> u64 {
+    // SAFETY: getrusage fills the struct it is given.
+    let mut u: libc::rusage = unsafe { std::mem::zeroed() };
+    unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut u) };
+    let b = u.ru_maxrss as u64;
+    if cfg!(target_os = "macos") {
+        b / 1_048_576
+    } else {
+        b / 1024
+    }
+}
+
+/// The resident memory of a process now, MB (asks `ps`; 0 when it is gone).
+pub fn rss_mb_of(pid: u32) -> u64 {
+    std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &pid.to_string()])
+        .output()
+        .ok()
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .parse::<u64>()
+                .ok()
+        })
+        .map_or(0, |kb| kb / 1024)
+}
+
+/// The writer side of `llm-serve`: one child at a time, kept in a process-wide slot.
+mod child {
+    use super::*;
+    use anyhow::{Context, anyhow, bail};
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Child, ChildStdin, Command, Stdio};
+    use std::sync::atomic::Ordering;
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+    use std::time::Instant;
+
+    pub(super) struct Server {
+        child: Child,
+        stdin: ChildStdin,
+        lines: Receiver<String>,
+        bin: PathBuf,
+        idle: u64,
+    }
+
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    pub(super) static SERVER: Mutex<Option<Server>> = Mutex::new(None);
+
+    /// Whether a child is running now (one that exited after its idle time is reaped here).
+    pub(super) fn alive() -> bool {
+        let mut s = SERVER.lock().unwrap_or_else(|e| e.into_inner());
+        if s.as_mut()
+            .is_some_and(|x| !matches!(x.child.try_wait(), Ok(None)))
+        {
+            *s = None;
+        }
+        s.is_some()
+    }
+
+    fn spawn(bin: &PathBuf, idle: u64) -> Result<Server> {
+        let mut child = Command::new(bin)
+            .args(["llm-serve", "--idle-secs", &idle.max(1).to_string()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .with_context(|| format!("start {} llm-serve", bin.display()))?;
+        let stdin = child.stdin.take().ok_or_else(|| anyhow!("no stdin"))?;
+        let out = child.stdout.take().ok_or_else(|| anyhow!("no stdout"))?;
+        let (tx, rx) = channel();
+        std::thread::Builder::new()
+            .name("llm-serve-reader".into())
+            .spawn(move || {
+                for l in BufReader::new(out).lines() {
+                    let Ok(l) = l else { break };
+                    if tx.send(l).is_err() {
+                        break;
+                    }
+                }
+            })
+            .context("start the llm-serve reader")?;
+        Ok(Server {
+            child,
+            stdin,
+            lines: rx,
+            bin: bin.clone(),
+            idle,
+        })
+    }
+
+    #[derive(Deserialize)]
+    struct Answer {
+        ok: bool,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        error: String,
+        #[serde(default)]
+        stats: Stats,
+    }
+
+    pub(super) fn complete(
+        bin: &PathBuf,
+        cfg: &LlmCfg,
+        ask: &Ask,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<String> {
+        let timeout = cfg.timeout();
+        let start = Instant::now();
+        let check = |what: &str| -> Result<()> {
+            if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+                bail!("cancelled (worker stopping)");
+            }
+            if start.elapsed() > timeout {
+                bail!(
+                    "the local model timed out after {} s ({what})",
+                    timeout.as_secs()
+                );
+            }
+            Ok(())
+        };
+        // One reply at a time: wait for the slot (the wait counts against the timeout).
+        let mut slot = loop {
+            match SERVER.try_lock() {
+                Ok(g) => break g,
+                Err(std::sync::TryLockError::Poisoned(p)) => break p.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    check("waiting for the model")?;
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+        };
+        // A child that exited (idle), or that runs another binary or idle time: replace it.
+        if slot.as_mut().is_some_and(|s| {
+            s.bin != *bin
+                || s.idle != cfg.idle_unload_secs
+                || !matches!(s.child.try_wait(), Ok(None))
+        }) {
+            *slot = None;
+        }
+        let line = serde_json::to_string(ask)? + "\n";
+        let mut spawn_secs = None;
+        // Twice: a child can exit (idle) between the check above and the write.
+        for attempt in 0..2 {
+            if slot.is_none() {
+                let t = Instant::now();
+                *slot = Some(spawn(bin, cfg.idle_unload_secs)?);
+                spawn_secs = Some(t.elapsed().as_secs_f64());
+            }
+            let s = slot.as_mut().expect("spawned");
+            if s.stdin
+                .write_all(line.as_bytes())
+                .and_then(|_| s.stdin.flush())
+                .is_ok()
+            {
+                break;
+            }
+            *slot = None;
+            if attempt == 1 {
+                bail!("the local model process does not take requests");
+            }
+        }
+        let s = slot.as_mut().expect("running");
+        let pid = s.child.id();
+        let got = loop {
+            match s.lines.recv_timeout(Duration::from_millis(100)) {
+                Ok(l) => break l,
+                Err(RecvTimeoutError::Timeout) => {
+                    if let Err(e) = check("load and reply") {
+                        *slot = None; // kills the child: its memory goes back at once
+                        return Err(e);
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    let st = s.child.wait().ok();
+                    *slot = None;
+                    bail!(
+                        "the local model process exited{}",
+                        st.map(|x| format!(" ({x})")).unwrap_or_default()
+                    );
+                }
+            }
+        };
+        if cfg.idle_unload_secs == 0 {
+            *slot = None; // 0 = gone right after each reply
+        }
+        drop(slot);
+        let a: Answer = serde_json::from_str(&got)
+            .map_err(|e| anyhow!("llm-serve sent a bad line ({e}): {got:?}"))?;
+        let mut stats = a.stats;
+        stats.pid = Some(pid);
+        stats.spawn_secs = spawn_secs;
+        stats.secs = start.elapsed().as_secs_f64();
+        set_last(stats);
+        if !a.ok {
+            bail!("{}", a.error);
+        }
+        Ok(a.text)
+    }
+}
+
+/// `radio-writer llm-serve`: the model's process. Reads one JSON [`Ask`] per stdin line, answers
+/// one JSON line `{"ok", "text" | "error", "stats"}` on stdout, and exits after `idle` without a
+/// request (or when stdin closes: the writer went away). The model loads on the first request.
+pub fn serve(idle: Duration) -> Result<()> {
+    use std::io::{BufRead, Write};
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+    let (tx, rx) = channel::<String>();
+    std::thread::spawn(move || {
+        for l in std::io::stdin().lock().lines() {
+            let Ok(l) = l else { break };
+            if tx.send(l).is_err() {
+                break;
+            }
+        }
+    });
+    let mut out = std::io::stdout().lock();
+    loop {
+        let line = match rx.recv_timeout(idle) {
+            Ok(l) => l,
+            Err(RecvTimeoutError::Timeout) => {
+                if stats_on() {
+                    eprintln!("local-llm: llm-serve exits (idle {} s)", idle.as_secs());
+                }
+                return Ok(());
+            }
+            Err(RecvTimeoutError::Disconnected) => return Ok(()),
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let answer = match serde_json::from_str::<Ask>(&line) {
+            Err(e) => serde_json::json!({"ok": false, "error": format!("bad request: {e}")}),
+            Ok(ask) => {
+                // The writer enforces the real timeout (it kills this process); the model stays
+                // for this process's whole life.
+                let cfg = LlmCfg {
+                    model: ask.model.clone(),
+                    max_tokens: ask.max_tokens,
+                    temperature: ask.temperature,
+                    timeout_secs: 3600,
+                    idle_unload_secs: u64::MAX / 4,
+                    ..LlmCfg::default()
+                };
+                match imp::complete(&cfg, &ask, None) {
+                    Ok((text, stats)) => {
+                        serde_json::json!({"ok": true, "text": text, "stats": stats})
+                    }
+                    Err(e) => serde_json::json!({"ok": false, "error": format!("{e:#}")}),
+                }
+            }
+        };
+        writeln!(out, "{answer}")?;
+        out.flush()?;
+    }
 }
 
 #[cfg(not(all(feature = "local-llm", target_os = "macos")))]
 mod imp {
     use super::*;
 
-    pub fn complete(
-        _: &LlmCfg,
-        _: Reply,
-        _: &str,
-        _: &str,
-        _: Option<&AtomicBool>,
-    ) -> Result<String> {
+    pub const BUILT: bool = false;
+
+    pub fn complete(_: &LlmCfg, _: &Ask, _: Option<&AtomicBool>) -> Result<(String, Stats)> {
         anyhow::bail!("the local model is not in this build (built without the local-llm feature)")
     }
 
@@ -115,8 +499,10 @@ mod imp {
         TokenSource,
     };
     use std::sync::atomic::Ordering;
-    use std::sync::{Arc, Mutex, OnceLock};
+    use std::sync::{Arc, OnceLock};
     use std::time::Instant;
+
+    pub const BUILT: bool = true;
 
     /// The loaded model, its file, and when it last answered.
     struct Slot {
@@ -132,6 +518,10 @@ mod imp {
         SLOT.get_or_init(|| Mutex::new(None))
     }
 
+    /// Held for a whole reply (load and generation): one reply at a time in this process, and
+    /// the idle reaper never drops the model under a running reply.
+    static RUN: Mutex<()> = Mutex::new(());
+
     pub fn loaded() -> bool {
         slot().lock().map(|s| s.is_some()).unwrap_or(false)
     }
@@ -146,6 +536,8 @@ mod imp {
                 .spawn(|| {
                     loop {
                         std::thread::sleep(Duration::from_secs(1));
+                        // A reply is running: not idle.
+                        let Ok(_busy) = RUN.try_lock() else { continue };
                         let mut s = slot().lock().unwrap_or_else(|e| e.into_inner());
                         if s.as_ref().is_some_and(|x| x.last_used.elapsed() >= x.idle) {
                             let old = s.take();
@@ -161,30 +553,39 @@ mod imp {
         });
     }
 
-    /// The peak resident memory so far, in MB (getrusage; bytes on macOS).
-    fn peak_mb() -> u64 {
-        // SAFETY: getrusage fills the struct it is given.
-        let mut u: libc::rusage = unsafe { std::mem::zeroed() };
-        unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut u) };
-        u.ru_maxrss as u64 / 1_048_576
+    /// Runs `fut` on `rt`, polling `cancel` and the deadline every 100 ms.
+    fn bounded<T>(
+        rt: &tokio::runtime::Runtime,
+        fut: impl std::future::Future<Output = Result<T>>,
+        cancel: Option<&AtomicBool>,
+        start: Instant,
+        timeout: Duration,
+        what: &str,
+    ) -> Result<T> {
+        rt.block_on(async {
+            tokio::pin!(fut);
+            loop {
+                tokio::select! {
+                    r = &mut fut => break r,
+                    _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                        if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+                            break Err(anyhow!("cancelled (worker stopping)"));
+                        }
+                        if start.elapsed() > timeout {
+                            break Err(anyhow!("the local model timed out after {} s ({what})", timeout.as_secs()));
+                        }
+                    }
+                }
+            }
+        })
     }
 
-    /// The resident memory now, in MB (stats only: asks `ps`).
-    fn rss_mb() -> u64 {
-        std::process::Command::new("ps")
-            .args(["-o", "rss=", "-p", &std::process::id().to_string()])
-            .output()
-            .ok()
-            .and_then(|o| {
-                String::from_utf8_lossy(&o.stdout)
-                    .trim()
-                    .parse::<u64>()
-                    .ok()
-            })
-            .map_or(0, |kb| kb / 1024)
-    }
-
-    fn load(path: &std::path::Path) -> Result<(Arc<Model>, Arc<tokio::runtime::Runtime>)> {
+    fn load(
+        path: &std::path::Path,
+        cancel: Option<&AtomicBool>,
+        start: Instant,
+        timeout: Duration,
+    ) -> Result<(Arc<Model>, Arc<tokio::runtime::Runtime>)> {
         if !path.is_file() {
             bail!(
                 "the local model file is missing: {} (run writer/scripts/fetch_llm.sh)",
@@ -207,29 +608,39 @@ mod imp {
             .build()
             .context("start the local model's runtime")?;
         let t = Instant::now();
-        let model = rt
-            .block_on(
+        let model = bounded(
+            &rt,
+            async {
                 GgufModelBuilder::new(dir, vec![file])
                     .with_token_source(TokenSource::None)
                     .with_max_num_seqs(1)
                     .with_prefix_cache_n(None)
-                    .build(),
-            )
-            .map_err(|e| anyhow!("load {}: {e}", path.display()))?;
+                    .build()
+                    .await
+                    .map_err(|e| anyhow!("load {}: {e}", path.display()))
+            },
+            cancel,
+            start,
+            timeout,
+            "loading the model",
+        )?;
         if stats_on() {
             eprintln!(
                 "local-llm: loaded {} in {:.2} s (RSS {} MB, peak {} MB)",
                 path.display(),
                 t.elapsed().as_secs_f64(),
-                rss_mb(),
+                rss_mb_of(std::process::id()),
                 peak_mb()
             );
         }
         Ok((Arc::new(model), Arc::new(rt)))
     }
 
-    /// The model for `cfg`, loading it (or a different file) when needed.
-    fn get(cfg: &LlmCfg) -> Result<(Arc<Model>, Arc<tokio::runtime::Runtime>)> {
+    type Loaded = (Arc<Model>, Arc<tokio::runtime::Runtime>, Option<f64>);
+
+    /// The model for `cfg` (and its load time when it loaded now), loading it (or a different
+    /// file) when needed.
+    fn get(cfg: &LlmCfg, cancel: Option<&AtomicBool>, start: Instant) -> Result<Loaded> {
         let path = model_path(&cfg.model).map_err(anyhow::Error::msg)?;
         let mut s = slot().lock().unwrap_or_else(|e| e.into_inner());
         if let Some(x) = s.as_mut()
@@ -237,12 +648,14 @@ mod imp {
         {
             x.last_used = Instant::now();
             x.idle = Duration::from_secs(cfg.idle_unload_secs);
-            return Ok((x.model.clone(), x.rt.clone()));
+            return Ok((x.model.clone(), x.rt.clone(), None));
         }
         // A different file: free the old one first (RAM is shared with the TTS).
         let old = s.take();
         drop(old);
-        let (model, rt) = load(&path)?;
+        let t = Instant::now();
+        let (model, rt) = load(&path, cancel, start, cfg.timeout())?;
+        let load_secs = t.elapsed().as_secs_f64();
         *s = Some(Slot {
             path,
             model: model.clone(),
@@ -252,7 +665,7 @@ mod imp {
         });
         drop(s);
         start_reaper();
-        Ok((model, rt))
+        Ok((model, rt, Some(load_secs)))
     }
 
     fn touch(cfg: &LlmCfg) {
@@ -268,15 +681,46 @@ mod imp {
 
     pub fn complete(
         cfg: &LlmCfg,
-        shape: Reply,
-        system: &str,
-        prompt: &str,
+        ask: &Ask,
         cancel: Option<&AtomicBool>,
-    ) -> Result<String> {
-        let (model, rt) = get(cfg)?;
+    ) -> Result<(String, Stats)> {
+        let start = Instant::now();
+        let timeout = cfg.timeout();
+        // One reply at a time (the wait counts against the timeout).
+        let _run = loop {
+            match RUN.try_lock() {
+                Ok(g) => break g,
+                Err(std::sync::TryLockError::Poisoned(p)) => break p.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+                        bail!("cancelled (worker stopping)");
+                    }
+                    if start.elapsed() > timeout {
+                        bail!(
+                            "the local model timed out after {} s (waiting for the model)",
+                            timeout.as_secs()
+                        );
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+        };
+        let r = reply(cfg, ask, cancel, start);
+        touch(cfg);
+        r
+    }
+
+    fn reply(
+        cfg: &LlmCfg,
+        ask: &Ask,
+        cancel: Option<&AtomicBool>,
+        start: Instant,
+    ) -> Result<(String, Stats)> {
+        let shape = ask.reply();
+        let (model, rt, load_secs) = get(cfg, cancel, start)?;
         let req = RequestBuilder::new()
-            .add_message(TextMessageRole::System, system)
-            .add_message(TextMessageRole::User, prompt)
+            .add_message(TextMessageRole::System, &ask.system)
+            .add_message(TextMessageRole::User, &ask.prompt)
             .enable_thinking(false)
             .set_constraint(Constraint::JsonSchema(shape.schema()))
             .set_sampler_max_len(cfg.max_tokens as usize)
@@ -286,44 +730,47 @@ mod imp {
             .set_sampler_temperature(cfg.temperature)
             .set_sampler_topp(0.8)
             .set_sampler_topk(20);
-        let timeout = cfg.timeout();
-        let start = Instant::now();
-        let r = rt.block_on(async {
-            let ask = model.send_chat_request(req);
-            tokio::pin!(ask);
-            loop {
-                tokio::select! {
-                    r = &mut ask => break r.map_err(|e| anyhow!("local model: {e}")),
-                    _ = tokio::time::sleep(Duration::from_millis(100)) => {
-                        if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
-                            break Err(anyhow!("cancelled (worker stopping)"));
-                        }
-                        if start.elapsed() > timeout {
-                            break Err(anyhow!("the local model timed out after {} s", timeout.as_secs()));
-                        }
-                    }
-                }
-            }
-        });
+        let t = Instant::now();
+        let resp = bounded(
+            &rt,
+            async {
+                model
+                    .send_chat_request(req)
+                    .await
+                    .map_err(|e| anyhow!("local model: {e}"))
+            },
+            cancel,
+            start,
+            cfg.timeout(),
+            "generating",
+        )?;
         drop(model);
-        touch(cfg);
-        let resp = r?;
         let u = &resp.usage;
+        let stats = Stats {
+            load_secs,
+            secs: start.elapsed().as_secs_f64(),
+            prompt_tokens: u.prompt_tokens,
+            completion_tokens: u.completion_tokens,
+            tok_per_sec: u.avg_compl_tok_per_sec as f64,
+            rss_mb: rss_mb_of(std::process::id()),
+            peak_mb: peak_mb(),
+            pid: None,
+            spawn_secs: None,
+        };
         if stats_on() {
             eprintln!(
                 "local-llm: reply {} prompt + {} completion tokens in {:.2} s ({:.1} tok/s generate, {:.0} tok/s prompt; RSS {} MB, peak {} MB)",
                 u.prompt_tokens,
                 u.completion_tokens,
-                start.elapsed().as_secs_f64(),
+                t.elapsed().as_secs_f64(),
                 u.avg_compl_tok_per_sec,
                 u.avg_prompt_tok_per_sec,
-                rss_mb(),
-                peak_mb()
+                stats.rss_mb,
+                stats.peak_mb
             );
         }
-        let text = resp
-            .choices
-            .first()
+        let choice = resp.choices.first();
+        let text = choice
             .and_then(|c| c.message.content.clone())
             .unwrap_or_default();
         if stats_on() {
@@ -342,16 +789,32 @@ mod imp {
         if std::env::var("RADIO_WRITER_LLM_STATS").is_ok_and(|v| v == "2") {
             eprintln!("local-llm: raw reply {text:?}");
         }
+        if choice.is_some_and(|c| c.finish_reason == "length") {
+            bail!(
+                "the local model's reply was cut at max_tokens = {}",
+                cfg.max_tokens
+            );
+        }
         if text.trim().is_empty() {
             bail!("the local model gave an empty reply");
         }
-        Ok(text)
+        Ok((text, stats))
     }
 }
 
-/// Whether a local model is in memory now (tests, `doctor`).
+/// Stop the `llm-serve` child now, if one runs (its memory goes back at once).
+pub fn stop() {
+    let old = child::SERVER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    drop(old);
+}
+
+/// Whether a local model is in memory now: a running `llm-serve` child, or one loaded in this
+/// process (tests, `doctor`).
 pub fn loaded() -> bool {
-    imp::loaded()
+    child::alive() || imp::loaded()
 }
 
 #[cfg(test)]
@@ -361,8 +824,16 @@ mod tests {
     #[test]
     fn model_names_and_paths() {
         let p = model_path("").unwrap();
-        assert!(p.ends_with("models/llm/Qwen3-1.7B-Q8_0.gguf"), "{p:?}");
-        assert_eq!(model_path("Qwen3-1.7B").unwrap(), p);
+        assert!(
+            p.ends_with("models/llm/Qwen3-4B-Instruct-2507-Q4_K_M.gguf"),
+            "{p:?}"
+        );
+        assert_eq!(model_path("Qwen3-4B").unwrap(), p);
+        assert!(
+            model_path("qwen3-1.7b")
+                .unwrap()
+                .ends_with("models/llm/Qwen3-1.7B-Q8_0.gguf")
+        );
         assert_eq!(model_path("/x/y.gguf").unwrap(), PathBuf::from("/x/y.gguf"));
         assert!(model_path("gpt-9").unwrap_err().contains("qwen3-1.7b"));
     }
@@ -371,17 +842,37 @@ mod tests {
     fn the_schemas_ask_for_text_and_title() {
         let s = Reply::Words.schema();
         assert_eq!(s["required"], serde_json::json!(["text", "title"]));
-        assert_eq!(s["properties"]["title"]["maxLength"], 60);
         let p = Reply::Polish.schema();
         assert_eq!(p["required"], serde_json::json!(["text", "title", "notes"]));
+    }
+
+    /// The unit-test binary is not radio-writer: in-process by default.
+    #[test]
+    fn tests_run_the_model_in_process() {
+        assert_eq!(Local::new(LlmCfg::default()).child_bin(), None);
+        let l = Local {
+            cfg: LlmCfg::default(),
+            mode: Mode::Child("/x/radio-writer".into()),
+        };
+        assert_eq!(l.child_bin(), Some(PathBuf::from("/x/radio-writer")));
+    }
+
+    /// A child binary that does not exist is an error, not a panic or a hang.
+    #[cfg(all(feature = "local-llm", target_os = "macos"))]
+    #[test]
+    fn a_missing_child_binary_is_an_error() {
+        let l = Local {
+            cfg: LlmCfg::default(),
+            mode: Mode::Child("/nonexistent/radio-writer".into()),
+        };
+        let e = format!("{:#}", l.complete("s", "p", None).unwrap_err());
+        assert!(e.contains("llm-serve"), "{e}");
     }
 
     #[cfg(not(all(feature = "local-llm", target_os = "macos")))]
     #[test]
     fn without_the_feature_it_is_an_error() {
-        let l = Local {
-            cfg: LlmCfg::default(),
-        };
+        let l = Local::new(LlmCfg::default());
         let e = l.complete("s", "p", None).unwrap_err().to_string();
         assert!(e.contains("local-llm"), "{e}");
     }

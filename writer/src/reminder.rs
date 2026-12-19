@@ -7,9 +7,9 @@
 //! A hidden title ([`crate::calendar::plan::on_air_title`]) is never put in the prompt.
 
 use crate::calendar::plan::{ToLocal, Upcoming};
-use crate::news::{Byline, Gen, ts, words_for};
-use crate::routine::{NO_FLASH, spoken_time};
-use crate::util::write_atomic;
+use crate::news::{Byline, Gen, Source, ts};
+use crate::prompts::NO_FLASH;
+use crate::routine::spoken_time;
 use anyhow::Result;
 use chrono::{DateTime, Timelike, Utc};
 use serde::Serialize;
@@ -19,13 +19,6 @@ use std::path::{Path, PathBuf};
 /// A reminder airs ahead of the news queue: it is only true for a few minutes.
 pub const PRIORITY_REMINDER: u32 = 70;
 pub const TARGET_SECONDS: f64 = 12.0;
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Source {
-    #[serde(rename = "type")]
-    pub kind: &'static str,
-    pub title: String,
-}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct EventRef {
@@ -198,11 +191,10 @@ pub fn prompt(u: &Upcoming, s: &Said) -> String {
         format!("Mention that it is {}.", s.place)
     };
     format!(
-        "Write a calendar reminder for Samurai Radio, at most {} words (about {} seconds read \
-         aloud). Tell the listener that {what}, and say the time exactly as \"{}\". {place} A \
-         friendly nudge to wrap up and get ready, in period style. {NO_FLASH}",
-        words_for(TARGET_SECONDS),
-        TARGET_SECONDS,
+        "Write a calendar reminder for Samurai Radio, {}. Tell the listener that {what}, and \
+         say the time exactly as \"{}\". {place} A friendly nudge to wrap up and get ready, in \
+         period style. {NO_FLASH}",
+        crate::prompts::about_length(TARGET_SECONDS),
         s.clock
     )
 }
@@ -242,13 +234,12 @@ pub fn script(
         expires_at: ts(e.starts_at),
         target_seconds: TARGET_SECONDS,
         text,
-        sources: vec![Source {
-            kind: "calendar",
-            title: u
-                .title_on_air
+        sources: vec![Source::new(
+            "calendar",
+            u.title_on_air
                 .clone()
                 .unwrap_or_else(|| "Calendar event".into()),
-        }],
+        )],
         event: EventRef {
             starts_at: ts(e.starts_at),
             ends_at: ts(e.ends_at),
@@ -267,26 +258,11 @@ pub fn script(
     (rs, w.byline())
 }
 
-pub fn path(dir: &Path, id: &str) -> PathBuf {
-    dir.join(format!("{id}.script.json"))
-}
+pub use crate::script::{path, present};
 
+/// Write the reminder (the one script writer, [`crate::script::write_json`]).
 pub fn write(dir: &Path, s: &ReminderScript) -> Result<PathBuf> {
-    let p = path(dir, &s.id);
-    let mut j = serde_json::to_string_pretty(s)?;
-    j.push('\n');
-    write_atomic(&p, j.as_bytes())?;
-    Ok(p)
-}
-
-/// The reminder is already in the spool: written, voiced or aired.
-pub fn present(home: &Path, id: &str) -> bool {
-    path(&home.join("scripts"), id).exists()
-        || home
-            .join("segments")
-            .join(format!("{id}.segment.json"))
-            .exists()
-        || home.join("aired").join(format!("{id}.aired.json")).exists()
+    crate::script::write_json(dir, &s.id, s)
 }
 
 #[cfg(test)]

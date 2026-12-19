@@ -1,22 +1,25 @@
 #!/bin/sh
-# make demo-l1 (L1 spike): the `local` backend, Qwen3-1.7B (GGUF Q8_0) in-process with mistral.rs
+# make demo-l1 (L1 spike): the `local` backend, a GGUF model (Qwen3-4B since L2; L1 measured Qwen3-1.7B Q8_0) with mistral.rs
 # on Metal, its replies constrained to the JSON schema {text, title} (polish: + notes).
 #   always (offline, silent, ~5 s): the backend without its model file falls back like any
 #     failing backend (the template, or the next backend);
 #   LOCAL=1: 20 generations by the local model (routine x4, retro x2, git news on this repo,
 #     polish x4), each with its template next to it, plus load time, tokens/s, RSS and JSON
 #     validity per reply, and 5 samples side by side. Needs the model:
-#     writer/scripts/fetch_llm.sh (1.75 GB into ~/.samurai-radio/models/llm/).
+#     writer/scripts/fetch_llm.sh qwen3-4b (2.5 GB into ~/.samurai-radio/models/llm/).
 # Every script written is checked by contracts/validate.py. A throwaway RADIO_HOME for config
 # and scripts (the model is read from $RADIO_HOME/models/llm/, default ~/.samurai-radio).
-#   usage: demo_l1.sh BIN [LOCAL]
+#   usage: demo_l1.sh BIN [LOCAL] [MODEL]   (MODEL: qwen3-4b (default since L2) or qwen3-1.7b)
+# The throwaway directory is removed on exit; the per-reply stats are kept in out/l1-stats.txt.
 # shellcheck disable=SC2012
 set -eu
 BIN=$1
 LOCAL=${2:-0}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 VALIDATE=$ROOT/contracts/validate.py
+NAME=${3:-qwen3-4b}
 T=$(mktemp -d "${TMPDIR:-/tmp}/radio-l1.XXXXXX")
+trap 'rm -rf "$T"' EXIT INT TERM
 H=$T/home
 mkdir -p "$H" "$T/local" "$T/template" "$T/miss"
 cfg() { printf '%s\n' "$@" >"$H/config.toml"; }
@@ -33,18 +36,21 @@ if [ "$LOCAL" != 1 ]; then
   echo
   echo "(LOCAL=1 runs the model: make demo-l1 LOCAL=1)"
   python3 "$VALIDATE" "$T/miss"
-  rm -rf "$T"
   exit 0
 fi
 
-MODEL=${RADIO_HOME:-$HOME/.samurai-radio}/models/llm/Qwen3-1.7B-Q8_0.gguf
+case "$NAME" in
+  qwen3-1.7b) FILE=Qwen3-1.7B-Q8_0.gguf ;;
+  *) FILE=Qwen3-4B-Instruct-2507-Q4_K_M.gguf ;;
+esac
+MODEL=${RADIO_HOME:-$HOME/.samurai-radio}/models/llm/$FILE
 if [ ! -s "$MODEL" ]; then
-  echo "no model at $MODEL: run writer/scripts/fetch_llm.sh (1.75 GB)" >&2
+  echo "no model at $MODEL: run writer/scripts/fetch_llm.sh $NAME" >&2
   exit 1
 fi
 echo
 echo "== 2. LOCAL=1: 20 generations by $(basename "$MODEL") ($(du -h "$MODEL" | cut -f1)), each with its template"
-cfg "[writer]" "" "[writer.llm]" "backend = \"local\""
+cfg "[writer]" "" "[writer.llm]" "backend = \"local\"" "model = \"$NAME\""
 STATS=$T/stats
 : >"$STATS"
 run() { # LABEL ARGS...: once by the local model (stats to $STATS), once by the template
@@ -113,6 +119,7 @@ for f in $(pick); do
 done
 
 echo
-echo "per-reply stats: $T/stats"
+mkdir -p "$ROOT/writer/out" && cp "$T/stats" "$ROOT/writer/out/l1-stats.txt"
+echo "per-reply stats: writer/out/l1-stats.txt"
 python3 "$VALIDATE" "$T/local"
 python3 "$VALIDATE" "$T/template"

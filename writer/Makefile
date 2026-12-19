@@ -10,7 +10,7 @@ FIXTURE_REPOS := HealthSamurai/hyper-fhir-studio,HealthSamurai/aidbox-docs,Healt
 # worktree too).
 NEWS_REPO ?= $(abspath $(shell git rev-parse --path-format=absolute --git-common-dir)/..)
 
-.PHONY: build test demo-l0 demo-l1 demo-t3e demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b fixtures clean demo-cal demo-w3
+.PHONY: build test demo-l0 demo-l1 demo-llm-eval test-local demo-r4 demo-t3e demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b fixtures clean demo-cal demo-w3
 build:
 	cargo build --release --quiet
 	@# CAL: bind the embedded Info.plist (calendar usage text) to an ad-hoc signature (macOS).
@@ -43,11 +43,35 @@ test: build
 demo-l0: build
 	./demo_l0.sh $(abspath $(BIN)) $(ONLINE)
 
-# L1 spike: the local backend (Qwen3-1.7B GGUF, mistral.rs on Metal, JSON-schema constrained).
+# L1 spike: the local backend (GGUF, mistral.rs on Metal, JSON-schema constrained).
 # Offline and quick by default; LOCAL=1 runs 20 generations by the model with measurements
-# (needs scripts/fetch_llm.sh first: 1.75 GB into ~/.samurai-radio/models/llm/).
+# (needs scripts/fetch_llm.sh qwen3-4b first: 2.5 GB into ~/.samurai-radio/models/llm/;
+# MODEL=qwen3-1.7b for the L1 model).
 demo-l1: build
-	caffeinate -i ./demo_l1.sh $(abspath $(BIN)) $(LOCAL)
+	caffeinate -i ./demo_l1.sh $(abspath $(BIN)) $(LOCAL) $(MODEL)
+
+# L2: `radio-writer eval`: the local models present (Qwen3-4B; Qwen3-1.7B if fetched), each in its llm-serve child, against
+# the signed-in claude on 33 frozen cases x 3 runs, judged by the station's own checks, with
+# latency and memory; the plan's pass bar per local model. Writes out/llm-eval.md (+ .json) and
+# prints the summary. Silent (no audio), ~15 min. Needs both models (scripts/fetch_llm.sh
+# qwen3-1.7b / qwen3-4b); a missing model or claude is left out. QUICK=1: one run per case.
+# BACKENDS=... overrides the list (e.g. BACKENDS=local:qwen3-4b,claude).
+demo-llm-eval: build
+	caffeinate -i ./demo_llm_eval.sh $(abspath $(BIN)) "$(QUICK)" "$(BACKENDS)"
+
+# The real-model tests (ignored in `cargo test`), one at a time. MODEL=qwen3-4b picks the model.
+test-local:
+	RADIO_WRITER_TEST_MODEL=$(MODEL) cargo test --release --test local_llm -- --ignored --nocapture --test-threads=1
+
+# R4 (refactor, behaviour unchanged): prompts.rs, length.rs, script.rs. The writer goldens (every
+# generator's prompt to a logging stub claude, and its offline scripts) must be byte-identical,
+# the new modules' unit tests pass, and every golden spool validates. Offline, silent; built
+# without the local model (it is not touched) so it needs no mistral.rs build.
+demo-r4:
+	cargo test --quiet --no-default-features --features calendar --test golden
+	cargo test --quiet --no-default-features --features calendar --lib -- prompts:: length:: script:: reminder:: compose::
+	python3 ../contracts/validate.py target/test-golden/prompts/out target/test-golden/offline/out
+	@git diff --quiet HEAD -- tests/golden && echo "R4: goldens byte-identical (tests/golden unchanged)"
 
 # T3e: a headline (script `title`, at most 60 characters) on every jingle, for the player's
 # rolling title line: template headlines from every command on a throwaway repo, a stub claude's

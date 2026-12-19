@@ -12,9 +12,7 @@
 //! story: counted once. Words by claude with a template fallback.
 
 use crate::cfgfile::RepoEntry;
-use crate::news::{
-    self, Byline, Gen, KIND_ROUTINE, PRIORITY_ROUTINE, Script, Source, ts, words_for,
-};
+use crate::news::{self, Byline, Gen, KIND_ROUTINE, PRIORITY_ROUTINE, Script, Source};
 use crate::routine::spoken_time;
 use crate::speak::{self, capital, join_and};
 use anyhow::{Context, Result, bail};
@@ -518,10 +516,9 @@ pub fn prompt(ws: &[RepoWeather], hours: u32, since: &str, target: f64) -> Strin
         .collect();
     format!(
         "Write the weather report for the code repositories of the Samurai workshop, for Samurai \
-         Radio, at most {words} words ({target} seconds read aloud). It is a playful 1930s radio \
-         weather forecast, but the weather is the state of the repos over the last {hours} hours \
-         ({since}): green CI builds are sunny skies, still-failing builds a storm front, flaky or \
-         recovered builds scattered showers, commits the wind, merges rising \
+         Radio, {length}. It is a playful 1930s radio weather forecast, but the weather is the \
+         state of the repos over the last {hours} hours ({since}): green CI builds are sunny \
+         skies, still-failing builds a storm front, flaky or recovered builds scattered showers, commits the wind, merges rising \
          pressure, many open pull requests a front moving in, reverts and merge conflicts \
          lightning, a repo with nothing going on is calm seas in its harbour.\n\
          Facts:\n{}\n\
@@ -529,7 +526,7 @@ pub fn prompt(ws: &[RepoWeather], hours: u32, since: &str, target: f64) -> Strin
          exactly as written above, keep the numbers true, add nothing beyond these facts, and \
          hand back to the music.",
         facts.join("\n"),
-        words = words_for(target),
+        length = crate::prompts::length(target),
     )
 }
 
@@ -670,22 +667,18 @@ pub fn script(
             })
             .collect()
     };
-    let s = Script {
-        v: 1,
-        id: format!("routine-weather-{}", l.format("%Y%m%d-%H")),
-        kind: KIND_ROUTINE.into(),
-        priority: PRIORITY_ROUTINE,
-        created_at: ts(Utc::now().max(now)),
-        expires_at: ts(Utc::now().max(now) + Duration::hours(3)),
-        target_seconds: target,
+    let s = Script::new(
+        format!("routine-weather-{}", l.format("%Y%m%d-%H")),
+        KIND_ROUTINE,
+        PRIORITY_ROUTINE,
+        Utc::now().max(now),
+        Duration::hours(3),
+        target,
         text,
         sources,
-        routine: Some("weather".into()),
-        covers: None,
-        air_asap: false,
-        origin: None,
-        title: w.headline(&headline(ws)),
-    };
+    )
+    .routine("weather")
+    .title(w.headline(&headline(ws)));
     (s, w.byline())
 }
 

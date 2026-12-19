@@ -214,7 +214,7 @@ pub fn descriptor_entries() -> Vec<Value> {
         json!({ "key": "llm.fallback", "label": "Then try", "group": g, "type": "text", "default": "",
             "live": false, "help": "Comma separated backends tried in order when the first one fails (an error, a timeout, an unusable reply), e.g. claude. The templates come last anyway. Empty = straight to the templates." }),
         json!({ "key": "llm.model", "label": "Local model", "group": g, "type": "text", "default": d.model,
-            "live": false, "help": "The local backend's model: a name (qwen3-1.7b) in $RADIO_HOME/models/llm/, or a path to a .gguf. Empty = the recommended one. Claude ignores it." }),
+            "live": false, "help": "The local backend's model: a name in $RADIO_HOME/models/llm/ (qwen3-4b, the recommended one; qwen3-1.7b needs less memory), or a path to a .gguf. Empty = the recommended one. Claude ignores it." }),
         json!({ "key": "llm.timeout_secs", "label": "Reply timeout", "group": g, "type": "number", "default": d.timeout_secs,
             "min": 10, "max": 600, "step": 10, "unit": "s", "live": false, "help": "How long one reply may take; then the next backend (or the template) writes the words." }),
         json!({ "key": "llm.max_tokens", "label": "Local reply length", "group": g, "type": "number", "default": d.max_tokens,

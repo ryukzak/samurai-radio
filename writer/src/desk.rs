@@ -108,7 +108,7 @@ fn unreadable(c: char) -> bool {
 pub fn measure(text: &str, target_seconds: Option<f64>) -> Value {
     let words: Vec<&str> = text.split_whitespace().collect();
     let n = words.len();
-    let seconds = (n as f64 / WORDS_PER_SECOND * 10.0).round() / 10.0;
+    let seconds = crate::length::seconds_for(n);
     let mut langs = serde_json::Map::new();
     for code in ["en", "ru", "es"] {
         langs.insert(code.into(), json!(0));

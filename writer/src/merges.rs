@@ -13,9 +13,8 @@
 //! script is already queued, voiced or aired (scripts/, segments/, aired/).
 
 use crate::gitlog::{GitEvent, Repo};
-use crate::news::{
-    self, Byline, Covers, Gen, KIND_NEWS, Origin, PRIORITY_NEWS, Script, Source, words_for,
-};
+use crate::length;
+use crate::news::{self, Byline, Gen, KIND_NEWS, Origin, PRIORITY_NEWS, Script, Source};
 use crate::speak;
 use crate::util::write_atomic;
 use crate::when::Clock;
@@ -235,10 +234,6 @@ pub fn write(
     })
 }
 
-const BACK_ON_AIR: &str = "Samurai Radio has just come back on the air running a fresh build of \
-itself, and this is what changed in the Samurai workshop's code repository (where the station is \
-built by its player, voice and writer tracks) since it last went on air";
-
 fn priority(air_asap: bool) -> u32 {
     if air_asap {
         PRIORITY_AIR_ASAP
@@ -247,57 +242,7 @@ fn priority(air_asap: bool) -> u32 {
     }
 }
 
-/// The prompt for one merge or tag; `who`: the people's spoken names (T3d).
-pub fn single_prompt(e: &GitEvent, target: f64, clock: &Clock, who: &[String]) -> String {
-    format!(
-        "Write a radio news bulletin of at most {words} words ({target} seconds read aloud). \
-         {BACK_ON_AIR}:\n{facts}\n{line}\n{rule}\n\
-         Open like a 1930s newsreader announcing that the station is back with something new, \
-         turn one or two of the changes into plain words a listener understands, and close by \
-         handing back to the music.",
-        words = words_for(target),
-        facts = news::with_people(&news::event_facts(e), who),
-        line = clock.line(e.ts),
-        rule = clock.rule(),
-    )
-}
-
-/// The prompt for a roundup of several merges and tags, with who did each (T3d).
-pub fn roundup_prompt(
-    events: &[GitEvent],
-    target: f64,
-    clock: &Clock,
-    namer: &crate::people::Namer,
-) -> String {
-    let mut facts = String::new();
-    for e in events {
-        let hl = speak::highlights(e, 2);
-        facts.push_str(&format!("\n- {}", capital_headline(e)));
-        if !hl.is_empty() {
-            facts.push_str(&format!(" (changes: {})", hl.join("; ")));
-        }
-        let who = namer.names(e);
-        if !who.is_empty() {
-            facts.push_str(&format!(" [by: {}]", crate::people::crew_phrase(&who)));
-        }
-        facts.push_str(&format!(" [when: {}]", clock.say(e.ts)));
-    }
-    let crew_rule = crate::people::crew_rule(&namer.crew(events));
-    format!(
-        "Write a short radio news roundup of at most {words} words ({target} seconds read aloud). \
-         {BACK_ON_AIR}, {n} items:{facts}\n{crew_rule}\n{rule}\n\
-         Open like a 1930s newsreader announcing that the station is back with a bundle of news, \
-         give each item one brisk sentence in plain words a listener understands, and close by \
-         handing back to the music.",
-        words = words_for(target),
-        n = events.len(),
-        rule = clock.rule(),
-    )
-}
-
-fn capital_headline(e: &GitEvent) -> String {
-    speak::capital(&speak::headline(e))
-}
+pub use crate::prompts::{merge_prompt as single_prompt, merges_roundup_prompt as roundup_prompt};
 
 fn template_single(e: &GitEvent, clock: &Clock, who: &[String]) -> String {
     let body = speak::template_news(e, &clock.say(e.ts), who);
@@ -311,15 +256,13 @@ fn template_single(e: &GitEvent, clock: &Clock, who: &[String]) -> String {
 /// The roundup's length (W-5): the configured news length plus 5 s per item after the first
 /// (as the setting's help says), else 12 s + 5 s per item; at most 45 s.
 pub fn roundup_target(configured: Option<f64>, items: usize) -> f64 {
-    let extra = 5.0 * items.saturating_sub(1) as f64;
     match configured {
-        Some(t) => (t + extra).min(ROUNDUP_MAX_SECONDS.max(t)),
+        Some(t) => length::roundup(t, 5.0, items).max(t),
         None => (12.0 + 5.0 * items as f64).min(ROUNDUP_MAX_SECONDS),
     }
 }
 
-/// The longest roundup.
-pub const ROUNDUP_MAX_SECONDS: f64 = 45.0;
+pub use crate::length::ROUNDUP_MAX_SECONDS;
 
 /// The template roundup, kept near `target` seconds (W-5): each item with a highlight if that
 /// fits, else the headlines only.
@@ -368,15 +311,12 @@ fn template_roundup_with(
 }
 
 fn source(e: &GitEvent) -> Source {
-    Source {
-        kind: "git".into(),
-        title: e.title.clone(),
-    }
+    Source::new("git", e.title.clone())
 }
 
 /// One merge or tag: a `news` script with the watch worker's id for the same item.
 pub fn single(g: &Gen, e: &GitEvent, air_asap: bool, now: DateTime<Utc>) -> (Script, Byline) {
-    let target = g.target_seconds.unwrap_or(18.0);
+    let target = g.target_seconds.unwrap_or(length::BREAKING_SECONDS);
     let clock = g.clock(now);
     let who = g.people.names(e);
     let w = g.text(
@@ -386,22 +326,18 @@ pub fn single(g: &Gen, e: &GitEvent, air_asap: bool, now: DateTime<Utc>) -> (Scr
         g.phrase_for(&e.id),
         &[],
     );
-    let s = Script {
-        v: 1,
-        id: e.id.clone(),
-        kind: KIND_NEWS.into(),
-        priority: priority(air_asap),
-        created_at: news::ts(now),
-        expires_at: news::ts(now + Duration::days(3)),
-        target_seconds: target,
-        text: w.text.clone(),
-        sources: vec![source(e)],
-        routine: None,
-        covers: None,
-        air_asap,
-        origin: None,
-        title: w.headline(&crate::headline::for_event(e, &who)),
-    };
+    let s = Script::new(
+        e.id.clone(),
+        KIND_NEWS,
+        priority(air_asap),
+        now,
+        Duration::days(3),
+        target,
+        w.text.clone(),
+        vec![source(e)],
+    )
+    .air_asap(air_asap)
+    .title(w.headline(&crate::headline::for_event(e, &who)));
     (s, w.byline())
 }
 
@@ -438,29 +374,26 @@ pub fn roundup(
     );
     let from = events.iter().map(|e| e.ts).min().unwrap_or(now);
     let to = events.iter().map(|e| e.ts).max().unwrap_or(now);
-    let s = Script {
-        v: 1,
+    let s = Script::new(
         id,
-        kind: KIND_NEWS.into(),
-        priority: priority(air_asap),
-        created_at: news::ts(now),
-        expires_at: news::ts(now + Duration::days(3)),
-        target_seconds: target,
-        text: w.text.clone(),
-        sources: events.iter().map(source).collect(),
-        routine: None,
-        covers: Some(Covers {
-            from: news::ts(from),
-            to: news::ts(to),
-            label: format!("the {} changes since the last restart", events.len()),
-        }),
-        air_asap,
-        origin: None,
-        title: w.headline(&crate::headline::for_roundup(
-            "Back on a fresh build",
-            events,
-            &crew,
-        )),
-    };
+        KIND_NEWS,
+        priority(air_asap),
+        now,
+        Duration::days(3),
+        target,
+        w.text.clone(),
+        events.iter().map(source).collect(),
+    )
+    .covers(
+        from,
+        to,
+        format!("the {} changes since the last restart", events.len()),
+    )
+    .air_asap(air_asap)
+    .title(w.headline(&crate::headline::for_roundup(
+        "Back on a fresh build",
+        events,
+        &crew,
+    )));
     (s, w.byline())
 }

@@ -5,8 +5,9 @@
 
 use crate::lang::DayPart;
 use crate::news::{
-    self, Byline, Gen, KIND_ROUTINE, PRIORITY_ROUTINE, Script, Source, Words, ts, words_for,
+    self, Byline, Gen, KIND_ROUTINE, PRIORITY_ROUTINE, Script, Source, Words, words_for,
 };
+use crate::prompts::{self, NO_FLASH};
 use crate::speak;
 use chrono::{DateTime, Duration, Local, Timelike, Utc};
 
@@ -33,9 +34,6 @@ impl Routine {
     }
 }
 
-/// Routine and retro copy is station furniture, not a bulletin.
-pub const NO_FLASH: &str = "Do not open with \"Flash\" or \"This just in\": this is not news.";
-
 fn local_part(now: DateTime<Utc>) -> DayPart {
     DayPart::of_hour(now.with_timezone(&Local).hour())
 }
@@ -52,25 +50,18 @@ fn routine_script(
     headline: &str,
 ) -> Script {
     let text = news::no_flash(w.text.clone());
-    Script {
-        v: 1,
+    Script::new(
         id,
-        kind: KIND_ROUTINE.into(),
-        priority: PRIORITY_ROUTINE,
-        created_at: ts(now),
-        expires_at: ts(now + expires),
-        target_seconds: target,
+        KIND_ROUTINE,
+        PRIORITY_ROUTINE,
+        now,
+        expires,
+        target,
         text,
-        sources: vec![Source {
-            kind: "station".into(),
-            title: title.into(),
-        }],
-        routine: Some(r.as_str().into()),
-        covers: None,
-        air_asap: false,
-        origin: None,
-        title: w.headline(headline),
-    }
+        vec![Source::new("station", title)],
+    )
+    .routine(r.as_str())
+    .title(w.headline(headline))
 }
 
 /// `routine-<what>-<local stamp>`: one per day (closing), hour (weather) or minute.
@@ -93,7 +84,7 @@ pub fn closing(g: &Gen, now: DateTime<Utc>) -> (Script, Byline) {
 /// End-of-day sign-off; the farewells follow the part of the day ("Спокойной ночи, друзья!",
 /// "¡Buenas noches, amigos!" in the evening).
 pub fn closing_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Byline) {
-    let target = 10.0 + 2.0 * g.languages.len() as f64;
+    let target = crate::length::ROUTINE_SECONDS + 2.0 * g.languages.len() as f64;
     let farewells: Vec<&str> = g.languages.iter().map(|l| l.farewell(part)).collect();
     let mut prompt = format!(
         "Write the closing sign-off that ends Samurai Radio's broadcast day, about {} words ({} \
@@ -144,13 +135,12 @@ pub fn closing_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Byline
 // ---------------------------------------------------------------- station id
 
 pub fn station_id(g: &Gen, now: DateTime<Utc>) -> (Script, Byline) {
-    let target = 6.0;
+    let target = crate::length::STATION_ID_SECONDS;
     let prompt = format!(
-        "Write a short station identification for Samurai Radio, at most {} words (about {} \
-         seconds read aloud): say \"Samurai Radio\" and that it broadcasts from the Health Samurai \
-         workshop. One or two sentences, no news. {NO_FLASH}",
-        words_for(target),
-        target
+        "Write a short station identification for Samurai Radio, {}: say \"Samurai Radio\" and \
+         that it broadcasts from the Health Samurai workshop. One or two sentences, no news. \
+         {NO_FLASH}",
+        prompts::about_length(target),
     );
     let w = g.text(
         &prompt,
@@ -211,14 +201,13 @@ pub fn time_check(g: &Gen, now: DateTime<Utc>) -> (Script, Byline) {
 
 /// "It's three o'clock at Health Samurai ..." for the given local time.
 pub fn time_check_at(g: &Gen, now: DateTime<Utc>, h: u32, m: u32) -> (Script, Byline) {
-    let target = 6.0;
+    let target = crate::length::STATION_ID_SECONDS;
     let t = spoken_time(h, m);
     let prompt = format!(
-        "Write a time check for Samurai Radio, at most {} words (about {} seconds read aloud), in \
-         the style of \"It's {t} at Health Samurai\". Say the time exactly as \"{t}\", mention \
-         Health Samurai, and hand back to the music. {NO_FLASH}",
-        words_for(target),
-        target
+        "Write a time check for Samurai Radio, {}, in the style of \"It's {t} at Health \
+         Samurai\". Say the time exactly as \"{t}\", mention Health Samurai, and hand back to the \
+         music. {NO_FLASH}",
+        prompts::about_length(target),
     );
     let w = g.text(
         &prompt,

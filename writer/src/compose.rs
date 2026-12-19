@@ -10,6 +10,8 @@
 //!   are carried over; time words are restated as of now.
 
 use crate::news::{self, Byline, Gen, Made, Origin};
+use crate::prompts;
+use crate::script;
 use crate::sources::{Item, ItemsFile};
 use crate::when::Clock;
 use anyhow::{Context, Result, bail};
@@ -95,7 +97,7 @@ pub fn target_for(items: &[Item]) -> f64 {
         .filter_map(|i| i.seconds_hint)
         .max()
         .unwrap_or(20) as f64;
-    (top + 6.0 * (items.len().saturating_sub(1)) as f64).min(45.0)
+    crate::length::roundup(top, 6.0, items.len())
 }
 
 /// `sansara` for `HealthSamurai/sansara`, `samurai radio` for `~/src/samurai-radio`.
@@ -240,35 +242,39 @@ pub fn prompt(
     who: &[String],
     note: Option<&str>,
 ) -> String {
-    let rule = crate::people::prompt_rule(who);
-    format!(
-        "Write a {kind} radio bulletin of at most {words} words ({target} seconds read aloud) about \
-         exactly these {n} item(s) from the Samurai workshop (the team that builds Samurai Radio \
-         and its sister projects), in this order, and nothing else:\n{facts}\
-         {rule}\n\
-         {when}\n\
-         Turn the technical details into plain words a listener understands; never read out \
+    let mut lines = vec![
+        format!(
+            "{}{}",
+            facts_block(items, clock),
+            crate::people::prompt_rule(who)
+        ),
+        clock.rule(),
+        "Turn the technical details into plain words a listener understands; never read out \
          hashes, links, file names or pull request numbers. A red CI build is a setback reported \
-         without blame.\n\
-         {note}\
-         Open like a 1930s newsreader{flash} and close by handing back to the music.",
-        words = news::words_for(target),
-        n = items.len(),
-        facts = facts_block(items, clock),
-        when = clock.rule(),
-        note = note
-            .filter(|n| !n.trim().is_empty())
-            .map(|n| format!(
-                "The editor asks (follow it; it wins over anything above, length included): {}\n",
-                n.trim()
-            ))
-            .unwrap_or_default(),
-        flash = if kind == news::KIND_BREAKING {
+         without blame."
+            .into(),
+    ];
+    if let Some(n) = prompts::editor_note(note).strip_suffix('\n') {
+        lines.push(n.into());
+    }
+    prompts::Bulletin {
+        head: format!("Write a {kind} radio bulletin of"),
+        target,
+        about: format!(
+            " about exactly these {} item(s) from the Samurai workshop (the team that builds \
+             Samurai Radio and its sister projects), in this order, and nothing else:",
+            items.len()
+        ),
+        lines,
+        open: if kind == news::KIND_BREAKING {
             " (\"Flash!\", \"This just in\")"
         } else {
             ""
         },
-    )
+        middle: "",
+        tail: "",
+    }
+    .render()
 }
 
 /// `news-1218-1433-codegen-red`: kind, local time, slug of the title.
@@ -317,11 +323,8 @@ pub fn write(
     origin: Origin,
     fallback_reason: Option<String>,
 ) -> Result<Made> {
-    crate::progress::check_cancel();
     let base = v["id"].as_str().unwrap_or("script").to_string();
-    crate::progress::stage("write", &base);
-    std::fs::create_dir_all(out_dir)?;
-    let id = news::fresh_id(&base, out_dir, home);
+    let id = script::fresh_slot(out_dir, home, &base)?;
     v["id"] = json!(id);
     v["origin"] = json!(origin.as_str());
     let mut srcs: Vec<Value> = v["sources"]
@@ -330,10 +333,10 @@ pub fn write(
         .unwrap_or_default()
         .into_iter()
         .filter(|s| {
-            !(s["type"] == "station"
-                && s["title"]
-                    .as_str()
-                    .is_some_and(|t| t.starts_with(news::WORDS_NOTE)))
+            !script::is_words_note(
+                s["type"].as_str().unwrap_or(""),
+                s["title"].as_str().unwrap_or(""),
+            )
         })
         .collect();
     srcs.push(
@@ -348,28 +351,20 @@ pub fn write(
     if let Some(h) = &headline {
         v["title"] = json!(h);
     }
-    let path = out_dir.join(format!("{id}.script.json"));
-    let mut t = serde_json::to_string_pretty(&crate::util::sorted_keys(v.clone()))?;
-    t.push('\n');
-    crate::util::write_atomic(&path, t.as_bytes())?;
-    let text = v["text"].as_str().unwrap_or("");
-    let words = text.split_whitespace().count();
-    Ok(Made {
-        path,
-        id,
-        kind: v["kind"].as_str().unwrap_or("").to_string(),
-        routine: v["routine"].as_str().map(String::from),
-        origin: origin.as_str(),
-        fallback_reason: if origin == Origin::Template {
-            fallback_reason
-        } else {
-            None
+    let path = script::write_json(out_dir, &id, &crate::util::sorted_keys(v.clone()))?;
+    Ok(Made::new(
+        script::Wrote {
+            path,
+            id,
+            kind: v["kind"].as_str().unwrap_or(""),
+            routine: v["routine"].as_str(),
+            text: v["text"].as_str().unwrap_or(""),
+            target_seconds: v["target_seconds"].as_f64().unwrap_or(0.0),
+            title: headline,
         },
-        words,
-        title: headline,
-        seconds: ((words as f64 / crate::speak::WORDS_PER_SECOND) * 10.0).round() / 10.0,
-        target_seconds: v["target_seconds"].as_f64().unwrap_or(0.0),
-    })
+        origin,
+        fallback_reason,
+    ))
 }
 
 fn expires(kind: &str, now: DateTime<Utc>) -> DateTime<Utc> {
@@ -455,8 +450,7 @@ pub fn free_version_id(id: &str, out_dir: &Path, home: &Path) -> String {
 
 /// Where a script id lives: `<out_dir>/<id>.script.json`.
 pub fn script_path(out_dir: &Path, id: &str) -> PathBuf {
-    let id = id.trim_end_matches(".script.json");
-    out_dir.join(format!("{id}.script.json"))
+    script::path(out_dir, id.trim_end_matches(".script.json"))
 }
 
 /// The old script's inbox items (from the cache; ids no longer there are skipped).
@@ -508,26 +502,20 @@ pub fn regen_prompt(
     };
     let rule = crate::people::prompt_rule(who);
     format!(
-        "Write a NEW version of this {kind} radio bulletin for Samurai Radio, at most {words} words \
-         ({target} seconds read aloud), in the same 1930s newsreader voice.\n\
+        "Write a NEW version of this {kind} radio bulletin for Samurai Radio, {length}, in the \
+         same 1930s newsreader voice.\n\
          The earlier version was written {said} ({stamp}); it is now {now}. Restate every time \
          word as of now. {when}\n\
          Keep every person's name, number and fact it names, and invent none.\n\
          {stories}{rule}\n\
          {note}\
          The earlier version:\n\"\"\"\n{text}\n\"\"\"",
-        words = news::words_for(target),
+        length = prompts::length(target),
         said = clock.say(written),
         stamp = clock.stamp(written),
         now = clock.stamp(clock.now),
         when = clock.rule(),
-        note = note
-            .filter(|n| !n.trim().is_empty())
-            .map(|n| format!(
-                "The editor asks (follow it; it wins over anything above, length included): {}\n",
-                n.trim()
-            ))
-            .unwrap_or_default(),
+        note = prompts::editor_note(note),
         text = old["text"].as_str().unwrap_or(""),
     )
 }

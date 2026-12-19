@@ -5,59 +5,13 @@
 use crate::gitlog::{GitEvent, GitKind, Repo};
 use crate::lang::{self, DayPart, Lang, Pick};
 use crate::llm;
-use crate::speak::{self, WORDS_PER_SECOND};
-use crate::util::write_atomic;
+use crate::speak;
 use crate::when::{self, Clock};
 use anyhow::Result;
-use chrono::{DateTime, Duration, Local, SecondsFormat, Timelike, Utc};
-use serde::Serialize;
+use chrono::{DateTime, Duration, Local, Timelike, Utc};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Source {
-    #[serde(rename = "type")]
-    pub kind: String,
-    pub title: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Script {
-    pub v: u32,
-    pub id: String,
-    pub kind: String,
-    pub priority: u32,
-    pub created_at: String,
-    pub expires_at: String,
-    pub target_seconds: f64,
-    pub text: String,
-    pub sources: Vec<Source>,
-    /// For kind `routine`: intro, closing, station_id, weather, time_check.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub routine: Option<String>,
-    /// For kind `retro`: the period it looks back on.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub covers: Option<Covers>,
-    /// T3c: air as soon as it is voiced, even in manual mode (the merge news after a restart).
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub air_asap: bool,
-    /// W1: who wrote the words, script v1's optional `origin` (`claude` | `template`), set by
-    /// [`label`] when the script is written.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub origin: Option<String>,
-    /// T3e: the headline the player rolls along the position line while the jingle airs
-    /// (at most [`crate::headline::MAX_CHARS`] characters; never read on air).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Covers {
-    pub from: String,
-    pub to: String,
-    pub label: String,
-}
 
 /// Kinds and priorities (contracts/README.md, "Jingle kinds").
 pub const KIND_ROUTINE: &str = "routine";
@@ -73,8 +27,15 @@ pub const PRIORITY_INTRO: u32 = 100;
 /// Default `breaking_score`: fresh merges into the default branch and release tags.
 pub const DEFAULT_BREAKING_SCORE: u32 = 85;
 
+pub(crate) use crate::length::words_for;
 /// Where the words came from (script v1 `origin`).
 pub use crate::llm::Origin;
+pub(crate) use crate::script::ts;
+/// The script builder and writer live in [`crate::script`].
+pub use crate::script::{
+    Covers, Made, Script, Source, WORDS_NOTE, fresh_id, id_taken, label, words_note, write_fresh,
+    write_script,
+};
 
 /// The words of one [`Gen::text`] call: what to read, who wrote them, their headline, and why
 /// they are a template when they are one.
@@ -214,7 +175,7 @@ impl Gen {
         if let Some(p) = &phrase {
             prompt.push_str(&lang::phrase_request(p));
         }
-        let prompt = with_recent(&prompt, &self.recent);
+        let prompt = crate::prompts::with_recent(&prompt, &self.recent);
         let mut why: Vec<String> = vec![];
         for m in &self.llms {
             let name = m.name();
@@ -222,7 +183,12 @@ impl Gen {
                 name,
                 &format!("asking {name} (timeout {} s)", m.timeout().as_secs()),
             );
-            let reply = m.complete(llm::SYSTEM_PROMPT, &prompt, self.cancel.as_deref());
+            let reply = m.complete_as(
+                reply_shape(phrase),
+                llm::SYSTEM_PROMPT,
+                &prompt,
+                self.cancel.as_deref(),
+            );
             if self.cancelled() {
                 // The caller exits 2 before writing; the template is never used.
                 return Words {
@@ -257,41 +223,25 @@ impl Gen {
     ) -> Result<Words, String> {
         let name = m.name();
         crate::progress::stage("check", &format!("checking {name}'s words"));
-        let (words, title) = llm::split_reply(raw);
-        let (body, said) = lang::split_phrase(&words);
-        if speak::meta_talk(&body) {
-            eprintln!("  {name} refused or asked a question, using the template");
-            return Err(format!("unusable: {name} refused or asked a question"));
+        let j = judge(raw, target_seconds, phrase, required);
+        let text = match j.words {
+            Ok(t) => t,
+            Err(u) => {
+                eprintln!("  {}", u.log(name));
+                return Err(u.reason(name));
+            }
+        };
+        if let (Some(p), Some(false)) = (phrase, j.phrase_ok) {
+            eprintln!(
+                "  {name}'s {} phrase unusable ({:?}), using a vetted one",
+                p.lang.code(),
+                j.said.unwrap_or_default()
+            );
         }
-        let t = match speak::sanitize(&body, target_seconds) {
-            Some(t) if required.iter().all(|r| t.contains(r)) => t,
-            Some(_) => {
-                eprintln!("  {name} left out the fixed greetings, using the template");
-                return Err(format!("unusable: {name} left out the fixed greetings"));
-            }
-            None => {
-                eprintln!("  {name} reply unusable (empty or too long), using the template");
-                return Err(format!("unusable: {name}'s reply was empty or too long"));
-            }
-        };
-        let text = match phrase {
-            Some(p) => match said.as_deref().and_then(|x| lang::clean_phrase(p.lang, x)) {
-                Some(own) => lang::with_phrase(&t, &own),
-                None => {
-                    eprintln!(
-                        "  {name}'s {} phrase unusable ({:?}), using a vetted one",
-                        p.lang.code(),
-                        said.unwrap_or_default()
-                    );
-                    lang::with_phrase(&t, p.phrase)
-                }
-            },
-            None => t,
-        };
         Ok(Words {
             text,
             origin: m.origin(),
-            title: title.as_deref().and_then(crate::headline::clean),
+            title: j.title,
             fallback: None,
         })
     }
@@ -309,22 +259,116 @@ impl Gen {
     }
 }
 
-/// Append the lately aired transcripts, so the new copy reads fresh.
-fn with_recent(prompt: &str, recent: &[String]) -> String {
-    if recent.is_empty() {
-        return prompt.to_string();
+/// The reply shape [`Gen::text`] asks for: with a phrase, its own field for constrained models.
+pub fn reply_shape(phrase: Option<Pick>) -> llm::Reply {
+    if phrase.is_some() {
+        llm::Reply::WordsPhrase
+    } else {
+        llm::Reply::Words
     }
-    let mut p = format!(
-        "{prompt}\n\nThese bulletins aired just before; do NOT reuse their openings, sign-offs or \
-         turns of phrase (vary the greeting, the hook and the hand-back to the music):"
-    );
-    for r in recent {
-        p.push_str(&format!(
-            "\n- \"{}\"",
-            crate::util::truncate(&crate::util::one_line(r), 400)
-        ));
+}
+
+/// Why a model's reply cannot air (the template airs instead).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unusable {
+    /// It refused or asked a question ([`speak::meta_talk`]).
+    MetaTalk,
+    /// Empty or too long after [`speak::sanitize`].
+    EmptyOrLong,
+    /// A required string (a greeting, the time, a name) is missing.
+    Required,
+}
+
+impl Unusable {
+    /// The short label (`eval`).
+    pub fn label(self) -> &'static str {
+        match self {
+            Unusable::MetaTalk => "meta_talk",
+            Unusable::EmptyOrLong => "sanitize",
+            Unusable::Required => "required",
+        }
     }
-    p
+
+    /// The reason recorded as the script's fallback reason.
+    pub fn reason(self, name: &str) -> String {
+        match self {
+            Unusable::MetaTalk => format!("unusable: {name} refused or asked a question"),
+            Unusable::EmptyOrLong => format!("unusable: {name}'s reply was empty or too long"),
+            Unusable::Required => format!("unusable: {name} left out the fixed greetings"),
+        }
+    }
+
+    /// The stderr line.
+    fn log(self, name: &str) -> String {
+        match self {
+            Unusable::MetaTalk => format!("{name} refused or asked a question, using the template"),
+            Unusable::EmptyOrLong => {
+                format!("{name} reply unusable (empty or too long), using the template")
+            }
+            Unusable::Required => {
+                format!("{name} left out the fixed greetings, using the template")
+            }
+        }
+    }
+}
+
+/// A model's reply judged by the station's checks: what [`Gen::text`] airs, and the auto rubric
+/// of `radio-writer eval` (the same checks, so the eval measures what airs).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Judged {
+    /// The words to air (with the phrase when one was asked), or why the template airs.
+    pub words: Result<String, Unusable>,
+    /// The model's headline, cleaned ([`crate::headline::clean`]); `None`: none usable.
+    pub title: Option<String>,
+    /// The model's headline as written.
+    pub raw_title: Option<String>,
+    /// With a phrase asked: whether the model's own phrase was usable (else a vetted one airs).
+    pub phrase_ok: Option<bool>,
+    /// The model's phrase as written.
+    pub said: Option<String>,
+}
+
+/// Judge one model reply: split the JSON and the phrase line, refuse meta talk, sanitize to the
+/// length, check the required strings, clean the headline, and check the phrase.
+pub fn judge(raw: &str, target_seconds: f64, phrase: Option<Pick>, required: &[&str]) -> Judged {
+    let (words, raw_title) = llm::split_reply(raw);
+    let (body, said) = lang::split_phrase(&words);
+    let title = raw_title.as_deref().and_then(crate::headline::clean);
+    let mut j = Judged {
+        words: Err(Unusable::MetaTalk),
+        title,
+        raw_title,
+        phrase_ok: None,
+        said: said.clone(),
+    };
+    if speak::meta_talk(&body) {
+        return j;
+    }
+    let t = match speak::sanitize(&body, target_seconds) {
+        Some(t) if required.iter().all(|r| t.contains(r)) => t,
+        Some(_) => {
+            j.words = Err(Unusable::Required);
+            return j;
+        }
+        None => {
+            j.words = Err(Unusable::EmptyOrLong);
+            return j;
+        }
+    };
+    j.words = Ok(match phrase {
+        Some(p) => match said.as_deref().and_then(|x| lang::clean_phrase(p.lang, x)) {
+            Some(own) => {
+                j.phrase_ok = Some(true);
+                lang::with_phrase(&t, &own)
+            }
+            None => {
+                j.phrase_ok = Some(false);
+                lang::with_phrase(&t, p.phrase)
+            }
+        },
+        None => t,
+    });
+    j
 }
 
 /// Routine and retro copy must not open like a bulletin: a leading "Flash!" (or "Flash:",
@@ -348,142 +392,6 @@ pub fn no_flash(text: String) -> String {
     speak::capital(rest)
 }
 
-pub(crate) fn ts(t: DateTime<Utc>) -> String {
-    t.to_rfc3339_opts(SecondsFormat::Secs, true)
-}
-
-pub(crate) fn words_for(seconds: f64) -> usize {
-    (seconds * WORDS_PER_SECOND).round() as usize
-}
-
-pub fn write_script(dir: &Path, s: &Script) -> Result<PathBuf> {
-    let path = dir.join(format!("{}.script.json", s.id));
-    let mut json = serde_json::to_string_pretty(s)?;
-    json.push('\n');
-    write_atomic(&path, json.as_bytes())?;
-    Ok(path)
-}
-
-/// W1: the `sources[]` note that tells any reader where the words came from and, for a
-/// template, why (script v1 `origin` says only claude / template; the reason has no field): `{"type":"station","title":"words: claude"}` or
-/// `{"type":"station","title":"words: template (claude timed out after 90 s)"}`. It goes last,
-/// so the player's title (the first source) is unchanged.
-pub const WORDS_NOTE: &str = "words: ";
-
-pub fn words_note(origin: Origin, fallback_reason: Option<&str>) -> String {
-    match (origin, fallback_reason) {
-        (Origin::Template, Some(r)) => format!("{WORDS_NOTE}template ({r})"),
-        (o, _) => format!("{WORDS_NOTE}{}", o.as_str()),
-    }
-}
-
-/// Set `origin` and add (or replace) the words note of [`words_note`].
-pub fn label(s: &mut Script, origin: Origin, fallback_reason: Option<&str>) {
-    s.origin = Some(origin.as_str().into());
-    s.sources
-        .retain(|x| !(x.kind == "station" && x.title.starts_with(WORDS_NOTE)));
-    s.sources.push(Source {
-        kind: "station".into(),
-        title: words_note(origin, fallback_reason),
-    });
-}
-
-/// Whether a script id is taken: a script in `out_dir`, or a segment / aired file in the spool
-/// (`home`, and the `segments/` and `aired/` next to `out_dir`). The voice skips a script whose
-/// segment exists, so reusing an id would leave the old audio on air.
-pub fn id_taken(id: &str, out_dir: &Path, home: &Path) -> bool {
-    let mut places = vec![out_dir.join(format!("{id}.script.json"))];
-    let mut roots = vec![home.to_path_buf()];
-    if let Some(parent) = out_dir.parent() {
-        roots.push(parent.to_path_buf());
-    }
-    for r in roots {
-        places.push(r.join("segments").join(format!("{id}.segment.json")));
-        places.push(r.join("aired").join(format!("{id}.aired.json")));
-    }
-    places.iter().any(|p| p.exists())
-}
-
-/// W1: a fresh script id: `base` when it is free, else `base-<4 hex>` (from the clock and the
-/// process id; tried until free). Pressing "g" twice gives two files, never an overwrite.
-pub fn fresh_id(base: &str, out_dir: &Path, home: &Path) -> String {
-    if !id_taken(base, out_dir, home) {
-        return base.to_string();
-    }
-    use sha2::{Digest, Sha256};
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    for i in 0u32.. {
-        let mut h = Sha256::new();
-        h.update(format!("{base}\0{nanos}\0{}\0{i}", std::process::id()).as_bytes());
-        let hex: String = h
-            .finalize()
-            .iter()
-            .take(2)
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        let id = format!("{base}-{hex}");
-        if !id_taken(&id, out_dir, home) {
-            return id;
-        }
-    }
-    unreachable!()
-}
-
-/// One written script, for the human summary and the `done` JSON line.
-#[derive(Debug, Clone, Serialize)]
-pub struct Made {
-    pub path: PathBuf,
-    pub id: String,
-    pub kind: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub routine: Option<String>,
-    pub origin: &'static str,
-    pub fallback_reason: Option<String>,
-    pub words: usize,
-    pub seconds: f64,
-    pub target_seconds: f64,
-    /// T3e: the headline (script `title`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-}
-
-/// W1: write `s` under a fresh id ([`fresh_id`]) with its words note ([`label`]); never
-/// overwrites. Exits 2 instead when a cancel came in.
-pub fn write_fresh(
-    out_dir: &Path,
-    home: &Path,
-    mut s: Script,
-    origin: Origin,
-    fallback_reason: Option<String>,
-) -> Result<Made> {
-    crate::progress::check_cancel();
-    crate::progress::stage("write", &s.id);
-    std::fs::create_dir_all(out_dir)?;
-    s.id = fresh_id(&s.id, out_dir, home);
-    label(&mut s, origin, fallback_reason.as_deref());
-    let path = write_script(out_dir, &s)?;
-    let words = s.text.split_whitespace().count();
-    Ok(Made {
-        path,
-        id: s.id.clone(),
-        kind: s.kind.clone(),
-        routine: s.routine.clone(),
-        origin: origin.as_str(),
-        fallback_reason: if origin == Origin::Template {
-            fallback_reason
-        } else {
-            None
-        },
-        words,
-        seconds: ((words as f64 / WORDS_PER_SECOND) * 10.0).round() / 10.0,
-        target_seconds: s.target_seconds,
-        title: s.title.clone(),
-    })
-}
-
 pub fn intro(g: &Gen, now: DateTime<Utc>) -> (Script, Byline) {
     intro_at(g, now, DayPart::of_hour(now.with_timezone(&Local).hour()))
 }
@@ -500,7 +408,7 @@ pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Byline) 
              itself is being built. End on a short hook like \"Stay tuned!\". {}",
             words_for(target),
             part.english(),
-            crate::routine::NO_FLASH
+            crate::prompts::NO_FLASH
         )
     } else {
         let names: Vec<&str> = g.languages.iter().map(|l| l.name()).collect();
@@ -520,7 +428,7 @@ pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Byline) 
                 .map(|g| format!("\"{g}\""))
                 .collect::<Vec<_>>()
                 .join(" "),
-            crate::routine::NO_FLASH,
+            crate::prompts::NO_FLASH,
         )
     };
     let w = g.text(
@@ -531,30 +439,23 @@ pub fn intro_at(g: &Gen, now: DateTime<Utc>, part: DayPart) -> (Script, Byline) 
         &greetings,
     );
     let text = no_flash(w.text.clone());
-    let s = Script {
-        v: 1,
-        id: "station-intro".into(),
-        kind: KIND_ROUTINE.into(),
+    let s = Script::new(
+        "station-intro",
+        KIND_ROUTINE,
         // Opens the programme: airs ahead of the news it introduces.
-        priority: PRIORITY_INTRO,
-        created_at: ts(now),
-        expires_at: ts(now + Duration::days(365)),
-        target_seconds: target,
+        PRIORITY_INTRO,
+        now,
+        Duration::days(365),
+        target,
         text,
-        sources: vec![Source {
-            kind: "station".into(),
-            title: "Station ident".into(),
-        }],
-        routine: Some("intro".into()),
-        covers: None,
-        air_asap: false,
-        origin: None,
-        title: w.headline(match part {
-            DayPart::Morning => "Good morning from Samurai Radio",
-            DayPart::Afternoon => "Good afternoon from Samurai Radio",
-            DayPart::Evening => "Good evening from Samurai Radio",
-        }),
-    };
+        vec![Source::new("station", "Station ident")],
+    )
+    .routine("intro")
+    .title(w.headline(match part {
+        DayPart::Morning => "Good morning from Samurai Radio",
+        DayPart::Afternoon => "Good afternoon from Samurai Radio",
+        DayPart::Evening => "Good evening from Samurai Radio",
+    }));
     (s, w.byline())
 }
 
@@ -590,45 +491,7 @@ pub fn event_facts(e: &GitEvent) -> String {
     }
 }
 
-/// The prompt for one event's bulletin; `who`: the people's spoken names (T3d).
-pub fn news_prompt(
-    e: &GitEvent,
-    target: f64,
-    clock: &Clock,
-    breaking: bool,
-    who: &[String],
-) -> String {
-    let facts = with_people(&event_facts(e), who);
-    format!(
-        "Write a {kind} radio news bulletin of at most {words} words ({target} seconds read aloud) \
-         about this event in the Samurai workshop's code repository (the workshop is where Samurai \
-         Radio itself is being built by its players, voice and writer tracks).\n\
-         Event: {facts}\n\
-         {line}\n\
-         {rule}\n\
-         Open like a 1930s newsreader (\"Flash!\", \"This just in from the Samurai workshop\"), \
-         turn one or two of the changes into plain words a listener understands, and close by \
-         handing back to the music.",
-        kind = if breaking {
-            "breaking"
-        } else {
-            "short roundup"
-        },
-        words = words_for(target),
-        line = clock.line(e.ts),
-        rule = clock.rule(),
-    )
-}
-
-/// The facts plus the people rule (T3d), when anyone is known.
-pub fn with_people(facts: &str, who: &[String]) -> String {
-    let rule = crate::people::prompt_rule(who);
-    if rule.is_empty() {
-        facts.to_string()
-    } else {
-        format!("{facts}\n{rule}")
-    }
-}
+pub use crate::prompts::{news_prompt, with_people};
 
 /// `breaking` when the event scores at least `breaking_score`, else `news`.
 pub fn kind_for(e: &GitEvent, breaking_score: u32) -> &'static str {
@@ -652,7 +515,7 @@ pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Byline) {
     let breaking = kind == KIND_BREAKING;
     let target = g
         .target_seconds
-        .unwrap_or(if breaking { 18.0 } else { 20.0 });
+        .unwrap_or_else(|| crate::length::default_target(kind, None));
     let clock = g.clock(now);
     let who = g.people.names(e);
     let w = g.text(
@@ -662,25 +525,17 @@ pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Byline) {
         g.phrase_for(&e.id),
         &[],
     );
-    let s = Script {
-        v: 1,
-        id: e.id.clone(),
-        kind: kind.into(),
-        priority: priority_of(kind),
-        created_at: ts(now),
-        expires_at: ts(now + Duration::days(3)),
-        target_seconds: target,
-        text: w.text.clone(),
-        sources: vec![Source {
-            kind: "git".into(),
-            title: e.title.clone(),
-        }],
-        routine: None,
-        covers: None,
-        air_asap: false,
-        origin: None,
-        title: w.headline(&crate::headline::for_event(e, &who)),
-    };
+    let s = Script::new(
+        e.id.clone(),
+        kind,
+        priority_of(kind),
+        now,
+        Duration::days(3),
+        target,
+        w.text.clone(),
+        vec![Source::new("git", e.title.clone())],
+    )
+    .title(w.headline(&crate::headline::for_event(e, &who)));
     (s, w.byline())
 }
 
@@ -721,9 +576,8 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Byl
     if events.len() == 1 {
         return news(g, &events[0], now);
     }
-    let base = g.target_seconds.unwrap_or(18.0);
-    let subjects = speak::by_subject(events).len();
-    let target = (base + 5.0 * (subjects as f64 - 1.0)).min(45.0);
+    let base = g.target_seconds.unwrap_or(crate::length::BREAKING_SECONDS);
+    let target = crate::length::roundup(base, 5.0, speak::by_subject(events).len());
     let mut ids: Vec<&str> = events.iter().map(|e| e.id.as_str()).collect();
     ids.sort();
     let mut h = Sha256::new();
@@ -737,18 +591,7 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Byl
     let clock = g.clock(now);
     let facts = speak::roundup_facts(events, &clock, &g.people);
     let crew = g.people.crew(events);
-    let crew_rule = crate::people::crew_rule(&crew);
-    let prompt = format!(
-        "Write a short radio news roundup of at most {words} words ({target} seconds read aloud) \
-         covering these smaller happenings in the Samurai workshop's code repository (the workshop \
-         is where Samurai Radio itself is being built by its player, voice and writer tracks):{facts}\n\
-         {crew_rule}\n\
-         {rule}\n\
-         Open like a 1930s newsreader doing the roundup, give each line one brisk sentence in plain \
-         words a listener understands, and close by handing back to the music.",
-        words = words_for(target),
-        rule = clock.rule(),
-    );
+    let prompt = crate::prompts::roundup_prompt(&facts, &crew, target, &clock);
     let id = format!("git-roundup-{hex}");
     let w = g.text(
         &prompt,
@@ -757,32 +600,24 @@ pub fn roundup(g: &Gen, events: &[GitEvent], now: DateTime<Utc>) -> (Script, Byl
         g.phrase_for(&id),
         &[],
     );
-    let s = Script {
-        v: 1,
+    let s = Script::new(
         id,
-        kind: KIND_NEWS.into(),
-        priority: PRIORITY_NEWS,
-        created_at: ts(now),
-        expires_at: ts(now + Duration::days(3)),
-        target_seconds: target,
-        text: w.text.clone(),
-        sources: events
+        KIND_NEWS,
+        PRIORITY_NEWS,
+        now,
+        Duration::days(3),
+        target,
+        w.text.clone(),
+        events
             .iter()
-            .map(|e| Source {
-                kind: "git".into(),
-                title: e.title.clone(),
-            })
+            .map(|e| Source::new("git", e.title.clone()))
             .collect(),
-        routine: None,
-        covers: None,
-        air_asap: false,
-        origin: None,
-        title: w.headline(&crate::headline::for_roundup(
-            "Workshop roundup",
-            events,
-            &crew,
-        )),
-    };
+    )
+    .title(w.headline(&crate::headline::for_roundup(
+        "Workshop roundup",
+        events,
+        &crew,
+    )));
     (s, w.byline())
 }
 
