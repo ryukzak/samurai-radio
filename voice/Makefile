@@ -4,7 +4,7 @@ BIN := ./target/release/radio-voice
 
 .PHONY: build test models-design models-base spike spike-design spike-blind \
         demo-v1 demo-v2c demo-v2d demo-v2e demo-r11 preview clean-spike \
-        spike-female listen-female demo-vf
+        spike-female spike-female-2 listen-female demo-vf
 
 build:
 	cargo build --release
@@ -63,6 +63,15 @@ preview: build
 # table (duration, ebur128 loudness, pitch) in .metrics.csv. Needs models-design + models-base.
 spike-female: build
 	scripts/spike_female.sh
+
+# VF round 2 (after "E and F maybe, A C like a baby, B D artificial"): f4/f5 refine F1, f6/f7
+# refine F3 toward a grown, lower, natural voice; 2 takes each. A take with a median pitch over
+# 250 Hz (or under 140 Hz: reads as a man), that clips or runs away is re-rendered with the next
+# seed. Round 1's E and F are copied in as prev_E / prev_F. Blind set in $$RADIO_HOME/vf-blind-2/.
+VF2_HOME = $(or $(RADIO_HOME),$(HOME)/.samurai-radio)
+spike-female-2: build
+	VF_ROUND=VF2 VF_VOICES="4 5 6 7" VF_MAX_PITCH=250 VF_MIN_PITCH=140 VF_TAKES=$(VF2_HOME)/vf-takes-2 \
+	VF_OUT=$(VF2_HOME)/vf-blind-2 VF_PREV="$(VF2_HOME)/vf-blind:E F" scripts/spike_female.sh
 
 # Blind listening for VF: the six raw takes A..F, then the same letters as they would air.
 # SILENT=1 decodes through mpv --ao=null.

@@ -1,4 +1,4 @@
-# Female station voice: three original descriptions (milestone VF)
+# Female station voice: original descriptions (milestone VF, rounds 1 and 2)
 
 Each voice is described from traits only: age, pitch, pace, texture, accent, period manner. No real
 person, performer, announcer, film, radio or game character is named or meant. The VoiceDesign model
@@ -36,6 +36,56 @@ The show voice: the female counterpart of the male showman. Fits `routine` intro
 
 The night voice: slow and calm. Fits `closing`, `retro`, evening hours. Probably too slow for
 `breaking`.
+
+## Round 2: older, lower, more natural (f4..f7)
+
+Round 1 verdict, blind: the two F2 takes "sound like a baby" (median pitch 340 to 390 Hz); F3 seed 1
+and F1 seed 1 "too artificial"; F3 seed 2 and F1 seed 2 "maybe". Round 2 refines those two
+directions toward a grown woman of about 40 to 50: lower and fuller (aim: median pitch about 170 to
+210 Hz), relaxed natural breathing and phrasing, conversational warmth, less theatrical or
+sing-song, nothing breathy or childlike, still the 1930s mid-Atlantic radio cadence. F2's
+direction is dropped. The descriptions keep traits only, as above.
+
+| # | From | Pitch | Pace | Texture | Kept from round 1 |
+|---|---|---|---|---|---|
+| F4 | F1 | warm low alto, full chest tone, stays low | easy, conversational, relaxed breathing | friendly, assured, talks to the listener as an equal | warm, crisp, friendly |
+| F5 | F1 | low-medium alto, rich, firm | brisk but unforced, pauses for breath | sincere, a quiet smile, spoken not performed | brisk news-reader, clipped consonants |
+| F6 | F3 | deep smoky contralto, resonant chest voice, low steady pitch | calm, unhurried, conversational | composed, warm, gentle dry humor | composed, smoky, unhurried |
+| F7 | F3 | low contralto, warm smoky grain, clear firm tone | measured, natural speaking rhythm, falling phrase ends | grounded, self-assured, friendly | composed, smoky, unhurried |
+
+### F4: mature news-reader, low and conversational (`texts/f4.desc`)
+
+> Mature woman reading the news on 1930s radio, about 42, warm low alto with a full rounded chest
+> tone, natural relaxed breathing and easy conversational phrasing, steady even pitch that stays
+> low, crisp mid-Atlantic accent with soft non-rhotic vowels, clear consonants, friendly and
+> assured, talking plainly to the listener as an equal, close to the microphone.
+
+### F5: mid-forties evening news announcer, firm and unaffected (`texts/f5.desc`)
+
+> Grown woman in her mid-forties, the evening news announcer of a 1930s radio station, low-medium
+> alto, rich, firm and grounded, brisk but unforced pace with natural pauses for breath, polished
+> mid-Atlantic diction with clipped consonants, warm and sincere like an experienced colleague, a
+> quiet smile, plain unaffected delivery that sounds spoken rather than performed.
+
+### F6: mature late-evening voice, deep and resonant (`texts/f6.desc`)
+
+> Mature woman announcer for a late-evening 1930s radio program, about 48, deep smoky contralto,
+> full and resonant chest voice, calm unhurried conversational pace with relaxed natural
+> breathing, refined mid-Atlantic accent with long polished vowels, composed and warm, a gentle
+> dry humor, low steady pitch, intimate close-microphone tone.
+
+### F7: night-time host, low and grounded (`texts/f7.desc`)
+
+> Woman in her forties hosting a 1930s night-time radio hour, low contralto with a warm smoky
+> grain and a clear firm tone, grounded and self-assured, measured relaxed delivery in natural
+> speaking rhythm, refined mid-Atlantic accent with softly rounded vowels, composed and friendly,
+> settled low pitch with gentle falling phrase ends, close to the microphone.
+
+Round 2 is `make spike-female-2`: two takes per description, a take whose median pitch is over
+250 Hz (or under 140 Hz, where it reads as a man's voice), that clips or that runs away is moved
+to `rejected/` and the next seed is rendered instead.
+The blind set is `$RADIO_HOME/vf-blind-2/` (letters A..H), with round 1's E and F copied in as
+`prev_E.wav` / `prev_F.wav` (not part of the blind letters).
 
 ## What each take reads
 
