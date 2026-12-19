@@ -9,6 +9,7 @@
 - `settings.v1.schema.json` — `<binary> settings --schema` descriptor
 - `restart.v1.schema.json` — station supervisor → player, `control/restart.json`
 - `station.v1.schema.json` — station supervisor (player reads), `state/station.json`
+- `slots.v1.schema.json` — program clock: `config.toml` [schedule] + day file `state/slots-YYYY-MM-DD.json` (writer and player, locked read-modify-write)
 
 `fixtures/` holds samples for standalone tests. `fx-004-expired` has `expires_at` in the past and
 must never air. Fixture audio is placeholder macOS `say` output, not the station voice.
@@ -25,7 +26,7 @@ use `<name>.$$.tmp`). Two writers (two threads, two processes, a TUI and a worke
 file and never rename each other's half-written bytes. Readers skip every `*.tmp` file. Each crate keeps its
 own small helper (no shared crate: tracks never import each other's code).
 
-Reserved, not contracts: `state/` holds each track's private state (`state/player.json`, `state/player-schedule.json`, `state/writer/`); `cache/` likewise. A track writes only its own entries there.
+Reserved, not contracts: `state/` holds each track's private state (`state/player.json`, `state/player-schedule.json`, `state/writer/`); `cache/` likewise. A track writes only its own entries there; `state/station.json` and `state/slots-*.json` are contract files (above).
 
 ## Jingle kinds (v1, additive)
 
@@ -193,3 +194,90 @@ Strict readers must accept the new values and field in the same merge that start
 `fixtures/pending/scripts/fx-012-local-news.script.json` + `fixtures/pending/segments/fx-012-local-news.segment.json`
 (in `pending/`, so tests that iterate `fixtures/scripts/` or count `fixtures/segments/` do not shift; the
 segment reuses the fx-011 placeholder audio).
+
+## Program clock and slots (v1, additive)
+
+`slots.v1.schema.json`. The station runs on a program clock instead of a free timeline: a template of
+slots in `config.toml` [schedule], expanded per day into `$RADIO_HOME/state/slots-YYYY-MM-DD.json` (local
+date), which the writer fills ahead of time and the player airs. Approved by the user (2026-12-19, "replace
+timeline by schedule with slots for jingles"). Design, CLI, TUI and test plan: `docs/slots-design.md`.
+
+**Config** (`$defs/clock_config`, the [schedule] table; absent = the default clock below):
+
+```toml
+[schedule]
+enabled = true                  # false: no clock slots (one-offs still work)
+hours = "09:00-18:00"           # hourly entries only inside these local hours
+days = ["mon", "tue", "wed", "thu", "fri"]
+lead_minutes = 45               # the writer fills slots due within this many minutes
+news_min_gap_minutes = 10       # news >= 10 min apart (breaking and air-now exempt)
+news_max_per_hour = 3           # news <= 3 in any 60 min (breaking and air-now exempt)
+
+[[schedule.clock]]              # at = "MM": hourly; at = "HH:MM": daily (replaces an hourly entry at that minute)
+at = "00"                       # kind: routine | news | breaking | retro; routine required iff kind = routine
+kind = "routine"                # hardness: soft (default) | hard
+routine = "time_check"          # window_minutes: soft slots air at the first track end in [at, at + window]
+window_minutes = 10             # policy: always | if_news | if_due (default: if_news for news, else always)
+# ... :15 news (if_news), :30 routine weather (if_due), :45 news (if_news), 17:30 retro "end of day"
+```
+
+**Day file** (`$defs/day_file`): `{v: 1, date, tz, rev, clock_hash, slots: [...]}`, slots sorted by `at`.
+A slot: `id` (stable, `YYYYMMDD-HHMM-<kind>[-<routine>]`, one-offs `...-<origin>-<key>`; moving a slot
+changes `at`, never `id`), `at` (UTC), `kind`, `routine?`, `hardness` (soft | hard), `window_minutes?`,
+`policy?`, `origin` (clock | reminder | merge | breaking | user | migrated), `label?`, `state` (empty |
+planned | writing | voicing | ready | aired | skipped | missed), `script_id?`, `segment_id?`, `headline?`,
+`brief?` (the user's instruction to the writer), `locked`, `reason?` (required when skipped or missed),
+`note?`, `source_ids[]` (inbox item ids it covers), `event_uid?`, `anchor?` (user slots tied to a track
+boundary), `updated_at?`, `aired_at?`.
+
+**Soft and hard.** Soft (all clock slots): airs between tracks, at the first track end inside
+`[at, at + window_minutes]`; never cuts a song; window passed = `missed` (`late`). Hard (calendar reminders,
+breaking news, merge news): airs at `at`, breaking in over the music, like today's timed rows.
+
+**Who writes what.** Both programs write the same file, so every write is a locked read-modify-write:
+take `flock(LOCK_EX)` on `slots-YYYY-MM-DD.json.lock` (same folder), re-read the file, change only your own
+fields of the slots you mean, bump `rev`, set the slot's `updated_at`, write `<name>.<pid>.<n>.tmp` + rename,
+unlock. The lock is never held across an LLM call or audio rendering (milliseconds only). Readers do not
+lock. The voice does not read or write slots: it voices scripts as before.
+
+| | writer (`radio-writer plan`, reminder, watch) | player (TUI / headless) |
+|---|---|---|
+| create the file / clock slots | yes (same expansion as the player) | yes (same expansion as the writer) |
+| one-off slots | `reminder` (calendar), `breaking` (watch) | `merge` (it sees an `air_asap` segment), `user`, `migrated` |
+| `state` | empty → planned → writing → voicing (with `script_id`); skipped (`nothing_new`, `nothing_changed`, `news_gap`, `news_cap`, `folded`, `off_hours`) | voicing → ready (with `segment_id`, when the segment whose `script_id` matches appears); ready → aired; → missed (`late`, `expired`); skipped (`user`, `news_gap`, `news_cap`); un-skip (→ empty) |
+| `script_id`, `headline`, `source_ids`, `note` | yes, unless `locked` | only for a user edit (then `locked`) |
+| `at`, `window_minutes`, `brief`, `locked`, `segment_id` | no | yes (move, edit, lock, pick a jingle) |
+| delete a slot | never | only `user` and `migrated` slots (others are skipped instead) |
+
+A `locked` slot is the user's: the writer never changes its `script_id`, `state`, `headline` or
+`source_ids` (regenerate is an explicit request from the user, through the player). A writer that finds a
+slot changed by someone else while it wrote (state no longer `writing`, or `locked`) discards its result.
+
+**Expansion.** The first program that needs a day's file creates it from the clock (same input, same ids,
+so a race only makes identical files). `clock_hash` records the [schedule] table used; when it changes,
+the next writer adds future clock slots that are new, removes future clock slots that left the template
+and are still `empty`, and skips (`superseded`) future ones that had work. Past slots never change.
+
+**Scripts for slots.** The writer names them `slot-<slot id>` (`-r2`, `-r3` when regenerated); no new script
+or segment fields: the day file's `script_id` and the segment's `script_id` are the link. Scripts may carry
+`air_hint {mode: "at", at}` for humans; the player airs from the slot.
+
+**One-off slots** live in the same day file with their own origin: a calendar reminder (`hard`, at the
+reminder time, `event_uid`), breaking news (`hard`, at = when it was written), merge news (`hard`, at = when
+the player saw the voiced `air_asap` segment + `asap_delay_seconds`), a user slot added in the TUI (soft or
+hard, optionally `brief` or a picked `segment_id`).
+
+**Compatibility.** Until the player milestone that reads slots lands, nothing changes: the player keeps
+`state/player-schedule.json` and ignores day files, and the writer's `plan` command only writes day files and
+scripts (the scripts air in manual mode like any other jingle). The slots milestone of the player migrates
+once: each entry of `player-schedule.json` becomes a `migrated` slot (`locked`, state ready,
+`segment_id` = its jingle; `at` = its time; "after this track" and "before episode N" keep it as `anchor`;
+a timed entry becomes `hard`), then renames the file `player-schedule.json.migrated`. `player-asap.json` stays
+the player's private ledger of merge news already scheduled. `air_mode` (manual | auto, [player]) keeps its
+meaning: manual = slots fill and wait as suggestions; auto = ready slots air by themselves. Merge news airs
+in both modes, as today.
+
+Fixtures: `fixtures/config/schedule.clock.json` (the default clock as JSON) and `fixtures/config/schedule.toml`
+(the same as TOML; checked when Python has `tomllib`/`tomli`), `fixtures/state/slots-2026-12-18.json` (an
+excerpt of a day: every state, every origin, a locked edit, a migrated anchor). `validate.py` also checks that
+a day file's `date` matches its name, ids are unique and dated that day, and slots are sorted.
