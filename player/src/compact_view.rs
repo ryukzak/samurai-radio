@@ -28,6 +28,23 @@ fn progress_text(app: &App) -> String {
 /// A timed entry due before this track ends comes first (as in the
 /// timeline), else the first after-track entry.
 pub fn next_text(station: &Station, now: DateTime<Utc>) -> Option<String> {
+    if let Some(desk) = &station.slots {
+        // The program clock: the next slot that may still air.
+        let s = crate::slots::next_up(desk, now)?;
+        let how = match s.state {
+            crate::slots::SlotState::Ready
+                if !crate::schedule_view::airs_by_itself(s, station.settings.air_mode) =>
+            {
+                "ready, waits for you".to_string()
+            }
+            st => st.word().to_string(),
+        };
+        return Some(format!(
+            "next: {} {} {how}",
+            crate::timefmt::hm(s.at.with_timezone(&chrono::Local)),
+            s.badge()
+        ));
+    }
     let app = &station.app;
     let left = app.duration.unwrap_or(app.position).max(app.position) - app.position;
     let track_end = if station.between_tracks() {

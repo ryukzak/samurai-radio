@@ -76,10 +76,20 @@ impl Ui {
                 if ids.is_empty() {
                     return Some(vec![]);
                 }
+                let had = self
+                    .studio
+                    .slot_pick
+                    .as_ref()
+                    .is_some_and(|p| ids.contains(p));
                 let at = self
                     .picked_slot()
                     .and_then(|p| ids.iter().position(|i| *i == p))
                     .unwrap_or(0) as i64;
+                if !had {
+                    // The first press picks the row shown picked.
+                    self.studio.timeline_follow = true;
+                    return Some(vec![]);
+                }
                 let to = match code {
                     KeyCode::Up => at - 1,
                     KeyCode::Down => at + 1,

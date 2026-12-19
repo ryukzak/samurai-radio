@@ -109,26 +109,18 @@ pub fn how_it_airs(s: &Slot, station: &Station, utc: DateTime<Utc>) -> String {
                 parts.push(format!("HARD · breaks in at {}", hm(s.at)));
             } else {
                 let end = s.at + s.window();
-                parts.push(format!("soft · window to {}", hm(end)));
+                parts.push(format!("soft until {}", hm(end)));
                 parts.push(match station.episode_end(utc) {
                     Some(e) if e >= s.at.max(utc) && e <= end => {
-                        format!("airs at the {} mix change", hm(e))
+                        format!("at the {} mix change", hm(e))
                     }
-                    _ => "airs over the mix (no track end)".into(),
+                    _ => "over the mix".into(),
                 });
             }
             if armed {
                 parts.push("armed".into());
             } else if !airs_by_itself(s, mode) {
                 parts.push("waits for you (MANUAL)".into());
-            }
-            if let Some(p) = s.policy {
-                let p = match p {
-                    crate::slots::Policy::Always => "always",
-                    crate::slots::Policy::IfNews => "if news",
-                    crate::slots::Policy::IfDue => "if due",
-                };
-                parts.push(p.into());
             }
         }
     }
@@ -308,12 +300,18 @@ pub fn lines(
         }
     }
     items.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    // Nothing picked yet: the next slot shows picked (the keys start there).
+    let pick = studio
+        .slot_pick
+        .clone()
+        .filter(|p| station.slots.as_ref().is_some_and(|d| d.slot(p).is_some()))
+        .or_else(|| crate::slots::next_up(station.slots.as_ref()?, utc).map(|s| s.id.clone()));
     let mut out = vec![];
     let mut now_at = 0;
     for (_, _, item) in items {
         match item {
             Item::Slot(s) => {
-                let picked = studio.slot_pick.as_deref() == Some(s.id.as_str());
+                let picked = pick.as_deref() == Some(s.id.as_str());
                 out.push(SLine {
                     slot: Some(s.id.clone()),
                     line: slot_line(s, width, picked, utc),
@@ -331,7 +329,7 @@ pub fn lines(
                     out.push(SLine {
                         slot: Some(s.id.clone()),
                         line: Line::from(Span::styled(
-                            fit(&format!("         {moving}{how}"), width),
+                            fit(&format!("       {moving}{how}"), width),
                             Style::default().fg(Color::Yellow),
                         )),
                     });
