@@ -186,7 +186,7 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
         frame,
         station,
         studio,
-        view.now,
+        view,
         studio_area,
         studio.focus == Focus::Studio,
     );

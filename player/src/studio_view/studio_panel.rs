@@ -65,7 +65,6 @@ fn state_of(
     (label.text(), Style::default().fg(color))
 }
 
-/// The studio panel: schedule, jingles, the selected text, key hints.
 /// A list's first shown row: the last one, moved only as far as needed to
 /// show `sel`, and never past the end.
 fn scroll_top(
@@ -86,11 +85,40 @@ fn scroll_top(
     t
 }
 
+/// What every part of the studio panel reads.
+struct Panel<'a> {
+    station: &'a Station,
+    studio: &'a Studio,
+    now: Instant,
+    local_now: DateTime<Local>,
+    focused: bool,
+    /// The text width inside the margins.
+    width: usize,
+    voice: crate::voicing::Queue,
+    /// The selected row (none while the timeline picks a music row).
+    selected: Option<Sel>,
+    /// Jingle ages are relative under this many hours.
+    hours: f64,
+}
+
+impl Panel<'_> {
+    fn sel_style(&self, on: bool) -> Style {
+        if on && self.focused {
+            Style::default().add_modifier(Modifier::REVERSED | BOLD)
+        } else if on {
+            Style::default().add_modifier(BOLD)
+        } else {
+            Style::default()
+        }
+    }
+}
+
+/// The studio panel: schedule, jingles, the selected text, key hints.
 pub fn draw_studio(
     frame: &mut Frame,
     station: &Station,
     studio: &Studio,
-    now: Instant,
+    view: &View,
     area: Rect,
     focused: bool,
 ) {
@@ -113,8 +141,6 @@ pub fn draw_studio(
     ])
     .horizontal_margin(1)
     .areas(inner);
-    let width = inner.width.saturating_sub(2) as usize;
-    let voice = studio.voice_queue(now);
     let index = studio.index(station);
     let rows = studio.rows(station);
     // The timeline ▸ on a music row selects nothing: no studio ▸ either
@@ -124,17 +150,32 @@ pub fn draw_studio(
     } else {
         index.and_then(|i| rows.get(i).cloned())
     };
-    let sel_style = |on: bool| {
-        if on && focused {
-            Style::default().add_modifier(Modifier::REVERSED | BOLD)
-        } else if on {
-            Style::default().add_modifier(BOLD)
-        } else {
-            Style::default()
-        }
+    let p = Panel {
+        station,
+        studio,
+        now: view.now,
+        local_now: view.local,
+        focused,
+        width: inner.width.saturating_sub(2) as usize,
+        voice: studio.voice_queue(view.now),
+        selected,
+        hours: station.settings.jingle_age_relative_hours,
     };
+    draw_schedule(frame, &p, sched);
+    draw_jingles(frame, &p, list);
+    frame.render_widget(
+        Paragraph::new(Span::styled("─".repeat(p.width), dim())),
+        sep,
+    );
+    draw_text(frame, &p, text);
+    draw_jobs(frame, &p, jobs);
+    draw_buttons(frame, hints);
+}
 
-    // SCHEDULE
+/// SCHEDULE: the entries, each with its time and how far it is.
+fn draw_schedule(frame: &mut Frame, p: &Panel, sched: Rect) {
+    let (station, studio) = (p.station, p.studio);
+    let entries = &station.schedule.entries;
     let mut lines = vec![Line::from(Span::styled(
         format!("SCHEDULE ({})", entries.len()),
         Style::default().add_modifier(BOLD),
@@ -145,12 +186,10 @@ pub fn draw_studio(
             dim(),
         )));
     }
-    let local_now = Local::now();
-    let hours = station.settings.jingle_age_relative_hours;
     let sched_visible = sched.height.saturating_sub(1) as usize;
     let sel_entry = entries
         .iter()
-        .position(|e| selected == Some(Sel::Entry(e.n)));
+        .position(|e| p.selected == Some(Sel::Entry(e.n)));
     let sched_top = scroll_top(
         &studio.schedule_top,
         sel_entry,
@@ -174,30 +213,11 @@ pub fn draw_studio(
                 Target::StudioRow(Sel::Entry(e.n)),
             );
         }
-        let on = selected == Some(Sel::Entry(e.n));
-        // The stored time, and how far it is (live, never the stored
-        // "in 5 min").
-        let when = match e.when {
-            When::AfterTrack => "after this track".to_string(),
-            When::BeforeEpisode { ref label, .. } => format!("before {label}"),
-            When::At { at } => {
-                let at = at.with_timezone(&Local);
-                // Another day says so (tui-8): "at 16:00 tomorrow (in 23 h)".
-                let day = match (at.date_naive() - local_now.date_naive()).num_days() {
-                    0 => String::new(),
-                    1 => " tomorrow".into(),
-                    _ => format!(" {}", at.format("%b %-d")),
-                };
-                format!(
-                    "at {}{day} ({})",
-                    at.format("%H:%M"),
-                    timefmt::relative(at, local_now)
-                )
-            }
-        };
+        let on = p.selected == Some(Sel::Entry(e.n));
+        let when = entry_when(&e.when, p.local_now);
         let j = studio.find(&e.jingle);
         let (state, state_style) = j
-            .map(|j| state_of(j, studio, &voice, now))
+            .map(|j| state_of(j, studio, &p.voice, p.now))
             .unwrap_or(("missing".into(), dim()));
         let info = j
             .map(|j| j.info.clone())
@@ -206,69 +226,59 @@ pub fn draw_studio(
         let head = format!("{}{} ", if on { "▸ " } else { "  " }, fit(&when, 22));
         let used = head.width() + badge.width() + 3 + state.width() + 3;
         lines.push(Line::from(vec![
-            Span::styled(head, sel_style(on)),
+            Span::styled(head, p.sel_style(on)),
             badge_span(&badge, info.kind),
             Span::styled(
-                format!(" {} ", fit(&e.title, width.saturating_sub(used))),
-                sel_style(on),
+                format!(" {} ", fit(&e.title, p.width.saturating_sub(used))),
+                p.sel_style(on),
             ),
             Span::styled(format!(" {state}"), state_style),
         ]));
     }
     frame.render_widget(Paragraph::new(lines), sched);
+}
 
-    // JINGLES
+/// An entry's stored time, and how far it is (live, never the stored
+/// "in 5 min").
+fn entry_when(when: &When, local_now: DateTime<Local>) -> String {
+    match when {
+        When::AfterTrack => "after this track".to_string(),
+        When::BeforeEpisode { label, .. } => format!("before {label}"),
+        When::At { at } => {
+            let at = at.with_timezone(&Local);
+            // Another day says so (tui-8): "at 16:00 tomorrow (in 23 h)".
+            let day = match (at.date_naive() - local_now.date_naive()).num_days() {
+                0 => String::new(),
+                1 => " tomorrow".into(),
+                _ => format!(" {}", at.format("%b %-d")),
+            };
+            format!(
+                "at {}{day} ({})",
+                at.format("%H:%M"),
+                timefmt::relative(at, local_now)
+            )
+        }
+    }
+}
+
+/// JINGLES: the title with the filters, then the list (it keeps its
+/// scroll; it moves only to keep the selection in view, so a click does
+/// not shift the rows under the mouse, tui-1).
+fn draw_jingles(frame: &mut Frame, p: &Panel, list: Rect) {
+    let studio = p.studio;
     let [list_title, list_rows] =
         Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(list);
     let shown = studio.visible();
-    let filter = studio.kind_shown().map_or("all kinds", |k| k.as_str());
     frame.render_widget(
-        Paragraph::new(hot_line(
-            list_title,
-            vec![
-                (
-                    Span::styled(
-                        format!("JINGLES ({}/{})", shown.len(), studio.list.len()),
-                        Style::default().add_modifier(BOLD),
-                    ),
-                    None,
-                ),
-                (
-                    Span::styled("  newest first · library last · ", dim()),
-                    None,
-                ),
-                (
-                    Span::styled(format!("f {filter}"), Style::default().fg(Color::Cyan)),
-                    Some(Target::StudioKey(KeyCode::Char('f'))),
-                ),
-                (Span::styled(" · ", dim()), None),
-                (
-                    Span::styled(
-                        if studio.hide_aired {
-                            "h aired hidden"
-                        } else {
-                            "h aired shown"
-                        },
-                        Style::default().fg(Color::Cyan),
-                    ),
-                    Some(Target::StudioKey(KeyCode::Char('h'))),
-                ),
-            ],
-        )),
+        Paragraph::new(jingles_title(studio, shown.len(), list_title)),
         list_title,
     );
     let visible = list_rows.height as usize;
-    let sel_jingle = match &selected {
+    let sel_jingle = match &p.selected {
         Some(Sel::Jingle(k)) => shown.iter().position(|j| &j.key == k),
         _ => None,
     };
-    // The list keeps its scroll; it moves only to keep the selection in
-    // view, so a click does not shift the rows under the mouse (tui-1).
     let top = scroll_top(&studio.list_top, sel_jingle, visible, shown.len());
-    let state_w = 31;
-    let kind_w = 20;
-    let mark_w = 17;
-    let title_w = width.saturating_sub(state_w + kind_w + mark_w + 5);
     let mut lines = vec![];
     if shown.is_empty() {
         lines.push(Line::from(Span::styled(
@@ -289,45 +299,94 @@ pub fn draw_studio(
             },
             Target::StudioRow(Sel::Jingle(j.key.clone())),
         );
-        let on = sel_jingle == Some(i);
-        let (state, state_style) = state_of(j, studio, &voice, now);
-        let mut title = j.title.clone();
-        if j.origin == Origin::Library {
-            title.push_str(" (library)");
-        }
-        let badge = j.info.badge();
-        let mut b = badge_span(&fit(&badge, kind_w - 2), j.info.kind);
-        b.content = fit(&b.content, kind_w).into();
-        lines.push(Line::from(vec![
-            Span::styled(if on { "▸ " } else { "  " }, sel_style(on)),
-            b,
-            Span::raw(" "),
-            Span::styled(fit(&title, title_w), sel_style(on)),
-            Span::raw(" "),
-            // Aired: when (✓). Not yet: when it was voiced (♪), else
-            // written (✎), relative under the jingle_age_relative_hours
-            // setting; "~" marks a time taken from the file.
-            match (
-                studio.aired_mark(j),
-                timeline::voiced_label(j, local_now, hours)
-                    .map(|v| format!("♪ {v}"))
-                    .or_else(|| {
-                        timeline::written_label(j, local_now, hours).map(|w| format!("✎ {w}"))
-                    }),
-            ) {
-                (m, Some(age)) if m.is_empty() => Span::styled(fit(&age, mark_w), dim()),
-                (m, _) => Span::styled(fit(&m, mark_w), Style::default().fg(Color::Green)),
-            },
-            Span::raw(" "),
-            Span::styled(fit(&state, state_w), state_style),
-        ]));
+        lines.push(jingle_line(p, j, sel_jingle == Some(i)));
     }
     frame.render_widget(Paragraph::new(lines), list_rows);
-    frame.render_widget(Paragraph::new(Span::styled("─".repeat(width), dim())), sep);
+}
 
-    // The selected item's text (or the text of an aired row picked in
-    // the timeline).
-    let lines = match (&studio.aired_view, studio.selected_jingle(station)) {
+/// "JINGLES (2/2)  newest first · library last · f all kinds · h aired
+/// shown", the filters clickable.
+fn jingles_title(studio: &Studio, shown: usize, area: Rect) -> Line<'static> {
+    let filter = studio.kind_shown().map_or("all kinds", |k| k.as_str());
+    hot_line(
+        area,
+        vec![
+            (
+                Span::styled(
+                    format!("JINGLES ({}/{})", shown, studio.list.len()),
+                    Style::default().add_modifier(BOLD),
+                ),
+                None,
+            ),
+            (
+                Span::styled("  newest first · library last · ", dim()),
+                None,
+            ),
+            (
+                Span::styled(format!("f {filter}"), Style::default().fg(Color::Cyan)),
+                Some(Target::StudioKey(KeyCode::Char('f'))),
+            ),
+            (Span::styled(" · ", dim()), None),
+            (
+                Span::styled(
+                    if studio.hide_aired {
+                        "h aired hidden"
+                    } else {
+                        "h aired shown"
+                    },
+                    Style::default().fg(Color::Cyan),
+                ),
+                Some(Target::StudioKey(KeyCode::Char('h'))),
+            ),
+        ],
+    )
+}
+
+/// One jingle row: the kind badge, the title, its age or aired mark, its
+/// state.
+fn jingle_line(p: &Panel, j: &Jingle, on: bool) -> Line<'static> {
+    let state_w = 31;
+    let kind_w = 20;
+    let mark_w = 17;
+    let title_w = p.width.saturating_sub(state_w + kind_w + mark_w + 5);
+    let (state, state_style) = state_of(j, p.studio, &p.voice, p.now);
+    let mut title = j.title.clone();
+    if j.origin == Origin::Library {
+        title.push_str(" (library)");
+    }
+    let badge = j.info.badge();
+    let mut b = badge_span(&fit(&badge, kind_w - 2), j.info.kind);
+    b.content = fit(&b.content, kind_w).into();
+    Line::from(vec![
+        Span::styled(if on { "▸ " } else { "  " }, p.sel_style(on)),
+        b,
+        Span::raw(" "),
+        Span::styled(fit(&title, title_w), p.sel_style(on)),
+        Span::raw(" "),
+        // Aired: when (✓). Not yet: when it was voiced (♪), else
+        // written (✎), relative under the jingle_age_relative_hours
+        // setting; "~" marks a time taken from the file.
+        match (
+            p.studio.aired_mark(j),
+            timeline::voiced_label(j, p.local_now, p.hours)
+                .map(|v| format!("♪ {v}"))
+                .or_else(|| {
+                    timeline::written_label(j, p.local_now, p.hours).map(|w| format!("✎ {w}"))
+                }),
+        ) {
+            (m, Some(age)) if m.is_empty() => Span::styled(fit(&age, mark_w), dim()),
+            (m, _) => Span::styled(fit(&m, mark_w), Style::default().fg(Color::Green)),
+        },
+        Span::raw(" "),
+        Span::styled(fit(&state, state_w), state_style),
+    ])
+}
+
+/// The selected item's text (or the text of an aired row picked in the
+/// timeline).
+fn draw_text(frame: &mut Frame, p: &Panel, text: Rect) {
+    let studio = p.studio;
+    let lines = match (&studio.aired_view, studio.selected_jingle(p.station)) {
         (Some((head, text)), _) => {
             let mut v = vec![Line::from(Span::styled(
                 head.clone(),
@@ -336,51 +395,59 @@ pub fn draw_studio(
             v.extend(text.split('\n').map(|l| Line::from(l.to_string())));
             v
         }
-        (None, Some(j)) => {
-            let mut v = vec![Line::from(vec![
-                badge_span(&j.info.badge(), j.info.kind),
-                Span::styled(
-                    format!(" {} ", j.title),
-                    Style::default().add_modifier(BOLD),
-                ),
-                Span::styled(format!("· {} ", j.id), dim()),
-                Span::styled(studio.aired_mark(j), Style::default().fg(Color::Green)),
-            ])];
-            let times = times_of(j, local_now, hours);
-            if !times.is_empty() {
-                v.push(Line::from(Span::styled(times, dim())));
-            }
-            if let Some(ev) = &j.info.event {
-                v.push(Line::from(Span::styled(
-                    format!(
-                        "event: {} · {}{}",
-                        ev.title.clone().unwrap_or_else(|| "(private)".into()),
-                        ev.starts_at.map(timefmt::hm).unwrap_or_default(),
-                        ev.calendar
-                            .as_ref()
-                            .map(|c| format!(" · {c}"))
-                            .unwrap_or_default()
-                    ),
-                    dim(),
-                )));
-            }
-            v.extend(j.text.split('\n').map(|l| Line::from(l.to_string())));
-            v
-        }
+        (None, Some(j)) => jingle_text(p, j),
         (None, None) => vec![Line::from(Span::styled(
             "select a jingle to read its text",
             dim(),
         ))],
     };
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), text);
+}
 
-    // Running jobs.
-    let running: Vec<String> = studio.jobs.summary(now);
-    // Else the latest result or error (the compact screen has no LOG pane).
-    let fresh = station
+/// A jingle's head (badge, title, id, aired mark), its times, its event,
+/// then its text.
+fn jingle_text(p: &Panel, j: &Jingle) -> Vec<Line<'static>> {
+    let mut v = vec![Line::from(vec![
+        badge_span(&j.info.badge(), j.info.kind),
+        Span::styled(
+            format!(" {} ", j.title),
+            Style::default().add_modifier(BOLD),
+        ),
+        Span::styled(format!("· {} ", j.id), dim()),
+        Span::styled(p.studio.aired_mark(j), Style::default().fg(Color::Green)),
+    ])];
+    let times = times_of(j, p.local_now, p.hours);
+    if !times.is_empty() {
+        v.push(Line::from(Span::styled(times, dim())));
+    }
+    if let Some(ev) = &j.info.event {
+        v.push(Line::from(Span::styled(
+            format!(
+                "event: {} · {}{}",
+                ev.title.clone().unwrap_or_else(|| "(private)".into()),
+                ev.starts_at.map(timefmt::hm).unwrap_or_default(),
+                ev.calendar
+                    .as_ref()
+                    .map(|c| format!(" · {c}"))
+                    .unwrap_or_default()
+            ),
+            dim(),
+        )));
+    }
+    v.extend(j.text.split('\n').map(|l| Line::from(l.to_string())));
+    v
+}
+
+/// Running jobs; else the latest result or error (the compact screen has
+/// no LOG pane).
+fn draw_jobs(frame: &mut Frame, p: &Panel, jobs: Rect) {
+    let studio = p.studio;
+    let running: Vec<String> = studio.jobs.summary(p.now);
+    let fresh = p
+        .station
         .log_lines
         .back()
-        .filter(|(at, _)| (Local::now() - *at).num_seconds() < RESULT_FOR_SECS);
+        .filter(|(at, _)| (p.local_now - *at).num_seconds() < RESULT_FOR_SECS);
     let jobs_line = if running.is_empty() {
         match (fresh, studio.jobs.render_available) {
             (Some((_, text)), _) => Line::from(Span::styled(
@@ -394,15 +461,18 @@ pub fn draw_studio(
         Line::from(Span::styled(
             format!(
                 "{} running: {}",
-                SPINNER[(now.elapsed().as_millis() / 100) as usize % 10],
+                SPINNER[(p.now.elapsed().as_millis() / 100) as usize % 10],
                 running.join(" · ")
             ),
             Style::default().fg(Color::Yellow),
         ))
     };
     frame.render_widget(Paragraph::new(jobs_line).wrap(Wrap { trim: true }), jobs);
-    // The key hints are buttons: what to write, then what to do with
-    // the selected jingle.
+}
+
+/// The key hints are buttons: what to write, then what to do with the
+/// selected jingle.
+fn draw_buttons(frame: &mut Frame, hints: Rect) {
     let [buttons_row, buttons2_row, keys_row] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
