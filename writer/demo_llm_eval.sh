@@ -15,7 +15,7 @@ if [ -z "$BACKENDS" ]; then
     if [ -s "$DIR/$file" ]; then
       BACKENDS="${BACKENDS:+$BACKENDS,}local:$name"
     else
-      echo "skip local:$name: no $DIR/$file (scripts/fetch_llm.sh $name)"
+      echo "skip local:$name: no $DIR/$file (radio-writer models download $name)"
     fi
   done
   if command -v "${RADIO_WRITER_CLAUDE:-claude}" >/dev/null 2>&1; then

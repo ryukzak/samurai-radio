@@ -6,7 +6,7 @@
 #   LOCAL=1: 20 generations by the local model (routine x4, retro x2, git news on this repo,
 #     polish x4), each with its template next to it, plus load time, tokens/s, RSS and JSON
 #     validity per reply, and 5 samples side by side. Needs the model:
-#     writer/scripts/fetch_llm.sh qwen3-4b (2.5 GB into ~/.samurai-radio/models/llm/).
+#     radio-writer models download qwen3-4b (2.5 GB into ~/.samurai-radio/models/llm/).
 # Every script written is checked by contracts/validate.py. A throwaway RADIO_HOME for config
 # and scripts (the model is read from $RADIO_HOME/models/llm/, default ~/.samurai-radio).
 #   usage: demo_l1.sh BIN [LOCAL] [MODEL]   (MODEL: qwen3-4b (default since L2) or qwen3-1.7b)
@@ -45,7 +45,7 @@ case "$NAME" in
 esac
 MODEL=${RADIO_HOME:-$HOME/.samurai-radio}/models/llm/$FILE
 if [ ! -s "$MODEL" ]; then
-  echo "no model at $MODEL: run writer/scripts/fetch_llm.sh $NAME" >&2
+  echo "no model at $MODEL: run radio-writer models download $NAME" >&2
   exit 1
 fi
 echo

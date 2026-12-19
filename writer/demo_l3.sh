@@ -37,6 +37,6 @@ if [ "$STATION" = 1 ]; then
   for b in template local; do
     echo "-- words by $b"
     BACKEND=$b caffeinate -i ./demo_l3_station.sh "$W" "$MAIN/voice/target/release/radio-voice" \
-      "$MAIN/player/target/release/radio-player" 300 4 50 60
+      "$MAIN/player/target/release/radio-player" 300 4 50 300
   done
 fi
