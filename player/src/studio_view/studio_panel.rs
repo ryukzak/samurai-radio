@@ -172,12 +172,12 @@ pub fn draw_studio(
     draw_buttons(frame, hints);
 }
 
-/// SCHEDULE: the entries, each with its time and how far it is.
+/// RUNDOWN: the entries, each with its time and how far it is.
 fn draw_schedule(frame: &mut Frame, p: &Panel, sched: Rect) {
     let (station, studio) = (p.station, p.studio);
     let entries = &station.schedule.entries;
     let mut lines = vec![Line::from(Span::styled(
-        format!("SCHEDULE ({})", entries.len()),
+        format!("RUNDOWN ({})", entries.len()),
         Style::default().add_modifier(BOLD),
     ))];
     if entries.is_empty() {
@@ -275,7 +275,7 @@ enum Row<'a> {
     Jingle(&'a Jingle),
 }
 
-/// What is being written without a studio job: SCHEDULE slots the writer
+/// What is being written without a studio job: RUNDOWN slots the writer
 /// is writing (its own plan, a calendar reminder) and merge news.
 fn making(p: &Panel) -> Vec<Row<'static>> {
     let utc = p.local_now.with_timezone(&Utc);

@@ -186,7 +186,7 @@ fn draw_schedule(frame: &mut Frame, p: &Picker, area: Rect) {
     let r = centered(area, 64, 11);
     mouse::add(r, Target::Pane(Pane::Dialog));
     frame.render_widget(Clear, r);
-    let block = panel(&format!("SCHEDULE {} · {}", p.kind, p.title), true);
+    let block = panel(&format!("ADD TO RUNDOWN {} · {}", p.kind, p.title), true);
     let inner = block.inner(r);
     frame.render_widget(block, r);
     let mut lines = picker_choices(p);

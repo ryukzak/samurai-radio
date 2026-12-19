@@ -37,7 +37,7 @@ impl Station {
         if now >= self.next_asap {
             self.next_asap = now + SCAN_EVERY;
             self.asap_tick(utc, &mut out);
-            self.slots_tick(utc, &mut out);
+            self.slots_tick(utc, now, &mut out);
         }
         self.pause_when_faded(now, &mut out);
         self.skip_fade_step(now, &mut out);

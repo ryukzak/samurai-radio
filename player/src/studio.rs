@@ -144,9 +144,9 @@ pub struct Studio {
     pub timeline_follow: bool,
     /// Rendering these script ids was asked for by a generate-at-slot.
     auto_voice: HashSet<String>,
-    /// The SCHEDULE panel's picked slot (its id).
+    /// The RUNDOWN panel's picked slot (its id).
     pub slot_pick: Option<String>,
-    /// `h` in the SCHEDULE: past slots and mixes are hidden.
+    /// `h` in the RUNDOWN: past slots and mixes are hidden.
     pub slot_hide_past: bool,
     /// `m`: the slot being moved, and where it was (esc puts it back).
     pub slot_move: Option<(String, DateTime<Utc>)>,
@@ -375,7 +375,7 @@ impl Studio {
         }
     }
 
-    /// The pending write filling this SCHEDULE slot, if any.
+    /// The pending write filling this RUNDOWN slot, if any.
     pub fn pending_for_slot(&self, slot: &str) -> Option<&Pending> {
         self.pending
             .iter()

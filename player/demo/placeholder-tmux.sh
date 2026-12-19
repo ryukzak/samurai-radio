@@ -20,7 +20,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# The rows worth seeing: the SCHEDULE's (left) and the studio list's (right)
+# The rows worth seeing: the RUNDOWN's (left) and the studio list's (right)
 # lines that hold the new jingle, the picked rows, the states.
 show() { # show <label> <pattern>
   echo "--- $1"
@@ -44,7 +44,7 @@ RADIO_HOME=$H FAKE_VOICE_SECONDS=4 demo/fake-bin/radio-voice watch 2>"$H/fake-vo
 VW=$!
 start "$here/target/release/examples/fake_slot_writer" FAKE_WRITER_SLEEP=4 FAKE_PLAN_SLEEP=3
 
-echo "=== a in the SCHEDULE (nothing picked in the studio): a user slot, writing at once"
+echo "=== a in the RUNDOWN (nothing picked in the studio): a user slot, writing at once"
 tmux send-keys -t "$T" a; sleep 0.1
 row "a + 0.1 s" '▸[0-9]|fill · slot' cat
 sleep 9
@@ -60,10 +60,10 @@ row "g + 6 s: written, the same row, still picked (in the voice queue)" '▸' ri
 sleep 6
 row "g + 12 s: voiced" '▸' right
 
-echo "=== F on an empty slot (SCHEDULE, the slot above the user one): writing at once, then voicing, then ready"
+echo "=== F on an empty slot (RUNDOWN, the slot above the user one): writing at once, then voicing, then ready"
 tmux send-keys -t "$T" Up; sleep 0.2
 tmux send-keys -t "$T" F; sleep 0.1
-row "F + 0.1 s: SCHEDULE" '▸[0-9]' left
+row "F + 0.1 s: RUNDOWN" '▸[0-9]' left
 row "F + 0.1 s: studio list" 'fill · slot' right
 sleep 1.5
 row "F + 1.5 s: the writer's headline arrives" '▸[0-9]' left
@@ -77,7 +77,7 @@ tmux send-keys -t "$T" Tab; sleep 0.2
 tmux send-keys -t "$T" a; sleep 0.3
 for _ in 1 2; do tmux send-keys -t "$T" Down; sleep 0.05; done
 tmux send-keys -t "$T" Enter; sleep 0.1
-row "Enter + 0.1 s: its user slot in the SCHEDULE, its row in the studio" '▸[0-9]|closing' cat
+row "Enter + 0.1 s: its user slot in the RUNDOWN, its row in the studio" '▸[0-9]|closing' cat
 sleep 9
 row "+ 9 s: written, voicing or ready, the same slot" '▸[0-9]|closing' cat
 

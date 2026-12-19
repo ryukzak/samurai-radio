@@ -116,7 +116,7 @@ impl Slot {
 
 /// A jingle being written (or that failed to be): its placeholder row,
 /// in the studio list from the key press on and, when it has a place, in
-/// the SCHEDULE (or the timeline). It turns into the real jingle when the
+/// the RUNDOWN (or the timeline). It turns into the real jingle when the
 /// writer is done; a failed one stays, with why, until it is retried or
 /// dropped.
 #[derive(Clone, Debug)]
@@ -135,7 +135,7 @@ pub struct Pending {
     pub dir: PathBuf,
     /// The old timeline's place (off the program clock).
     pub slot: Option<Slot>,
-    /// The SCHEDULE slot it fills (on the program clock).
+    /// The RUNDOWN slot it fills (on the program clock).
     pub slot_id: Option<String>,
     pub info: KindInfo,
     pub started: Instant,
@@ -459,7 +459,7 @@ impl Studio {
         station.say(text);
     }
 
-    /// A script written for a SCHEDULE slot made at the key press: the slot
+    /// A script written for a RUNDOWN slot made at the key press: the slot
     /// gets it (voicing), and the voice starts.
     fn fill_placed(
         &mut self,
@@ -520,7 +520,7 @@ impl Studio {
     }
 
     /// Starts the writer for `gen`. Its placeholder row is in the studio
-    /// list at once (selected), and with a place in the SCHEDULE too (a
+    /// list at once (selected), and with a place in the RUNDOWN too (a
     /// user slot made now) or the timeline; it turns into the jingle when
     /// written.
     pub(super) fn generate(
@@ -580,7 +580,7 @@ impl Studio {
         }
     }
 
-    /// F (and Enter, a double-click, `a`) on a SCHEDULE slot:
+    /// F (and Enter, a double-click, `a`) on a RUNDOWN slot:
     /// `radio-writer plan --slot ID [--regenerate]`, with its placeholder
     /// in the studio list at once; a failed fill of the same slot is
     /// retried in its row (the same id).
@@ -652,7 +652,7 @@ impl Studio {
     }
 }
 
-/// A user slot for a jingle placed in the SCHEDULE (now, when its write
+/// A user slot for a jingle placed in the RUNDOWN (now, when its write
 /// starts; or when a hand-written one is saved): empty until its script is
 /// written (the studio shows it writing), locked (the user's: the writer's
 /// own plan leaves it alone).

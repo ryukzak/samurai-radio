@@ -181,6 +181,32 @@ fn show() {
         desk.day.as_ref().map_or(0, |d| d.rev),
         desk.slots().len()
     );
+    if let Some(p) = desk.day.as_ref().and_then(|d| d.program.as_ref()) {
+        let hm = |t: chrono::DateTime<Utc>| t.with_timezone(&Local).format("%H:%M").to_string();
+        println!(
+            "  program {} {}-{}{} ({:?})",
+            p.name,
+            hm(p.started_at),
+            hm(p.ends_at),
+            p.stopped_at
+                .map(|s| format!(", stopped {}", hm(s)))
+                .unwrap_or_default(),
+            p.started_by
+        );
+    }
+    for b in desk.day.iter().flat_map(|d| d.blocks.iter()) {
+        let hm = |t: chrono::DateTime<Utc>| t.with_timezone(&Local).format("%H:%M").to_string();
+        println!(
+            "  block {}-{} {:?} {} · {:?} · {}{}",
+            hm(b.starts_at),
+            hm(b.ends_at),
+            b.kind,
+            b.name(),
+            b.action,
+            b.state.word(),
+            if b.locked { " · locked" } else { "" }
+        );
+    }
     let soon = Utc::now() + TimeDelta::minutes(30);
     let later = desk
         .slots()

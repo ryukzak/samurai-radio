@@ -1,5 +1,5 @@
-//! The SCHEDULE panel's keys and clicks (docs/slots-design.md 7.2), and
-//! `A`, the MANUAL / AUTO toggle. With the SCHEDULE focused: ↑/↓ PgUp/PgDn
+//! The RUNDOWN panel's keys and clicks (docs/slots-design.md 7.2), and
+//! `A`, the MANUAL / AUTO toggle. With the RUNDOWN focused: ↑/↓ PgUp/PgDn
 //! pick a slot, Enter airs it now, F fills it (`radio-writer plan --slot`),
 //! R regenerates it, e edits its text (the slot is locked), L locks it, X
 //! skips it (a user slot is deleted), m moves it (↑/↓ ±5 min, shift ±1,
@@ -13,7 +13,7 @@ use crate::settings::SettingValue;
 use crate::slots::{Hardness, SlotState};
 
 impl Ui {
-    /// The SCHEDULE has the keys: wide screen, focused, no dialog, on the
+    /// The RUNDOWN has the keys: wide screen, focused, no dialog, on the
     /// program clock.
     pub(super) fn schedule_focused(&self) -> bool {
         self.wide()
@@ -59,7 +59,7 @@ impl Ui {
         next
     }
 
-    /// A key for the SCHEDULE, if it is one.
+    /// A key for the RUNDOWN, if it is one.
     pub(super) fn schedule_key(&mut self, code: KeyCode, mods: KeyModifiers) -> Option<Vec<Out>> {
         if self.studio.slot_move.is_some() {
             return Some(self.move_key(code, mods));
@@ -114,6 +114,8 @@ impl Ui {
                 let id = self.picked_slot()?;
                 Some(self.edit_slot(&id))
             }
+            // On a meeting (the picked row's, else the next one).
+            KeyCode::Char(c @ ('E' | '>' | 'C')) => Some(self.meeting_key(c)),
             KeyCode::Char('L') => {
                 let id = self.picked_slot()?;
                 let to = self.station.slots.as_mut()?.toggle_lock(&id, utc);
@@ -284,7 +286,7 @@ impl Ui {
         if let Some(desk) = self.station.slots.as_mut() {
             desk.reopen(id, utc);
         }
-        // Its row says "writing…" from this frame on (the SCHEDULE and the
+        // Its row says "writing…" from this frame on (the RUNDOWN and the
         // studio list), whatever the writer has put in the day file yet.
         let kind = JobKind::Plan(id.to_string(), regenerate);
         let text = match self.studio.fill_slot(&s, regenerate) {
@@ -369,7 +371,7 @@ impl Ui {
         vec![]
     }
 
-    /// A click on a SCHEDULE row picks it; a double-click airs it.
+    /// A click on a RUNDOWN row picks it; a double-click airs it.
     pub(super) fn click_slot_row(&mut self, id: String, double: bool) -> Vec<Out> {
         self.focus(Focus::Timeline);
         self.studio.slot_pick = Some(id.clone());

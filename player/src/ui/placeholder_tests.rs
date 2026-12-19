@@ -1,6 +1,6 @@
 //! A new jingle shows at once (the user's ask: "on adding a new jingle,
 //! add it immediately as a placeholder"). For every way one is added, its
-//! row is on the very next frame after the key, in the SCHEDULE at its
+//! row is on the very next frame after the key, in the RUNDOWN at its
 //! place (when it has one) and in the studio list, with its kind badge and
 //! a live state: writing… (spinner, seconds), voicing…, ready; or
 //! `failed: <why>`, kept with a retry key. The row keeps its place and the
@@ -10,7 +10,7 @@
 //! The stand-in writer and voice wait for a gate file (`go-writer`,
 //! `go-voice`) so each phase can be looked at; the test plays the writer's
 //! part in the day file (`radio-writer plan` writes `writing`, then
-//! `voicing` with the script). The SCHEDULE fixture day (Friday 18 Dec,
+//! `voicing` with the script). The RUNDOWN fixture day (Friday 18 Dec,
 //! 14:11) of `slot_tests`, the 170 x 60 screen. Silent, offline.
 
 use std::path::{Path, PathBuf};
@@ -130,7 +130,7 @@ impl Rig {
     }
 }
 
-/// The line holding `needle` on the left (SCHEDULE) or right (studio)
+/// The line holding `needle` on the left (RUNDOWN) or right (studio)
 /// half, and its row.
 fn line_with(screen: &str, needle: &str) -> Option<(usize, String)> {
     screen
@@ -160,7 +160,7 @@ fn studio_pick(screen: &str) -> (usize, String) {
         .unwrap_or_else(|| panic!("nothing picked in the studio:\n{screen}"))
 }
 
-/// The SCHEDULE's picked row (`▸hh:mm`).
+/// The RUNDOWN's picked row (`▸hh:mm`).
 fn schedule_pick(screen: &str) -> (usize, String) {
     screen
         .lines()
@@ -169,7 +169,7 @@ fn schedule_pick(screen: &str) -> (usize, String) {
             let left: String = l.chars().take(72).collect();
             (left.contains("┃▸") || left.contains("│▸")).then_some((y, left))
         })
-        .unwrap_or_else(|| panic!("nothing picked in the SCHEDULE:\n{screen}"))
+        .unwrap_or_else(|| panic!("nothing picked in the RUNDOWN:\n{screen}"))
 }
 
 /// Ends the rig's jobs and removes its home.
@@ -249,7 +249,7 @@ fn studio_writes_show_at_once_and_turn_into_their_jingle_in_place() {
 }
 
 /// F on an empty slot: the very next frame says "writing… 0 s" in its
-/// SCHEDULE row (the writer has not touched the day file yet) and in the
+/// RUNDOWN row (the writer has not touched the day file yet) and in the
 /// studio list ("fill · slot 15:15"); then voicing… (the writer's
 /// `voicing` + the studio's voice), then ready, in the same row, still
 /// picked.
@@ -360,7 +360,7 @@ fn a_failed_fill_keeps_its_row_with_the_reason_and_f_retries_it() {
     done(r);
 }
 
-/// `a` in the SCHEDULE (no jingle picked in the studio): a user slot 5 min
+/// `a` in the RUNDOWN (no jingle picked in the studio): a user slot 5 min
 /// after the picked one, writing at once, picked; Enter on an empty slot
 /// and a double-click on one: writing at once too.
 #[test]
@@ -405,7 +405,7 @@ fn a_enter_and_double_click_fill_at_once() {
 }
 
 /// "Add a jingle here" (the studio's `a`, a kind from the menu): its user
-/// slot is in the SCHEDULE on the very next frame (writing…, picked) and
+/// slot is in the RUNDOWN on the very next frame (writing…, picked) and
 /// its row in the studio list (picked); written, the slot gets the script
 /// (voicing…), then it is ready; the slot id and the rows stay.
 #[test]
@@ -432,7 +432,7 @@ fn add_at_a_place_makes_its_slot_at_once_and_fills_it_in_place() {
         (Origin::User, SlotState::Empty, true)
     );
     let (ys, line) = schedule_pick(&s);
-    println!("  next frame SCHEDULE: {}", line.trim_end());
+    println!("  next frame RUNDOWN: {}", line.trim_end());
     assert!(
         line.contains("◐ ROUTINE·closing user writing… ⠋ 0 s"),
         "{line}"
@@ -462,7 +462,7 @@ fn add_at_a_place_makes_its_slot_at_once_and_fills_it_in_place() {
 }
 
 /// Merge news the station asked for: "merge news" writing… right under
-/// now in the SCHEDULE and in the studio list, as soon as the station
+/// now in the RUNDOWN and in the studio list, as soon as the station
 /// sees the request.
 #[test]
 fn merge_news_shows_writing_under_now() {
@@ -479,7 +479,7 @@ fn merge_news_shows_writing_under_now() {
     let s = r.turn();
     let (y, line) = row(&s, "HARD merge writing…");
     let (now_y, _) = row(&s, "── now 14:11");
-    println!("  SCHEDULE: {}", line.chars().take(72).collect::<String>());
+    println!("  RUNDOWN: {}", line.chars().take(72).collect::<String>());
     assert_eq!(y, now_y + 1, "right under now");
     let (_, studio) = row(&s, "merge news");
     println!(
@@ -491,7 +491,7 @@ fn merge_news_shows_writing_under_now() {
 }
 
 /// A calendar reminder the writer adds (a one-off hard slot): its row is
-/// in the SCHEDULE at its time as soon as the day file has it, writing…
+/// in the RUNDOWN at its time as soon as the day file has it, writing…
 /// with the seconds since the writer started, and in the studio list.
 #[test]
 fn a_reminder_the_writer_adds_shows_writing_at_its_time() {
@@ -520,7 +520,7 @@ fn a_reminder_the_writer_adds_shows_writing_at_its_time() {
     .unwrap();
     let s = r.turn();
     let (_, line) = row(&s, "14:50 ◐ ROUTINE·reminder HARD reminder writing…");
-    println!("  SCHEDULE: {}", line.chars().take(72).collect::<String>());
+    println!("  RUNDOWN: {}", line.chars().take(72).collect::<String>());
     assert!(line.contains("writing… ⠋ 4 s · Retro at 15"), "{line}");
     let (_, studio) = row(&s, "slot 14:50 · Retro at 15:00, Osaka room");
     println!(
@@ -567,7 +567,7 @@ fn x_drops_a_placeholder_and_r_retries_a_failed_one() {
 
 /// Writing by hand (`w`; "write my own…" at a place): no writer to wait
 /// for, so the row is the jingle itself on the very next frame after
-/// ctrl+s, picked; at a place its user slot is in the SCHEDULE on that
+/// ctrl+s, picked; at a place its user slot is in the RUNDOWN on that
 /// frame too (voicing…), then ready, the slot and its row the same.
 #[test]
 fn written_by_hand_shows_at_once_and_at_a_place_its_slot_too() {
@@ -603,7 +603,7 @@ fn written_by_hand_shows_at_once_and_at_a_place_its_slot_too() {
     let s = save(&mut r);
     let slot = r.ui.studio.slot_pick.clone().expect("a slot made");
     let (ys, line) = schedule_pick(&s);
-    println!("  next frame SCHEDULE: {}", line.trim_end());
+    println!("  next frame RUNDOWN: {}", line.trim_end());
     assert!(line.contains("user voicing…"), "{line}");
     assert!(line.contains("written by hand"), "{line}");
     let (y, studio) = studio_pick(&s);
@@ -619,7 +619,7 @@ fn written_by_hand_shows_at_once_and_at_a_place_its_slot_too() {
     done(r);
 }
 
-/// R (write it again): in the SCHEDULE a ready slot says writing… on the
+/// R (write it again): in the RUNDOWN a ready slot says writing… on the
 /// next frame (its old voice stays ready until the new one is voiced); in
 /// the studio list a written jingle says writing in its own row.
 #[test]
@@ -631,7 +631,7 @@ fn regenerate_shows_writing_at_once_in_place() {
     assert!(before.1.contains("14:15 ● NEWS ready"), "{}", before.1);
     let s = r.press(KeyCode::Char('R'));
     let (y, line) = schedule_pick(&s);
-    println!("  SCHEDULE R: {}", line.trim_end());
+    println!("  RUNDOWN R: {}", line.trim_end());
     assert_eq!(y, before.0);
     assert!(
         line.contains("14:15 ◐ NEWS writing… ⠋ 0 s · codegen 0.9"),

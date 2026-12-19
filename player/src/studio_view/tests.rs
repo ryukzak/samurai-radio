@@ -124,7 +124,7 @@ fn the_wide_screen_at_170_by_60() {
         "[R regen]",
         "#77 Artist 77 (1:01:17)",
         "JINGLE STUDIO",
-        "SCHEDULE (2)",
+        "RUNDOWN (2)",
         "station-id (library)",
         // When a not-yet-aired jingle was written (relative under 4 h).
         "✎ just now",

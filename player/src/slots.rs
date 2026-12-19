@@ -6,7 +6,7 @@
 //! write is a locked read-modify-write ([`store::update`]).
 //!
 //! This module has no station and no screen: the station's driver
-//! (`station/slotting.rs`) decides what airs, the SCHEDULE panel draws
+//! (`station/slotting.rs`) decides what airs, the RUNDOWN panel draws
 //! [`DayFile`]s, and the UI's slot keys call the [`Desk`] edits here.
 
 use std::collections::{HashMap, HashSet};
@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod clock;
 pub mod migrate;
+pub mod program;
 pub mod rules;
 pub mod store;
 
@@ -127,6 +128,12 @@ pub enum Reason {
     Expired,
     Superseded,
     OffHours,
+    /// Held by a meeting block (planned silence).
+    Meeting,
+    /// Held by a quiet block (music only).
+    Quiet,
+    /// The hour's talk would go over the program's talk cap.
+    TalkCap,
 }
 
 impl Reason {
@@ -143,6 +150,9 @@ impl Reason {
             Reason::Expired => "expired",
             Reason::Superseded => "superseded",
             Reason::OffHours => "off hours",
+            Reason::Meeting => "meeting",
+            Reason::Quiet => "quiet",
+            Reason::TalkCap => "talk cap",
         }
     }
 }
@@ -213,9 +223,12 @@ pub mod utc_secs {
     }
 }
 
+/// Fields this build does not know, kept as they are on every rewrite
+/// (docs/rundown-design.md P9: the next additive change needs no dance).
+pub type Extra = serde_json::Map<String, serde_json::Value>;
+
 /// One planned airing (slot v1). Field order follows the schema.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Slot {
     pub id: String,
     #[serde(with = "utc_secs")]
@@ -251,6 +264,19 @@ pub struct Slot {
     pub event_uid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<Anchor>,
+    /// The program that made it (programs, docs/rundown-design.md P5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    /// The daypart it falls in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daypart: Option<String>,
+    /// meeting_before / meeting_after: their meeting; a held slot: the
+    /// block that holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_id: Option<String>,
+    /// Talk length for the talk cap (an estimate until voiced).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<f64>,
     #[serde(
         default,
         with = "utc_secs::opt",
@@ -263,6 +289,8 @@ pub struct Slot {
         skip_serializing_if = "Option::is_none"
     )]
     pub aired_at: Option<DateTime<Utc>>,
+    #[serde(flatten, default, skip_serializing_if = "Extra::is_empty")]
+    pub extra: Extra,
 }
 
 /// A soft slot's window when the file has none.
@@ -301,8 +329,13 @@ impl Slot {
             source_ids: vec![],
             event_uid: None,
             anchor: None,
+            program: None,
+            daypart: None,
+            block_id: None,
+            seconds: None,
             updated_at: None,
             aired_at: None,
+            extra: Extra::new(),
         }
     }
 
@@ -344,7 +377,12 @@ impl Slot {
         if let Some(r) = self.reason
             && self.state.closed()
         {
-            let mut s = format!("{}: {}", self.state.word(), r.text());
+            // Held by a block (docs/rundown-design.md P7.4).
+            let word = match r {
+                Reason::Meeting | Reason::Quiet => "held",
+                _ => self.state.word(),
+            };
+            let mut s = format!("{word}: {}", r.text());
             if let Some(n) = &self.note {
                 s.push_str(&format!(" ({n})"));
             }
@@ -366,7 +404,6 @@ impl Slot {
 
 /// `state/slots-YYYY-MM-DD.json` (day_file v1).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct DayFile {
     pub v: u32,
     pub date: String,
@@ -375,7 +412,15 @@ pub struct DayFile {
     pub rev: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock_hash: Option<String>,
+    /// The program on air (absent: none, the [schedule] clock).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<program::DayProgram>,
+    /// Meeting and quiet blocks, sorted by `starts_at`, then id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<program::Block>,
     pub slots: Vec<Slot>,
+    #[serde(flatten, default, skip_serializing_if = "Extra::is_empty")]
+    pub extra: Extra,
 }
 
 impl DayFile {
@@ -457,6 +502,10 @@ pub struct Desk {
     pub air_soon: HashSet<String>,
     /// The last read or write error, for the LOG.
     pub error: Option<String>,
+    /// The programs: the presets and the user's `[[program]]` tables.
+    pub programs: program::Catalog,
+    /// config.toml, where the picker's S writes `auto` (None: nowhere).
+    pub config_path: Option<PathBuf>,
 }
 
 impl Desk {
@@ -470,13 +519,19 @@ impl Desk {
             links: HashMap::new(),
             air_soon: HashSet::new(),
             error: None,
+            programs: program::Catalog::builtin(),
+            config_path: None,
         }
     }
 
     /// `$RADIO_HOME/state` with the [schedule] table of config.toml.
     pub fn default_desk() -> Self {
-        let config = ClockConfig::load(&crate::config::path());
-        Self::new(crate::home::radio_home().join("state"), config)
+        let path = crate::config::path();
+        let config = ClockConfig::load(&path);
+        let mut desk = Self::new(crate::home::radio_home().join("state"), config);
+        desk.programs = program::Catalog::load(&path);
+        desk.config_path = Some(path);
+        desk
     }
 
     /// The day file for this local date.
@@ -606,7 +661,17 @@ impl Desk {
             }
             match s.state {
                 SlotState::Aired => return false,
-                SlotState::Skipped if s.reason == Some(Reason::User) => {
+                SlotState::Skipped
+                    if matches!(
+                        s.reason,
+                        Some(Reason::User | Reason::Meeting | Reason::Quiet | Reason::TalkCap)
+                    ) =>
+                {
+                    // A held row un-skipped airs despite its quiet block
+                    // or the talk cap: the user asked (locked).
+                    if s.reason != Some(Reason::User) {
+                        s.locked = true;
+                    }
                     s.state = if s.segment_id.is_some() {
                         SlotState::Ready
                     } else if s.script_id.is_some() {
@@ -740,6 +805,115 @@ impl Desk {
             s.updated_at = Some(utc);
             true
         })
+    }
+}
+
+impl Desk {
+    /// The program on air at `utc` (from today's file).
+    pub fn program_on_air(&self, utc: DateTime<Utc>) -> Option<&program::DayProgram> {
+        program::on_air(self.day.as_ref()?, utc)
+    }
+
+    /// The catalog's program behind the one on air (None: none on air,
+    /// or its table is gone).
+    pub fn running(&self, utc: DateTime<Utc>) -> Option<&program::Program> {
+        let p = self.program_on_air(utc)?;
+        self.programs
+            .find(&p.name)
+            .or_else(|| self.programs.preset(p.preset.as_deref()?))
+    }
+
+    /// The settings of the program on air at `t` (its daypart's).
+    pub fn part_at(&self, t: DateTime<Utc>, utc: DateTime<Utc>) -> Option<program::Part> {
+        let p = self.program_on_air(utc)?;
+        let dp = p.daypart_at(t).map(|d| d.name.clone());
+        Some(self.running(utc)?.part(dp.as_deref()))
+    }
+
+    /// Starts program `name` now (a switch when one is on air). Returns
+    /// the day program, or why not.
+    pub fn start_program(
+        &mut self,
+        name: &str,
+        by: program::StartedBy,
+        utc: DateTime<Utc>,
+    ) -> Result<program::DayProgram, String> {
+        let p = self
+            .programs
+            .find(name)
+            .cloned()
+            .ok_or_else(|| format!("no program called {name}"))?;
+        let exp = p.expand(utc, by);
+        let date = local_date(utc);
+        let clock = self.config.expand(date);
+        if self.path.as_os_str().is_empty() {
+            self.refresh(utc);
+        }
+        let ok = self.edit(|d| {
+            d.start_program(&exp, &clock, utc);
+            true
+        });
+        if !ok {
+            return Err(self.error.clone().unwrap_or_else(|| "cannot write".into()));
+        }
+        Ok(exp.program)
+    }
+
+    /// Stops the program on air. Its name, if one was.
+    pub fn stop_program(&mut self, utc: DateTime<Utc>) -> Option<String> {
+        let name = self.program_on_air(utc)?.name.clone();
+        let clock = self.config.expand(local_date(utc));
+        self.edit(|d| d.stop_program(&clock, utc)).then_some(name)
+    }
+
+    /// The `auto` program starts by itself when it is due and today's
+    /// file has no program yet (a program the user stopped stays off).
+    pub fn auto_start(&mut self, utc: DateTime<Utc>) -> Option<program::DayProgram> {
+        if self.day.as_ref().is_none_or(|d| d.program.is_some()) {
+            return None;
+        }
+        let name = self.programs.auto_due(utc)?.name().to_string();
+        self.start_program(&name, program::StartedBy::Auto, utc)
+            .ok()
+    }
+
+    /// S in the picker: program `name` starts by itself at its start on
+    /// its days (`auto = true` in config.toml; a preset is copied into a
+    /// new `[[program]]`); `auto` is cleared elsewhere. Says what it did.
+    pub fn schedule_program(&mut self, name: &str) -> Result<String, String> {
+        let p = self
+            .programs
+            .find(name)
+            .cloned()
+            .ok_or_else(|| format!("no program called {name}"))?;
+        let start = p.start().to_string();
+        if start == "now" {
+            return Err(format!(
+                "{name} starts \"now\": give it a start = \"HH:MM\" in config.toml first"
+            ));
+        }
+        let path = self
+            .config_path
+            .clone()
+            .ok_or_else(|| "no config.toml".to_string())?;
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let preset = p.builtin.then(|| p.preset.clone()).flatten();
+        let new =
+            program::set_auto(&text, name, preset.as_deref()).map_err(|e| format!("{e:#}"))?;
+        crate::config::write_file(&path, new.as_bytes()).map_err(|e| format!("{e:#}"))?;
+        self.programs = program::Catalog::load(&path);
+        let days = p
+            .cfg
+            .days
+            .as_ref()
+            .map(|d| d.join(" "))
+            .unwrap_or_else(|| "every day".into());
+        Ok(format!("{name} starts by itself at {start} ({days})"))
+    }
+
+    /// The meeting a user key acts on (see [`DayFile::meeting_for`]).
+    pub fn meeting_for(&self, near: Option<&str>, utc: DateTime<Utc>) -> Option<&program::Block> {
+        self.day.as_ref()?.meeting_for(near, utc)
     }
 }
 

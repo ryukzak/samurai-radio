@@ -12,7 +12,7 @@ use std::io::Write as _;
 use std::path::PathBuf;
 
 /// The wide screen's key bar (its last row), on the program clock.
-const BAR: &str = "space play/pause  ←/→ seek (jingle ±5s)  k skip jingle  n/b next/prev  +/- vol  p playlist  j studio  tab focus  ↑/↓ pick slot  A auto on/off  s settings  q quit  ";
+const BAR: &str = "space play/pause  ←/→ seek (jingle ±5s)  k skip jingle  n/b next/prev  +/- vol  p playlist  j studio  tab focus  ↑/↓ pick slot  A auto  P programs  s settings  q quit  ";
 
 /// 1-based column of `word` in the key bar (every character is one column).
 fn column(word: &str) -> usize {

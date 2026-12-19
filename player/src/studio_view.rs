@@ -179,7 +179,7 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
     mouse::add(timeline_area, Target::Pane(Pane::Timeline));
     draw_now(frame, station, &plan, view, now_area);
     if station.slots_on() {
-        // The program clock: the SCHEDULE takes the TIMELINE's place.
+        // The program clock: the RUNDOWN takes the TIMELINE's place.
         crate::schedule_view::draw(
             frame,
             station,
@@ -258,24 +258,38 @@ fn draw_header(
             Span::styled(play, red().add_modifier(BOLD)),
             Some(Target::PlayPause),
         ),
-        (
+    ];
+    // With a program on air its line takes the room of the episode's
+    // title (NOW has it) and of the "off air" lamp.
+    let program = station
+        .slots
+        .as_ref()
+        .is_some_and(|d| d.program_on_air(view.local.with_timezone(&Utc)).is_some());
+    if !program {
+        left.push((
             Span::styled(app.now_playing(), Style::default().add_modifier(BOLD)),
             None,
+        ));
+        left.push((Span::raw("   "), None));
+    }
+    if !program || station.on_air().is_some() {
+        left.push((lamp, None));
+        left.push((Span::raw("   "), None));
+    }
+    left.extend([(
+        Span::styled(
+            mode,
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Cyan)
+                .add_modifier(BOLD),
         ),
-        (Span::raw("   "), None),
-        (lamp, None),
-        (Span::raw("   "), None),
-        (
-            Span::styled(
-                mode,
-                Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Cyan)
-                    .add_modifier(BOLD),
-            ),
-            Some(Target::AirMode),
-        ),
-    ];
+        Some(Target::AirMode),
+    )]);
+    left.extend(crate::schedule_view::header_parts(
+        station,
+        view.local.with_timezone(&Utc),
+    ));
     if let Some(counts) = crate::schedule_view::header_counts(station) {
         left.push((Span::raw("   "), None));
         left.push((
@@ -393,12 +407,24 @@ fn draw_now(frame: &mut Frame, station: &Station, plan: &Plan, view: &View, area
     }
     frame.render_widget(Paragraph::new(hot_line(state, spans)), state);
     crate::nowline::draw_position(frame, station, position);
-    crate::nowline::draw_headline(frame, station, headline, view.now);
+    let silence = crate::schedule_view::silence_lines(
+        station,
+        view.local.with_timezone(&Utc),
+        headline.width as usize,
+    );
+    let silent = silence.is_some();
+    if let Some([a, b]) = silence {
+        // A meeting's silence: what is held and what comes after it.
+        frame.render_widget(Paragraph::new(a), headline);
+        frame.render_widget(Paragraph::new(b), next);
+    } else {
+        crate::nowline::draw_headline(frame, station, headline, view.now);
+    }
     let slot_line = crate::schedule_view::next_line(station, view.local.with_timezone(&Utc));
     let next_line = match &plan.next_jingle {
         _ if station.slots_on() => slot_line.unwrap_or_else(|| {
             Line::from(Span::styled(
-                "no slot ahead today · a adds one in the SCHEDULE",
+                "no slot ahead today · a adds one in the RUNDOWN",
                 dim(),
             ))
         }),
@@ -425,7 +451,9 @@ fn draw_now(frame: &mut Frame, station: &Station, plan: &Plan, view: &View, area
             dim(),
         )),
     };
-    frame.render_widget(Paragraph::new(next_line), next);
+    if !silent {
+        frame.render_widget(Paragraph::new(next_line), next);
+    }
     let episode_line = match &plan.next_episode {
         Some((at, label)) => Line::from(vec![
             Span::raw("next episode "),
@@ -695,7 +723,8 @@ fn draw_keys(frame: &mut Frame, area: Rect, slots: bool) {
         ("j", "studio"),
         ("tab", "focus"),
         ("↑/↓", "pick slot"),
-        ("A", "auto on/off"),
+        ("A", "auto"),
+        ("P", "programs"),
         ("s", "settings"),
         ("q", "quit"),
     ];

@@ -1,4 +1,4 @@
-//! The SCHEDULE panel on a pinned day (Friday 18 Dec, 14:11 local): the
+//! The RUNDOWN panel on a pinned day (Friday 18 Dec, 14:11 local): the
 //! 170 x 60 and 80 x 30 screens as golden files (tests/snapshots/
 //! ui-slots-*.txt, `UPDATE_SNAPSHOTS=1` rewrites them), and every slot key
 //! and click changing the day file as docs/slots-design.md 7.2 says.
@@ -279,7 +279,7 @@ fn the_schedule_panel_shows_slots_music_and_now() {
     print!("{}", s.lines().take(46).collect::<Vec<_>>().join("\n"));
     println!();
     for part in [
-        "SCHEDULE · Fri 18 Dec · clock 09-18 · lead 45 min",
+        "RUNDOWN · Fri 18 Dec · clock 09-18 · lead 45 min",
         "13:12 ✓ NEWS HARD merge aired · Merged: p-lane airing",
         "13:15 – NEWS skipped: news gap (merge news at 13:12)",
         "13:45 ✗ NEWS missed: late",
@@ -293,19 +293,19 @@ fn the_schedule_panel_shows_slots_music_and_now() {
         "ROUTINE·weather     slot 14:30 · sansara: 2 red runs since 13:30  writing…",
         "14:40 ○ NEWS user planned · Birthday shout-out",
         "locked",
-        "✓aired ●ready ◐writing/voicing ○planned ·empty –skipped ✗missed",
+        "✓aired ●ready ◐writing/voicing ○planned ·empty –skipped/held ✗missed",
         "Enter air now F fill R regen e edit L lock X skip m move a add",
         "slots: 2 ready, 2 voicing, 2 writing",
         "next slot 14:15  NEWS  ready · waits for you (MANUAL), Enter airs it",
-        "A auto on/off",
+        "A auto",
     ] {
         assert!(s.contains(part), "missing `{part}`");
     }
-    assert!(!s.contains("TIMELINE"), "the SCHEDULE took its place");
+    assert!(!s.contains("TIMELINE"), "the RUNDOWN took its place");
     std::fs::remove_dir_all(r.home).unwrap();
 }
 
-/// The SCHEDULE row drawn picked (`▸hh:mm`), on the wide screen.
+/// The RUNDOWN row drawn picked (`▸hh:mm`), on the wide screen.
 fn picked_row(r: &mut Rig) -> String {
     let screen = r.screen(170, 60);
     let picked = |l: &str| {
