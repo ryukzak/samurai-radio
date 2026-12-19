@@ -1,11 +1,11 @@
 #!/bin/sh
 # L1: download the local writer model (GGUF) into $RADIO_HOME/models/llm/, pinned to a known
-# revision and checked by sha256. Usage: scripts/fetch_llm.sh [qwen3-1.7b]
+# revision and checked by sha256. Usage: scripts/fetch_llm.sh [qwen3-1.7b|qwen3-4b]
 # Refuses when the download would leave less than MIN_FREE_GB free.
 set -eu
 HOME_DIR="${RADIO_HOME:-$HOME/.samurai-radio}"
 DEST="$HOME_DIR/models/llm"
-MIN_FREE_GB=10
+MIN_FREE_GB=12
 
 case "${1:-qwen3-1.7b}" in
   qwen3-1.7b)
@@ -14,7 +14,14 @@ case "${1:-qwen3-1.7b}" in
     FILE=Qwen3-1.7B-Q8_0.gguf
     SHA=061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a
     BYTES=1834426016 ;;
-  *) echo "usage: $0 [qwen3-1.7b]" >&2; exit 2 ;;
+  qwen3-4b)
+    # L2: Qwen ships no GGUF of the 2507 instruct release; unsloth's plain Q4_K_M (2.33 GiB).
+    REPO=unsloth/Qwen3-4B-Instruct-2507-GGUF
+    REV=a06e946bb6b655725eafa393f4a9745d460374c9
+    FILE=Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+    SHA=3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597
+    BYTES=2497281120 ;;
+  *) echo "usage: $0 [qwen3-1.7b|qwen3-4b]" >&2; exit 2 ;;
 esac
 
 out="$DEST/$FILE"
