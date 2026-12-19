@@ -16,7 +16,9 @@ use crate::form::Form;
 use crate::state::SAVE_EVERY;
 use crate::station::{Out, Station};
 use crate::studio::Studio;
-use crate::tui::{catch_terminate, release_mouse_on_panic, set_mouse, terminated};
+use crate::tui::{
+    Input, catch_terminate, release_mouse_on_panic, set_mouse, terminated, wait_input,
+};
 use crate::ui::Ui;
 
 fn save(station: &Station, deck: &Deck, state_path: Option<&Path>) {
@@ -58,6 +60,8 @@ pub fn run(
     let mut last_watch = Instant::now();
     let studio = Studio::default_dirs(crate::home::news_repo(&station.settings.news_repo));
     let home = crate::home::radio_home();
+    // Before the terminal is taken: a signal from here on is a polite quit.
+    catch_terminate();
     let mut terminal = ratatui::init();
     release_mouse_on_panic();
     let mut mouse_on = station.settings.mouse;
@@ -70,7 +74,6 @@ pub fn run(
     let mut leaving: Option<crate::restart::Pending> = None;
     // A restart request waiting for the jingle on air to end (AIR-1).
     let mut held: Option<(crate::restart::Request, Instant)> = None;
-    catch_terminate();
     let result = (|| -> Result<crate::restart::Exit> {
         loop {
             let now = Instant::now();
@@ -155,7 +158,13 @@ pub fn run(
                 last_save = Instant::now();
             }
             ui.sense(&home);
-            terminal.draw(|f| ui.draw(f))?;
+            if let Err(e) = terminal.draw(|f| ui.draw(f)) {
+                // A terminal that went away: leave as q does.
+                if wait_input(Duration::ZERO) == Input::Gone {
+                    return Ok(crate::restart::Exit::Quit);
+                }
+                return Err(e.into());
+            }
             let wait = if ui.station.busy(now) || ui.studio.jobs.any_running() {
                 RAMP_TICK
             } else if ui.station.jingle_now().is_some() {
@@ -164,7 +173,14 @@ pub fn run(
             } else {
                 IDLE_TICK
             };
-            let ready = match event::poll(wait) {
+            // The terminal is checked by hand first: crossterm would spin
+            // forever on a hung-up one (tmux killed, window closed).
+            if wait_input(wait) == Input::Gone || terminated() {
+                return Ok(crate::restart::Exit::Quit);
+            }
+            // Ready, or idle with events crossterm parsed earlier: it reads
+            // only bytes that are there, so this does not block.
+            let ready = match event::poll(Duration::ZERO) {
                 Ok(r) => r,
                 Err(_) if terminated() => return Ok(crate::restart::Exit::Quit),
                 Err(e) => return Err(e.into()),
@@ -186,6 +202,7 @@ pub fn run(
             }
         }
     })();
+    crate::tui::detach_if_gone();
     save(&ui.station, deck, state_path);
     // An open write / edit dialog's text survives a restart (tui-3).
     ui.studio.stash_draft(true);

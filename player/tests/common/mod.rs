@@ -78,10 +78,24 @@ pub struct Tui {
     pub child: Child,
     pub input: File,
     pub output: Arc<Mutex<Vec<u8>>>,
+    /// Set by [`Tui::hang_up`]: the reader lets go of the pty master.
+    hang: Arc<std::sync::atomic::AtomicBool>,
+    reader: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Tui {
     pub fn start(home: &Path) -> Tui {
+        Tui::spawn(home, false)
+    }
+
+    /// As [`Tui::start`], but the pty is the player's controlling terminal
+    /// (its own session, as under a shell in a terminal window or tmux):
+    /// closing the master hangs the terminal up, SIGHUP and all.
+    pub fn start_controlling(home: &Path) -> Tui {
+        Tui::spawn(home, true)
+    }
+
+    fn spawn(home: &Path, controlling: bool) -> Tui {
         let mut master = 0;
         let mut slave = 0;
         let mut size = libc::winsize {
@@ -101,9 +115,26 @@ impl Tui {
             )
         };
         assert_eq!(rc, 0, "openpty");
+        // The master stays ours: a child holding a copy would keep the
+        // terminal from ever hanging up.
+        // SAFETY: fcntl on the descriptor openpty just gave us.
+        unsafe { libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC) };
         // SAFETY: each dup is a new descriptor owned by one Stdio / File.
-        let io = |fd| unsafe { OwnedFd::from_raw_fd(libc::dup(fd)) };
-        let child = Command::new(env!("CARGO_BIN_EXE_radio-player"))
+        let io = |fd| unsafe { OwnedFd::from_raw_fd(libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0)) };
+        let mut command = Command::new(env!("CARGO_BIN_EXE_radio-player"));
+        if controlling {
+            use std::os::unix::process::CommandExt as _;
+            // SAFETY: only async-signal-safe calls between fork and exec.
+            unsafe {
+                command.pre_exec(|| {
+                    if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
+        let child = command
             .args([
                 "--url",
                 "av://lavfi:sine=frequency=220:sample_rate=44100",
@@ -124,19 +155,35 @@ impl Tui {
         let mut reader = File::from(unsafe { OwnedFd::from_raw_fd(master) });
         let output = Arc::new(Mutex::new(vec![]));
         let sink = output.clone();
-        std::thread::spawn(move || {
+        let hang = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let hung = hang.clone();
+        let reader = std::thread::spawn(move || {
             let mut buf = [0u8; 65536];
-            while let Ok(n) = reader.read(&mut buf) {
-                if n == 0 {
-                    break;
+            loop {
+                if hung.load(std::sync::atomic::Ordering::SeqCst) {
+                    break; // drops the master
                 }
-                sink.lock().unwrap().extend_from_slice(&buf[..n]);
+                let mut fds = libc::pollfd {
+                    fd: master,
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                // SAFETY: one valid pollfd, a short timeout.
+                if unsafe { libc::poll(&mut fds, 1, 50) } <= 0 {
+                    continue;
+                }
+                match reader.read(&mut buf) {
+                    Ok(n) if n > 0 => sink.lock().unwrap().extend_from_slice(&buf[..n]),
+                    _ => break,
+                }
             }
         });
         Tui {
             child,
             input,
             output,
+            hang,
+            reader: Some(reader),
         }
     }
 
@@ -172,9 +219,53 @@ impl Tui {
         self.input.flush().unwrap();
     }
 
+    /// Closes every descriptor of the pty master, as a terminal window or a
+    /// tmux session does when it is killed: the player's terminal reads
+    /// end (EOF / EIO).
+    pub fn hang_up(&mut self) {
+        self.input = File::open("/dev/null").unwrap();
+        self.hang.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
+    }
+
+    /// Sends `sig` to the player.
+    pub fn signal(&self, sig: libc::c_int) {
+        // SAFETY: kill(2) on our own child's pid.
+        unsafe { libc::kill(self.child.id() as libc::pid_t, sig) };
+    }
+
+    /// The pids of the player's child processes (its mpvs).
+    pub fn children(&self) -> Vec<u32> {
+        children_of(self.child.id())
+    }
+
     pub fn exited(&mut self, secs: u64) -> Option<std::process::ExitStatus> {
         poll_for(Duration::from_secs(secs), || self.child.try_wait().unwrap())
     }
+}
+
+/// The pids whose parent is `pid` (`pgrep -P`).
+pub fn children_of(pid: u32) -> Vec<u32> {
+    let out = Command::new("pgrep")
+        .args(["-P", &pid.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .filter_map(|p| p.parse().ok())
+        .collect()
+}
+
+/// True while `pid` is alive (a zombie counts as gone).
+pub fn alive(pid: u32) -> bool {
+    let out = Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    let stat = String::from_utf8_lossy(&out.stdout);
+    !stat.trim().is_empty() && !stat.trim().starts_with('Z')
 }
 
 impl Drop for Tui {
