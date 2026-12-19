@@ -71,7 +71,7 @@ fn how_aired(a: &AiredRec, history: &[Past]) -> String {
                     .abs()
                     < 2000 =>
         {
-            how.clone()
+            how.map(|h| h.as_str().to_string())
         }
         _ => None,
     });

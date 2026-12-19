@@ -1,0 +1,1714 @@
+== auto-plain (auto true, break-in false)
+-- start [idle]
+   MusicVolume(80.0)
+   Music(Play { url: "https://example.invalid/3.mp3", start: 0.0 })
+-- tick 0 [ducking fx-001-breaking]
+   log {"event":"skipped","id":"fx-004-expired","reason":"expired"}
+   log {"event":"duck","from_volume":80.0,"id":"fx-001-breaking","level_percent":15.0,"seconds":0.7,"to_volume":42.51}
+-- run 100..800 [airing fx-001-breaking]
+   MusicVolume(74.64)
+   MusicVolume(69.29)
+   MusicVolume(63.93)
+   MusicVolume(58.58)
+   MusicVolume(53.22)
+   MusicVolume(47.86)
+   SegmentPlay { path: "<dir>/segments/fx-001-breaking.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":false,"effect":"none","event":"on_air","id":"fx-001-breaking","kind":"breaking","music_volume":47.86,"priority":90,"scheduled":false,"static_volume":null}
+   MusicVolume(42.51)
+-- segment Duration(9.5) @900 [airing fx-001-breaking]
+-- segment Position(2.0) @1000 [airing fx-001-breaking]
+-- segment Position(5.0) @5000 [airing fx-001-breaking]
+-- segment Ended(Finished) @9000 [restoring]
+   log {"completed":true,"event":"aired","file":"<dir>/aired/fx-001-breaking.aired.json","id":"fx-001-breaking","played_seconds":10.7,"reason":"direct"}
+   log {"event":"unduck","seconds":0.7}
+-- run 9100..10000 [idle hold="next jingle at 13:00:10 (min gap)"]
+   MusicVolume(47.86)
+   MusicVolume(53.22)
+   MusicVolume(58.58)
+   MusicVolume(63.93)
+   MusicVolume(69.29)
+   MusicVolume(74.64)
+   MusicVolume(80.0)
+   log {"event":"music_back","volume":80.0}
+-- run 10100..11200 [idle hold="next jingle at 13:00:10 (min gap)"]
+-- segment Position(0.2) @11300 [idle hold="next jingle at 13:00:10 (min gap)"]
+-- segment Ended(Failed("boom")) @11400 [idle hold="next jingle at 13:00:10 (min gap)"]
+-- run 11500..12500 [idle hold="next jingle at 13:00:10 (min gap)"]
+-- preview [ducking voice-preview hold="next jingle at 13:00:10 (min gap)"]
+   log {"event":"duck","from_volume":80.0,"id":"voice-preview","level_percent":15.0,"seconds":0.7,"to_volume":42.51}
+-- run 13100..14000 [airing voice-preview hold="next jingle at 13:00:10 (min gap)"]
+   MusicVolume(74.64)
+   MusicVolume(69.29)
+   MusicVolume(63.93)
+   MusicVolume(58.58)
+   MusicVolume(53.22)
+   MusicVolume(47.86)
+   SegmentPlay { path: "<fx>/fx-003-station-id.m4a", graph: Some("aresample=22050,aformat=sample_fmts=fltp:channel_layouts=mono,highpass@lc1=f=300,highpass@lc2=f=300,lowpass@hc1=f=3400,lowpass@hc2=f=3400,equalizer=f=1500:t=q:w=1.2:g=5,acompressor=threshold=0.08:ratio=6:attack=5:release=120:makeup=3,volume@drive=volume=2.5,asoftclip=type=atan:threshold=0.7,volume@trim=volume=0.57143,acrusher@grit=bits=10:samples=1:mix=0.25:mode=log:aa=1,vibrato=f=0.6:d=0.012,asplit=3[dry][e1][e2];[e1]adelay=delays=23[e1d];[e2]adelay=delays=37[e2d];anoisesrc=color=pink:amplitude=1:sample_rate=22050:seed=7,highpass=f=400,lowpass=f=5000[hiss];aevalsrc=exprs='if(lt(random(0),0.0006),(random(1)-0.5)*0.9,0)':s=22050,highpass=f=800,lowpass=f=6000[crackle];sine=frequency=60:sample_rate=22050[hum];[dry][e1d][e2d][hiss][crackle][hum]amix@mix=inputs=6:duration=first:normalize=0:weights=1 0.25 0.15 0.0084 0.35 0.012,alimiter=limit=0.89,volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":false,"effect":"am_1930s","event":"on_air","id":"voice-preview","kind":"preview","music_volume":47.86,"priority":null,"scheduled":false,"static_volume":null}
+   MusicVolume(42.51)
+-- segment Exited(None) @14100 [restoring hold="next jingle at 13:00:10 (min gap)"]
+   log {"error":"mpv exited","event":"preview_done","id":"voice-preview"}
+   log {"event":"unduck","seconds":0.7}
+-- run 14200..15000 [idle hold="next jingle at 13:00:10 (min gap)"]
+   MusicVolume(47.86)
+   MusicVolume(53.22)
+   MusicVolume(58.58)
+   MusicVolume(63.93)
+   MusicVolume(69.29)
+   MusicVolume(74.64)
+   MusicVolume(80.0)
+   log {"event":"music_back","volume":80.0}
+-- preview 2 [ducking music-preview hold="next jingle at 13:00:10 (min gap)"]
+   log {"event":"duck","from_volume":80.0,"id":"music-preview","level_percent":15.0,"seconds":0.7,"to_volume":42.51}
+-- run 15200..16000 [airing music-preview hold="next jingle at 13:00:10 (min gap)"]
+   MusicVolume(74.64)
+   MusicVolume(69.29)
+   MusicVolume(63.93)
+   MusicVolume(58.58)
+   MusicVolume(53.22)
+   MusicVolume(47.86)
+   SegmentPlay { path: "<fx>/fx-003-station-id.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":false,"effect":"none","event":"on_air","id":"music-preview","kind":"preview","music_volume":47.86,"priority":null,"scheduled":false,"static_volume":null}
+   MusicVolume(42.51)
+-- segment Exited(Some("killed")) @16100 [restoring hold="next jingle at 13:00:10 (min gap)"]
+   log {"error":"killed","event":"preview_done","id":"music-preview"}
+   log {"event":"unduck","seconds":0.7}
+-- run 16200..17000 [idle hold="next jingle at 13:00:10 (min gap)"]
+   MusicVolume(47.86)
+   MusicVolume(53.22)
+   MusicVolume(58.58)
+   MusicVolume(63.93)
+   MusicVolume(69.29)
+   MusicVolume(74.64)
+   MusicVolume(80.0)
+   log {"event":"music_back","volume":80.0}
+history:
+   {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"auto","id":"fx-001-breaking","kind":"breaking","seconds":10.7,"title":"fx-001-breaking","type":"jingle"}
+schedule:
+aired:
+   fx-001-breaking.aired.json {"aired_at":"2026-12-18T12:00:00.000Z","completed":true,"id":"fx-001-breaking","kind":"breaking","played_seconds":10.7,"script_id":"fx-001-breaking","transcript":"Stop the presses, Samurai listeners! ... Fresh off the wire: Aidbox just shipped a brand new release! The changelog is longer than my mustache, and twice as handsome. ... Back to the music!","v":1}
+log:
+   skipped fx-004-expired: expired
+   ducking for fx-001-breaking
+   ON AIR: breaking fx-001-breaking
+   aired fx-001-breaking
+   music coming back
+   music back
+   ducking for voice-preview
+   ON AIR: preview voice-preview
+   voice-preview done
+   music coming back
+   music back
+   ducking for music-preview
+   ON AIR: preview music-preview
+   music-preview done
+   music coming back
+   music back
+
+== auto-break-in (auto true, break-in true)
+-- start [idle]
+   MusicVolume(80.0)
+   Music(Play { url: "https://example.invalid/3.mp3", start: 0.0 })
+-- tick 0 [ducking fx-001-breaking]
+   StaticStart
+   log {"between_tracks":false,"event":"duck","from_volume":80.0,"id":"fx-001-breaking","level_percent":15.0,"overlap":0.8,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":42.51,"voice_in":2.0}
+   StaticVolume(0.0)
+-- key Forward @500 [ducking fx-001-breaking]
+   Music(SeekTo(130.0))
+-- run 100..2100 [airing fx-001-breaking]
+   StaticVolume(1.25)
+   StaticVolume(4.7)
+   StaticVolume(9.92)
+   StaticVolume(16.46)
+   StaticVolume(23.88)
+   StaticVolume(31.75)
+   StaticVolume(39.61)
+   StaticVolume(47.03)
+   StaticVolume(53.57)
+   StaticVolume(58.79)
+   StaticVolume(62.25)
+   StaticVolume(63.5)
+   MusicVolume(78.39)
+   MusicVolume(74.14)
+   MusicVolume(68.14)
+   MusicVolume(61.25)
+   MusicVolume(54.37)
+   MusicVolume(48.36)
+   MusicVolume(44.12)
+   SegmentPlay { path: "<dir>/segments/fx-001-breaking.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":false,"effect":"none","event":"on_air","id":"fx-001-breaking","kind":"breaking","music_volume":44.12,"priority":90,"scheduled":false,"static_volume":63.5}
+   MusicVolume(42.51)
+   StaticVolume(47.03)
+-- segment Duration(9.5) @2200 [airing fx-001-breaking]
+-- segment Position(1.0) @2300 [airing fx-001-breaking]
+-- key Forward @2400 [airing fx-001-breaking]
+   SegmentSeek(6.0)
+   log {"event":"jingle_seek","length":10.7,"to":6.0}
+-- key Back @2500 [airing fx-001-breaking]
+   SegmentSeek(1.0)
+   log {"event":"jingle_seek","length":10.7,"to":1.0}
+-- segment_seek 4 [airing fx-001-breaking]
+   SegmentSeek(4.0)
+-- seek_jingle_to 99 [airing fx-001-breaking]
+   SegmentSeek(10.5)
+   log {"event":"jingle_seek","length":10.7,"to":10.5}
+-- segment Position(3.0) @2600 [airing fx-001-breaking]
+-- set_settings duck 0.3, radio hiss and low cut [airing fx-001-breaking]
+-- run 2800..3200 [airing fx-001-breaking]
+   MusicVolume(48.03)
+   StaticVolume(0.0)
+   MusicVolume(53.55)
+-- key PlayPause @3300 [airing fx-001-breaking]
+   SegmentPause(true)
+   log {"direction":"out","event":"fade","from":1.0,"seconds":0.7}
+-- run 3400..4200 [airing fx-001-breaking]
+   MusicVolume(45.9)
+   MusicVolume(38.25)
+   MusicVolume(30.6)
+   MusicVolume(22.95)
+   MusicVolume(15.3)
+   MusicVolume(7.65)
+   MusicVolume(0.0)
+   Music(SetPaused(true))
+   log {"direction":"out","done":true,"event":"fade","volume":0.0}
+-- music Paused(true) [airing fx-001-breaking]
+-- key PlayPause @4300 [airing fx-001-breaking]
+   MusicVolume(0.0)
+   Music(SetPaused(false))
+   SegmentPause(false)
+   log {"direction":"in","event":"fade","from":0.0,"seconds":0.7}
+-- music Paused(false) [airing fx-001-breaking]
+-- run 4400..5200 [airing fx-001-breaking]
+   MusicVolume(7.65)
+   MusicVolume(15.3)
+   MusicVolume(22.95)
+   MusicVolume(30.6)
+   MusicVolume(38.25)
+   MusicVolume(45.9)
+   MusicVolume(53.55)
+-- segment Position(4.5) @5300 [airing fx-001-breaking]
+-- skip [airing fx-001-breaking]
+   log {"at":4.5,"event":"skip","id":"fx-001-breaking"}
+-- skip again [airing fx-001-breaking]
+-- run 5500..6000 [restoring]
+   SegmentVolume(60.0)
+   SegmentVolume(40.0)
+   SegmentVolume(20.0)
+   SegmentStop
+   log {"completed":false,"event":"aired","file":"<dir>/aired/fx-001-breaking.aired.json","id":"fx-001-breaking","played_seconds":4.5,"reason":"direct"}
+   log {"between_tracks":false,"event":"unduck","music_return":1.5,"seconds":2.1,"static_out":0.6,"style":"break_out","tuning_sweep":false}
+   StaticVolume(47.03)
+   StaticVolume(63.5)
+-- key PlayPause @6100 [restoring]
+   log {"direction":"out","event":"fade","from":1.0,"seconds":0.7}
+-- run 6200..7000 [restoring]
+   MusicVolume(45.9)
+   StaticVolume(54.43)
+   MusicVolume(38.25)
+   StaticVolume(45.35)
+   MusicVolume(30.6)
+   StaticVolume(36.28)
+   MusicVolume(23.1)
+   StaticVolume(26.87)
+   MusicVolume(15.67)
+   StaticVolume(17.26)
+   MusicVolume(8.04)
+   StaticVolume(8.13)
+   MusicVolume(0.0)
+   Music(SetPaused(true))
+   log {"direction":"out","done":true,"event":"fade","volume":0.0}
+   StaticVolume(0.0)
+-- music Paused(true) [restoring]
+-- key PlayPause @7100 [restoring]
+   MusicVolume(0.0)
+   Music(SetPaused(false))
+   log {"direction":"in","event":"fade","from":0.0,"seconds":0.7}
+-- music Paused(false) [restoring]
+-- run 7200..9000 [idle hold="next jingle at 13:00:04 (min gap)"]
+   MusicVolume(9.73)
+   StaticVolume(4.08)
+   MusicVolume(20.2)
+   StaticVolume(6.39)
+   MusicVolume(31.35)
+   StaticVolume(7.06)
+   MusicVolume(43.06)
+   StaticVolume(6.36)
+   MusicVolume(55.18)
+   StaticVolume(4.72)
+   MusicVolume(67.47)
+   StaticVolume(2.64)
+   MusicVolume(79.66)
+   StaticVolume(0.81)
+   MusicVolume(80.0)
+   log {"event":"music_back","volume":80.0}
+   StaticVolume(0.0)
+   StaticStop
+   log {"event":"static","on":false}
+-- run 9100..9300 [idle hold="next jingle at 13:00:04 (min gap)"]
+-- skip while ducking [idle hold="next jingle at 13:00:04 (min gap)"]
+-- key Forward @9400 [idle hold="next jingle at 13:00:04 (min gap)"]
+   Music(SeekTo(160.0))
+-- run 9500..11500 [ducking fx-003-station-id]
+   StaticStart
+   log {"between_tracks":false,"event":"duck","from_volume":80.0,"id":"fx-003-station-id","level_percent":30.0,"overlap":0.8,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":53.55,"voice_in":2.0}
+   StaticVolume(0.0)
+   StaticVolume(1.25)
+   StaticVolume(4.7)
+   StaticVolume(9.92)
+   StaticVolume(16.46)
+   StaticVolume(23.88)
+   StaticVolume(31.75)
+   StaticVolume(39.61)
+   StaticVolume(47.03)
+   StaticVolume(53.57)
+   StaticVolume(58.79)
+   StaticVolume(62.25)
+   StaticVolume(63.5)
+   MusicVolume(78.86)
+   MusicVolume(75.87)
+   MusicVolume(71.63)
+-- key PlayPause @11550 [idle]
+   log {"event":"cancelled","id":"fx-003-station-id","reason":"paused"}
+   log {"direction":"out","event":"fade","from":1.0,"seconds":0.7}
+-- run 11600..12500 [idle hold="paused"]
+   MusicVolume(66.79)
+   StaticVolume(44.22)
+   MusicVolume(60.74)
+   StaticVolume(12.47)
+   MusicVolume(51.43)
+   StaticVolume(0.0)
+   StaticStop
+   log {"event":"static","on":false}
+   MusicVolume(40.0)
+   MusicVolume(28.57)
+   MusicVolume(17.14)
+   MusicVolume(5.71)
+   MusicVolume(0.0)
+   Music(SetPaused(true))
+   log {"direction":"out","done":true,"event":"fade","volume":0.0}
+-- music Paused(true) [idle hold="paused"]
+-- key PlayPause @12600 [idle hold="paused"]
+   MusicVolume(0.0)
+   Music(SetPaused(false))
+   log {"direction":"in","event":"fade","from":0.0,"seconds":0.7}
+-- music Paused(false) [idle hold="paused"]
+-- run 12700..13500 [ducking fx-003-station-id]
+   StaticStart
+   log {"between_tracks":false,"event":"duck","from_volume":11.43,"id":"fx-003-station-id","level_percent":30.0,"overlap":0.8,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":53.55,"voice_in":2.0}
+   MusicVolume(11.43)
+   StaticVolume(0.0)
+   MusicVolume(22.86)
+   StaticVolume(0.36)
+   MusicVolume(34.29)
+   StaticVolume(2.02)
+   MusicVolume(45.71)
+   StaticVolume(5.67)
+   MusicVolume(57.14)
+   StaticVolume(11.76)
+   MusicVolume(68.57)
+   StaticVolume(20.47)
+   MusicVolume(80.0)
+   StaticVolume(31.75)
+   StaticVolume(39.61)
+   StaticVolume(47.03)
+-- segment Position(2.0) @13600 [ducking fx-003-station-id]
+-- segment Ended(Finished) @13700 [idle]
+-- run 13800..14000 [ducking fx-003-station-id]
+   log {"between_tracks":false,"event":"duck","from_volume":80.0,"id":"fx-003-station-id","level_percent":30.0,"overlap":0.8,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":53.55,"voice_in":2.0}
+   StaticVolume(62.25)
+-- key Forward @14050 [ducking fx-003-station-id]
+   Music(SeekTo(190.0))
+-- run 14100..16000 [airing fx-003-station-id]
+   StaticVolume(62.57)
+   StaticVolume(62.87)
+   StaticVolume(63.17)
+   StaticVolume(63.47)
+   StaticVolume(63.5)
+   MusicVolume(78.86)
+   MusicVolume(75.87)
+   MusicVolume(71.63)
+   MusicVolume(66.78)
+   MusicVolume(61.92)
+   MusicVolume(57.69)
+   MusicVolume(54.69)
+   SegmentPlay { path: "<dir>/segments/fx-003-station-id.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":false,"effect":"none","event":"on_air","id":"fx-003-station-id","kind":"station_id","music_volume":54.69,"priority":10,"scheduled":false,"static_volume":63.5}
+   MusicVolume(53.55)
+   StaticVolume(47.03)
+   StaticVolume(16.46)
+history:
+   {"from":0.0,"label":"Episode 03: Artist 3","number":3,"started":"-","to":100.0,"type":"music"}
+   {"at":"-","seconds":"-","type":"pause"}
+   {"at":"2026-12-18T13:00:00+01:00","completed":false,"how":"auto","id":"fx-001-breaking","kind":"breaking","seconds":4.5,"title":"fx-001-breaking","type":"jingle"}
+   {"at":"-","seconds":"-","type":"pause"}
+   {"from":130.0,"label":"Episode 03: Artist 3","number":3,"started":"-","to":100.0,"type":"music"}
+   {"at":"-","seconds":"-","type":"pause"}
+   {"from":160.0,"label":"Episode 03: Artist 3","number":3,"started":"-","to":100.0,"type":"music"}
+schedule:
+aired:
+   fx-001-breaking.aired.json {"aired_at":"2026-12-18T12:00:00.000Z","completed":false,"id":"fx-001-breaking","kind":"breaking","played_seconds":4.5,"script_id":"fx-001-breaking","transcript":"Stop the presses, Samurai listeners! ... Fresh off the wire: Aidbox just shipped a brand new release! The changelog is longer than my mustache, and twice as handsome. ... Back to the music!","v":1}
+log:
+   break-in for fx-001-breaking
+   ON AIR: breaking fx-001-breaking
+   jingle seek 0:06
+   jingle seek 0:01
+   jingle seek 0:10
+   fade out
+   paused
+   fade in
+   skipping fx-001-breaking at 0:04
+   nothing on air to skip
+   skipped fx-001-breaking at 0:04
+   static tail, music coming back
+   fade out
+   paused
+   fade in
+   music back
+   nothing on air to skip
+   break-in for fx-003-station-id
+   cancelled: fx-003-station-id (paused before it went on air)
+   fade out
+   paused
+   fade in
+   break-in for fx-003-station-id
+   break-in for fx-003-station-id
+   ON AIR: station_id fx-003-station-id
+
+== air-now-off (auto false, break-in false)
+-- start [idle]
+   MusicVolume(80.0)
+   Music(Play { url: "https://example.invalid/3.mp3", start: 0.0 })
+-- run 0..1000 [idle]
+-- air_now seg:fx-001-breaking @1100 [ducking fx-001-breaking]
+   log {"event":"air_now","id":"fx-001-breaking","jingle":"seg:fx-001-breaking","library":false}
+   log {"event":"duck","from_volume":80.0,"id":"fx-001-breaking","level_percent":15.0,"seconds":0.7,"to_volume":42.51}
+-- air_now lib:fx-003-station-id @1150 [ducking fx-001-breaking]
+   log {"event":"air_now","id":"fx-003-station-id","refused":"on air"}
+-- run 1200..3500 [airing fx-001-breaking]
+   MusicVolume(74.64)
+   MusicVolume(69.29)
+   MusicVolume(63.93)
+   MusicVolume(58.58)
+   MusicVolume(53.22)
+   MusicVolume(47.86)
+   SegmentPlay { path: "<dir>/segments/fx-001-breaking.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":false,"effect":"none","event":"on_air","id":"fx-001-breaking","kind":"breaking","music_volume":47.86,"priority":90,"scheduled":false,"static_volume":null}
+   MusicVolume(42.51)
+-- air_now lib:fx-003-station-id @3600 [airing fx-001-breaking]
+   log {"event":"air_now","id":"fx-003-station-id","refused":"on air"}
+-- segment Position(3.0) @3700 [airing fx-001-breaking]
+-- segment Ended(Finished) @5000 [restoring]
+   log {"completed":true,"event":"aired","file":"<dir>/aired/fx-001-breaking.aired.json","id":"fx-001-breaking","played_seconds":10.7,"reason":"direct"}
+   log {"event":"unduck","seconds":0.7}
+-- air_now lib:fx-003-station-id @5100 [restoring]
+   log {"event":"air_now","id":"fx-003-station-id","refused":"busy"}
+-- run 5200..8000 [idle]
+   MusicVolume(53.22)
+   MusicVolume(58.58)
+   MusicVolume(63.93)
+   MusicVolume(69.29)
+   MusicVolume(74.64)
+   MusicVolume(80.0)
+   log {"event":"music_back","volume":80.0}
+-- air_now lib:fx-003-station-id @8100 [ducking fx-003-station-id]
+   log {"event":"air_now","id":"fx-003-station-id","jingle":"lib:fx-003-station-id","library":true}
+   log {"event":"duck","from_volume":80.0,"id":"fx-003-station-id","level_percent":15.0,"seconds":0.7,"to_volume":42.51}
+-- run 8200..8500 [ducking fx-003-station-id]
+   MusicVolume(74.64)
+   MusicVolume(69.29)
+   MusicVolume(63.93)
+   MusicVolume(58.58)
+-- key PlayPause @8600 [idle]
+   log {"event":"cancelled","id":"fx-003-station-id","reason":"paused"}
+   log {"direction":"out","event":"fade","from":1.0,"seconds":0.7}
+-- run 8700..9800 [idle]
+   MusicVolume(57.09)
+   MusicVolume(45.71)
+   MusicVolume(34.29)
+   MusicVolume(22.86)
+   MusicVolume(11.43)
+   MusicVolume(0.0)
+   Music(SetPaused(true))
+   log {"direction":"out","done":true,"event":"fade","volume":0.0}
+-- music Paused(true) [idle]
+-- key PlayPause @9900 [idle]
+   MusicVolume(0.0)
+   Music(SetPaused(false))
+   log {"direction":"in","event":"fade","from":0.0,"seconds":0.7}
+-- music Paused(false) [idle]
+-- run 10000..11000 [idle]
+   MusicVolume(11.43)
+   MusicVolume(22.86)
+   MusicVolume(34.29)
+   MusicVolume(45.71)
+   MusicVolume(57.14)
+   MusicVolume(68.57)
+   MusicVolume(80.0)
+-- run 11100..11500 [ducking fx-003-station-id]
+   log {"event":"duck","from_volume":80.0,"id":"fx-003-station-id","level_percent":15.0,"seconds":0.7,"to_volume":42.51}
+   MusicVolume(74.64)
+   MusicVolume(69.29)
+   MusicVolume(63.93)
+   MusicVolume(58.58)
+-- key PlayPause @11600 [idle]
+   log {"direction":"out","event":"fade","from":1.0,"seconds":0.7}
+-- run 11700..12800 [ducking fx-003-station-id]
+   MusicVolume(57.09)
+   MusicVolume(45.71)
+   MusicVolume(34.29)
+   MusicVolume(22.86)
+   MusicVolume(11.43)
+   MusicVolume(0.0)
+   Music(SetPaused(true))
+   log {"direction":"out","done":true,"event":"fade","volume":0.0}
+   log {"event":"duck","from_volume":0.0,"id":"fx-003-station-id","level_percent":15.0,"seconds":0.7,"to_volume":0.0}
+-- music Paused(true) [ducking fx-003-station-id]
+-- run 12900..13500 [airing fx-003-station-id]
+   SegmentPlay { path: "<dir>/segments/library/fx-003-station-id.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":false,"effect":"none","event":"on_air","id":"fx-003-station-id","kind":"station_id","music_volume":0.0,"priority":10,"scheduled":true,"static_volume":null}
+-- key PlayPause @13600 [airing fx-003-station-id]
+   MusicVolume(0.0)
+   Music(SetPaused(false))
+   SegmentPause(false)
+   log {"direction":"in","event":"fade","from":0.0,"seconds":0.7}
+-- music Paused(false) [airing fx-003-station-id]
+-- run 13700..17000 [airing fx-003-station-id]
+   MusicVolume(6.07)
+   MusicVolume(12.14)
+   MusicVolume(18.22)
+   MusicVolume(24.29)
+   MusicVolume(30.36)
+   MusicVolume(36.43)
+   MusicVolume(42.51)
+-- segment Ended(Finished) @17100 [restoring]
+   log {"completed":true,"event":"aired","file":"<dir>/aired/fx-003-station-id.aired.json","id":"fx-003-station-id","played_seconds":2.95,"reason":"scheduled"}
+   log {"event":"unduck","seconds":0.7}
+-- run 17200..20000 [idle]
+   MusicVolume(47.86)
+   MusicVolume(53.22)
+   MusicVolume(58.58)
+   MusicVolume(63.93)
+   MusicVolume(69.29)
+   MusicVolume(74.64)
+   MusicVolume(80.0)
+   log {"event":"music_back","volume":80.0}
+history:
+   {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"air now","id":"fx-001-breaking","kind":"breaking","seconds":10.7,"title":"fx-001-breaking","type":"jingle"}
+   {"at":"-","seconds":"-","type":"pause"}
+   {"at":"-","seconds":"-","type":"pause"}
+   {"at":"2026-12-18T13:01:00+01:00","completed":true,"how":"scheduled","id":"fx-003-station-id","kind":"station_id","seconds":2.95,"title":"fx-003-station","type":"jingle"}
+schedule:
+aired:
+   fx-001-breaking.aired.json {"aired_at":"2026-12-18T12:00:00.000Z","completed":true,"id":"fx-001-breaking","kind":"breaking","played_seconds":10.7,"script_id":"fx-001-breaking","transcript":"Stop the presses, Samurai listeners! ... Fresh off the wire: Aidbox just shipped a brand new release! The changelog is longer than my mustache, and twice as handsome. ... Back to the music!","v":1}
+   fx-003-station-id.aired.json {"aired_at":"2026-12-18T12:01:00.000Z","completed":true,"id":"fx-003-station-id","kind":"station_id","played_seconds":2.95,"script_id":"fx-003-station-id","transcript":"You're listening to Samurai Radio! ... Stay tuned!","v":1}
+log:
+   ducking for fx-001-breaking
+   busy: fx-001-breaking is on air
+   ON AIR: breaking fx-001-breaking
+   busy: fx-001-breaking is on air
+   aired fx-001-breaking
+   music coming back
+   busy: wait a moment
+   music back
+   ducking for fx-003-station-id
+   cancelled: fx-003-station (paused before it went on air)
+   fade out
+   paused
+   fade in
+   ducking for fx-003-station-id
+   fade out
+   paused
+   ducking for fx-003-station-id
+   ON AIR: station_id fx-003-station-id
+   fade in
+   aired fx-003-station-id
+   music coming back
+   music back
+
+== air-now-on (auto false, break-in true)
+-- start [idle]
+   MusicVolume(80.0)
+   Music(Play { url: "https://example.invalid/3.mp3", start: 0.0 })
+-- run 0..1000 [idle]
+-- air_now seg:fx-001-breaking @1100 [ducking fx-001-breaking]
+   log {"event":"air_now","id":"fx-001-breaking","jingle":"seg:fx-001-breaking","library":false}
+   StaticStart
+   log {"between_tracks":false,"event":"duck","from_volume":80.0,"id":"fx-001-breaking","level_percent":15.0,"overlap":0.8,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":42.51,"voice_in":2.0}
+-- air_now lib:fx-003-station-id @1150 [ducking fx-001-breaking]
+   log {"event":"air_now","id":"fx-003-station-id","refused":"on air"}
+-- run 1200..3500 [airing fx-001-breaking]
+   StaticVolume(1.25)
+   StaticVolume(4.7)
+   StaticVolume(9.92)
+   StaticVolume(16.46)
+   StaticVolume(23.88)
+   StaticVolume(31.75)
+   StaticVolume(39.61)
+   StaticVolume(47.03)
+   StaticVolume(53.57)
+   StaticVolume(58.79)
+   StaticVolume(62.25)
+   StaticVolume(63.5)
+   MusicVolume(78.39)
+   MusicVolume(74.14)
+   MusicVolume(68.14)
+   MusicVolume(61.25)
+   MusicVolume(54.37)
+   MusicVolume(48.36)
+   MusicVolume(44.12)
+   SegmentPlay { path: "<dir>/segments/fx-001-breaking.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":false,"effect":"none","event":"on_air","id":"fx-001-breaking","kind":"breaking","music_volume":44.12,"priority":90,"scheduled":false,"static_volume":63.5}
+   MusicVolume(42.51)
+   StaticVolume(47.03)
+   StaticVolume(16.46)
+   StaticVolume(0.0)
+-- air_now lib:fx-003-station-id @3600 [airing fx-001-breaking]
+   log {"event":"air_now","id":"fx-003-station-id","refused":"on air"}
+-- segment Position(3.0) @3700 [airing fx-001-breaking]
+-- segment Ended(Finished) @5000 [restoring]
+   log {"completed":true,"event":"aired","file":"<dir>/aired/fx-001-breaking.aired.json","id":"fx-001-breaking","played_seconds":10.7,"reason":"direct"}
+   log {"between_tracks":false,"event":"unduck","music_return":1.5,"seconds":2.1,"static_out":0.6,"style":"break_out","tuning_sweep":false}
+-- air_now lib:fx-003-station-id @5100 [restoring]
+   log {"event":"air_now","id":"fx-003-station-id","refused":"busy"}
+-- run 5200..8000 [idle]
+   StaticVolume(63.5)
+   MusicVolume(42.98)
+   StaticVolume(62.69)
+   MusicVolume(44.33)
+   StaticVolume(60.41)
+   MusicVolume(46.41)
+   StaticVolume(56.89)
+   MusicVolume(49.08)
+   StaticVolume(52.36)
+   MusicVolume(52.23)
+   StaticVolume(47.03)
+   MusicVolume(55.7)
+   StaticVolume(41.15)
+   MusicVolume(59.38)
+   StaticVolume(34.92)
+   MusicVolume(63.13)
+   StaticVolume(28.58)
+   MusicVolume(66.8)
+   StaticVolume(22.35)
+   MusicVolume(70.28)
+   StaticVolume(16.46)
+   MusicVolume(73.42)
+   StaticVolume(11.14)
+   MusicVolume(76.1)
+   StaticVolume(6.6)
+   MusicVolume(78.18)
+   StaticVolume(3.09)
+   MusicVolume(79.52)
+   StaticVolume(0.81)
+   MusicVolume(80.0)
+   log {"event":"music_back","volume":80.0}
+   StaticVolume(0.0)
+   StaticStop
+   log {"event":"static","on":false}
+-- air_now lib:fx-003-station-id @8100 [ducking fx-003-station-id]
+   log {"event":"air_now","id":"fx-003-station-id","jingle":"lib:fx-003-station-id","library":true}
+   StaticStart
+   log {"between_tracks":false,"event":"duck","from_volume":80.0,"id":"fx-003-station-id","level_percent":15.0,"overlap":0.8,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":42.51,"voice_in":2.0}
+-- run 8200..8500 [ducking fx-003-station-id]
+   StaticVolume(1.25)
+   StaticVolume(4.7)
+   StaticVolume(9.92)
+   StaticVolume(16.46)
+-- key PlayPause @8600 [idle]
+   log {"event":"cancelled","id":"fx-003-station-id","reason":"paused"}
+   log {"direction":"out","event":"fade","from":1.0,"seconds":0.7}
+-- run 8700..9800 [idle]
+   MusicVolume(68.57)
+   StaticVolume(10.24)
+   MusicVolume(57.14)
+   StaticVolume(0.0)
+   StaticStop
+   log {"event":"static","on":false}
+   MusicVolume(45.71)
+   MusicVolume(34.29)
+   MusicVolume(22.86)
+   MusicVolume(11.43)
+   MusicVolume(0.0)
+   Music(SetPaused(true))
+   log {"direction":"out","done":true,"event":"fade","volume":0.0}
+-- music Paused(true) [idle]
+-- key PlayPause @9900 [idle]
+   MusicVolume(0.0)
+   Music(SetPaused(false))
+   log {"direction":"in","event":"fade","from":0.0,"seconds":0.7}
+-- music Paused(false) [idle]
+-- run 10000..11000 [idle]
+   MusicVolume(11.43)
+   MusicVolume(22.86)
+   MusicVolume(34.29)
+   MusicVolume(45.71)
+   MusicVolume(57.14)
+   MusicVolume(68.57)
+   MusicVolume(80.0)
+-- run 11100..11500 [ducking fx-003-station-id]
+   StaticStart
+   log {"between_tracks":false,"event":"duck","from_volume":80.0,"id":"fx-003-station-id","level_percent":15.0,"overlap":0.8,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":42.51,"voice_in":2.0}
+   StaticVolume(0.0)
+   StaticVolume(1.25)
+   StaticVolume(4.7)
+   StaticVolume(9.92)
+   StaticVolume(16.46)
+-- key PlayPause @11600 [idle]
+   log {"direction":"out","event":"fade","from":1.0,"seconds":0.7}
+-- run 11700..12800 [ducking fx-003-station-id]
+   MusicVolume(68.57)
+   StaticVolume(10.24)
+   MusicVolume(57.14)
+   StaticVolume(0.0)
+   StaticStop
+   log {"event":"static","on":false}
+   MusicVolume(45.71)
+   MusicVolume(34.29)
+   MusicVolume(22.86)
+   MusicVolume(11.43)
+   MusicVolume(0.0)
+   Music(SetPaused(true))
+   log {"direction":"out","done":true,"event":"fade","volume":0.0}
+   StaticStart
+   log {"between_tracks":false,"event":"duck","from_volume":0.0,"id":"fx-003-station-id","level_percent":15.0,"overlap":0.8,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":0.0,"voice_in":2.0}
+   StaticVolume(0.0)
+-- music Paused(true) [ducking fx-003-station-id]
+-- run 12900..13500 [ducking fx-003-station-id]
+-- key PlayPause @13600 [ducking fx-003-station-id]
+   MusicVolume(0.0)
+   Music(SetPaused(false))
+   log {"direction":"in","event":"fade","from":0.0,"seconds":0.7}
+-- music Paused(false) [ducking fx-003-station-id]
+-- run 13700..17000 [airing fx-003-station-id]
+   MusicVolume(10.59)
+   StaticVolume(9.07)
+   MusicVolume(19.47)
+   StaticVolume(18.14)
+   MusicVolume(26.25)
+   StaticVolume(27.21)
+   MusicVolume(31.07)
+   StaticVolume(36.28)
+   MusicVolume(34.55)
+   StaticVolume(45.35)
+   MusicVolume(37.81)
+   StaticVolume(54.43)
+   SegmentPlay { path: "<dir>/segments/library/fx-003-station-id.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":false,"effect":"none","event":"on_air","id":"fx-003-station-id","kind":"station_id","music_volume":37.81,"priority":10,"scheduled":true,"static_volume":54.43}
+   MusicVolume(42.51)
+   StaticVolume(63.5)
+   StaticVolume(47.03)
+   StaticVolume(16.46)
+   StaticVolume(0.0)
+-- segment Ended(Finished) @17100 [restoring]
+   log {"completed":true,"event":"aired","file":"<dir>/aired/fx-003-station-id.aired.json","id":"fx-003-station-id","played_seconds":2.95,"reason":"scheduled"}
+   log {"between_tracks":false,"event":"unduck","music_return":1.5,"seconds":2.1,"static_out":0.6,"style":"break_out","tuning_sweep":false}
+-- run 17200..20000 [idle]
+   StaticVolume(47.03)
+   StaticVolume(63.5)
+   MusicVolume(42.98)
+   StaticVolume(62.69)
+   MusicVolume(44.33)
+   StaticVolume(60.41)
+   MusicVolume(46.41)
+   StaticVolume(56.89)
+   MusicVolume(49.08)
+   StaticVolume(52.36)
+   MusicVolume(52.23)
+   StaticVolume(47.03)
+   MusicVolume(55.7)
+   StaticVolume(41.15)
+   MusicVolume(59.38)
+   StaticVolume(34.92)
+   MusicVolume(63.13)
+   StaticVolume(28.58)
+   MusicVolume(66.8)
+   StaticVolume(22.35)
+   MusicVolume(70.28)
+   StaticVolume(16.46)
+   MusicVolume(73.42)
+   StaticVolume(11.14)
+   MusicVolume(76.1)
+   StaticVolume(6.6)
+   MusicVolume(78.18)
+   StaticVolume(3.09)
+   MusicVolume(79.52)
+   StaticVolume(0.81)
+   MusicVolume(80.0)
+   log {"event":"music_back","volume":80.0}
+   StaticVolume(0.0)
+   StaticStop
+   log {"event":"static","on":false}
+history:
+   {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"air now","id":"fx-001-breaking","kind":"breaking","seconds":10.7,"title":"fx-001-breaking","type":"jingle"}
+   {"at":"-","seconds":"-","type":"pause"}
+   {"at":"-","seconds":"-","type":"pause"}
+   {"at":"2026-12-18T13:01:00+01:00","completed":true,"how":"scheduled","id":"fx-003-station-id","kind":"station_id","seconds":2.95,"title":"fx-003-station","type":"jingle"}
+schedule:
+aired:
+   fx-001-breaking.aired.json {"aired_at":"2026-12-18T12:00:00.000Z","completed":true,"id":"fx-001-breaking","kind":"breaking","played_seconds":10.7,"script_id":"fx-001-breaking","transcript":"Stop the presses, Samurai listeners! ... Fresh off the wire: Aidbox just shipped a brand new release! The changelog is longer than my mustache, and twice as handsome. ... Back to the music!","v":1}
+   fx-003-station-id.aired.json {"aired_at":"2026-12-18T12:01:00.000Z","completed":true,"id":"fx-003-station-id","kind":"station_id","played_seconds":2.95,"script_id":"fx-003-station-id","transcript":"You're listening to Samurai Radio! ... Stay tuned!","v":1}
+log:
+   break-in for fx-001-breaking
+   busy: fx-001-breaking is on air
+   ON AIR: breaking fx-001-breaking
+   busy: fx-001-breaking is on air
+   aired fx-001-breaking
+   static tail, music coming back
+   busy: wait a moment
+   music back
+   break-in for fx-003-station-id
+   cancelled: fx-003-station (paused before it went on air)
+   fade out
+   paused
+   fade in
+   break-in for fx-003-station-id
+   fade out
+   paused
+   break-in for fx-003-station-id
+   fade in
+   ON AIR: station_id fx-003-station-id
+   aired fx-003-station-id
+   static tail, music coming back
+   music back
+
+== scheduled (auto false, break-in false)
+-- start [idle]
+   MusicVolume(80.0)
+   Music(Play { url: "https://example.invalid/3.mp3", start: 0.0 })
+-- tick 0 [idle]
+-- tick 1100 [ducking fx-003-station-id]
+   log {"event":"duck","from_volume":80.0,"id":"fx-003-station-id","level_percent":15.0,"seconds":0.7,"to_volume":42.51}
+-- set_settings duck 0.4 while ducking [ducking fx-003-station-id]
+-- run 1300..2200 [airing fx-003-station-id]
+   MusicVolume(66.79)
+   MusicVolume(58.94)
+   SegmentPlay { path: "<dir>/segments/library/fx-003-station-id.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":false,"effect":"none","event":"on_air","id":"fx-003-station-id","kind":"station_id","music_volume":58.94,"priority":10,"scheduled":true,"static_volume":null}
+-- set_settings duck 0.2 on air [airing fx-003-station-id]
+-- segment Position(1.0) @2400 [airing fx-003-station-id]
+-- segment Ended(Finished) @5000 [restoring]
+   log {"completed":true,"event":"aired","file":"<dir>/aired/fx-003-station-id.aired.json","id":"fx-003-station-id","played_seconds":2.95,"reason":"scheduled"}
+   log {"event":"unduck","seconds":0.7}
+-- run 5100..6500 [idle]
+   MusicVolume(51.53)
+   MusicVolume(56.27)
+   MusicVolume(61.02)
+   MusicVolume(65.76)
+   MusicVolume(70.51)
+   MusicVolume(75.25)
+   MusicVolume(80.0)
+   log {"event":"music_back","volume":80.0}
+-- run 6600..7600 [airing fx-001-breaking]
+   log {"event":"duck","from_volume":80.0,"id":"fx-001-breaking","level_percent":20.0,"seconds":0.7,"to_volume":46.78}
+   MusicVolume(75.25)
+   MusicVolume(70.51)
+   MusicVolume(65.76)
+   MusicVolume(61.02)
+   MusicVolume(56.27)
+   MusicVolume(51.53)
+   SegmentPlay { path: "<dir>/segments/fx-001-breaking.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":false,"effect":"none","event":"on_air","id":"fx-001-breaking","kind":"breaking","music_volume":51.53,"priority":90,"scheduled":true,"static_volume":null}
+   MusicVolume(46.78)
+-- segment Position(2.0) @7700 [airing fx-001-breaking]
+-- shutdown on air [restoring]
+   log {"entry":1,"event":"requeued","jingle":"seg:fx-001-breaking"}
+   log {"completed":false,"event":"aired","file":"<dir>/aired/fx-001-breaking.aired.json","id":"fx-001-breaking","played_seconds":2.0,"reason":"scheduled"}
+   log {"event":"unduck","seconds":0.7}
+-- run 7900..9300 [airing fx-003-station-id]
+   MusicVolume(51.53)
+   MusicVolume(56.27)
+   MusicVolume(61.02)
+   MusicVolume(65.76)
+   MusicVolume(70.51)
+   MusicVolume(75.25)
+   MusicVolume(80.0)
+   log {"event":"music_back","volume":80.0}
+   log {"event":"duck","from_volume":80.0,"id":"fx-003-station-id","level_percent":20.0,"seconds":0.7,"to_volume":46.78}
+   MusicVolume(75.25)
+   MusicVolume(70.51)
+   MusicVolume(65.76)
+   MusicVolume(61.02)
+   MusicVolume(56.27)
+   MusicVolume(51.53)
+   SegmentPlay { path: "<dir>/segments/library/fx-003-station-id.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":false,"effect":"none","event":"on_air","id":"fx-003-station-id","kind":"station_id","music_volume":51.53,"priority":10,"scheduled":true,"static_volume":null}
+   MusicVolume(46.78)
+-- shutdown on air at 0 s [restoring]
+   log {"entry":2,"event":"requeued","jingle":"lib:fx-003-station-id"}
+   log {"event":"skipped","id":"fx-003-station-id","reason":"the player quit"}
+   log {"event":"unduck","seconds":0.7}
+-- run 9500..11000 [idle]
+   MusicVolume(51.53)
+   MusicVolume(56.27)
+   MusicVolume(61.02)
+   MusicVolume(65.76)
+   MusicVolume(70.51)
+   MusicVolume(75.25)
+   MusicVolume(80.0)
+   log {"event":"music_back","volume":80.0}
+-- run 11100..11100 [ducking fx-001-breaking]
+   log {"event":"duck","from_volume":80.0,"id":"fx-001-breaking","level_percent":20.0,"seconds":0.7,"to_volume":46.78}
+-- shutdown while ducking [ducking fx-001-breaking]
+history:
+   {"at":"2026-12-18T13:02:00+01:00","completed":true,"how":"scheduled","id":"fx-003-station-id","kind":"station_id","seconds":2.95,"title":"fx-003-station","type":"jingle"}
+   {"at":"2026-12-18T13:02:00+01:00","completed":false,"how":"scheduled","id":"fx-001-breaking","kind":"breaking","seconds":2.0,"title":"fx-001-breaking","type":"jingle"}
+   {"from":0.0,"label":"Episode 03: Artist 3","number":3,"started":"-","to":0.0,"type":"music"}
+   {"at":"2026-12-18T13:02:00+01:00","completed":false,"how":"scheduled","id":"fx-003-station-id","kind":"station_id","seconds":0.0,"title":"fx-003-station","type":"jingle"}
+schedule:
+   1 seg:fx-001-breaking "fx-001-breaking" at <now> "trace"
+   2 lib:fx-003-station-id "fx-003-station" at <now> "trace"
+   3 seg:fx-001-breaking "fx-001-breaking" At { at: 2026-12-18T12:02:00Z } "trace"
+aired:
+   fx-001-breaking.aired.json {"aired_at":"2026-12-18T12:02:00.000Z","completed":false,"id":"fx-001-breaking","kind":"breaking","played_seconds":2.0,"script_id":"fx-001-breaking","transcript":"Stop the presses, Samurai listeners! ... Fresh off the wire: Aidbox just shipped a brand new release! The changelog is longer than my mustache, and twice as handsome. ... Back to the music!","v":1}
+   fx-003-station-id.aired.json {"aired_at":"2026-12-18T12:02:00.000Z","completed":true,"id":"fx-003-station-id","kind":"station_id","played_seconds":2.95,"script_id":"fx-003-station-id","transcript":"You're listening to Samurai Radio! ... Stay tuned!","v":1}
+log:
+   ducking for fx-003-station-id
+   ON AIR: station_id fx-003-station-id
+   aired fx-003-station-id
+   music coming back
+   music back
+   ducking for fx-001-breaking
+   ON AIR: breaking fx-001-breaking
+   fx-001-breaking was cut short: it airs again on the next start
+   aired fx-001-breaking
+   music coming back
+   music back
+   ducking for fx-003-station-id
+   ON AIR: station_id fx-003-station-id
+   fx-003-station was cut short: it airs again on the next start
+   could not air fx-003-station-id: the player quit
+   music coming back
+   music back
+   ducking for fx-001-breaking
+
+== between-off (auto false, break-in false)
+-- start [idle]
+   MusicVolume(80.0)
+   Music(Play { url: "https://example.invalid/3.mp3", start: 0.0 })
+-- music Duration(3847.0) [idle]
+-- music Position(3600.0) [idle]
+-- music Ended(Finished) [idle between]
+   log {"event":"between_tracks","jingles":3}
+-- air_now seg:fx-001-breaking @50 [idle between]
+   log {"event":"air_now","id":"fx-001-breaking","refused":"busy"}
+-- run 100..2500 [airing fx-003-station-id between]
+   SegmentPlay { path: "<dir>/segments/library/fx-003-station-id.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":true,"effect":"none","event":"on_air","id":"fx-003-station-id","kind":"station_id","music_volume":80.0,"priority":10,"scheduled":true,"static_volume":null}
+-- segment Ended(Finished) @2600 [idle between]
+   log {"completed":true,"event":"aired","file":"<dir>/aired/fx-003-station-id.aired.json","id":"fx-003-station-id","played_seconds":2.95,"reason":"scheduled"}
+-- run 2700..5000 [airing fx-001-breaking between]
+   log {"event":"held","jingle":"script:hand-20261218-120000","reason":"text only"}
+   SegmentPlay { path: "<dir>/segments/fx-001-breaking.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":true,"effect":"none","event":"on_air","id":"fx-001-breaking","kind":"breaking","music_volume":80.0,"priority":90,"scheduled":true,"static_volume":null}
+-- segment Position(1.0) @5100 [airing fx-001-breaking between]
+-- segment Ended(Finished) @5200 [idle between]
+   log {"completed":true,"event":"aired","file":"<dir>/aired/fx-001-breaking.aired.json","id":"fx-001-breaking","played_seconds":10.7,"reason":"scheduled"}
+-- run 5300..8000 [idle]
+   Music(Play { url: "https://example.invalid/2.mp3", start: 0.0 })
+   log {"event":"music_resumes"}
+-- music Playing [idle]
+-- music Duration(3000.0) [idle]
+-- music Position(2999.0) [idle]
+-- music Ended(Finished) [idle between]
+   log {"event":"between_tracks","jingles":2}
+-- run 8100..8300 [airing hand-20261218-120000 between]
+   SegmentPlay { path: "<dir>/segments/hand-20261218-120000.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":true,"effect":"none","event":"on_air","id":"hand-20261218-120000","kind":"station_id","music_volume":80.0,"priority":10,"scheduled":true,"static_volume":null}
+-- key Next @8400 [airing hand-20261218-120000]
+   Music(Play { url: "https://example.invalid/3.mp3", start: 0.0 })
+-- run 8500..11000 [airing hand-20261218-120000]
+-- segment Ended(Finished) @11100 [idle]
+   log {"completed":true,"event":"aired","file":"<dir>/aired/hand-20261218-120000.aired.json","id":"hand-20261218-120000","played_seconds":2.95,"reason":"scheduled"}
+-- run 11200..14000 [idle]
+history:
+   {"from":0.0,"label":"Episode 03: Artist 3","number":3,"started":"-","to":3847.0,"type":"music"}
+   {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"fx-003-station-id","kind":"station_id","seconds":2.95,"title":"fx-003-station","type":"jingle"}
+   {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"fx-001-breaking","kind":"breaking","seconds":10.7,"title":"fx-001-breaking","type":"jingle"}
+   {"from":0.0,"label":"Episode 02: Artist 2","number":2,"started":"-","to":3000.0,"type":"music"}
+   {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"hand-20261218-120000","kind":"station_id","seconds":2.95,"title":"written by hand","type":"jingle"}
+schedule:
+   3 lib:fx-003-station-id "fx-003-station" AfterTrack "trace"
+aired:
+   fx-001-breaking.aired.json {"aired_at":"2026-12-18T12:00:00.000Z","completed":true,"id":"fx-001-breaking","kind":"breaking","played_seconds":10.7,"script_id":"fx-001-breaking","transcript":"Stop the presses, Samurai listeners! ... Fresh off the wire: Aidbox just shipped a brand new release! The changelog is longer than my mustache, and twice as handsome. ... Back to the music!","v":1}
+   fx-003-station-id.aired.json {"aired_at":"2026-12-18T12:00:00.000Z","completed":true,"id":"fx-003-station-id","kind":"station_id","played_seconds":2.95,"script_id":"fx-003-station-id","transcript":"You're listening to Samurai Radio! ... Stay tuned!","v":1}
+   hand-20261218-120000.aired.json {"aired_at":"2026-12-18T12:00:00.000Z","completed":true,"id":"hand-20261218-120000","kind":"station_id","played_seconds":2.95,"script_id":"hand-20261218-120000","transcript":"You're listening to Samurai Radio! ... Stay tuned!","v":1}
+log:
+   track ended: 3 jingle(s) before the next one
+   busy: wait a moment
+   ON AIR: station_id fx-003-station-id
+   aired fx-003-station-id
+   written by hand is text only: it waits for the next track end
+   ON AIR: breaking fx-001-breaking
+   aired fx-001-breaking
+   next track
+   track ended: 2 jingle(s) before the next one
+   ON AIR: station_id hand-20261218-120000
+   aired hand-20261218-120000
+
+== between-on (auto false, break-in true)
+-- start [idle]
+   MusicVolume(80.0)
+   Music(Play { url: "https://example.invalid/3.mp3", start: 0.0 })
+-- music Duration(3847.0) [idle]
+-- music Position(3600.0) [idle]
+-- music Ended(Finished) [idle between]
+   log {"event":"between_tracks","jingles":3}
+-- air_now seg:fx-001-breaking @50 [idle between]
+   log {"event":"air_now","id":"fx-001-breaking","refused":"busy"}
+-- run 100..2500 [airing fx-003-station-id between]
+   StaticStart
+   log {"between_tracks":true,"event":"duck","from_volume":80.0,"id":"fx-003-station-id","level_percent":15.0,"overlap":0.0,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":null,"voice_in":1.2}
+   StaticVolume(0.0)
+   StaticVolume(1.25)
+   StaticVolume(4.7)
+   StaticVolume(9.92)
+   StaticVolume(16.46)
+   StaticVolume(23.88)
+   StaticVolume(31.75)
+   StaticVolume(39.61)
+   StaticVolume(47.03)
+   StaticVolume(53.57)
+   StaticVolume(58.79)
+   StaticVolume(62.25)
+   SegmentPlay { path: "<dir>/segments/library/fx-003-station-id.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":true,"effect":"none","event":"on_air","id":"fx-003-station-id","kind":"station_id","music_volume":80.0,"priority":10,"scheduled":true,"static_volume":62.25}
+   StaticVolume(63.5)
+   StaticVolume(47.03)
+   StaticVolume(16.46)
+   StaticVolume(0.0)
+-- segment Ended(Finished) @2600 [restoring between]
+   log {"completed":true,"event":"aired","file":"<dir>/aired/fx-003-station-id.aired.json","id":"fx-003-station-id","played_seconds":2.95,"reason":"scheduled"}
+   log {"between_tracks":true,"event":"unduck","music_return":0.0,"seconds":0.6,"static_out":0.6,"style":"break_out","tuning_sweep":false}
+-- run 2700..5000 [airing fx-001-breaking between]
+   StaticVolume(47.03)
+   StaticVolume(63.5)
+   log {"event":"static_tail_done","static_volume":63.5}
+   log {"event":"held","jingle":"script:hand-20261218-120000","reason":"text only"}
+   log {"between_tracks":true,"event":"duck","from_volume":80.0,"id":"fx-001-breaking","level_percent":15.0,"overlap":0.0,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":null,"voice_in":1.2}
+   StaticVolume(62.69)
+   StaticVolume(62.99)
+   StaticVolume(63.29)
+   SegmentPlay { path: "<dir>/segments/fx-001-breaking.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":true,"effect":"none","event":"on_air","id":"fx-001-breaking","kind":"breaking","music_volume":80.0,"priority":90,"scheduled":true,"static_volume":63.29}
+   StaticVolume(47.03)
+   StaticVolume(16.46)
+   StaticVolume(0.0)
+-- segment Position(1.0) @5100 [airing fx-001-breaking between]
+-- segment Ended(Finished) @5200 [restoring between]
+   log {"completed":true,"event":"aired","file":"<dir>/aired/fx-001-breaking.aired.json","id":"fx-001-breaking","played_seconds":10.7,"reason":"scheduled"}
+   log {"between_tracks":true,"event":"unduck","music_return":0.0,"seconds":0.6,"static_out":0.6,"style":"break_out","tuning_sweep":false}
+-- run 5300..8000 [idle]
+   StaticVolume(47.03)
+   StaticVolume(63.5)
+   log {"event":"static_tail_done","static_volume":63.5}
+   Music(Play { url: "https://example.invalid/2.mp3", start: 0.0 })
+   log {"event":"music_resumes"}
+   StaticVolume(62.69)
+   StaticVolume(60.41)
+   StaticVolume(56.89)
+   StaticVolume(52.36)
+   StaticVolume(47.03)
+   StaticVolume(41.15)
+   StaticVolume(34.92)
+   StaticVolume(28.58)
+   StaticVolume(22.35)
+   StaticVolume(16.46)
+   StaticVolume(11.14)
+   StaticVolume(6.6)
+   StaticVolume(3.09)
+   StaticVolume(0.81)
+   StaticVolume(0.0)
+   StaticStop
+   log {"event":"static","on":false}
+-- music Playing [idle]
+-- music Duration(3000.0) [idle]
+-- music Position(2999.0) [idle]
+-- music Ended(Finished) [idle between]
+   log {"event":"between_tracks","jingles":2}
+-- run 8100..8300 [ducking hand-20261218-120000 between]
+   StaticStart
+   log {"between_tracks":true,"event":"duck","from_volume":80.0,"id":"hand-20261218-120000","level_percent":15.0,"overlap":0.0,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":null,"voice_in":1.2}
+   StaticVolume(0.0)
+   StaticVolume(1.25)
+   StaticVolume(4.7)
+-- key Next @8400 [ducking hand-20261218-120000]
+   Music(Play { url: "https://example.invalid/3.mp3", start: 0.0 })
+-- run 8500..11000 [airing hand-20261218-120000]
+   StaticVolume(16.46)
+   StaticVolume(23.88)
+   StaticVolume(31.75)
+   StaticVolume(39.61)
+   StaticVolume(47.03)
+   StaticVolume(53.57)
+   StaticVolume(58.79)
+   StaticVolume(62.25)
+   SegmentPlay { path: "<dir>/segments/hand-20261218-120000.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":true,"effect":"none","event":"on_air","id":"hand-20261218-120000","kind":"station_id","music_volume":80.0,"priority":10,"scheduled":true,"static_volume":62.25}
+   StaticVolume(63.5)
+   StaticVolume(47.03)
+   StaticVolume(16.46)
+   StaticVolume(0.0)
+-- segment Ended(Finished) @11100 [restoring]
+   log {"completed":true,"event":"aired","file":"<dir>/aired/hand-20261218-120000.aired.json","id":"hand-20261218-120000","played_seconds":2.95,"reason":"scheduled"}
+   log {"between_tracks":true,"event":"unduck","music_return":0.0,"seconds":0.6,"static_out":0.6,"style":"break_out","tuning_sweep":false}
+-- run 11200..14000 [idle]
+   StaticVolume(47.03)
+   StaticVolume(63.5)
+   log {"event":"static_tail_done","static_volume":63.5}
+   StaticVolume(62.69)
+   StaticVolume(60.41)
+   StaticVolume(56.89)
+   StaticVolume(52.36)
+   StaticVolume(47.03)
+   StaticVolume(41.15)
+   StaticVolume(34.92)
+   StaticVolume(28.58)
+   StaticVolume(22.35)
+   StaticVolume(16.46)
+   StaticVolume(11.14)
+   StaticVolume(6.6)
+   StaticVolume(3.09)
+   StaticVolume(0.81)
+   StaticVolume(0.0)
+   StaticStop
+   log {"event":"static","on":false}
+history:
+   {"from":0.0,"label":"Episode 03: Artist 3","number":3,"started":"-","to":3847.0,"type":"music"}
+   {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"fx-003-station-id","kind":"station_id","seconds":2.95,"title":"fx-003-station","type":"jingle"}
+   {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"fx-001-breaking","kind":"breaking","seconds":10.7,"title":"fx-001-breaking","type":"jingle"}
+   {"from":0.0,"label":"Episode 02: Artist 2","number":2,"started":"-","to":3000.0,"type":"music"}
+   {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"hand-20261218-120000","kind":"station_id","seconds":2.95,"title":"written by hand","type":"jingle"}
+schedule:
+   3 lib:fx-003-station-id "fx-003-station" AfterTrack "trace"
+aired:
+   fx-001-breaking.aired.json {"aired_at":"2026-12-18T12:00:00.000Z","completed":true,"id":"fx-001-breaking","kind":"breaking","played_seconds":10.7,"script_id":"fx-001-breaking","transcript":"Stop the presses, Samurai listeners! ... Fresh off the wire: Aidbox just shipped a brand new release! The changelog is longer than my mustache, and twice as handsome. ... Back to the music!","v":1}
+   fx-003-station-id.aired.json {"aired_at":"2026-12-18T12:00:00.000Z","completed":true,"id":"fx-003-station-id","kind":"station_id","played_seconds":2.95,"script_id":"fx-003-station-id","transcript":"You're listening to Samurai Radio! ... Stay tuned!","v":1}
+   hand-20261218-120000.aired.json {"aired_at":"2026-12-18T12:00:00.000Z","completed":true,"id":"hand-20261218-120000","kind":"station_id","played_seconds":2.95,"script_id":"hand-20261218-120000","transcript":"You're listening to Samurai Radio! ... Stay tuned!","v":1}
+log:
+   track ended: 3 jingle(s) before the next one
+   busy: wait a moment
+   break-in for fx-003-station-id
+   ON AIR: station_id fx-003-station-id
+   aired fx-003-station-id
+   static tail, music coming back
+   static tail done
+   written by hand is text only: it waits for the next track end
+   break-in for fx-001-breaking
+   ON AIR: breaking fx-001-breaking
+   aired fx-001-breaking
+   static tail, music coming back
+   static tail done
+   next track
+   track ended: 2 jingle(s) before the next one
+   break-in for hand-20261218-120000
+   ON AIR: station_id hand-20261218-120000
+   aired hand-20261218-120000
+   static tail, music coming back
+   static tail done
+
+== asap (auto false, break-in true)
+-- start [idle]
+   MusicVolume(80.0)
+   Music(Play { url: "https://example.invalid/3.mp3", start: 0.0 })
+-- tick 0 [idle]
+   log {"at":"2026-12-18T12:00:05.000Z","delay_seconds":5.0,"entry":1,"event":"scheduled","id":"git-merge-abc","reason":"asap"}
+-- run 1100..3500 [airing git-merge-abc]
+   StaticStart
+   log {"between_tracks":false,"event":"duck","from_volume":80.0,"id":"git-merge-abc","level_percent":15.0,"overlap":0.8,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":42.51,"voice_in":2.0}
+   StaticVolume(0.0)
+   StaticVolume(1.25)
+   StaticVolume(4.7)
+   StaticVolume(9.92)
+   StaticVolume(16.46)
+   StaticVolume(23.88)
+   StaticVolume(31.75)
+   StaticVolume(39.61)
+   StaticVolume(47.03)
+   StaticVolume(53.57)
+   StaticVolume(58.79)
+   StaticVolume(62.25)
+   StaticVolume(63.5)
+   MusicVolume(78.39)
+   MusicVolume(74.14)
+   MusicVolume(68.14)
+   MusicVolume(61.25)
+   MusicVolume(54.37)
+   MusicVolume(48.36)
+   MusicVolume(44.12)
+   SegmentPlay { path: "<dir>/segments/git-merge-abc.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":false,"effect":"none","event":"on_air","id":"git-merge-abc","kind":"roundup","music_volume":44.12,"priority":95,"scheduled":true,"static_volume":63.5}
+   MusicVolume(42.51)
+   StaticVolume(47.03)
+   StaticVolume(16.46)
+   StaticVolume(0.0)
+-- segment Position(10.0) @3600 [airing git-merge-abc]
+-- segment Ended(Finished) @20000 [restoring]
+   log {"completed":true,"event":"aired","file":"<dir>/aired/git-merge-abc.aired.json","id":"git-merge-abc","played_seconds":15.5,"reason":"asap"}
+   log {"between_tracks":false,"event":"unduck","music_return":1.5,"seconds":2.1,"static_out":0.6,"style":"break_out","tuning_sweep":false}
+-- run 20100..23000 [idle]
+   StaticVolume(47.03)
+   StaticVolume(63.5)
+   MusicVolume(42.98)
+   StaticVolume(62.69)
+   MusicVolume(44.33)
+   StaticVolume(60.41)
+   MusicVolume(46.41)
+   StaticVolume(56.89)
+   MusicVolume(49.08)
+   StaticVolume(52.36)
+   MusicVolume(52.23)
+   StaticVolume(47.03)
+   MusicVolume(55.7)
+   StaticVolume(41.15)
+   MusicVolume(59.38)
+   StaticVolume(34.92)
+   MusicVolume(63.13)
+   StaticVolume(28.58)
+   MusicVolume(66.8)
+   StaticVolume(22.35)
+   MusicVolume(70.28)
+   StaticVolume(16.46)
+   MusicVolume(73.42)
+   StaticVolume(11.14)
+   MusicVolume(76.1)
+   StaticVolume(6.6)
+   MusicVolume(78.18)
+   StaticVolume(3.09)
+   MusicVolume(79.52)
+   StaticVolume(0.81)
+   MusicVolume(80.0)
+   log {"event":"music_back","volume":80.0}
+   StaticVolume(0.0)
+   StaticStop
+   log {"event":"static","on":false}
+-- air_now seg:git-merge-abc @23100 [ducking git-merge-abc]
+   log {"event":"air_now","id":"git-merge-abc","jingle":"seg:git-merge-abc","library":false}
+   StaticStart
+   log {"between_tracks":false,"event":"duck","from_volume":80.0,"id":"git-merge-abc","level_percent":15.0,"overlap":0.8,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":42.51,"voice_in":2.0}
+-- run 23200..25500 [airing git-merge-abc]
+   StaticVolume(1.25)
+   StaticVolume(4.7)
+   StaticVolume(9.92)
+   StaticVolume(16.46)
+   StaticVolume(23.88)
+   StaticVolume(31.75)
+   StaticVolume(39.61)
+   StaticVolume(47.03)
+   StaticVolume(53.57)
+   StaticVolume(58.79)
+   StaticVolume(62.25)
+   StaticVolume(63.5)
+   MusicVolume(78.39)
+   MusicVolume(74.14)
+   MusicVolume(68.14)
+   MusicVolume(61.25)
+   MusicVolume(54.37)
+   MusicVolume(48.36)
+   MusicVolume(44.12)
+   SegmentPlay { path: "<dir>/segments/git-merge-abc.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":false,"effect":"none","event":"on_air","id":"git-merge-abc","kind":"roundup","music_volume":44.12,"priority":95,"scheduled":false,"static_volume":63.5}
+   MusicVolume(42.51)
+   StaticVolume(47.03)
+   StaticVolume(16.46)
+   StaticVolume(0.0)
+-- segment Ended(Finished) @25600 [restoring]
+   log {"completed":true,"event":"aired","file":"<dir>/aired/git-merge-abc.20261218T120005000Z.aired.json","id":"git-merge-abc","played_seconds":15.5,"reason":"direct"}
+   log {"between_tracks":false,"event":"unduck","music_return":1.5,"seconds":2.1,"static_out":0.6,"style":"break_out","tuning_sweep":false}
+-- run 25700..28000 [idle]
+   StaticVolume(47.03)
+   StaticVolume(63.5)
+   MusicVolume(42.98)
+   StaticVolume(62.69)
+   MusicVolume(44.33)
+   StaticVolume(60.41)
+   MusicVolume(46.41)
+   StaticVolume(56.89)
+   MusicVolume(49.08)
+   StaticVolume(52.36)
+   MusicVolume(52.23)
+   StaticVolume(47.03)
+   MusicVolume(55.7)
+   StaticVolume(41.15)
+   MusicVolume(59.38)
+   StaticVolume(34.92)
+   MusicVolume(63.13)
+   StaticVolume(28.58)
+   MusicVolume(66.8)
+   StaticVolume(22.35)
+   MusicVolume(70.28)
+   StaticVolume(16.46)
+   MusicVolume(73.42)
+   StaticVolume(11.14)
+   MusicVolume(76.1)
+   StaticVolume(6.6)
+   MusicVolume(78.18)
+   StaticVolume(3.09)
+   MusicVolume(79.52)
+   StaticVolume(0.81)
+   MusicVolume(80.0)
+   log {"event":"music_back","volume":80.0}
+   StaticVolume(0.0)
+   StaticStop
+   log {"event":"static","on":false}
+-- run 28100..29500 [idle]
+   log {"at":"2026-12-18T12:00:10.000Z","delay_seconds":5.0,"entry":1,"event":"scheduled","id":"git-merge-def","reason":"asap"}
+-- run 29600..32000 [airing git-merge-def]
+   StaticStart
+   log {"between_tracks":false,"event":"duck","from_volume":80.0,"id":"git-merge-def","level_percent":15.0,"overlap":0.8,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":42.51,"voice_in":2.0}
+   StaticVolume(0.0)
+   StaticVolume(1.25)
+   StaticVolume(4.7)
+   StaticVolume(9.92)
+   StaticVolume(16.46)
+   StaticVolume(23.88)
+   StaticVolume(31.75)
+   StaticVolume(39.61)
+   StaticVolume(47.03)
+   StaticVolume(53.57)
+   StaticVolume(58.79)
+   StaticVolume(62.25)
+   StaticVolume(63.5)
+   MusicVolume(78.39)
+   MusicVolume(74.14)
+   MusicVolume(68.14)
+   MusicVolume(61.25)
+   MusicVolume(54.37)
+   MusicVolume(48.36)
+   MusicVolume(44.12)
+   SegmentPlay { path: "<dir>/segments/git-merge-def.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":false,"effect":"none","event":"on_air","id":"git-merge-def","kind":"roundup","music_volume":44.12,"priority":95,"scheduled":true,"static_volume":63.5}
+   MusicVolume(42.51)
+   StaticVolume(47.03)
+   StaticVolume(16.46)
+   StaticVolume(0.0)
+-- segment Position(4.0) @32100 [airing git-merge-def]
+-- shutdown on air [restoring]
+   log {"entry":1,"event":"requeued","jingle":"seg:git-merge-def"}
+   log {"completed":false,"event":"aired","file":"<dir>/aired/git-merge-def.aired.json","id":"git-merge-def","played_seconds":4.0,"reason":"asap"}
+   log {"between_tracks":false,"event":"unduck","music_return":1.5,"seconds":2.1,"static_out":0.6,"style":"break_out","tuning_sweep":false}
+history:
+   {"at":"2026-12-18T13:00:05+01:00","completed":true,"how":"scheduled","id":"git-merge-abc","kind":"roundup","seconds":15.5,"title":"git-merge-abc","type":"jingle"}
+   {"at":"2026-12-18T13:00:05+01:00","completed":true,"how":"air now","id":"git-merge-abc","kind":"roundup","seconds":15.5,"title":"git-merge-abc","type":"jingle"}
+   {"at":"2026-12-18T13:00:40+01:00","completed":false,"how":"scheduled","id":"git-merge-def","kind":"roundup","seconds":4.0,"title":"git-merge-def","type":"jingle"}
+   {"from":0.0,"label":"Episode 03: Artist 3","number":3,"started":"-","to":0.0,"type":"music"}
+schedule:
+   1 seg:git-merge-def "git-merge-def" at <now> "news from the update"
+aired:
+   git-merge-abc.20261218T120005000Z.aired.json {"aired_at":"2026-12-18T12:00:05.000Z","completed":true,"id":"git-merge-abc","kind":"roundup","played_seconds":15.5,"script_id":"git-merge-abc","transcript":"Good afternoon, ladies and gentlemen, and welcome back to Samurai Radio! ... Here is your news round-up. Three pull requests merged this morning, one brave soul fixed a flaky test, and a new post landed on the Health Samurai blog. ... Now, stay tuned, because the music never stops!","v":1}
+   git-merge-abc.aired.json {"aired_at":"2026-12-18T12:00:05.000Z","completed":true,"id":"git-merge-abc","kind":"roundup","played_seconds":15.5,"script_id":"git-merge-abc","transcript":"Good afternoon, ladies and gentlemen, and welcome back to Samurai Radio! ... Here is your news round-up. Three pull requests merged this morning, one brave soul fixed a flaky test, and a new post landed on the Health Samurai blog. ... Now, stay tuned, because the music never stops!","v":1}
+   git-merge-def.aired.json {"aired_at":"2026-12-18T12:00:40.000Z","completed":false,"id":"git-merge-def","kind":"roundup","played_seconds":4.0,"script_id":"git-merge-def","transcript":"Good afternoon, ladies and gentlemen, and welcome back to Samurai Radio! ... Here is your news round-up. Three pull requests merged this morning, one brave soul fixed a flaky test, and a new post landed on the Health Samurai blog. ... Now, stay tuned, because the music never stops!","v":1}
+log:
+   news from the update: git-merge-abc at 13:00:05
+   break-in for git-merge-abc
+   ON AIR: roundup git-merge-abc
+   aired git-merge-abc (news from the update)
+   static tail, music coming back
+   music back
+   break-in for git-merge-abc
+   ON AIR: roundup git-merge-abc
+   aired git-merge-abc
+   static tail, music coming back
+   music back
+   news from the update: git-merge-def at 13:00:10
+   break-in for git-merge-def
+   ON AIR: roundup git-merge-def
+   git-merge-def was cut short: it airs again on the next start
+   aired git-merge-def (news from the update)
+   static tail, music coming back
+
+== hotfix (auto false, break-in true)
+-- start [idle]
+   MusicVolume(80.0)
+   Music(Play { url: "https://example.invalid/3.mp3", start: 0.0 })
+-- run 0..3000 [idle hold="waiting for written by hand to be voiced (v)"]
+-- air_now b (not voiced) [idle hold="waiting for written by hand to be voiced (v)"]
+   log {"event":"air_now","id":"hand-20261218-120000-2","jingle":"script:hand-20261218-120000-2","waiting":"not voiced"}
+-- air_now b again [idle hold="waiting for written by hand to be voiced (v)"]
+   log {"event":"air_now","id":"hand-20261218-120000-2","jingle":"script:hand-20261218-120000-2","waiting":"not voiced"}
+-- run 3200..5000 [idle hold="waiting for written by hand, written by hand to be voiced (v)"]
+-- run 5100..8000 [airing hand-20261218-120000]
+   StaticStart
+   log {"between_tracks":false,"event":"duck","from_volume":80.0,"id":"hand-20261218-120000","level_percent":15.0,"overlap":0.8,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":42.51,"voice_in":2.0}
+   StaticVolume(0.0)
+   StaticVolume(1.25)
+   StaticVolume(4.7)
+   StaticVolume(9.92)
+   StaticVolume(16.46)
+   StaticVolume(23.88)
+   StaticVolume(31.75)
+   StaticVolume(39.61)
+   StaticVolume(47.03)
+   StaticVolume(53.57)
+   StaticVolume(58.79)
+   StaticVolume(62.25)
+   StaticVolume(63.5)
+   MusicVolume(78.39)
+   MusicVolume(74.14)
+   MusicVolume(68.14)
+   MusicVolume(61.25)
+   MusicVolume(54.37)
+   MusicVolume(48.36)
+   MusicVolume(44.12)
+   SegmentPlay { path: "<dir>/segments/hand-20261218-120000.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":false,"effect":"none","event":"on_air","id":"hand-20261218-120000","kind":"station_id","music_volume":44.12,"priority":10,"scheduled":true,"static_volume":63.5}
+   MusicVolume(42.51)
+-- segment Ended(Finished) @8100 [restoring]
+   log {"completed":true,"event":"aired","file":"<dir>/aired/hand-20261218-120000.aired.json","id":"hand-20261218-120000","played_seconds":2.95,"reason":"scheduled"}
+   log {"between_tracks":false,"event":"unduck","music_return":1.5,"seconds":2.1,"static_out":0.6,"style":"break_out","tuning_sweep":false}
+-- run 8200..11000 [idle hold="waiting for written by hand to be voiced (v)"]
+   StaticVolume(59.23)
+   StaticVolume(63.5)
+   MusicVolume(42.98)
+   StaticVolume(62.69)
+   MusicVolume(44.33)
+   StaticVolume(60.41)
+   MusicVolume(46.41)
+   StaticVolume(56.89)
+   MusicVolume(49.08)
+   StaticVolume(52.36)
+   MusicVolume(52.23)
+   StaticVolume(47.03)
+   MusicVolume(55.7)
+   StaticVolume(41.15)
+   MusicVolume(59.38)
+   StaticVolume(34.92)
+   MusicVolume(63.13)
+   StaticVolume(28.58)
+   MusicVolume(66.8)
+   StaticVolume(22.35)
+   MusicVolume(70.28)
+   StaticVolume(16.46)
+   MusicVolume(73.42)
+   StaticVolume(11.14)
+   MusicVolume(76.1)
+   StaticVolume(6.6)
+   MusicVolume(78.18)
+   StaticVolume(3.09)
+   MusicVolume(79.52)
+   StaticVolume(0.81)
+   MusicVolume(80.0)
+   log {"event":"music_back","volume":80.0}
+   StaticVolume(0.0)
+   StaticStop
+   log {"event":"static","on":false}
+-- run 11100..14000 [airing hand-20261218-120000-2]
+   StaticStart
+   log {"between_tracks":false,"event":"duck","from_volume":80.0,"id":"hand-20261218-120000-2","level_percent":15.0,"overlap":0.8,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":42.51,"voice_in":2.0}
+   StaticVolume(0.0)
+   StaticVolume(1.25)
+   StaticVolume(4.7)
+   StaticVolume(9.92)
+   StaticVolume(16.46)
+   StaticVolume(23.88)
+   StaticVolume(31.75)
+   StaticVolume(39.61)
+   StaticVolume(47.03)
+   StaticVolume(53.57)
+   StaticVolume(58.79)
+   StaticVolume(62.25)
+   StaticVolume(63.5)
+   MusicVolume(78.39)
+   MusicVolume(74.14)
+   MusicVolume(68.14)
+   MusicVolume(61.25)
+   MusicVolume(54.37)
+   MusicVolume(48.36)
+   MusicVolume(44.12)
+   SegmentPlay { path: "<dir>/segments/hand-20261218-120000-2.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":false,"effect":"none","event":"on_air","id":"hand-20261218-120000-2","kind":"station_id","music_volume":44.12,"priority":10,"scheduled":true,"static_volume":63.5}
+   MusicVolume(42.51)
+   StaticVolume(47.03)
+   StaticVolume(16.46)
+   StaticVolume(0.0)
+-- segment Ended(Finished) @14100 [restoring]
+   log {"completed":true,"event":"aired","file":"<dir>/aired/hand-20261218-120000-2.aired.json","id":"hand-20261218-120000-2","played_seconds":2.95,"reason":"scheduled"}
+   log {"between_tracks":false,"event":"unduck","music_return":1.5,"seconds":2.1,"static_out":0.6,"style":"break_out","tuning_sweep":false}
+-- run 14200..17000 [idle]
+   StaticVolume(47.03)
+   StaticVolume(63.5)
+   MusicVolume(42.98)
+   StaticVolume(62.69)
+   MusicVolume(44.33)
+   StaticVolume(60.41)
+   MusicVolume(46.41)
+   StaticVolume(56.89)
+   MusicVolume(49.08)
+   StaticVolume(52.36)
+   MusicVolume(52.23)
+   StaticVolume(47.03)
+   MusicVolume(55.7)
+   StaticVolume(41.15)
+   MusicVolume(59.38)
+   StaticVolume(34.92)
+   MusicVolume(63.13)
+   StaticVolume(28.58)
+   MusicVolume(66.8)
+   StaticVolume(22.35)
+   MusicVolume(70.28)
+   StaticVolume(16.46)
+   MusicVolume(73.42)
+   StaticVolume(11.14)
+   MusicVolume(76.1)
+   StaticVolume(6.6)
+   MusicVolume(78.18)
+   StaticVolume(3.09)
+   MusicVolume(79.52)
+   StaticVolume(0.81)
+   MusicVolume(80.0)
+   log {"event":"music_back","volume":80.0}
+   StaticVolume(0.0)
+   StaticStop
+   log {"event":"static","on":false}
+history:
+   {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"scheduled","id":"hand-20261218-120000","kind":"station_id","seconds":2.95,"title":"written by hand","type":"jingle"}
+   {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"scheduled","id":"hand-20261218-120000-2","kind":"station_id","seconds":2.95,"title":"written by hand","type":"jingle"}
+schedule:
+aired:
+   hand-20261218-120000-2.aired.json {"aired_at":"2026-12-18T12:00:00.000Z","completed":true,"id":"hand-20261218-120000-2","kind":"station_id","played_seconds":2.95,"script_id":"hand-20261218-120000-2","transcript":"You're listening to Samurai Radio! ... Stay tuned!","v":1}
+   hand-20261218-120000.aired.json {"aired_at":"2026-12-18T12:00:00.000Z","completed":true,"id":"hand-20261218-120000","kind":"station_id","played_seconds":2.95,"script_id":"hand-20261218-120000","transcript":"You're listening to Samurai Radio! ... Stay tuned!","v":1}
+log:
+   waiting for written by hand to be voiced (v)
+   waiting for written by hand to be voiced (v)
+   break-in for hand-20261218-120000
+   ON AIR: station_id hand-20261218-120000
+   aired hand-20261218-120000
+   static tail, music coming back
+   music back
+   break-in for hand-20261218-120000-2
+   ON AIR: station_id hand-20261218-120000-2
+   aired hand-20261218-120000-2
+   static tail, music coming back
+   music back
+
+== hotfix-auto (auto true, break-in true)
+-- start [idle]
+   MusicVolume(80.0)
+   Music(Play { url: "https://example.invalid/3.mp3", start: 0.0 })
+-- run 0..3000 [idle hold="waiting for written by hand to be voiced (v)"]
+-- air_now b (not voiced) [idle hold="waiting for written by hand to be voiced (v)"]
+   log {"event":"air_now","id":"hand-20261218-120000-2","jingle":"script:hand-20261218-120000-2","waiting":"not voiced"}
+-- air_now b again [idle hold="waiting for written by hand to be voiced (v)"]
+   log {"event":"air_now","id":"hand-20261218-120000-2","jingle":"script:hand-20261218-120000-2","waiting":"not voiced"}
+-- run 3200..5000 [idle hold="waiting for written by hand, written by hand to be voiced (v)"]
+-- run 5100..8000 [airing hand-20261218-120000 hold="waiting for written by hand, written by hand to be voiced (v)"]
+   StaticStart
+   log {"between_tracks":false,"event":"duck","from_volume":80.0,"id":"hand-20261218-120000","level_percent":15.0,"overlap":0.8,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":42.51,"voice_in":2.0}
+   StaticVolume(0.0)
+   StaticVolume(1.25)
+   StaticVolume(4.7)
+   StaticVolume(9.92)
+   StaticVolume(16.46)
+   StaticVolume(23.88)
+   StaticVolume(31.75)
+   StaticVolume(39.61)
+   StaticVolume(47.03)
+   StaticVolume(53.57)
+   StaticVolume(58.79)
+   StaticVolume(62.25)
+   StaticVolume(63.5)
+   MusicVolume(78.39)
+   MusicVolume(74.14)
+   MusicVolume(68.14)
+   MusicVolume(61.25)
+   MusicVolume(54.37)
+   MusicVolume(48.36)
+   MusicVolume(44.12)
+   SegmentPlay { path: "<dir>/segments/hand-20261218-120000.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":false,"effect":"none","event":"on_air","id":"hand-20261218-120000","kind":"station_id","music_volume":44.12,"priority":10,"scheduled":false,"static_volume":63.5}
+   MusicVolume(42.51)
+   StaticVolume(47.03)
+   StaticVolume(16.46)
+   StaticVolume(0.0)
+-- segment Ended(Finished) @8100 [restoring hold="waiting for written by hand, written by hand to be voiced (v)"]
+   log {"completed":true,"event":"aired","file":"<dir>/aired/hand-20261218-120000.aired.json","id":"hand-20261218-120000","played_seconds":2.95,"reason":"direct"}
+   log {"between_tracks":false,"event":"unduck","music_return":1.5,"seconds":2.1,"static_out":0.6,"style":"break_out","tuning_sweep":false}
+-- run 8200..11000 [ducking hand-20261218-120000]
+   StaticVolume(47.03)
+   StaticVolume(63.5)
+   MusicVolume(42.98)
+   StaticVolume(62.69)
+   MusicVolume(44.33)
+   StaticVolume(60.41)
+   MusicVolume(46.41)
+   StaticVolume(56.89)
+   MusicVolume(49.08)
+   StaticVolume(52.36)
+   MusicVolume(52.23)
+   StaticVolume(47.03)
+   MusicVolume(55.7)
+   StaticVolume(41.15)
+   MusicVolume(59.38)
+   StaticVolume(34.92)
+   MusicVolume(63.13)
+   StaticVolume(28.58)
+   MusicVolume(66.8)
+   StaticVolume(22.35)
+   MusicVolume(70.28)
+   StaticVolume(16.46)
+   MusicVolume(73.42)
+   StaticVolume(11.14)
+   MusicVolume(76.1)
+   StaticVolume(6.6)
+   MusicVolume(78.18)
+   StaticVolume(3.09)
+   MusicVolume(79.52)
+   StaticVolume(0.81)
+   MusicVolume(80.0)
+   log {"event":"music_back","volume":80.0}
+   StaticVolume(0.0)
+   StaticStop
+   log {"event":"static","on":false}
+   StaticStart
+   log {"between_tracks":false,"event":"duck","from_volume":80.0,"id":"hand-20261218-120000","level_percent":15.0,"overlap":0.8,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":42.51,"voice_in":2.0}
+   StaticVolume(0.0)
+   StaticVolume(1.25)
+   StaticVolume(4.7)
+   StaticVolume(9.92)
+   StaticVolume(16.46)
+   StaticVolume(23.88)
+   StaticVolume(31.75)
+   StaticVolume(39.61)
+-- run 11100..14000 [airing hand-20261218-120000]
+   StaticVolume(47.03)
+   StaticVolume(53.57)
+   StaticVolume(58.79)
+   StaticVolume(62.25)
+   StaticVolume(63.5)
+   MusicVolume(78.39)
+   MusicVolume(74.14)
+   MusicVolume(68.14)
+   MusicVolume(61.25)
+   MusicVolume(54.37)
+   MusicVolume(48.36)
+   MusicVolume(44.12)
+   SegmentPlay { path: "<dir>/segments/hand-20261218-120000.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":false,"effect":"none","event":"on_air","id":"hand-20261218-120000","kind":"station_id","music_volume":44.12,"priority":10,"scheduled":true,"static_volume":63.5}
+   MusicVolume(42.51)
+   StaticVolume(47.03)
+   StaticVolume(16.46)
+   StaticVolume(0.0)
+-- segment Ended(Finished) @14100 [restoring]
+   log {"completed":true,"event":"aired","file":"<dir>/aired/hand-20261218-120000.20261218T120000000Z.aired.json","id":"hand-20261218-120000","played_seconds":2.95,"reason":"scheduled"}
+   log {"between_tracks":false,"event":"unduck","music_return":1.5,"seconds":2.1,"static_out":0.6,"style":"break_out","tuning_sweep":false}
+-- run 14200..17000 [ducking hand-20261218-120000-2]
+   StaticVolume(47.03)
+   StaticVolume(63.5)
+   MusicVolume(42.98)
+   StaticVolume(62.69)
+   MusicVolume(44.33)
+   StaticVolume(60.41)
+   MusicVolume(46.41)
+   StaticVolume(56.89)
+   MusicVolume(49.08)
+   StaticVolume(52.36)
+   MusicVolume(52.23)
+   StaticVolume(47.03)
+   MusicVolume(55.7)
+   StaticVolume(41.15)
+   MusicVolume(59.38)
+   StaticVolume(34.92)
+   MusicVolume(63.13)
+   StaticVolume(28.58)
+   MusicVolume(66.8)
+   StaticVolume(22.35)
+   MusicVolume(70.28)
+   StaticVolume(16.46)
+   MusicVolume(73.42)
+   StaticVolume(11.14)
+   MusicVolume(76.1)
+   StaticVolume(6.6)
+   MusicVolume(78.18)
+   StaticVolume(3.09)
+   MusicVolume(79.52)
+   StaticVolume(0.81)
+   MusicVolume(80.0)
+   log {"event":"music_back","volume":80.0}
+   StaticVolume(0.0)
+   StaticStop
+   log {"event":"static","on":false}
+   StaticStart
+   log {"between_tracks":false,"event":"duck","from_volume":80.0,"id":"hand-20261218-120000-2","level_percent":15.0,"overlap":0.8,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":42.51,"voice_in":2.0}
+   StaticVolume(0.0)
+   StaticVolume(1.25)
+   StaticVolume(4.7)
+   StaticVolume(9.92)
+   StaticVolume(16.46)
+   StaticVolume(23.88)
+   StaticVolume(31.75)
+   StaticVolume(39.61)
+history:
+   {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"auto","id":"hand-20261218-120000","kind":"station_id","seconds":2.95,"title":"hand-20261218-120000","type":"jingle"}
+   {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"scheduled","id":"hand-20261218-120000","kind":"station_id","seconds":2.95,"title":"written by hand","type":"jingle"}
+schedule:
+   2 script:hand-20261218-120000-2 "written by hand" At { at: 2026-12-18T12:00:00Z } "now (when voiced)"
+aired:
+   hand-20261218-120000.20261218T120000000Z.aired.json {"aired_at":"2026-12-18T12:00:00.000Z","completed":true,"id":"hand-20261218-120000","kind":"station_id","played_seconds":2.95,"script_id":"hand-20261218-120000","transcript":"You're listening to Samurai Radio! ... Stay tuned!","v":1}
+   hand-20261218-120000.aired.json {"aired_at":"2026-12-18T12:00:00.000Z","completed":true,"id":"hand-20261218-120000","kind":"station_id","played_seconds":2.95,"script_id":"hand-20261218-120000","transcript":"You're listening to Samurai Radio! ... Stay tuned!","v":1}
+log:
+   waiting for written by hand to be voiced (v)
+   waiting for written by hand to be voiced (v)
+   break-in for hand-20261218-120000
+   ON AIR: station_id hand-20261218-120000
+   aired hand-20261218-120000
+   static tail, music coming back
+   music back
+   break-in for hand-20261218-120000
+   ON AIR: station_id hand-20261218-120000
+   aired hand-20261218-120000
+   static tail, music coming back
+   music back
+   break-in for hand-20261218-120000-2
+
+== restart (auto false, break-in true)
+-- start [idle]
+   MusicVolume(80.0)
+   Music(Play { url: "https://example.invalid/3.mp3", start: 0.0 })
+-- fade_out_for_restart [idle]
+   log {"commit":"abcdef0123","event":"restart","fade_seconds":1.0}
+-- run 100..1200 [idle]
+   MusicVolume(72.0)
+   MusicVolume(64.0)
+   MusicVolume(56.0)
+   MusicVolume(48.0)
+   MusicVolume(40.0)
+   MusicVolume(32.0)
+   MusicVolume(24.0)
+   MusicVolume(16.0)
+   MusicVolume(8.0)
+   MusicVolume(0.0)
+-- back_after_update_paused [idle]
+   log {"banner":"back after abcdef0","event":"resumed_after_update","paused":true}
+-- start [idle]
+   MusicVolume(0.0)
+   Music(Play { url: "https://example.invalid/3.mp3", start: 0.0 })
+   Music(SetPaused(true))
+-- key PlayPause @1400 [idle]
+   log {"direction":"out","event":"fade","from":0.0,"seconds":0.7}
+-- music Paused(false) [idle]
+-- run 1500..2500 [idle]
+   MusicVolume(0.0)
+   Music(SetPaused(true))
+   log {"direction":"out","done":true,"event":"fade","volume":0.0}
+-- back_after_update [idle]
+   log {"banner":"back after abcdef0","event":"resumed_after_update","fade_in_seconds":1.0}
+-- run 2700..3800 [idle]
+   MusicVolume(8.0)
+   MusicVolume(16.0)
+   MusicVolume(24.0)
+   MusicVolume(32.0)
+   MusicVolume(40.0)
+   MusicVolume(48.0)
+   MusicVolume(56.0)
+   MusicVolume(64.0)
+   MusicVolume(72.0)
+   MusicVolume(80.0)
+history:
+schedule:
+aired:
+log:
+   update abcdef0 is ready: fading out, back in a moment
+   back after abcdef0 (paused, as you left it)
+   fade out
+   paused
+   back after abcdef0
+

@@ -198,8 +198,8 @@ pub(crate) fn put_on_air(
             }),
             title: "seg-roll".into(),
             entry: None,
-            between: false,
-            how: "air now".into(),
+            how: crate::station::How::AirNow,
+            asap: false,
         },
         aired_at: Utc::now(),
         played: position,
@@ -208,6 +208,7 @@ pub(crate) fn put_on_air(
         started: Instant::now() + std::time::Duration::from_secs(3600),
         skip: None,
         sound: None,
+        row: None,
     };
 }
 

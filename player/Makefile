@@ -1,7 +1,7 @@
 # Samurai Radio, track 1: the player.
 CARGO ?= cargo
 
-.PHONY: build test demo-r6 demo-r7 demo-r8 demo-roll demo-pfx demo-pfx-headless demo-p2-headless demo-p3-headless demo-p3b-headless demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
+.PHONY: build test demo-r6 demo-r7 demo-r8 demo-r9 demo-roll demo-pfx demo-pfx-headless demo-p2-headless demo-p3-headless demo-p3b-headless demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
 
 build:
 	$(CARGO) build --release
@@ -68,6 +68,31 @@ demo-r8:
 	@$(CARGO) test --locked -q --test golden_air 2>&1 | grep "test result"
 	@$(CARGO) test --locked -q --lib screen_snapshots 2>&1 | grep "test result"
 	@git diff --quiet master -- tests/golden tests/snapshots && echo "goldens and snapshots: byte-identical to master"
+
+# R9 player airing state machine (refactor, no behaviour change): the Air
+# phases carry the airing's data (How, the schedule row, merge news), End says
+# how a segment ended, Break holds the next episode between tracks; tick() and
+# finish() are small functions in src/station/airing.rs. Runs the airing trace
+# (every airing path step by step, recorded before the refactor and never
+# changed since), the station and history-file tests, the airing integration
+# tests (real mpv, silent), then the R0 net: the headless air-test golden and
+# the 80x24 / 170x60 snapshots, byte-identical. Silent, offline (~2 min).
+demo-r9:
+	@echo "== files (lines)"
+	@wc -l src/station.rs src/station/*.rs
+	@echo "== the airing trace: written before the refactor, unchanged since (commits that touched it)"
+	@git log --oneline -- tests/golden/station-trace.txt
+	@grep -c "^-- " tests/golden/station-trace.txt | sed 's/^/steps: /'
+	@grep "^== " tests/golden/station-trace.txt
+	@$(CARGO) test --locked -q --lib station::trace 2>&1 | grep "test result"
+	@echo "== station tests (air now, scheduled, after track, break-in with pause/seek/skip, merge news, restart, hotfix) + old history files"
+	@$(CARGO) test --locked -q --lib station:: 2>&1 | grep "test result"
+	@echo "== airing with real mpv (silent)"
+	@$(CARGO) test --locked -q --test airing --test break_in 2>&1 | grep "test result"
+	@echo "== R0 net: headless air-test golden + TUI snapshots (unchanged)"
+	@$(CARGO) test --locked -q --test golden_air 2>&1 | grep "test result"
+	@$(CARGO) test --locked -q --lib screen_snapshots 2>&1 | grep "test result"
+	@git diff --quiet master -- tests/golden/air-test.jsonl tests/snapshots && echo "air-test golden and snapshots: byte-identical to master"
 
 # HOTFIX: a jingle at the current position that is still being voiced
 # keeps the music; it airs once voiced (fake voice takes 10 s; silent).
