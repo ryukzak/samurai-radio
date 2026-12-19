@@ -956,127 +956,160 @@ impl Station {
             self.next_asap = now + SCAN_EVERY;
             self.asap_tick(utc, &mut out);
         }
-        if self.pause_at.is_some_and(|at| now >= at) {
-            self.pause_at = None;
-            self.paused_since = Some(Local::now());
-            self.volume_out(now, true, &mut out);
-            out.push(Out::Music(Command::SetPaused(true)));
-            self.log(&mut out, "paused", json!({"event": "fade", "direction": "out", "done": true, "volume": self.sent_volume}));
-        }
-        if let Air::Airing {
-            skip: Some(start), ..
-        } = &self.air
-        {
-            let t = now.saturating_duration_since(*start).as_secs_f64() / SKIP_FADE.as_secs_f64();
-            if t >= 1. {
-                out.push(Out::SegmentStop);
-                self.finish(air::End::Skipped, now, &mut out);
-            } else {
-                let v = (f64::from(self.app.volume) * (1. - t) * 100.).round() / 100.;
-                out.push(Out::SegmentVolume(v));
-            }
-        }
-        match &self.air {
-            Air::Ducking { until, .. } if now >= *until => {
-                let Air::Ducking { item, .. } = std::mem::replace(&mut self.air, Air::Idle) else {
-                    unreachable!()
-                };
-                let sound = item.effect.then(|| self.settings.radio.clone());
-                if self.noise_on {
-                    // The voice cuts in: the static settles under it.
-                    self.noise = self
-                        .settings
-                        .transition
-                        .under_voice(now, self.noise.at(now));
-                }
-                out.push(Out::SegmentPlay {
-                    path: item.audio.clone(),
-                    graph: jingle_graph(
-                        sound.as_ref().map(RadioSound::graph),
-                        self.settings.jingle_gain_db,
-                    ),
-                    volume: f64::from(self.app.volume),
-                });
-                let row = item
-                    .entry
-                    .and_then(|n| self.schedule.remove(n))
-                    .map(Box::new);
-                let text = format!("ON AIR: {} {}", item.kind, item.id);
-                let value = json!({
-                    "event": "on_air",
-                    "id": item.id,
-                    "kind": item.kind,
-                    "effect": if item.effect { "am_1930s" } else { "none" },
-                    "priority": item.ready.as_ref().map(|r| r.segment.priority),
-                    "music_volume": self.sent_volume,
-                    "static_volume": self.noise_on.then_some(self.sent_noise).flatten(),
-                    "scheduled": item.entry.is_some(),
-                    "between_tracks": item.between(),
-                });
-                self.air = Air::Airing {
-                    item,
-                    aired_at: utc,
-                    played: 0.,
-                    position: 0.,
-                    length: None,
-                    started: now,
-                    skip: None,
-                    sound,
-                    row,
-                };
-                self.log(&mut out, text, value);
-            }
-            Air::Restoring {
-                until,
-                between: true,
-            } if now >= *until => {
-                // The static tail is over: the next jingle or episode.
-                self.air = Air::Idle;
-                self.log(
-                    &mut out,
-                    "static tail done",
-                    json!({"event": "static_tail_done", "static_volume": self.sent_noise}),
-                );
-            }
-            Air::Restoring { until, .. } if now >= *until => {
-                self.air = Air::Idle;
-                self.next_scan = now;
-                self.volume_out(now, true, &mut out);
-                self.log(
-                    &mut out,
-                    "music back",
-                    json!({"event": "music_back", "volume": self.sent_volume}),
-                );
-            }
-            Air::Idle if self.between.is_some() => self.air_between(now, &mut out),
-            Air::Idle
-                if now >= self.next_due_check
-                    && !self.user_paused()
-                    && self.schedule.due(utc).is_some() =>
-            {
-                self.next_due_check = now + SCAN_EVERY;
-                self.air_due(now, utc, &mut out);
-            }
-            Air::Idle if now >= self.next_scan => {
-                self.next_scan = now + SCAN_EVERY;
-                if self.settings.air_mode == AirMode::Auto {
-                    self.scan(now, utc, &mut out);
-                } else {
-                    self.hold = None;
-                }
-                if self.schedule.due(utc).is_none() {
-                    self.waiting = None;
-                }
-                if self.hold.is_none() {
-                    self.hold = self.waiting.clone();
-                }
-            }
-            _ => {}
-        }
+        self.pause_when_faded(now, &mut out);
+        self.skip_fade_step(now, &mut out);
+        self.next_phase(now, utc, &mut out);
         self.volume_out(now, false, &mut out);
         self.static_out(now, false, &mut out);
         self.static_stop(now, &mut out);
         out
+    }
+
+    /// A fade to pause that is done: pause the music.
+    fn pause_when_faded(&mut self, now: Instant, out: &mut Vec<Out>) {
+        if self.pause_at.is_some_and(|at| now >= at) {
+            self.pause_at = None;
+            self.paused_since = Some(Local::now());
+            self.volume_out(now, true, out);
+            out.push(Out::Music(Command::SetPaused(true)));
+            self.log(out, "paused", json!({"event": "fade", "direction": "out", "done": true, "volume": self.sent_volume}));
+        }
+    }
+
+    /// A skip's fade-out: the jingle's volume steps down, then it stops.
+    fn skip_fade_step(&mut self, now: Instant, out: &mut Vec<Out>) {
+        let Air::Airing {
+            skip: Some(start), ..
+        } = &self.air
+        else {
+            return;
+        };
+        let t = now.saturating_duration_since(*start).as_secs_f64() / SKIP_FADE.as_secs_f64();
+        if t >= 1. {
+            out.push(Out::SegmentStop);
+            self.finish(air::End::Skipped, now, out);
+        } else {
+            let v = (f64::from(self.app.volume) * (1. - t) * 100.).round() / 100.;
+            out.push(Out::SegmentVolume(v));
+        }
+    }
+
+    /// The airing moves on when its phase is over; idle, the next one may
+    /// start.
+    fn next_phase(&mut self, now: Instant, utc: DateTime<Utc>, out: &mut Vec<Out>) {
+        match &self.air {
+            Air::Ducking { until, .. } if now >= *until => self.go_on_air(now, utc, out),
+            Air::Restoring { until, between } if now >= *until => {
+                let between = *between;
+                self.restored(between, now, out)
+            }
+            Air::Idle => self.idle(now, utc, out),
+            _ => {}
+        }
+    }
+
+    /// The duck is done: the segment starts.
+    fn go_on_air(&mut self, now: Instant, utc: DateTime<Utc>, out: &mut Vec<Out>) {
+        let Air::Ducking { item, .. } = std::mem::replace(&mut self.air, Air::Idle) else {
+            return;
+        };
+        let sound = item.effect.then(|| self.settings.radio.clone());
+        if self.noise_on {
+            // The voice cuts in: the static settles under it.
+            self.noise = self
+                .settings
+                .transition
+                .under_voice(now, self.noise.at(now));
+        }
+        out.push(Out::SegmentPlay {
+            path: item.audio.clone(),
+            graph: jingle_graph(
+                sound.as_ref().map(RadioSound::graph),
+                self.settings.jingle_gain_db,
+            ),
+            volume: f64::from(self.app.volume),
+        });
+        let row = item
+            .entry
+            .and_then(|n| self.schedule.remove(n))
+            .map(Box::new);
+        let text = format!("ON AIR: {} {}", item.kind, item.id);
+        let value = json!({
+            "event": "on_air",
+            "id": item.id,
+            "kind": item.kind,
+            "effect": if item.effect { "am_1930s" } else { "none" },
+            "priority": item.ready.as_ref().map(|r| r.segment.priority),
+            "music_volume": self.sent_volume,
+            "static_volume": self.noise_on.then_some(self.sent_noise).flatten(),
+            "scheduled": item.entry.is_some(),
+            "between_tracks": item.between(),
+        });
+        self.air = Air::Airing {
+            item,
+            aired_at: utc,
+            played: 0.,
+            position: 0.,
+            length: None,
+            started: now,
+            skip: None,
+            sound,
+            row,
+        };
+        self.log(out, text, value);
+    }
+
+    /// The music is back (or, between episodes, the static tail is over:
+    /// the next jingle or episode follows).
+    fn restored(&mut self, between: bool, now: Instant, out: &mut Vec<Out>) {
+        self.air = Air::Idle;
+        if between {
+            self.log(
+                out,
+                "static tail done",
+                json!({"event": "static_tail_done", "static_volume": self.sent_noise}),
+            );
+            return;
+        }
+        self.next_scan = now;
+        self.volume_out(now, true, out);
+        self.log(
+            out,
+            "music back",
+            json!({"event": "music_back", "volume": self.sent_volume}),
+        );
+    }
+
+    /// Nothing airs: between episodes the next jingle (or episode), else a
+    /// due row, else (each [`SCAN_EVERY`]) a ready segment in auto mode.
+    fn idle(&mut self, now: Instant, utc: DateTime<Utc>, out: &mut Vec<Out>) {
+        if self.between.is_some() {
+            self.air_between(now, out);
+        } else if now >= self.next_due_check
+            && !self.user_paused()
+            && self.schedule.due(utc).is_some()
+        {
+            self.next_due_check = now + SCAN_EVERY;
+            self.air_due(now, utc, out);
+        } else if now >= self.next_scan {
+            self.next_scan = now + SCAN_EVERY;
+            self.idle_scan(now, utc, out);
+        }
+    }
+
+    /// Auto mode reads `segments/`; the hold line says why nothing airs.
+    fn idle_scan(&mut self, now: Instant, utc: DateTime<Utc>, out: &mut Vec<Out>) {
+        if self.settings.air_mode == AirMode::Auto {
+            self.scan(now, utc, out);
+        } else {
+            self.hold = None;
+        }
+        if self.schedule.due(utc).is_none() {
+            self.waiting = None;
+        }
+        if self.hold.is_none() {
+            self.hold = self.waiting.clone();
+        }
     }
 
     /// An OnAir for a voiced jingle.
