@@ -1,101 +1,138 @@
-# Writer track: checkpoint R3 / L0 "The LLM seam"
+# Writer track: checkpoint L1 "Local model spike"
 
-Branch `track/r3` (from master `31828bf`). Only `writer/` changed. No contract change (the
-`origin` values `local` / `local-polish` this prepares are already on master).
+Branch `track/r3`, on top of R3/L0 (`87f71bc`; the R3/L0 checkpoint is in git history). Only
+`writer/` changed. The default backend is still `claude`.
 
 ## Try it
 
 ```
-cd writer && make demo-l0            # offline, silent, throwaway RADIO_HOME (~5 s after the build)
-cd writer && make demo-l0 ONLINE=1   # plus one intro by the real claude
+cd writer && make demo-l1            # offline, ~2 s after the build: local without its model falls back
+cd writer && scripts/fetch_llm.sh    # 1.75 GB into ~/.samurai-radio/models/llm/ (already done on this Mac)
+cd writer && make demo-l1 LOCAL=1    # 20 generations by the model, measurements, 5 side by side (~1.5 min)
+cargo test --release --test local_llm -- --ignored --nocapture   # lazy load, reuse, idle unload, cancel
 ```
 
 ## What was built
 
-- **One seam for the words: `trait Llm`** (`src/llm.rs`): `name`, `origin`, `timeout`,
-  `complete(system, prompt, cancel)`. Backends:
-  - `ClaudeCli`: the same `claude -p` argv and the same process-group kill as before (code left
-    alone); `$RADIO_WRITER_CLAUDE` still picks the binary.
-  - `Local`: a stub that errors "the local model is not built yet (L1)". L1 fills it in.
-  - `Fake`: canned replies for tests, records every prompt.
-  - The template is not a backend: it is what `Gen` falls back to (no backends, or all failed).
-- **One envelope parser** (`llm::parse_result`): a reported error is a `ClaudeReported`, an
-  unreadable envelope a typed `BadReply`. `polish` no longer parses the envelope itself; it maps
-  those types to the same exit codes and messages as before (4 no_claude / rate_limited /
-  claude_error, 5 malformed).
-- **`Gen::text` returns `Words { text, origin, title, fallback }`.** The two mutex side channels
-  (`Gen.fallback`, `Gen.title`, read with `take_fallback()` / `headline()`) are gone. Every
-  generator returns `(script, Byline { origin, fallback })`; `Byline == Origin` compares, so
-  old call shapes like `assert_eq!(o, Origin::Template)` still read the same.
-- **`Gen` tries its `llms` in order** (an error or an unusable reply = the next one), then the
-  template. With several backends the fallback reason lists each one's reason, joined by "; ".
-- **`Gen::default()` is offline** (template words, no backends).
-- **`[writer.llm]` in config.toml** (`src/llm/config.rs`), self-documented like
-  `[writer.calendar]`: descriptor keys `llm.backend` (choice claude | local | template),
-  `llm.fallback` (comma separated list), `llm.model`, `llm.timeout_secs` (default 90, as before),
-  `llm.max_tokens`, `llm.temperature`, `llm.idle_unload_secs`. A fresh config.toml gets the
-  commented section. The last four are only read by L1's local backend.
-- **The old `use_claude` maps to it:** with no `backend` set, `use_claude = false` still means
-  templates with the old reason "use_claude = false". A `backend` that is set wins. The key stays
-  in the descriptor, so the TUI form and `settings --schema` keep their 18 flat keys.
-- `polish` takes the same chain. Its `--json` done line now takes `origin` from the backend:
-  `claude` as before, and `local-polish` for L1.
+- **Download** `scripts/fetch_llm.sh`: `Qwen/Qwen3-1.7B-GGUF` at revision
+  `90862c4b9d2787eaed51d12237eafdfe7c5f6077`, file `Qwen3-1.7B-Q8_0.gguf`, 1,834,426,016 bytes
+  (1.75 GB), sha256 `061b54da...6590cb1a`, checked before the file is moved into place. It refuses
+  if less than 10 GB would be left free. The repo has only Q8_0; there is no official Q4_K_M.
+  Disk: 34 GB free before, 31 GB after.
+- **`Local` backend** (`src/llm/local.rs`): mistral.rs `=0.8.1` with the `metal` feature, in
+  process, behind the `local-llm` cargo feature. The feature is on by default; its deps are
+  macOS-only, so the Linux CI build and `--no-default-features` build without it, and the backend
+  then errors "built without the local-llm feature" and falls back.
+  - The output is constrained to a JSON schema (llguidance). The new `Llm::complete_as(Reply, ..)`
+    passes the shape: `Reply::Words` = `{text, title<=60}`, and `Reply::Polish` adds `notes`.
+    Polish uses it. Claude and Fake use the default, which is the old `complete`.
+  - The model loads lazily into one slot for the whole process. It is reused while it is loaded
+    and dropped after `idle_unload_secs` (a reaper thread; 0 = drop right after each reply). A
+    different model file replaces the loaded one.
+  - Timeout and cancel are polled every 100 ms. Thinking is off. Stop tokens are `<|endoftext|>`
+    and `<|im_end|>`: without them the schema ends and the model pads to max_tokens with
+    `<|endoftext|>`.
+  - `[writer.llm] model`: empty or `qwen3-1.7b` means the file in `$RADIO_HOME/models/llm/`. A
+    path to a `.gguf` is used as given. The model directory follows `$RADIO_HOME`, not `--home`.
+  - `RADIO_WRITER_LLM_STATS=1` prints load and reply stats to stderr (`=2` also prints the raw
+    reply).
+- **Build fixes** needed for mistral.rs 0.8.1:
+  - `writer/.cargo/config.toml` sets `MISTRALRS_METAL_PRECOMPILE=0`. `xcrun metal` needs full
+    Xcode, and this Mac has only the Command Line Tools. With this setting the kernels compile at
+    the first load, and the Metal cache keeps them after that.
+  - `toktrie_hf_tokenizers` is pinned to `=1.9.1`. Version 1.10+ moved to tokenizers 0.23, and
+    mistralrs-core 0.8.1 then fails to compile.
+- **Same bytes in both builds.** llguidance turns on serde_json `preserve_order`, so `json!`
+  objects keep their insertion order. That broke one R0 golden (`offline/desk-from.txt`, from
+  `compose.rs`). compose now writes scripts with sorted keys (`util::sorted_keys`), and the
+  goldens are byte-identical in both builds. Other JSON the writer prints from a `Value`
+  (`--json` lines, `settings --schema`) may now list keys in a different order. The content is
+  the same, and no test compares those bytes.
+- `make demo-l1` (`demo_l1.sh`). demo-l0 part 4 now points `model` at a missing file, so it stays
+  offline now that a model exists.
 
-## How it was tested (real output)
+## How it was tested (real output, Apple M2 Pro, 16 GB)
 
-- **R0 goldens are byte-identical**: `cargo test --test golden` (prompt argv per generator, and
-  the offline scripts) passes with no golden file touched.
-- `cargo test`: every test binary passes. That includes 9 new unit tests: `llm::config` (parse,
-  ranges, the old-switch mapping, the section parses to the defaults), `news::words_tests`
-  (offline default asks nobody, `Words` and headline from a reply, the next backend and then the
-  template, local origin) and `polish::backend_tests` (polish through the seam, the error to
-  exit-code mapping). `cargo clippy --all-targets` and `cargo fmt` are clean.
-- The fake-CLI tests (`cli_protocol`, `merge_news_polish`, `headlines`, `names`, `watch`, `llm`)
-  pass with their files unchanged. Two test files changed:
-  - `tests/llm_phrase.rs`: it relied on `Gen::default()` being online. It now gives its fake
-    CLI to the generator as the backend (`ClaudeCli::new(fake)`). The `set_var` is gone; the fake
-    script and the assertions are unchanged.
-  - `tests/config_weather.rs`: it looked for every dotted descriptor key under
-    `[writer.calendar]`. It now looks under `[writer.<table>]`.
-- `make demo-l0` (output from this branch):
-  ```
-  == 1. default config ([writer.llm] not set): words by claude, as today
-     origin: claude | fallback_reason: None | title: Samurai Radio opens the evening
-     claude calls: 1
-  == 2. [writer.llm] backend = "template": templates, nothing calls out
-  $ RADIO_WRITER_CLAUDE=/bin/false radio-writer intro --json
-     origin: template | fallback_reason: llm backend = template | ...   claude calls: 0
-  $ RADIO_WRITER_CLAUDE=<logging stub> radio-writer intro --json
-     origin: template | fallback_reason: llm backend = template | ...   claude calls: 0
-  $ RADIO_WRITER_CLAUDE=<logging stub> radio-writer polish ... --json
-     {"code":"no_claude",...,"message":"polish needs the Claude CLI: llm backend = template in $T/home/config.toml"}
-     exit 4; claude calls: 0
-  == 3. the old switch: use_claude = false        -> template, "use_claude = false", 0 calls
-  == 4. backend = "local" alone                   -> template, "the local model is not built yet (L1)"
-        backend = "local", fallback = ["claude"]  -> origin claude, 1 call
-  == 5. default config, claude fails              -> template, reason as today
-  == 6. the self-documented [writer.llm] section, and the llm.* descriptor keys
-  scripts written: 7
-  7 files checked, 0 errors
-  ```
-  On this Mac `/bin/false` does not exist (only `/usr/bin/false`). The proof still holds: a
-  call would have failed with "start /bin/false ...", as part 5 shows. Instead the reason is
-  the configured one, and the logging stub records 0 calls.
-- `settings --schema` validates against settings.v1 (`contracts/validate.py`).
-- `make ci` (root): fmt, clippy, build, test and deny pass for all 3 crates (player test 156 s,
-  writer 55 s, voice 19 s). g3 and e2e pass. So do contracts, schemas, actionlint, hygiene and
-  gitleaks. The first run flagged shellcheck SC2012 (info) on demo_l0.sh's `ls | wc`; it now
-  carries the same disable comment as demo_w1.sh, and `make ci-shell` passes.
+| Measure | Result |
+|---|---|
+| Clean release build, with local-llm | 118 s |
+| Clean release build, without | 27 s |
+| Incremental rebuild (writer only) | ~10 s |
+| Binary size | 72.3 MB with, 12.3 MB without (+60 MB) |
+| Target dir (clean) | 1.7 GB with, 0.33 GB without |
+| Load time | 1.7 s warm (11 loads: min 1.74, median 1.74, max 1.77 s); first load ever 36 s (runtime Metal kernel compile, then cached) |
+| Generate speed | **65 to 71 tok/s** (median 67.7); prompt 800 to 1200 tok/s |
+| Reply time | 1.77 s mean, 78 completion tokens mean |
+| JSON validity | **20 of 20** parse with every schema key a string. 15 of 16 scripts kept the local words; 1 time-check fell back to the template ("local left out the fixed greetings") |
+| Memory | Process peak footprint 4.97 GB (/usr/bin/time -l). Peak RSS 4.9 GB during load. RSS after a reply 0.6 to 3.6 GB, depending on how much of the mmapped file is resident |
+| Unload | 3.2 GB → 0.3 GB after the first unload. Every later cycle keeps about 1.85 GB and grows about 15 MB per cycle (6 cycles: 298, 1833, 1840, 1860, 1864, 1899 MB) |
+
+- `make demo-l1 LOCAL=1` (this branch): 20 local replies (routine x4, retro day and week, git
+  news x10 on this repo, polish x4), each next to its template. validate.py: 16 + 16 files, 0
+  errors. Samples are below.
+- `tests/local_llm.rs` (ignored, needs the model) passes. It checks:
+  - lazy load (first reply 2.2 s including the load, second 1.1 s);
+  - both shapes;
+  - unload after 3 s idle;
+  - cancel;
+  - six load/unload cycles.
+- `cargo test`: all pass, with the default features and with `--no-default-features --features
+  calendar`. `make test` passes. `cargo clippy --all-targets -D warnings` is clean in both builds.
+  `cargo fmt` is clean. Shellcheck is clean.
+- `make demo-l0`: unchanged except part 4.
+
+Samples (L = local, T = template):
+
+```
+intro     L: Good evening, ladies and gentlemen! Добрый вечер, друзья! ¡Buenas noches, amigos! This is
+             Samurai Radio. The latest news from the Samurai workshop ... stay tuned!
+          T: ... This is Samurai Radio, bringing you the latest from the workshop. ... Stay tuned!
+closing   L: Thank you for listening. The Samurai workshop is closing for the day. Good night, ladies and
+             gentlemen! This is Samurai Radio, signing off. Спокойной ночи, друзья! ¡Buenas noches, amigos!
+          T: Good night, ladies and gentlemen! That brings our broadcast day to a close here at the Samurai
+             workshop. Thank you for listening. ... This is Samurai Radio, signing off.
+retro day L: Three merges into the main line, 20 commits ... the r2 track had ci KNOWN ISSUES: writer count
+             as make ci reports it. Aleksandr committed most of the changes ... And friends. The Samurai
+             workshop is back to music.
+          T: And now, a look back at today on Samurai Radio! ... At the workbench: Aleksandr. A fine day's work!
+news      L: Flash! The writer cal track has been merged into the main line. Aleksandr committed five
+             changes: calendar reminders, CAL demo creation, ... The Samurai workshop is back to mu...
+          T: Flash! From the Samurai workshop ... The writer cal track was merged ... five commits in all. ...
+news      L: Flash! The writer track has been merged ... and demo-t3e with --brief. PHRASE: Удачи, друзья!
+          T: Flash! ... Hats off to Aleksandr! ... More news as it breaks. Now, back to the music!
+polish    draft "Reminder: team standup in ten minutes, room Kyoto."
+          L: "... room Kyoto. The station is live, and the news is in. Let's get ready for the next story."
+```
+
+Quality at 1.7B: the JSON shape is always right, and the routines are good. The weak spots are
+for L2 and R4 to fix:
+
+- An inline `PHRASE: ...` marker ends up in the spoken text. `lang::split_phrase` only strips it
+  when it starts a line, so this is a sanitizer gap for any model.
+- Long news gets cut by the length trim ("back to mu...").
+- Some retro sentences are clumsy ("And friends.").
+- Polish barely changes the draft, and once it added a made-up sentence.
+
+The candle fallback was not needed: mistral.rs builds and runs at more than 4x the 15 tok/s bar.
 
 ## Decisions needed
 
-1. **Reason wording for a template by configuration.** I used "llm backend = template". It
-   shows in the script's `words:` note and in `fallback_reason`. The old "use_claude = false"
-   stays for the old switch.
-2. **Should `use_claude` leave the TUI form?** It is still in the descriptor, because removing
-   it changes the 18-key `settings --schema` and the player's form. Once `llm.backend` has been
-   seen working, it could go (a later cleanup).
+1. **cargo-deny licenses (the CI `deny` job will fail).** It runs with `--all-features`, and
+   mistral.rs brings in licenses that `deny.toml` does not allow:
+   - MPL-2.0: symphonia*, cssparser, selectors, dtoa-short, option-ext;
+   - BSD-2-Clause: rav1e, v_frame, av1-grain, Inflector;
+   - 0BSD: interprocess, recvmsg, doctest-file;
+   - NCSA: libfuzzer-sys.
 
-Note: the `--json-progress` stage is named after the backend. It stays `claude` for claude;
-L1 adds a `local` stage. The player does not read stage names (no match in player/src), so
-nothing there changes.
+   `deny.toml` is outside `writer/`, so I did not edit it. Choose one:
+   - (a) add these four licenses to the allow list (MPL-2.0 is weak copyleft at the file level,
+     and we use those crates unmodified);
+   - (b) make cargo-deny skip the feature.
+2. **Memory.** RAM is the real limit. The peak footprint is about 5 GB for a 1.75 GB model,
+   which is high because of the load-time copies. After the first cycle, unload keeps about
+   1.85 GB. For L3 I recommend running the model in a short-lived child process
+   (`radio-writer llm-serve`, exiting when idle), so the OS gets all of its memory back. The 4B
+   model in L2 will need about 2x these numbers.
+3. **mistral.rs weight.** It brings image, audio and video stacks: +60 MB binary, +90 s clean
+   build, 1.7 GB target dir. The CI integration and release jobs (macOS) now build it. Do you want
+   `local-llm` on by default on macOS, as asked, or opt-in until L4?
