@@ -36,7 +36,7 @@ pub struct GitNewsFlags {
     air_asap: bool,
     #[arg(long)]
     out_dir: PathBuf,
-    /// Use the built-in templates instead of the Claude CLI.
+    /// Use the built-in templates instead of a model (local or Claude).
     #[arg(long)]
     offline: bool,
     #[command(flatten)]

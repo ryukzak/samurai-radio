@@ -217,19 +217,36 @@ pub fn doctor(home: &std::path::Path) -> Result<()> {
         }
     };
     let backend = s.backend();
-    let chain: Vec<&str> = std::iter::once(backend.as_str())
-        .chain(s.llm.fallback.iter().map(|b| b.as_str()))
+    let order = radio_writer::llm::order(backend, &s.llm);
+    let chain: Vec<String> = order
+        .iter()
+        .map(|&(b, implicit)| {
+            if implicit {
+                format!("{} (if signed in)", b.as_str())
+            } else {
+                b.as_str().to_string()
+            }
+        })
         .collect();
     line(
         true,
         "words by",
-        &format!("{} (then the templates)", chain.join(", ")),
+        &if chain.is_empty() {
+            "the templates".to_string()
+        } else {
+            format!("{} (then the templates)", chain.join(", "))
+        },
     );
-    let claude_used = chain.contains(&"claude");
+    let claude_used = order
+        .iter()
+        .any(|&(b, _)| b == radio_writer::llm::Backend::Claude);
+    let claude_needed = order
+        .first()
+        .is_some_and(|&(b, _)| b == radio_writer::llm::Backend::Claude);
     let bin = std::env::var("RADIO_WRITER_CLAUDE").unwrap_or_else(|_| "claude".into());
     let found = which(&bin);
     line(
-        found.is_some() || !claude_used,
+        found.is_some() || !claude_needed,
         "claude",
         &match (&found, claude_used) {
             (Some(p), _) => format!("{} (must be signed in)", p.display()),
@@ -237,6 +254,14 @@ pub fn doctor(home: &std::path::Path) -> Result<()> {
             (None, false) => format!("{bin} not found (not used)"),
         },
     );
+    if let Some(why) = order
+        .iter()
+        .any(|&(b, _)| b == radio_writer::llm::Backend::Local)
+        .then(|| radio_writer::llm::avail::local_missing(&s.llm))
+        .flatten()
+    {
+        line(true, "fallback", &format!("{why}; the next backend writes"));
+    }
     let (ok, t) = radio_writer::llm::models::doctor_line(&s.llm, backend, true);
     line(ok, "local model", &t);
     match std::fs::read_to_string(radio_writer::status::status_path(home))

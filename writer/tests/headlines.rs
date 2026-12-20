@@ -147,6 +147,7 @@ fn run(home: &Path, claude: Option<&Path>, args: &[&str]) -> Output {
             "RADIO_WRITER_CLAUDE",
             claude.unwrap_or(Path::new("/nonexistent/claude")),
         )
+        .env("RADIO_WRITER_BACKEND", "claude")
         .output()
         .unwrap();
     assert!(

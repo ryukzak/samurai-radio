@@ -1,7 +1,8 @@
 //! Samurai Radio writer.
 //!
-//! T2a (simplest path): local git history -> [`gitlog`] events -> [`news`] scripts, words by the
-//! Claude CLI ([`llm`]) or deterministic templates ([`speak`]).
+//! T2a (simplest path): local git history -> [`gitlog`] events -> [`news`] scripts, words by a
+//! language model ([`llm`]: the local model by default since L4, or the Claude CLI) or
+//! deterministic templates ([`speak`]).
 //!
 //! T2b: [`watch`] worker (seen state, rate limit, roundups), [`settings`] descriptor and
 //! live reload of `$RADIO_HOME/config.toml` (T3b: the one writer config; the old `writer.toml`

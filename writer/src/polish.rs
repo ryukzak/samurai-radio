@@ -1,11 +1,12 @@
-//! T3c: `radio-writer polish`: Claude rewrites a hand-written jingle draft in the station's house
+//! T3c: `radio-writer polish`: the words backend (L4: the local model by default, else Claude)
+//! rewrites a hand-written jingle draft in the station's house
 //! style (the 1930s mid-Atlantic announcer, [`crate::llm::HOUSE_STYLE`]), keeping every fact,
 //! name, number and link target, to fit the target length. For the player's "write a jingle"
 //! editor (P3e): it prints `{"text", "notes", "seconds"}` and writes nothing.
 //!
-//! There is no template fallback: polishing without Claude makes no sense. No Claude (missing,
-//! not signed in, failing, timed out) = [`PolishError::NoClaude`] (exit 4); a reply that is not
-//! the asked JSON = [`PolishError::Malformed`] (exit 5).
+//! There is no template fallback: polishing without a model makes no sense. No model (local
+//! missing, Claude missing or not signed in, failing, timed out) = [`PolishError::NoClaude`]
+//! (exit 4); a reply that is not the asked JSON = [`PolishError::Malformed`] (exit 5).
 
 use crate::lang::Lang;
 use crate::llm;
@@ -98,7 +99,10 @@ impl PolishError {
 impl std::fmt::Display for PolishError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PolishError::NoClaude(m) => write!(f, "polish needs the Claude CLI: {m}"),
+            PolishError::NoClaude(m) => write!(
+                f,
+                "polish needs a model (the local model or the Claude CLI): {m}"
+            ),
             PolishError::Claude(e) => write!(f, "{e}"),
             PolishError::Malformed(m) => write!(f, "claude's reply is malformed: {m}"),
         }
@@ -379,7 +383,7 @@ pub fn polish(
     r: &Request,
     cancel: Option<&AtomicBool>,
 ) -> Result<Polished, PolishError> {
-    let mut last = PolishError::NoClaude("no model configured ([writer.llm] backend)".into());
+    let mut last = PolishError::NoClaude("no model can run (see radio-writer doctor)".into());
     for m in llms {
         match polish_with(m.as_ref(), r, cancel) {
             Ok(p) => return Ok(p),

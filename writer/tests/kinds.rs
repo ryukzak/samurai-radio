@@ -29,6 +29,7 @@ fn run(home: &Path, args: &[&str]) -> Output {
         .args(args)
         .env("TZ", "UTC")
         .env("RADIO_WRITER_CLAUDE", "/nonexistent/claude")
+        .env("RADIO_WRITER_BACKEND", "claude")
         .output()
         .unwrap()
 }

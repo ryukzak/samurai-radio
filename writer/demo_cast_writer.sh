@@ -12,6 +12,8 @@
 #   ONLINE=1: one more fill by the real signed-in claude (a duet sign-off and a news slot).
 #   usage: demo_cast_writer.sh BIN [ONLINE]
 set -eu
+# L4: the local model is the default writer now; this demo shows the claude path (with stubs).
+export RADIO_WRITER_BACKEND="${RADIO_WRITER_BACKEND:-claude}"
 BIN=$1
 ONLINE=${2:-}
 H=$(mktemp -d "${TMPDIR:-/tmp}/radio-cast.XXXXXX")

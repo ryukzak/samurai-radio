@@ -9,6 +9,8 @@
 # Always a throwaway RADIO_HOME (deleted on exit): never touches ~/.samurai-radio.
 #   usage: demo_cal.sh BIN [REAL] [OFFLINE]
 set -eu
+# L4: the local model is the default writer now; this demo shows the claude path (with stubs).
+export RADIO_WRITER_BACKEND="${RADIO_WRITER_BACKEND:-claude}"
 BIN=$1
 REAL=${2:-0}
 OFFLINE=${3:-0}

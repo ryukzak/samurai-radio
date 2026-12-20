@@ -17,7 +17,7 @@ pub struct WatchFlags {
     /// Seconds between scans (default 60; the `interval_seconds` setting wins when set).
     #[arg(long)]
     interval: Option<u64>,
-    /// Use the built-in templates, never the Claude CLI.
+    /// Use the built-in templates, never a model (local or Claude).
     #[arg(long)]
     offline: bool,
     /// S2: do not fill the day's slots (by default the worker runs `plan` every minute).

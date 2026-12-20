@@ -42,6 +42,7 @@ fn in_process(cfg: LlmCfg) -> Local {
     Local {
         cfg,
         mode: Mode::InProcess,
+        guard: false,
     }
 }
 
@@ -49,6 +50,7 @@ fn in_child(cfg: LlmCfg) -> Local {
     Local {
         cfg,
         mode: Mode::Child(env!("CARGO_BIN_EXE_radio-writer").into()),
+        guard: false,
     }
 }
 

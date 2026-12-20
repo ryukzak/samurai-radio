@@ -16,7 +16,10 @@ pub struct WatchSettings {
     pub max_per_hour: u32,
     pub min_score: u32,
     pub intro_on_start: bool,
-    pub use_claude: bool,
+    /// The old words switch, only when the file has it (`None`: absent). L4: no longer in the
+    /// settings form (`llm.backend`, "Words by", is); `true` = claude, `false` = templates,
+    /// unless `[writer.llm] backend` is set ([`crate::llm::config::resolve`]).
+    pub use_claude: Option<bool>,
     pub target_seconds: f64,
     /// Languages the announcer greets and now and then adds a few words in.
     pub languages: Vec<Lang>,
@@ -51,8 +54,8 @@ pub struct WatchSettings {
 }
 
 impl WatchSettings {
-    /// Who writes the words: `[writer.llm] backend`, else templates under the old
-    /// `use_claude = false`, else claude.
+    /// Who writes the words: `[writer.llm] backend`, else the old `use_claude` when the file
+    /// has it, else `$RADIO_WRITER_BACKEND`, else the local model (L4).
     pub fn backend(&self) -> crate::llm::Backend {
         self.llm.effective(self.use_claude)
     }
@@ -79,7 +82,7 @@ impl Default for WatchSettings {
             max_per_hour: 6,
             min_score: 20,
             intro_on_start: true,
-            use_claude: true,
+            use_claude: None,
             target_seconds: 18.0,
             languages: vec![Lang::Ru, Lang::Es],
             phrase_chance: 0.25,
@@ -135,8 +138,6 @@ fn flat_descriptor() -> Value {
               "live": false, "help": "Write the opening ident once when the worker starts, unless it is already queued or aired." },
             { "key": "target_seconds", "label": "News length", "group": "Programme", "type": "number", "default": d.target_seconds,
               "min": 8, "max": 40, "step": 1, "unit": "s", "live": false, "help": "Length of one news item read aloud; a roundup adds 5 s per extra item." },
-            { "key": "use_claude", "label": "Words by Claude", "group": "Words", "type": "bool", "default": d.use_claude,
-              "live": false, "help": "Write the words with the signed-in Claude Code CLI. Off = built-in templates (no network). The old switch: [writer.llm] backend, when set, wins over it." },
             { "key": "languages", "label": "Team languages", "group": "Words", "type": "text", "default": lang::codes(&d.languages),
               "live": false, "help": "Comma separated: ru, es. The intro greets each language once; news now and then ends with a few friendly words in one of them. Empty = English only." },
             { "key": "phrase_chance", "label": "Phrase chance", "group": "Words", "type": "number", "default": d.phrase_chance,
@@ -378,7 +379,7 @@ pub fn from_table(
         s.intro_on_start = b;
     }
     if let Some(b) = t.get("use_claude").and_then(|v| v.as_bool()) {
-        s.use_claude = b;
+        s.use_claude = Some(b);
     }
     if let Some(v) = t.get("languages") {
         let (l, unknown) = lang::parse_languages(&strings(v).join(","));
@@ -573,7 +574,6 @@ mod tests {
             "max_per_hour",
             "min_score",
             "intro_on_start",
-            "use_claude",
             "target_seconds",
             "languages",
             "phrase_chance",

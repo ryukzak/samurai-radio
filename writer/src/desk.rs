@@ -65,7 +65,8 @@ pub fn kinds(s: &WatchSettings) -> Value {
         ],
         "languages": s.languages.iter().map(|l| json!({"code": l.code(), "name": l.name()})).collect::<Vec<_>>(),
         "settings": {
-            "use_claude": s.use_claude,
+            "use_claude": s.backend() == crate::llm::Backend::Claude,
+            "words_by": s.backend().as_str(),
             "target_seconds": s.target_seconds,
             "since_days": s.since_days,
             "min_score": s.min_score,

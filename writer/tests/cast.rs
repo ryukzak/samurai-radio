@@ -108,6 +108,7 @@ fn rw(h: &Path, args: &[&str]) -> Command {
         .env("TZ", TZ)
         .env("RADIO_WRITER_FAKE_CALENDAR", h.join("cal.json"))
         .env("RADIO_WRITER_CLAUDE", NO_BIN)
+        .env("RADIO_WRITER_BACKEND", "claude")
         .env("RADIO_WRITER_GH", NO_BIN);
     c
 }
@@ -437,7 +438,8 @@ fn sign_on_with(name: &str, replies: &[&str]) -> (PathBuf, Value, String) {
             "2027-01-11T07:55:00Z",
         ],
     )
-    .env("RADIO_WRITER_CLAUDE", &claude));
+    .env("RADIO_WRITER_CLAUDE", &claude)
+    .env("RADIO_WRITER_BACKEND", "claude"));
     let sc = script_of(&h, &slot(&day(&h), SIGN_ON));
     let log = std::fs::read_to_string(h.join("bin/log")).unwrap_or_default();
     (h, sc, log)
@@ -494,7 +496,9 @@ fn claude_words_keep_the_handoff_and_persona() {
     let claude = stub_claude(&h, &[reply]);
     let now = at(25);
     air(&h, &now);
-    ok(rw(&h, &["plan", "--no-refresh", "--now", &now]).env("RADIO_WRITER_CLAUDE", &claude));
+    ok(rw(&h, &["plan", "--no-refresh", "--now", &now])
+        .env("RADIO_WRITER_CLAUDE", &claude)
+        .env("RADIO_WRITER_BACKEND", "claude"));
     let d = day(&h);
     let s = slot(&d, N0945);
     assert_eq!(s["handoff_to"], T1000);

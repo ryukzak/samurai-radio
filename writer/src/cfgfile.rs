@@ -587,6 +587,10 @@ fn toml_of(v: &Json) -> String {
     }
 }
 
+/// The comment over a kept `use_claude` (L4).
+pub const LEGACY_USE_CLAUDE: &str = "# The old words switch: true = the Claude CLI, false = the built-in templates. Absent =\n\
+# the local model. [writer.llm] backend (\"Words by\"), when set, wins over it.\n";
+
 /// The `[writer]` table with every setting: `live` values as live lines, the rest as
 /// commented-out defaults, each under its comment; then the repos and the sources.
 pub fn render_writer(live: &toml::Table, repos: &[RepoEntry], sources: Option<&Config>) -> String {
@@ -603,6 +607,11 @@ pub fn render_writer(live: &toml::Table, repos: &[RepoEntry], sources: Option<&C
             Some(v) => s.push_str(&format!("{k} = {v}\n")),
             None => s.push_str(&format!("# {k} = {}\n", toml_of(&d["default"]))),
         }
+    }
+    // L4: the old words switch is no longer a form setting, but a file that has it keeps it.
+    if let Some(v) = live.get("use_claude") {
+        s.push_str(LEGACY_USE_CLAUDE);
+        s.push_str(&format!("use_claude = {v}\n"));
     }
     s.push('\n');
     s.push_str(REPOS_COMMENT);
@@ -698,6 +707,14 @@ fn migrated_writer_section(home: &Path) -> (String, Vec<PathBuf>) {
                     _ => vec![],
                 };
                 paths_old.retain(|p| !p.is_empty());
+                continue;
+            }
+            // L4: an old `use_claude = false` stays templates; `true` was the old default
+            // (dropped: the words now come from the local model).
+            if k == "use_claude" {
+                if v.as_bool() == Some(false) {
+                    live.insert(k.clone(), v.clone());
+                }
                 continue;
             }
             let Some(def) = defaults.get(k) else { continue };
@@ -1109,7 +1126,8 @@ mod tests {
             key_comment(by("retro_weekly_day"))
                 .contains("(mon, tue, wed, thu, fri, sat, sun, default \"fri\")")
         );
-        assert!(key_comment(by("use_claude")).ends_with("(default true)."));
+        assert!(key_comment(by("llm.backend")).contains("default \"local\""));
+        assert!(!s.iter().any(|x| x["key"] == "use_claude"));
     }
 
     #[test]

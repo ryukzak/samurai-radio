@@ -14,6 +14,8 @@
 # Never touches ~/.samurai-radio or the repo.
 #   usage: demo_w3.sh BIN [ONLINE]
 set -eu
+# L4: the local model is the default writer now; this demo shows the claude path (with stubs).
+export RADIO_WRITER_BACKEND="${RADIO_WRITER_BACKEND:-claude}"
 BIN=$1
 ONLINE=${2:-0}
 HERE=$(cd "$(dirname "$0")" && pwd)

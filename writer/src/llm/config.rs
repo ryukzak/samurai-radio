@@ -3,7 +3,11 @@
 //! and the TUI its form). Absent keys = defaults; a wrong type or range = a bad file (the last
 //! good settings stay); unknown keys = warnings.
 //!
-//! The old `[writer] use_claude = false` still means templates, unless `backend` is set here.
+//! L4: with no `backend` set the words come from the local model. The old `[writer] use_claude`
+//! switch, when written in the file, still picks: `true` = claude, `false` = templates; a
+//! `backend` set here wins over it. Resolution order: `[writer.llm] backend`, then
+//! `[writer] use_claude`, then `$RADIO_WRITER_BACKEND` (a default for scripts and tests), then
+//! `local`.
 
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -42,10 +46,11 @@ impl Backend {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LlmCfg {
-    /// `None`: not set (claude, or templates under the old `use_claude = false`).
+    /// `None`: not set (see [`resolve`]: the old `use_claude`, else local).
     pub backend: Option<Backend>,
     /// Tried in order after the backend fails (an error, a timeout, an unusable reply); the
-    /// template comes last anyway.
+    /// template comes last anyway, and a `template` in the list ends it there. Empty: the local
+    /// model falls back to a signed-in Claude CLI, claude straight to the templates.
     pub fallback: Vec<Backend>,
     /// The local model (empty: the recommended one). Not used by claude.
     pub model: String,
@@ -82,25 +87,60 @@ impl LlmCfg {
         Duration::from_secs(self.timeout_secs)
     }
 
-    /// The backend in effect: `backend` when set, else templates under the old
-    /// `use_claude = false`, else claude.
-    pub fn effective(&self, use_claude: bool) -> Backend {
-        match self.backend {
-            Some(b) => b,
-            None if !use_claude => Backend::Template,
-            None => Backend::Claude,
-        }
+    /// The backend in effect ([`resolve`]): `backend` when set, else the old `use_claude` when
+    /// written in the file, else `$RADIO_WRITER_BACKEND`, else local.
+    pub fn effective(&self, use_claude: Option<bool>) -> Backend {
+        resolve(self.backend, use_claude, env_default())
     }
 
     /// Why the words are templates by configuration (`None`: a model writes them). The old
     /// switch keeps its old reason.
-    pub fn template_reason(&self, use_claude: bool) -> Option<String> {
-        match (self.effective(use_claude), self.backend) {
-            (Backend::Template, None) => Some("use_claude = false".into()),
-            (Backend::Template, Some(_)) => Some("llm backend = template".into()),
-            _ => None,
-        }
+    pub fn template_reason(&self, use_claude: Option<bool>) -> Option<String> {
+        template_reason(self.backend, use_claude, env_default())
     }
+}
+
+/// The env var that names the backend when the config names none (scripts, demos, tests).
+pub const ENV_BACKEND: &str = "RADIO_WRITER_BACKEND";
+
+/// `$RADIO_WRITER_BACKEND`, when it names a backend.
+pub fn env_default() -> Option<Backend> {
+    std::env::var(ENV_BACKEND)
+        .ok()
+        .and_then(|v| Backend::parse(&v))
+}
+
+/// L4: who writes the words. `[writer.llm] backend` when set; else the old `[writer] use_claude`
+/// when the file has it (`true` = claude, `false` = templates); else `env` (the
+/// `$RADIO_WRITER_BACKEND` default); else the local model.
+pub fn resolve(
+    backend: Option<Backend>,
+    use_claude: Option<bool>,
+    env: Option<Backend>,
+) -> Backend {
+    match (backend, use_claude, env) {
+        (Some(b), _, _) => b,
+        (None, Some(true), _) => Backend::Claude,
+        (None, Some(false), _) => Backend::Template,
+        (None, None, Some(e)) => e,
+        (None, None, None) => Backend::Local,
+    }
+}
+
+/// Why [`resolve`] picked the templates (`None`: a model writes the words).
+pub fn template_reason(
+    backend: Option<Backend>,
+    use_claude: Option<bool>,
+    env: Option<Backend>,
+) -> Option<String> {
+    if resolve(backend, use_claude, env) != Backend::Template {
+        return None;
+    }
+    Some(match (backend, use_claude) {
+        (Some(_), _) => "llm backend = template".into(),
+        (None, Some(false)) => "use_claude = false".into(),
+        _ => format!("{ENV_BACKEND} = template"),
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -215,10 +255,10 @@ pub fn descriptor_entries() -> Vec<Value> {
     let d = LlmCfg::default();
     let g = "Words";
     vec![
-        json!({ "key": "llm.backend", "label": "Words by", "group": g, "type": "choice", "default": "claude",
-            "choices": BACKENDS, "live": false, "help": "Who writes the words: claude = the signed-in Claude Code CLI; local = a model on this Mac (get it: radio-writer models download); template = the built-in templates (no model, no network). Set here, it wins over the old use_claude switch." }),
+        json!({ "key": "llm.backend", "label": "Words by", "group": g, "type": "choice", "default": "local",
+            "choices": BACKENDS, "live": false, "help": "Who writes the words: local = a model on this Mac (the default; get it, 2.33 GiB: radio-writer models download qwen3-4b; missing, the words fall back to a signed-in Claude CLI, else the templates); claude = the signed-in Claude Code CLI; template = the built-in templates (no model, no network). Set here, it wins over the old [writer] use_claude switch." }),
         json!({ "key": "llm.fallback", "label": "Then try", "group": g, "type": "text", "default": "",
-            "live": false, "help": "Comma separated backends tried in order when the first one fails (an error, a timeout, an unusable reply), e.g. claude. The templates come last anyway. Empty = straight to the templates." }),
+            "live": false, "help": "Comma separated backends tried in order when the first one fails (an error, a timeout, an unusable reply), e.g. claude. The templates come last anyway; template in the list stops there. Empty = the local model falls back to a signed-in Claude CLI, Claude straight to the templates." }),
         json!({ "key": "llm.model", "label": "Local model", "group": g, "type": "text", "default": d.model,
             "live": false, "help": "The local backend's model: a name in $RADIO_HOME/models/llm/ (qwen3-4b, the recommended one; qwen3-1.7b needs less memory), or a path to a .gguf. Empty = the recommended one. Claude ignores it." }),
         json!({ "key": "llm.timeout_secs", "label": "Reply timeout", "group": g, "type": "number", "default": d.timeout_secs,
@@ -252,8 +292,8 @@ fn toml_default(key: &str, d: &Value) -> String {
     }
 }
 
-pub const SECTION_COMMENT: &str = "# Who writes the words: the Claude CLI, a local model, or the built-in templates, with\n\
-# fallbacks tried in order.\n";
+pub const SECTION_COMMENT: &str = "# Who writes the words: a local model (the default), the Claude CLI, or the built-in\n\
+# templates, with fallbacks tried in order.\n";
 
 /// The self-documented `[writer.llm]` table: every key commented out at its default.
 pub fn section_text() -> String {
@@ -309,29 +349,47 @@ mod tests {
         assert!(parse("temperature = 5").0.is_err());
     }
 
+    /// L4: the resolution table. Unset = local; backend wins; the old switch, when written,
+    /// still picks (true = claude, false = templates); the env default comes after both.
     #[test]
-    fn the_old_switch_maps_to_the_backend() {
-        let d = LlmCfg::default();
-        assert_eq!(d.effective(true), Backend::Claude);
-        assert_eq!(d.effective(false), Backend::Template);
-        assert_eq!(d.template_reason(false).unwrap(), "use_claude = false");
-        assert_eq!(d.template_reason(true), None);
-        let set = |b| LlmCfg {
-            backend: Some(b),
-            ..Default::default()
-        };
-        // Set in [writer.llm], the backend wins over the old switch.
-        assert_eq!(set(Backend::Claude).effective(false), Backend::Claude);
+    fn resolution_table() {
+        use Backend::*;
+        let r = resolve;
+        assert_eq!(r(None, None, None), Local, "unset -> local");
+        assert_eq!(r(Some(Claude), None, None), Claude);
+        assert_eq!(r(Some(Template), None, None), Template);
+        assert_eq!(r(Some(Local), None, None), Local);
+        assert_eq!(r(None, Some(true), None), Claude, "use_claude = true");
+        assert_eq!(r(None, Some(false), None), Template, "use_claude = false");
+        // [writer.llm] backend wins over the old switch.
+        assert_eq!(r(Some(Claude), Some(false), None), Claude);
+        assert_eq!(r(Some(Local), Some(true), None), Local);
+        assert_eq!(r(Some(Template), Some(true), None), Template);
+        // $RADIO_WRITER_BACKEND only when the file names none.
+        assert_eq!(r(None, None, Some(Claude)), Claude);
+        assert_eq!(r(None, Some(false), Some(Claude)), Template);
+        assert_eq!(r(Some(Local), None, Some(Claude)), Local);
+        // The reasons.
+        assert_eq!(template_reason(None, None, None), None);
         assert_eq!(
-            set(Backend::Template).template_reason(true).unwrap(),
+            template_reason(None, Some(false), None).unwrap(),
+            "use_claude = false"
+        );
+        assert_eq!(template_reason(None, Some(true), None), None);
+        assert_eq!(
+            template_reason(Some(Template), Some(true), None).unwrap(),
             "llm backend = template"
+        );
+        assert_eq!(
+            template_reason(None, None, Some(Template)).unwrap(),
+            "RADIO_WRITER_BACKEND = template"
         );
     }
 
     #[test]
     fn section_is_documented_and_parses_to_defaults() {
         let s = section_text();
-        assert!(s.contains("# backend = \"claude\""), "{s}");
+        assert!(s.contains("# backend = \"local\""), "{s}");
         assert!(s.contains("# fallback = []"), "{s}");
         assert!(s.contains("# Words by: "));
         let t: toml::Table = s.parse().unwrap();

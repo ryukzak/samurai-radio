@@ -15,6 +15,8 @@
 # RADIO_HOME; never touches ~/.samurai-radio. ONLINE=1: one more intro by the real claude.
 #   usage: demo_l0.sh BIN [ONLINE]
 set -eu
+# L4: the local model is the default writer now; this demo shows the claude path (with stubs).
+export RADIO_WRITER_BACKEND="${RADIO_WRITER_BACKEND:-claude}"
 BIN=$1
 ONLINE=${2:-0}
 T=$(mktemp -d "${TMPDIR:-/tmp}/radio-l0.XXXXXX")

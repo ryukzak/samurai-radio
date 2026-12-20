@@ -591,12 +591,17 @@ impl Worker {
         }
     }
 
-    fn words(&self) -> &'static str {
-        if self.words_by_model() {
-            self.cfg.backend().as_str()
-        } else {
-            "templates"
+    /// Who writes, as the start line says it: the chain this Mac can run (L4: a missing local
+    /// model is left out, and its one fallback line is printed here, at the start).
+    fn words(&self) -> String {
+        if !self.words_by_model() {
+            return "templates".into();
         }
+        let c = self.cfg.llms();
+        if c.is_empty() {
+            return "templates".into();
+        }
+        c.iter().map(|m| m.name()).collect::<Vec<_>>().join(", ")
     }
 
     /// Whether a model is asked for the words (not --offline, not templates by configuration).
