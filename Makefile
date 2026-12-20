@@ -1,16 +1,19 @@
-.PHONY: validate ci install uninstall build-release demo-install radio station demo-g3 demo-e2e demo-r0
+.PHONY: validate ci install uninstall build-release demo-install radio station demo-g3 demo-e2e demo-r0 demo-tunein
 validate:
 	python3 contracts/validate.py
 
 # Each track adds its own demo-<step> targets in <track>/Makefile.
-radio:  ## THE station: one TUI; starts background workers, stops them on quit (VOICE=B|D)
+radio:  ## THE station: one TUI; starts background workers, stops them on quit (VOICE=B|D; TUNE_IN=0: no tune-in sound during the build)
 	@integration/radio.sh
 
-station:  ## the live station: make radio that stays on air; a merge to master rebuilds and restarts the player (G3)
+station:  ## the live station: make radio that stays on air; a merge to master rebuilds and restarts the player (G3; TUNE_IN=0: no tune-in sound during the build at start)
 	@integration/station.sh
 
 demo-g3:  ## G3 demo: the station supervisor against a throwaway repo and fake binaries (silent, ~15 s)
 	@SILENT=1 integration/tests/g3_test.sh
+
+demo-tunein:  ## the tune-in sound that covers the build at start: plays it (~36 s: ramp, hold, 2 s fade), writes ~/.samurai-radio/tune-in-demo/tune-in-preview.wav (SILENT=1)
+	@integration/tune/demo.sh
 
 demo-e2e:  ## E2E: a merge into master becomes news on the air (real station.sh, player, writer; stub voice, REAL=1 real voice; silent, ~1 min)
 	@SILENT=1 integration/tests/e2e_merge_news.sh

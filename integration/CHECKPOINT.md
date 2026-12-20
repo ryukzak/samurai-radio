@@ -1,124 +1,107 @@
-# Integration checkpoint: G3, live station (restart on merge)
+# Integration checkpoint: TUNE-IN, a radio tuning in while the station builds at start
 
-Branch `track/station`. Ask (user): "G3 ... after restart, start as soon as possible (after writer/voice work
-complete) news about what we merged before the last rerun." This milestone is the integration part: the
-supervisor. The player part (obey `control/restart.json`, air `air_asap`) and the writer part
-(`git-news --since-commit --air-asap`) are their tracks' milestones and land later.
+Branch `track/station-tunein`. Ask (user): "Should music start right away ...? -- fill it with tune sound with
+growing volume." `make station` (and `make radio`) build the three crates before the player starts: ~80 s of
+silence after a merge. Now an old AM radio tunes in during that wait and hands over to the music.
 
 ## What was built
 
-- `make station` (`integration/station.sh`): `make radio` in a loop that stays on air.
-  - Player TUI in a loop: exit 75 = restart with the new binaries, any other code = stop the station.
-  - Watcher (every 10 s): `git rev-parse master` in the main checkout. Moved: background build
-    (`nice -n 10 cargo build --release --locked`, three crates, log `logs/station-build.log`), music keeps
-    playing. Fails: no restart, `status/station.status.json` state `error` with the first `error` line.
-    Succeeds: `control/restart.json` (tmp + rename, `{"v":1,"reason":"merge","commit","requested_at"}`).
-  - Not obeyed in 10 s (today's player): SIGTERM + relaunch (the player resumes from its state).
-    `RESTART_MODE=kill` skips the request file.
-  - Merge news on every start where master moved since `state/station.json.last_commit`:
-    `radio-writer git-news --repo <root> --since-commit <last_commit> --air-asap --out-dir $RADIO_HOME/scripts`
-    in the background; `radio-voice watch` (started by the supervisor) voices it. Writer without
-    `--since-commit` (today's master): `git-news --since <N>h` and a log line "air_asap not available yet".
-    First start: records the commit, no news.
-  - Exit (player quits, Ctrl-C, SIGTERM): kills the watcher, a running build, the voice worker and merge news
-    by process tree; `stty sane` on a terminal; status `stopped`. A new voice binary also restarts the voice
-    worker on a player restart.
-- `integration/lib_env.sh`: the env `radio.sh` had inline (RADIO_HOME + spool dirs, binaries, PATH, voice
-  models fallback, crate builds), now shared by `radio.sh` and `station.sh`.
-- `make demo-g3` (`integration/tests/g3_test.sh`), docs in `integration/README.md` and `README.md`.
+- `integration/tune/tune-in.ogg` (Ogg Opus, mono, 50 s, 229 KB), made by `integration/tune/make-tune-in.sh`
+  (dev tool: ffmpeg lavfi in sh, fixed seeds; two runs give the same bytes). ORIGINAL and fully synthesized:
+  - 0-26 s: the dial swings (damped) past four other stations and ours: band-limited pink static (250-3000 Hz),
+    soft filtered crackle, heterodyne whistles whose pitch is the distance to a station (800 Hz per "kHz";
+    silent beyond 2.2 kHz, so high whistles are never loud; all under a 1.8 kHz low-pass), three hand-jiggle
+    warbles (5.3 Hz) at 8, 15 and 21 s;
+  - 22-30 s: locks on: the whistle beats down to zero, the wide hiss gives way to a narrow band around 850 Hz,
+    a faint steady carrier hum (110 + 220 Hz) comes in;
+  - 30-50 s: the steady tail. Every part is stationary or 10/20 s periodic there, and its last 0.5 s
+    cross-fades into the 0.5 s before 30 s, so mpv loops it (`--ab-loop-a=30 --ab-loop-b=50`) with no seam;
+  - the volume ramp is baked in: -40 dB at 0 s to full at ~24 s (eased), then held; any wait length works:
+    the ramp plays once, only the tail loops.
+- `integration/lib_tune.sh` (shared by station.sh and radio.sh): `tune_start` plays it in the background
+  (mpv, `--no-config`, IPC socket in `$RADIO_HOME/state/`, `--ao=null` with SILENT=1, at the listener's
+  volume from `state/player.json`, else 70); a watcher hands over when the player is up: the pid in
+  `state/player.lock` (station.sh: also the pid it started, for a headless player) is a live `radio-player`
+  with an mpv child. Then 1 s grace (the stream starts under the tune), a 2 s volume ramp to 0 through the
+  IPC socket (`nc -U`), quit. `tune_stop` in every exit trap. The watcher also stops the tune if the station's
+  shell is gone (kill -9), so no mpv is orphaned. Log: `$RADIO_HOME/logs/tune-in.log`.
+- `station.sh`: the tune during the build at start only (not with NO_BUILD=1, not on merge rebuilds, which
+  already play under the music). Its pid also goes into the station lock dir (`tune.pid`), so a start after
+  a kill -9 stops a leftover. Status while building: "station: building (tuning in)".
+- `radio.sh`: the same during its build; its traps now come before the build (Ctrl-C during the build stops
+  the tune) and INT/TERM exit 130/143.
+- Knobs: `TUNE_IN=0` (off), `TUNE_VOLUME`, `TUNE_GRACE`, `TUNE_READY_MAX`, `TUNE_MAX`; documented in
+  `integration/README.md` ("Tune-in at start") and the `make radio` / `make station` help lines.
+- `make demo-tunein` (`integration/tune/demo.sh`): writes `~/.samurai-radio/tune-in-demo/tune-in-preview.wav`
+  (35 s: ramp, hold, 2 s fade-out), prints the loudness, then plays the tune for real through `lib_tune.sh`
+  with a stand-in player that comes up at 33 s, and checks the handover and that no mpv is left. SILENT=1
+  plays it with --ao=null.
+- Tests: `integration/tests/tunein_test.sh`, run by `ci/run.sh integration` (check `tunein`). `g3_test.sh`
+  runs with TUNE_IN=0 (it tests the supervisor); `e2e_merge_news.sh` now runs the station with SILENT=1 and
+  checks the tune handed over to the real (headless) player.
 
-## How it was tested
+## How it was tested (real output)
 
-`make demo-g3`: a throwaway git repo as the root, fake player/writer/voice (shell scripts that log their
-arguments; the player exits 75 on `control/restart.json`), a stub `cargo` on PATH, `pgrep -f <unique tag>`
-for leftovers. Real output (silent, about 15 s):
-
-```
-# G3 live station test (repo /var/folders/c1/fvqkbyfn3v74cpwwgpk3_9nr0000gp/T//g3tag.pscn26/root, RADIO_HOME /var/folders/c1/fvqkbyfn3v74cpwwgpk3_9nr0000gp/T//g3tag.pscn26/home)
-ok 1 - first start: built 3 crates, player and radio-voice watch running, state last_commit=f9b149b62
-ok 2 - first start: no merge news, no writer watch
-ok 3 - master moved: built (nice, --locked), control/restart.json {reason merge, commit c1e975029}, player exited 75
-ok 4 - relaunched; merge news: git-news --since-commit f9b149b62 --air-asap
-ok 5 - state last_commit=c1e975029; voice worker restarted on the new voice binary
-ok 6 - build of 28336693b failed: no restart; status: station: build of 28336693b failed: error[E0425]: cannot find value `x` in this scope (old...
-ok 7 - status/station.status.json validates (status v1)
-ok 8 - player ignored control/restart.json for 2 s: SIGTERM fallback, relaunched on 168205128
-ok 9 - merge news covers the failed and the fixed merge: --since-commit c1e975029
-ok 10 - player quit (exit 0): station stopped, no leftover processes (pgrep -f g3tag.pscn26), status stopped
-ok 11 - merged while off (dfcc8482b): old writer -> git-news --since 1h, logged 'air_asap not available yet'
-ok 12 - RESTART_MODE=kill: SIGTERM at once, relaunched on 03543172c
-ok 13 - second run stopped, no leftover processes
-PASS: 13 checks
-```
-
-Supervisor log from that run (`$RADIO_HOME/logs/station.log`, paths shortened to `$T`):
+`SILENT=1 make demo-tunein`:
 
 ```
-2026-12-18T13:56:57Z station starting: root $T/root, master at f9b149b62, restart mode file
-2026-12-18T13:56:57Z voice worker: radio-voice watch (pid 27749)
-2026-12-18T13:56:57Z first start: recording master at f9b149b62, no merge news
-2026-12-18T13:56:59Z master moved to c1e975029: building (the music keeps playing)
-2026-12-18T13:56:59Z built c1e975029; restarting the player
-2026-12-18T13:56:59Z restart requested (control/restart.json, commit c1e975029)
-2026-12-18T13:56:59Z player exited 75: restarting with the new build
-2026-12-18T13:56:59Z voice worker: radio-voice watch (pid 28090)
-2026-12-18T13:56:59Z merge news: master moved f9b149b62 -> c1e975029; writer git-news --since-commit
-2026-12-18T13:57:03Z master moved to 28336693b: building (the music keeps playing)
-2026-12-18T13:57:03Z build of 28336693b failed: error[E0425]: cannot find value `x` in this scope (old build keeps playing; log: $T/home/logs/station-build.log)
-2026-12-18T13:57:07Z master moved to 168205128: building (the music keeps playing)
-2026-12-18T13:57:08Z built 168205128; restarting the player
-2026-12-18T13:57:08Z restart requested (control/restart.json, commit 168205128)
-2026-12-18T13:57:10Z the player did not take control/restart.json in 2s: fallback, SIGTERM and relaunch
-2026-12-18T13:57:10Z restart: SIGTERM player 28122
-2026-12-18T13:57:10Z player exited 75: restarting with the new build
-2026-12-18T13:57:10Z voice worker: radio-voice watch (pid 30342)
-2026-12-18T13:57:10Z merge news: master moved c1e975029 -> 168205128; writer git-news --since-commit
-2026-12-18T13:57:10Z player exited 0: stopping the station
-2026-12-18T13:57:10Z station stopped
-2026-12-18T13:57:10Z station starting: root $T/root, master at dfcc8482b, restart mode kill
-2026-12-18T13:57:10Z voice worker: radio-voice watch (pid 30519)
-2026-12-18T13:57:10Z merge news: the writer has no --since-commit yet: git-news --since 1h (air_asap not available yet: the news waits on the timeline like any script)
-2026-12-18T13:57:11Z master moved to 03543172c: building (the music keeps playing)
-2026-12-18T13:57:11Z built 03543172c; restarting the player
-2026-12-18T13:57:11Z restart: SIGTERM player 30555
-2026-12-18T13:57:11Z player exited 75: restarting with the new build
-2026-12-18T13:57:12Z voice worker: radio-voice watch (pid 30769)
-2026-12-18T13:57:12Z merge news: the writer has no --since-commit yet: git-news --since 1h (air_asap not available yet: the news waits on the timeline like any script)
-2026-12-18T13:57:12Z player exited 0: stopping the station
-2026-12-18T13:57:12Z station stopped
+== preview: /Users/.../.samurai-radio/tune-in-demo/tune-in-preview.wav (35.00 s)
+== loudness (ebur128):
+   held part (30-50 s, the loop):  -18.1 LUFS, true peak -6.0 dBFS
+   dial sweep (12-26 s):          -19.8 LUFS, true peak -6.4 dBFS
+   first 8 s (starts near silent): -52.0 LUFS, true peak -36.0 dBFS
+   station music: about -11 LUFS (MFP episode 80, measured), jingles -16 LUFS
+== playing the tune-in (SILENT=1: --ao=null) at volume 40; the player comes up at 33 s
+   player up at 33 s; the tune faded out and stopped 3 s later
+   log: ... tune-in: the player is up (pid 83008, its mpv runs) after 34 s: fading out
+   log: ... tune-in: stopped (pid 81008)
+PASS: tune-in played, handed over in ~2 s, no mpv left.
 ```
 
-Also: the real headless player under the supervisor (`STATION_ROOT` = main checkout, `NO_BUILD=1`, temp
-RADIO_HOME, `--headless --seconds 4 --url tone.wav`): first start recorded master, no news; the player's exit
-code (1 here: the headless position check on a local tone) stopped the station; status `stopped` validates
-with `contracts/validate.py`; no leftover processes.
+Short-term loudness per second (LUFS): 3 s -56, 8 s -49, 12 s -41, 16 s -33, 19 s -22, 22 s -18.5, then
+-17.6 to -19.3 held (30-50 s). Music: MFP episode 80, 60 s from 25:00, measured -11.0 LUFS, true peak
+-0.5 dBFS; jingle library -16 LUFS.
 
-`shellcheck` is clean on every file this milestone touched. On this branch `git ls-files '*.sh' | xargs
-shellcheck` still reports `writer/demo_t3.sh:38` SC2013, inherited from the branch point; master already
-fixed it (5eadc03), so the check exits 0 once this branch is merged.
+Loop seam (mpv `--ab-loop`, captured with `--ao=pcm`, 18 s across one 50 -> 30 s jump): no dropout (no 5 ms
+window under 30 % of the median RMS); largest sample step within 10 ms of the seam 0.023 vs 0.124 for the
+crackle elsewhere (before the cross-fade it was 0.123, the size of a crackle tick).
 
-## How to try
+`integration/tests/tunein_test.sh` (station.sh, a fake build blocked until the test releases it, the real mpv
+silent):
 
 ```
-cd ~/src/samurai-radio && make station
+ok 1 - build at start: the tune plays (real mpv, --ao=null, ...), no player yet
+ok 2 - player up (its lock + mpv child): the tune faded out and stopped 3 s later (grace 1 s + 2 s fade)
+ok 3 - quit: station exit 0, no mpv and no other process left
+ok 4 - failed build, previous build on air: the tune handed over in 3 s
+ok 5 - quit after a failed build: nothing left
+ok 6 - failed build, no previous build: exit 1, the tune stopped, no mpv left
+ok 7 - SIGINT during the build: exit 130, no mpv left
+ok 8 - player crashed (exit 3) before the handover: station exit 3, no mpv left
+ok 9 - station killed hard (kill -9): the tune stopped by itself, no mpv left
+ok 10 - TUNE_IN=0: no tune during the build
+PASS: 10 checks
 ```
 
-Then merge anything to master (in the main checkout). Within 10 s `~/.samurai-radio/logs/station.log` says
-"building"; the music keeps playing; when the build is done the player restarts (today: SIGTERM after 10 s,
-because the player does not handle `control/restart.json` yet), and the merge news is written to
-`scripts/`. Watch `~/.samurai-radio/status/station.status.json`. `make demo-g3` runs the test.
+(no leftovers = `pgrep -f` on the test's temp tag and on the tune's socket path find nothing.)
+
+e2e (real station.sh + real headless player): `+40s tune-in  the player is up (pid 52303, its mpv runs) after
+1 s: fading out; stopped`. `ci/run.sh integration`: g3 PASS, tunein PASS, e2e PASS. Generator run twice: same
+md5. shellcheck clean. Not tested by a script: radio.sh (it builds this checkout itself; same lib_tune.sh
+calls as station.sh).
 
 ## Decisions needed
 
-1. Contract: `status.v1` `track` enum has no `station`. The supervisor writes `status/station.status.json`
-   with `"track": "player"` and a message starting `station: ` so it validates. Proposal: add `station` to the
-   enum.
-2. Contract: `state/station.json` and `control/restart.json` have no schema in `contracts/` (only the README
-   prose); a `restart.v1` / `station-state.v1` schema would let `validate.py` check them.
-3. Until the writer milestone lands, merge news uses `--since <hours>h` without `air_asap`, so in manual mode
-   it waits on the timeline. The switch to `--since-commit --air-asap` is automatic (detected via `--help`).
-4. The player runs as an async child of the supervisor (so a restart can signal it); with job control off it
-   ignores SIGINT. The TUI reads Ctrl-C as a key, so nothing changes there; a Ctrl-C delivered as a signal
-   stops the supervisor, which SIGTERMs the player.
-5. The supervisor builds the main checkout's working tree: it refuses to build (status error) if the main
-   checkout does not have `master` checked out. Changes to `station.sh` itself need a fresh `make station`.
+1. Listen: `make demo-tunein` (audible, ~36 s), or `afplay ~/.samurai-radio/tune-in-demo/tune-in-preview.wav`.
+   Character, the whistles, and the carrier hum (110/220 Hz) are taste: say what to change.
+2. Level: the hold is -18 LUFS, 7 dB under the music (-11) and 2 dB under the jingles (-16), peaks -6 dBFS vs
+   the music's -0.5. Static as loud as the music seemed too much; louder or softer is one number
+   (`TARGET_LUFS=... integration/tune/make-tune-in.sh`, then commit the .ogg).
+3. Ready signal: there is no "playing" signal in the contracts, so the handover uses `state/player.lock` (the
+   player's pid) + "that pid has an mpv child", plus 1 s grace. An episode that takes long to buffer could
+   leave a short gap after the fade. Proposal for a later contract change: the player writes
+   `status/player.status.json` (or a `playing_since` field) when audio actually starts; lib_tune.sh would
+   then wait for it. Reading `state/player.json` for the volume is also a read of player-private state
+   (read only; TUNE_VOLUME overrides).
+4. The installed `samurai-radio` launcher (packaging/) does not build at start, so it has no tune; nothing to
+   do unless it should play one too.

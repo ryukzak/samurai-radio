@@ -118,12 +118,18 @@ ffmpeg -loglevel error -f lavfi -i "sine=frequency=220:sample_rate=8000:duration
   || fail "ffmpeg"
 
 # --- 1. the station on air -------------------------------------------------------------------------------------
-env -u CARGO_TARGET_DIR PATH="$T/bin:$PATH" STATION_ROOT="$R" RADIO_HOME="$H" STATION_POLL=1 RESTART_WAIT=10 NO_RENDER=1 \
+# SILENT=1: the tune-in during the build at start runs too, with --ao=null (the player is --ao null as well).
+env -u CARGO_TARGET_DIR PATH="$T/bin:$PATH" STATION_ROOT="$R" RADIO_HOME="$H" STATION_POLL=1 RESTART_WAIT=10 NO_RENDER=1 SILENT=1 \
   OFFLINE=1 "$ST" --headless --seconds 900 --url "$T/music.wav" --ao null </dev/null >"$OUT" 2>&1 &
 SPID=$!
 wait_for 20 "player started" has_event started
 wait_for 10 "station state" has "$C1" "$H/state/station.json"
 step "on air" "station up, master $(printf '%.7s' "$C1"), player pid $(cat "$H/state/station.player.pid"), manual mode"
+# The tune-in that covered the build at start handed over to the player (its pid + its mpv) and stopped.
+if command -v mpv >/dev/null; then
+  wait_for 15 "tune-in handed over" has "tune-in: stopped" "$H/logs/tune-in.log"
+  step "tune-in" "$(grep -o 'the player is up.*' "$H/logs/tune-in.log" | head -n 1); stopped"
+fi
 # Some music played (a spot worth saving and resuming 3 s early): wait for it, not for a fixed time.
 wait_for 30 "4 s of music" played 4
 
