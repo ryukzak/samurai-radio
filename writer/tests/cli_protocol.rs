@@ -127,6 +127,7 @@ fn cmd(home: &Path, claude: Option<&Path>, args: &[&str]) -> Command {
         "RADIO_WRITER_CLAUDE",
         claude.unwrap_or(Path::new("/nonexistent/claude")),
     );
+    c.env("RADIO_WRITER_BACKEND", "claude");
     c
 }
 

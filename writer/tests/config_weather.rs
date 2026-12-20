@@ -29,6 +29,7 @@ fn run(home: &Path, args: &[&str]) -> Output {
         .args(args)
         .env("TZ", "UTC")
         .env("RADIO_WRITER_CLAUDE", "/nonexistent/claude")
+        .env("RADIO_WRITER_BACKEND", "claude")
         .output()
         .unwrap()
 }
@@ -295,7 +296,10 @@ fn reload_within_a_second_in_place_or_renamed_and_bad_edits_keep_the_last_good_v
     .unwrap();
     std::fs::rename(home.join("config.toml.swp"), &p).unwrap();
     let (c, _) = next_poll(&mut cw).expect("rename seen by the next poll");
-    assert_eq!((c.settings.max_per_hour, c.settings.use_claude), (9, false));
+    assert_eq!(
+        (c.settings.max_per_hour, c.settings.use_claude),
+        (9, Some(false))
+    );
 
     // A bad edit: reported, the last good values stay.
     for bad in [
@@ -308,7 +312,7 @@ fn reload_within_a_second_in_place_or_renamed_and_bad_edits_keep_the_last_good_v
         let (c, note) = next_poll(&mut cw).expect("bad edit seen by the next poll");
         assert_eq!(
             (c.settings.max_per_hour, c.settings.use_claude),
-            (9, false),
+            (9, Some(false)),
             "{bad}"
         );
         assert!(note.contains("keeping the last good settings"), "{note}");
@@ -591,6 +595,7 @@ fn no_repos_and_no_git_repo_exits_3() {
         .args(["--offline"])
         .current_dir(std::env::temp_dir())
         .env("RADIO_WRITER_CLAUDE", "/nonexistent/claude")
+        .env("RADIO_WRITER_BACKEND", "claude")
         .output()
         .unwrap();
     assert_eq!(

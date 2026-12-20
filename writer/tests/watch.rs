@@ -145,7 +145,8 @@ impl Worker {
             cmd.arg("--offline");
         }
         // Never reach a real claude, even if --offline regressed.
-        cmd.env("RADIO_WRITER_CLAUDE", "/nonexistent/claude");
+        cmd.env("RADIO_WRITER_CLAUDE", "/nonexistent/claude")
+            .env("RADIO_WRITER_BACKEND", "claude");
         // Never the real calendar (CAL); tests/cal.rs covers the calendar part.
         cmd.env("RADIO_WRITER_FAKE_CALENDAR", "off");
         for (k, v) in env {
@@ -521,9 +522,21 @@ fn settings_schema_is_a_writer_descriptor() {
         .iter()
         .map(|s| s["key"].as_str().unwrap())
         .collect();
-    // CAL: plus the ten `calendar.*` keys of [writer.calendar]. Cast: + cast_emit.
+    // CAL: plus the ten `calendar.*` keys of [writer.calendar]. Cast: + cast_emit. L4: the old
+    // use_claude left the form (llm.backend, "Words by", is the switch; default local).
     let flat = keys.iter().filter(|k| !k.contains('.')).count();
-    assert_eq!(flat, 19, "{keys:?}");
+    assert_eq!(flat, 18, "{keys:?}");
+    assert!(!keys.contains(&"use_claude"));
+    let b = d["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["key"] == "llm.backend")
+        .unwrap();
+    assert_eq!(
+        (b["default"].as_str(), b["label"].as_str()),
+        (Some("local"), Some("Words by"))
+    );
     assert!(keys.contains(&"cast_emit"));
     assert_eq!(
         keys.iter().filter(|k| k.starts_with("calendar.")).count(),

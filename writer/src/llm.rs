@@ -7,8 +7,11 @@
 //! - [`Fake`]: canned replies, for tests.
 //!
 //! The template is not an [`Llm`]: it is the no-LLM path ([`crate::news::Gen`] with no backends).
-//! `[writer.llm]` in config.toml picks the backend and its fallbacks ([`config`]).
+//! `[writer.llm]` in config.toml picks the backend and its fallbacks ([`config`]); with none set
+//! the local model writes (L4), falling back to a signed-in Claude CLI, then the templates
+//! ([`avail`]).
 
+pub mod avail;
 pub mod config;
 pub mod local;
 pub mod models;
@@ -278,25 +281,115 @@ impl Llm for Fake {
     }
 }
 
-/// The backends of `[writer.llm]` in the order they are tried: `primary`, then each `fallback`
-/// (no repeats). The template is not one: it is what is left when all of them fail.
-pub fn chain(primary: Backend, cfg: &LlmCfg) -> Chain {
-    let mut order = vec![primary];
+/// The backends of `[writer.llm]` in the order they are tried, before any is checked: `primary`,
+/// then each `fallback` (no repeats; a `template` ends the list). With no fallback set, the
+/// local model falls back to Claude; the flag marks such an implicit entry (used only when a
+/// signed-in Claude CLI is there).
+pub fn order(primary: Backend, cfg: &LlmCfg) -> Vec<(Backend, bool)> {
+    let mut order = vec![(primary, false)];
+    if cfg.fallback.is_empty() && primary == Backend::Local {
+        order.push((Backend::Claude, true));
+    }
     for b in &cfg.fallback {
-        if !order.contains(b) {
-            order.push(*b);
+        if !order.iter().any(|(x, _)| x == b) {
+            order.push((*b, false));
         }
     }
+    if let Some(i) = order.iter().position(|(b, _)| *b == Backend::Template) {
+        order.truncate(i);
+    }
     order
-        .into_iter()
-        .filter_map(|b| -> Option<Arc<dyn Llm>> {
-            match b {
-                Backend::Claude => Some(Arc::new(ClaudeCli::from_env(cfg.timeout()))),
-                Backend::Local => Some(Arc::new(Local::new(cfg.clone()))),
-                Backend::Template => None,
+}
+
+/// The models to ask, in order ([`order`]), with what this Mac has: a local model that cannot
+/// run is left out, and one line says who writes instead, once per run ([`avail`]). Empty:
+/// templates.
+pub fn chain(primary: Backend, cfg: &LlmCfg) -> Chain {
+    let order = order(primary, cfg);
+    let missing = order
+        .iter()
+        .any(|(b, _)| *b == Backend::Local)
+        .then(|| avail::local_missing(cfg))
+        .flatten();
+    let claude = ClaudeCli::from_env(cfg.timeout());
+    let bin = claude.bin.clone();
+    let (chain, note) = chain_with(&order, cfg, missing, &|| avail::claude_ready_cached(&bin));
+    if let Some(n) = note {
+        avail::note_once(&n);
+    }
+    chain
+}
+
+/// [`chain`] with the checks given: `local_missing` (why the local model cannot run, `None`:
+/// it can) and `claude_ready` (asked only for an implicit Claude fallback the local model's
+/// absence makes the writer, so the note can say who writes). Returns the chain and the note.
+pub fn chain_with(
+    order: &[(Backend, bool)],
+    cfg: &LlmCfg,
+    local_missing: Option<String>,
+    claude_ready: &dyn Fn() -> bool,
+) -> (Chain, Option<String>) {
+    let mut chain: Chain = vec![];
+    let mut skipped: Option<&str> = None;
+    for &(b, implicit) in order {
+        match b {
+            Backend::Local => match &local_missing {
+                Some(why) => skipped = Some(why),
+                None => {
+                    let mut l = Local::new(cfg.clone());
+                    l.guard = true;
+                    chain.push(Arc::new(l));
+                }
+            },
+            // The implicit fallback after a local model that is out: ask now, so the note can
+            // say who writes; after a local model that is in: only if it fails, on that call.
+            Backend::Claude if implicit && skipped.is_some() => {
+                if claude_ready() {
+                    chain.push(Arc::new(ClaudeCli::from_env(cfg.timeout())));
+                }
             }
-        })
-        .collect()
+            Backend::Claude if implicit => {
+                chain.push(Arc::new(ClaudeIfReady(ClaudeCli::from_env(cfg.timeout()))));
+            }
+            Backend::Claude => chain.push(Arc::new(ClaudeCli::from_env(cfg.timeout()))),
+            Backend::Template => break,
+        }
+    }
+    let note = skipped.map(|why| {
+        let who = match chain.first() {
+            Some(m) if m.name() == "claude" => "using Claude".to_string(),
+            Some(m) => format!("using {}", m.name()),
+            None if order.iter().any(|&(b, i)| b == Backend::Claude && i) => {
+                "using the templates (no signed-in Claude CLI)".to_string()
+            }
+            None => "using the templates".to_string(),
+        };
+        format!("{why}; {who}")
+    });
+    (chain, note)
+}
+
+/// The implicit Claude fallback of the local model: a [`ClaudeCli`] that first checks, once per
+/// process, that the CLI is there and signed in ([`avail::claude_ready_cached`]); if not, it
+/// fails at once and the templates write.
+pub struct ClaudeIfReady(pub ClaudeCli);
+
+impl Llm for ClaudeIfReady {
+    fn name(&self) -> &str {
+        "claude"
+    }
+    fn origin(&self) -> Origin {
+        Origin::Claude
+    }
+    fn timeout(&self) -> Duration {
+        self.0.timeout
+    }
+    fn complete(&self, system: &str, prompt: &str, cancel: Option<&AtomicBool>) -> Result<String> {
+        if !avail::claude_ready_cached(&self.0.bin) {
+            bail!("no signed-in Claude CLI ({}) to fall back to", self.0.bin);
+        }
+        self.0.complete(system, prompt, cancel)
+    }
 }
 
 /// The house style and the system prompt live in [`crate::prompts`].
@@ -590,6 +683,123 @@ mod tests {
             s["required"],
             serde_json::json!(["text", "title", "phrase"])
         );
+    }
+
+    fn names(c: &Chain) -> Vec<&str> {
+        c.iter().map(|m| m.name()).collect()
+    }
+
+    /// L4: the order before any check: an unset fallback gives the local model a Claude fallback.
+    #[test]
+    fn order_of_the_backends() {
+        use Backend::*;
+        let cfg = |f: Vec<Backend>| LlmCfg {
+            fallback: f,
+            ..Default::default()
+        };
+        assert_eq!(order(Local, &cfg(vec![])), [(Local, false), (Claude, true)]);
+        assert_eq!(order(Claude, &cfg(vec![])), [(Claude, false)]);
+        assert_eq!(order(Template, &cfg(vec![])), []);
+        assert_eq!(order(Local, &cfg(vec![Template])), [(Local, false)]);
+        assert_eq!(
+            order(Local, &cfg(vec![Claude])),
+            [(Local, false), (Claude, false)]
+        );
+        assert_eq!(
+            order(Claude, &cfg(vec![Local])),
+            [(Claude, false), (Local, false)]
+        );
+        // A template ends the list.
+        assert_eq!(order(Local, &cfg(vec![Template, Claude])), [(Local, false)]);
+    }
+
+    /// L4: unset -> local (then Claude); a missing model -> Claude when signed in, else the
+    /// templates, with one line that says where the model goes and how to get it.
+    #[test]
+    fn missing_model_falls_back_to_claude_then_templates() {
+        use Backend::*;
+        let cfg = LlmCfg::default();
+        let o = order(config::resolve(None, None, None), &cfg);
+        let yes = || true;
+        let no = || false;
+        let never = || -> bool { panic!("claude asked while the local model is there") };
+        // The model is there: local, then a Claude that checks itself only if it is needed.
+        let (c, note) = chain_with(&o, &cfg, None, &never);
+        assert_eq!(names(&c), ["local", "claude"]);
+        assert_eq!(note, None);
+        // Missing, Claude signed in.
+        let why = "local model missing: ~/.samurai-radio/models/llm/Qwen3-4B-Instruct-2507-Q4_K_M.gguf (get it, 2.33 GiB: radio-writer models download qwen3-4b)";
+        let (c, note) = chain_with(&o, &cfg, Some(why.into()), &yes);
+        assert_eq!(names(&c), ["claude"]);
+        assert_eq!(note.unwrap(), format!("{why}; using Claude"));
+        // Missing, no signed-in Claude: the templates.
+        let (c, note) = chain_with(&o, &cfg, Some(why.into()), &no);
+        assert!(c.is_empty());
+        assert_eq!(
+            note.unwrap(),
+            format!("{why}; using the templates (no signed-in Claude CLI)")
+        );
+        // An explicit fallback list is kept as it is: claude without the check, or none.
+        let f = |b: Vec<Backend>| LlmCfg {
+            fallback: b,
+            ..Default::default()
+        };
+        let (c, note) = chain_with(
+            &order(Local, &f(vec![Claude])),
+            &cfg,
+            Some("x".into()),
+            &never,
+        );
+        assert_eq!(names(&c), ["claude"]);
+        assert_eq!(note.unwrap(), "x; using Claude");
+        let (c, note) = chain_with(
+            &order(Local, &f(vec![Template])),
+            &cfg,
+            Some("x".into()),
+            &never,
+        );
+        assert!(c.is_empty());
+        assert_eq!(note.unwrap(), "x; using the templates");
+        // backend = claude / template, use_claude = true / false: no local model in sight.
+        for (b, want) in [
+            (config::resolve(Some(Claude), None, None), vec!["claude"]),
+            (config::resolve(Some(Template), None, None), vec![]),
+            (config::resolve(None, Some(true), None), vec!["claude"]),
+            (config::resolve(None, Some(false), None), vec![]),
+        ] {
+            let (c, note) = chain_with(&order(b, &cfg), &cfg, Some("x".into()), &never);
+            assert_eq!(names(&c), want, "{b:?}");
+            assert_eq!(note, None);
+        }
+    }
+
+    /// The same fallback end to end with a fake PATH: a fake signed-in `claude` on it, then none.
+    #[test]
+    fn missing_model_with_a_fake_path() {
+        let d = tempfile::tempdir().unwrap();
+        let path = Some(d.path().as_os_str());
+        let cfg = LlmCfg {
+            model: d.path().join("absent.gguf").display().to_string(),
+            ..Default::default()
+        };
+        let o = order(Backend::Local, &cfg);
+        let missing = avail::local_missing(&cfg);
+        assert!(missing.is_some());
+        let (c, note) = chain_with(&o, &cfg, missing.clone(), &|| {
+            avail::claude_ready("claude", path)
+        });
+        assert!(c.is_empty());
+        assert!(
+            note.unwrap()
+                .ends_with("; using the templates (no signed-in Claude CLI)")
+        );
+        let fake = d.path().join("claude");
+        std::fs::write(&fake, "#!/bin/sh\necho '{\"loggedIn\": true}'\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (c, note) = chain_with(&o, &cfg, missing, &|| avail::claude_ready("claude", path));
+        assert_eq!(names(&c), ["claude"]);
+        assert!(note.unwrap().ends_with("; using Claude"));
     }
 
     #[test]

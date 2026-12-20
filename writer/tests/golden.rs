@@ -413,6 +413,7 @@ fn run(w: &World, home: &Path, args: &[String], out: &Path, claude: &Path, log: 
         .args(&args)
         .env("TZ", "UTC")
         .env("RADIO_WRITER_CLAUDE", claude)
+        .env("RADIO_WRITER_BACKEND", "claude")
         .env("RADIO_WRITER_GH", w.w3.join("bin/gh"))
         .env("GH_DATA", w.w3.join("gh"))
         .env("GH_LOG", w.t.join("gh.log"))

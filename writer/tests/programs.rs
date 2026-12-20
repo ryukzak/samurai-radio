@@ -49,6 +49,7 @@ fn rw(h: &Path, args: &[&str]) -> Command {
         .env("TZ", TZ)
         .env("RADIO_WRITER_FAKE_CALENDAR", h.join("cal.json"))
         .env("RADIO_WRITER_CLAUDE", NO_BIN)
+        .env("RADIO_WRITER_BACKEND", "claude")
         .env("RADIO_WRITER_GH", NO_BIN);
     c
 }
@@ -318,7 +319,9 @@ fn a_hidden_title_never_reaches_claude() {
         "2027-01-08T15:20:00Z",
         "2027-01-08T15:45:00Z",
     ] {
-        ok(rw(&h, &["plan", "--no-refresh", "--now", now]).env("RADIO_WRITER_CLAUDE", &claude));
+        ok(rw(&h, &["plan", "--no-refresh", "--now", now])
+            .env("RADIO_WRITER_CLAUDE", &claude)
+            .env("RADIO_WRITER_BACKEND", "claude"));
     }
     let asked = std::fs::read_to_string(&log).unwrap();
     assert!(

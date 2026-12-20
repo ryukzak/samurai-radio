@@ -60,6 +60,7 @@ fn run(home: &Path, fake: &Path, args: &[&str]) -> (i32, String, String) {
         .args(args)
         .env("RADIO_WRITER_FAKE_CALENDAR", fake)
         .env("RADIO_WRITER_CLAUDE", "/nonexistent/claude")
+        .env("RADIO_WRITER_BACKEND", "claude")
         .output()
         .unwrap();
     (
@@ -318,6 +319,7 @@ fn watch_writes_each_reminder_once_and_retracts_a_moved_meeting() {
             .arg(&repo)
             .env("RADIO_WRITER_FAKE_CALENDAR", &f)
             .env("RADIO_WRITER_CLAUDE", "/nonexistent/claude")
+            .env("RADIO_WRITER_BACKEND", "claude")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(log)

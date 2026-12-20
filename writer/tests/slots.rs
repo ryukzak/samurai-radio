@@ -37,6 +37,7 @@ fn cmd(h: &Path, args: &[&str]) -> Command {
         .current_dir("/")
         .env("TZ", TZ)
         .env("RADIO_WRITER_CLAUDE", NO_BIN)
+        .env("RADIO_WRITER_BACKEND", "claude")
         .env("RADIO_WRITER_GH", NO_BIN);
     c
 }
@@ -531,6 +532,7 @@ fn the_user_wins_while_the_writer_writes() {
     );
     let out = cmd(&h, &["--no-refresh", "--now", NOW, "--slot", id])
         .env("RADIO_WRITER_CLAUDE", &claude)
+        .env("RADIO_WRITER_BACKEND", "claude")
         .output()
         .unwrap();
     assert!(
@@ -565,6 +567,7 @@ fn a_second_plan_exits_3() {
         ],
     )
     .env("RADIO_WRITER_CLAUDE", &claude)
+    .env("RADIO_WRITER_BACKEND", "claude")
     .spawn()
     .unwrap();
     common::wait_for("the first plan is writing", 20, || {
@@ -757,6 +760,7 @@ fn watch_fills_the_slots_every_minute() {
             .arg(&repo)
             .env("RADIO_WRITER_FAKE_CALENDAR", "off")
             .env("RADIO_WRITER_CLAUDE", NO_BIN)
+            .env("RADIO_WRITER_BACKEND", "claude")
             .env("RADIO_WRITER_GH", NO_BIN)
             .stdout(std::process::Stdio::null())
             .stderr(log)

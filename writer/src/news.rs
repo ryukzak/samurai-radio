@@ -150,13 +150,18 @@ impl Gen {
         } else {
             s.template_reason()
         };
+        let offline = offline_reason.is_some();
+        let llms = if offline { vec![] } else { s.llms() };
+        // L4: no model can run here (the local model missing, no signed-in Claude): the
+        // templates, labelled with the fallback line rather than "offline".
+        let offline_reason = offline_reason.or_else(|| {
+            llms.is_empty().then(|| {
+                crate::llm::avail::last_note().unwrap_or_else(|| "no model can run".into())
+            })
+        });
         Gen {
-            offline: offline_reason.is_some(),
-            llms: if offline_reason.is_none() {
-                s.llms()
-            } else {
-                vec![]
-            },
+            offline,
+            llms,
             offline_reason,
             recent: vec![],
             cancel: None,

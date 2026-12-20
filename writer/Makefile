@@ -10,7 +10,7 @@ FIXTURE_REPOS := HealthSamurai/hyper-fhir-studio,HealthSamurai/aidbox-docs,Healt
 # worktree too).
 NEWS_REPO ?= $(abspath $(shell git rev-parse --path-format=absolute --git-common-dir)/..)
 
-.PHONY: build test demo-cast-writer demo-programs-writer demo-prog-plan demo-slots-writer demo-l0 demo-l1 demo-l3 llm-ab demo-llm-eval test-local demo-r4 demo-t3e demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b fixtures clean demo-cal demo-w3
+.PHONY: build test demo-l4 demo-cast-writer demo-programs-writer demo-prog-plan demo-slots-writer demo-l0 demo-l1 demo-l3 llm-ab demo-llm-eval test-local demo-r4 demo-t3e demo-t3d demo-w1 demo-w1-offline demo-t3c demo-t3b demo-t3 demo-t3-offline demo-t2c demo-t2b fixtures clean demo-cal demo-w3
 build:
 	cargo build --release --quiet
 	@# CAL: bind the embedded Info.plist (calendar usage text) to an ad-hoc signature (macOS).
@@ -89,6 +89,13 @@ demo-llm-eval: build
 # silent: mpv --ao=null).
 demo-l3: build
 	./demo_l3.sh $(abspath $(BIN)) "$(STATION)"
+
+# L4: the local model is the default writer. The resolution table (doctor), ONE real local run
+# (one news script about NEWS_REPO: backend, words, time, llm-serve peak RSS), llm-serve exiting
+# after its idle time, and a missing model falling back to a stub claude, then the templates.
+# Needs the model (radio-writer models download qwen3-4b, 2.33 GiB). No voice, silent; ~30 s.
+demo-l4: build
+	./demo_l4.sh $(abspath $(BIN)) "$(NEWS_REPO)"
 
 # L3 (for the L4 decision): the blind A/B kit: 10 cases by the local model and by claude, voiced
 # with the real voice (station voice B), shuffled into ~/.samurai-radio/llm-ab/pair-NN-A|B.wav,

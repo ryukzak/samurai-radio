@@ -141,7 +141,7 @@ pub struct RegenFlags {
     /// Where the script is and the new one goes (default $RADIO_HOME/scripts).
     #[arg(long)]
     pub out_dir: Option<PathBuf>,
-    /// Use the built-in template instead of the Claude CLI.
+    /// Use the built-in template instead of a model (local or Claude).
     #[arg(long)]
     pub offline: bool,
     #[arg(long, hide = true)]

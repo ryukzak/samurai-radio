@@ -104,6 +104,9 @@ pub enum Mode {
 pub struct Local {
     pub cfg: LlmCfg,
     pub mode: Mode,
+    /// L4: in the station's chain ([`super::chain`]): off for the rest of the run once the
+    /// model cannot start or times out ([`super::avail`]). Off for `eval` and tests.
+    pub guard: bool,
 }
 
 impl Local {
@@ -111,6 +114,7 @@ impl Local {
         Local {
             cfg,
             mode: Mode::Auto,
+            guard: false,
         }
     }
 
@@ -145,6 +149,29 @@ impl Llm for Local {
         self.complete_as(Reply::Words, system, prompt, cancel)
     }
     fn complete_as(
+        &self,
+        shape: Reply,
+        system: &str,
+        prompt: &str,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<String> {
+        if self.guard
+            && let Some(why) = super::avail::local_down()
+        {
+            anyhow::bail!("{why}");
+        }
+        let r = self.ask(shape, system, prompt, cancel);
+        if self.guard
+            && let Err(e) = &r
+        {
+            super::avail::after_local_error(e);
+        }
+        r
+    }
+}
+
+impl Local {
+    fn ask(
         &self,
         shape: Reply,
         system: &str,
@@ -935,6 +962,7 @@ mod tests {
                 ..Default::default()
             },
             mode: Mode::InProcess,
+            guard: false,
         };
         assert!(l.complete("s", "p", None).is_err());
         assert_eq!(Origin::Local.model().as_deref(), Some("test-model"));
@@ -975,6 +1003,7 @@ mod tests {
         let l = Local {
             cfg: LlmCfg::default(),
             mode: Mode::Child("/x/radio-writer".into()),
+            guard: false,
         };
         assert_eq!(l.child_bin(), Some(PathBuf::from("/x/radio-writer")));
     }
@@ -987,6 +1016,7 @@ mod tests {
         let l = Local {
             cfg: LlmCfg::default(),
             mode: Mode::Child("/nonexistent/radio-writer".into()),
+            guard: false,
         };
         let e = format!("{:#}", l.complete("s", "p", None).unwrap_err());
         assert!(e.contains("llm-serve"), "{e}");

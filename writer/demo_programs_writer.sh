@@ -9,6 +9,8 @@
 #   7. contracts/validate.py            8. stop: the [schedule] clock comes back
 #   usage: demo_programs_writer.sh BIN
 set -eu
+# L4: the local model is the default writer now; this demo shows the claude path (with stubs).
+export RADIO_WRITER_BACKEND="${RADIO_WRITER_BACKEND:-claude}"
 BIN=$1
 H=$(mktemp -d "${TMPDIR:-/tmp}/radio-programs.XXXXXX")
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

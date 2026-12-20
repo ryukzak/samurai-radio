@@ -25,7 +25,8 @@ pub mod exit {
     /// Something named on the command line does not exist (an unknown --since-commit, no repo
     /// for the weather).
     pub const NOT_FOUND: i32 = 3;
-    /// `polish` only: no usable Claude CLI (missing, failing, timed out, or `use_claude = false`).
+    /// `polish` only: no usable model (local model missing, Claude missing, failing, timed out, or
+    /// templates by configuration).
     pub const NO_CLAUDE: i32 = 4;
     /// `polish` only: Claude answered, but not with the asked JSON.
     pub const MALFORMED: i32 = 5;

@@ -59,6 +59,7 @@ fn cmd(t: &Path, args: &[&str]) -> Command {
         .env("GH_DATA", t.join("gh"))
         .env("GH_LOG", t.join("gh.log"))
         .env("RADIO_WRITER_CLAUDE", t.join("bin/claude"))
+        .env("RADIO_WRITER_BACKEND", "claude")
         // The stub, by path: never a real gh on this machine's PATH (a test that removes the
         // stub then sees "gh not installed", whatever is installed here).
         .env("RADIO_WRITER_GH", t.join("bin/gh"));

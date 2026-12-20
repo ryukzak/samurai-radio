@@ -34,8 +34,12 @@ fn run(home: &Path, args: &[&str], claude: Option<&Path>) -> Output {
     let mut c = Command::new(BIN);
     c.arg("--home").arg(home).args(args);
     match claude {
-        Some(p) => c.env("RADIO_WRITER_CLAUDE", p),
-        None => c.env("RADIO_WRITER_CLAUDE", "/nonexistent/claude"),
+        Some(p) => c
+            .env("RADIO_WRITER_CLAUDE", p)
+            .env("RADIO_WRITER_BACKEND", "claude"),
+        None => c
+            .env("RADIO_WRITER_CLAUDE", "/nonexistent/claude")
+            .env("RADIO_WRITER_BACKEND", "claude"),
     };
     let o = c.output().unwrap();
     assert!(

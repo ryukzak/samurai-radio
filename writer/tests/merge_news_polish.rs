@@ -80,6 +80,7 @@ fn run(home: &Path, args: &[&str]) -> Output {
         .arg(home)
         .args(args)
         .env("RADIO_WRITER_CLAUDE", "/nonexistent/claude")
+        .env("RADIO_WRITER_BACKEND", "claude")
         .output()
         .unwrap()
 }
@@ -337,6 +338,7 @@ fn polish(t: &Path, path: &Path, args: &[&str]) -> Output {
         .arg("polish")
         .args(args)
         .env_remove("RADIO_WRITER_CLAUDE")
+        .env("RADIO_WRITER_BACKEND", "claude")
         .env("PATH", format!("{}:/usr/bin:/bin", path.display()))
         .output()
         .unwrap()
@@ -640,6 +642,7 @@ fn the_claude_prompt_carries_the_event_time_the_writing_time_and_the_rule() {
             "",
         ])
         .env("RADIO_WRITER_CLAUDE", bin.join("claude"))
+        .env("RADIO_WRITER_BACKEND", "claude")
         .output()
         .unwrap();
     let s = written(&o);
@@ -739,6 +742,7 @@ fn a_claude_refusal_falls_back_to_the_template() {
         .arg("--out-dir")
         .arg(&out)
         .env("RADIO_WRITER_CLAUDE", bin.join("claude"))
+        .env("RADIO_WRITER_BACKEND", "claude")
         .output()
         .unwrap();
     let s = written(&o);

@@ -21,7 +21,7 @@ pub struct RetroFlags {
     now: Option<String>,
     #[arg(long)]
     out_dir: PathBuf,
-    /// Use the built-in template instead of the Claude CLI.
+    /// Use the built-in template instead of a model (local or Claude).
     #[arg(long)]
     offline: bool,
     #[command(flatten)]
