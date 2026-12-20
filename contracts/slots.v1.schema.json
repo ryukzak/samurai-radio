@@ -347,7 +347,7 @@
         "note": {
           "type": "string",
           "maxLength": 300,
-          "description": "Free text for a failure or a skip (\"claude timed out; template used\")."
+          "description": "Free text for a failure or a skip (\"local model timed out; claude used\")."
         },
         "source_ids": {
           "type": "array",

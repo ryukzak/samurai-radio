@@ -10,8 +10,9 @@ What is on the air, what is being finished, and what comes next. For how the pro
 - **Studio TUI (170 × 60):** timeline with what played and what is next, jingle studio, workers' state,
   log, settings tabs, mouse support.
 - **Writer:** news from local git across the configured repos (`[[writer.repos]]`), jingle kinds
-  (routine, news, breaking, retro), names and "when" words in every story, repo and CI weather, Claude
-  polish of hand-written drafts, a labelled template fallback when Claude is not available.
+  (routine, news, breaking, retro), names and "when" words in every story, repo and CI weather, LLM
+  polish of hand-written drafts. Words by a local model by default (Qwen3-4B), the signed-in Claude
+  CLI as an option and the fallback, and labelled offline templates when neither is available.
 - **Voice:** an original 1930s announcer rendered locally (Qwen3-TTS on Candle/Metal), Russian and
   Spanish phrases, a sting per kind, automatic voicing of every new script.
 - **Sound:** the radio break-in (static rises, music dips, voice cuts in), jingles a little louder than
@@ -47,7 +48,7 @@ No behaviour change in the refactor; each phase is checked against goldens and s
 | Writer (R3-R5) | An `Llm` seam with Claude behind it, one place for prompts and scripts, `main.rs` split into commands |
 | Player (R6-R9) | Smaller modules, the studio and views split, the airing state as one state machine |
 | Voice and config (R10, R11) | The jingle library rendered in Rust (no Python in the product), one atomic-write helper per crate |
-| Local LLM (L0-L4) | The writer on a local model (mistral.rs, Qwen3-4B) with Claude and the templates as fallbacks; switched on only after an eval and a blind A/B |
+| Local LLM (L0-L4) | The writer on a local model (mistral.rs, Qwen3-4B) with Claude and the templates as fallbacks; the default from L4 on, after an eval and a blind A/B |
 
 ## Next: the Writer desk
 

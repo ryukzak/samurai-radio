@@ -114,7 +114,7 @@ orgs = ["HealthSamurai"]
 [writer.desk]     # the writer desk (TUI tab 2); all optional. Not yet in fixtures/config/config.toml:
                   # it joins the fixture with W2, when the writer's config parser accepts it.
                   # Layout to confirm with the user: the design said [desk] + refresh_minutes in [sources]
-polish_timeout_s = 60   # Ask-Claude polish / draft generation timeout, then the template fallback (draft only)
+polish_timeout_s = 60   # polish ("ask" line) / draft generation timeout, then the template fallback (draft only)
 queue_size = 4          # writer jobs run by the TUI at once; more wait in the queue
 autosave_s = 5          # editor autosave to drafts/<id>/working.txt
 trash_days = 30         # deleted drafts stay in drafts/.trash this long
@@ -190,12 +190,39 @@ Fixtures: `fixtures/status/voice.status.json`, `writer.status.json` (queue_ids +
 
 Scripts, segments and draft versions: `origin` gains `local` (written by a local LLM) and `local-polish` (a
 human-accepted local-LLM edit), next to `claude` and `claude-polish`. A new optional `model` (string, e.g.
-`claude-sonnet`, `qwen3-8b-q4`) names the LLM; set it with the four LLM origins, leave it out otherwise.
+`qwen3-4b`, the default local model, or `claude-sonnet`) names the LLM; set it with the four LLM origins, leave it out otherwise.
 Local output must never be labelled `claude`. The voice copies both fields into the segment unchanged.
 Strict readers must accept the new values and field in the same merge that starts emitting them. Fixture:
 `fixtures/pending/scripts/fx-012-local-news.script.json` + `fixtures/pending/segments/fx-012-local-news.segment.json`
 (in `pending/`, so tests that iterate `fixtures/scripts/` or count `fixtures/segments/` do not shift; the
 segment reuses the fx-011 placeholder audio).
+
+## Writer LLM backend (`[writer.llm]`, no schema change)
+
+Who writes the words is a writer setting, not a contract: the spool formats are the same whichever
+backend wrote a script; only `origin` and `model` (above) say which one did.
+
+- Default: **local**. A local model on this Mac (Qwen3-4B, GGUF on Metal, `qwen3-4b`; get it once with
+  `radio-writer models download qwen3-4b`, about 2.5 GB into `$RADIO_HOME/models/llm/`), run in a short-lived
+  `radio-writer llm-serve` child process that leaves memory when idle. Its output is `origin: local`
+  (`local-polish` for an accepted desk edit) with `model` set, e.g. `qwen3-4b`.
+- **claude** is optional: the signed-in Claude Code CLI (`claude -p ... --output-format json`), never a paid
+  API. Selectable as the backend, and the default fallback.
+- **template** is the offline path: the built-in templates, no model, no network (`--no-llm` in tests and demos).
+- Fallback order by default: local, then claude, then the templates. A missing local model counts as a
+  failure of that backend, so a fresh install without the model still gets claude, and a machine with
+  neither still gets templates. The templates always come last. Every fallback is labelled honestly in
+  `origin` (local output is never labelled `claude`).
+
+```toml
+[writer.llm]      # all optional; keys from `radio-writer settings --schema` (llm.*)
+# backend = "local"        # local (default) | claude | template
+# fallback = ["claude"]    # tried in order after the backend fails; the templates come last anyway
+# model = ""               # local model name in $RADIO_HOME/models/llm/ or a .gguf path; empty = qwen3-4b
+# timeout_secs = 90        # one reply; then the next backend
+```
+
+The old `[writer] use_claude = false` still means templates when `backend` is not set.
 
 ## Program clock and slots (v1, additive)
 

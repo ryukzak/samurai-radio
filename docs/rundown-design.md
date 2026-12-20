@@ -258,7 +258,7 @@ lists the events that overlap the program's span, every poll (60 s). For each, w
    program span), `title` or `title_hidden` by the privacy rules, `state: upcoming`.
 2. **Before**: a hard slot, `routine: meeting_before`, `origin: reminder`, at `starts_at -
    meeting_before_minutes` (default 5), `event_uid`, `block_id`. This IS the calendar reminder of Part B
-   (same id): no second reminder is made. The writer writes it as today (claude, template fallback), with the
+   (same id): no second reminder is made. The writer writes it as today (the configured LLM, local by default, then claude, then the template fallback), with the
    title only when it may be read: "Attention, Samurai Radio listeners! The Sprint review begins in five
    minutes, at two o'clock. The music takes a rest; see you after the meeting!"
 3. **During**: clock slots whose window ends inside the block are made `skipped` (`meeting`, `block_id`);
@@ -618,7 +618,7 @@ radio-writer plan [--until HH:MM | --ahead MIN] [--slot ID]... [--regenerate] [-
 | `--dry-run` | Read only: print what would happen per slot (fill with which sources, skip with which reason, wait), write nothing (no day file, no scripts, no ledger). |
 | `--json-progress` | JSON lines on stdout while working (below), for the TUI. Human log goes to stderr. |
 | `--json` | With `--dry-run`: the plan as one JSON document instead of a table. |
-| `--no-llm` | Template words only (tests, demos, no Claude). |
+| `--no-llm` | Template words only (tests, demos, offline: no model). |
 
 Exit codes: 0 done (also when nothing was to do), 1 error, 3 another `plan` holds `state/writer/plan.lock`
 (single instance; the TUI shows "already planning").
