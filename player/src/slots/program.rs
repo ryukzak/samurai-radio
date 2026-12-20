@@ -56,6 +56,11 @@ pub struct DayPart {
     pub quiet: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    /// one | alternate (cast; only under a by_daypart program).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosts: Option<String>,
+    #[serde(flatten, default, skip_serializing_if = "Extra::is_empty")]
+    pub extra: Extra,
 }
 
 /// The day file's `program`: the one on air.
@@ -80,6 +85,12 @@ pub struct DayProgram {
     pub hash: String,
     #[serde(default)]
     pub dayparts: Vec<DayPart>,
+    /// The resolved hosts mode (cast): one | alternate | by_daypart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosts: Option<String>,
+    /// The resolved program host (speaker id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
     #[serde(flatten, default, skip_serializing_if = "Extra::is_empty")]
     pub extra: Extra,
 }
@@ -93,6 +104,20 @@ impl DayProgram {
     /// The daypart at `utc`, if any.
     pub fn daypart_at(&self, utc: DateTime<Utc>) -> Option<&DayPart> {
         self.dayparts.iter().find(|d| d.from <= utc && utc < d.to)
+    }
+
+    /// Who announces at `utc` (cast): the mode (one | alternate) and the
+    /// host, from the resolved `hosts` (None: the file has none, an older
+    /// day file). With by_daypart: the daypart's, else the program's one.
+    pub fn hosts_at(&self, utc: DateTime<Utc>) -> Option<(&str, Option<&str>)> {
+        let hosts = self.hosts.as_deref()?;
+        if hosts == "by_daypart" {
+            return Some(match self.daypart_at(utc).filter(|d| d.host.is_some()) {
+                Some(d) => (d.hosts.as_deref().unwrap_or("one"), d.host.as_deref()),
+                None => ("one", self.host.as_deref()),
+            });
+        }
+        Some((hosts, self.host.as_deref()))
     }
 }
 
@@ -325,6 +350,9 @@ pub struct DaypartCfg {
     pub quiet: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retro_at: Option<String>,
+    /// one | alternate inside this daypart (cast; with hosts = by_daypart).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosts: Option<String>,
     #[serde(flatten)]
     pub part: Part,
 }
@@ -527,6 +555,11 @@ impl Program {
         self.cfg.start.as_deref().unwrap_or("now")
     }
 
+    /// Who announces (cast): one | alternate | by_daypart (default one).
+    pub fn hosts(&self) -> &str {
+        self.cfg.hosts.as_deref().unwrap_or("one")
+    }
+
     pub fn meetings(&self) -> &str {
         self.cfg.meetings.as_deref().unwrap_or("silence")
     }
@@ -661,6 +694,8 @@ impl Program {
                     to,
                     quiet: d.quiet.filter(|q| *q),
                     host: d.part.host.clone(),
+                    hosts: d.hosts.clone().filter(|_| self.hosts() == "by_daypart"),
+                    extra: Extra::new(),
                 });
             }
         }
@@ -829,6 +864,8 @@ impl Program {
                 mode: self.cfg.mode,
                 hash: self.hash(started),
                 dayparts,
+                hosts: Some(self.hosts().to_string()),
+                host: self.cfg.part.host.clone(),
                 extra: Extra::new(),
             },
             slots,
@@ -1391,6 +1428,51 @@ pub fn set_auto(text: &str, name: &str, preset: Option<&str>) -> anyhow::Result<
         arr.push(t);
     }
     Ok(doc.to_string())
+}
+
+/// config.toml text with `hosts = "<hosts>"` in the `[[program]]` named
+/// `name` (a preset not there yet is copied in as `{name, preset,
+/// hosts}`); the rest of the file as it was (cast, docs/cast-design.md 3.2).
+pub fn set_hosts(
+    text: &str,
+    name: &str,
+    preset: Option<&str>,
+    hosts: &str,
+) -> anyhow::Result<String> {
+    use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
+    let mut doc: DocumentMut = text.parse()?;
+    if doc.get("program").is_none() {
+        doc.insert("program", Item::ArrayOfTables(ArrayOfTables::new()));
+    }
+    let arr = doc["program"]
+        .as_array_of_tables_mut()
+        .ok_or_else(|| anyhow::anyhow!("program is not a [[program]] array"))?;
+    let mut found = false;
+    for t in arr.iter_mut() {
+        if t.get("name").and_then(|v| v.as_str()) == Some(name) {
+            t["hosts"] = value(hosts);
+            found = true;
+        }
+    }
+    if !found {
+        let id = preset.ok_or_else(|| anyhow::anyhow!("no [[program]] called {name}"))?;
+        let mut t = Table::new();
+        t["name"] = value(name);
+        t["preset"] = value(id);
+        t["hosts"] = value(hosts);
+        arr.push(t);
+    }
+    Ok(doc.to_string())
+}
+
+/// The hosts mode after `now` for a program (by_daypart only when it has
+/// dayparts): one -> alternate -> by_daypart -> one.
+pub fn next_hosts(now: &str, has_dayparts: bool) -> &'static str {
+    match now {
+        "one" => "alternate",
+        "alternate" if has_dayparts => "by_daypart",
+        _ => "one",
+    }
 }
 
 // ---------------------------------------------------------------------

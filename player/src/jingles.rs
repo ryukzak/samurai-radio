@@ -104,6 +104,10 @@ pub struct Jingle {
     pub segment_json: Option<PathBuf>,
     /// Ready to air (its audio is there).
     pub ready: Option<Ready>,
+    /// Who reads it (cast), lead first; empty: the file names nobody.
+    pub speakers: Vec<String>,
+    /// A duet's lines: (speaker id, text).
+    pub lines: Vec<(String, String)>,
 }
 
 impl Jingle {
@@ -145,6 +149,38 @@ struct ScriptFile {
     text: String,
     #[serde(default)]
     sources: Vec<Value>,
+    #[serde(default)]
+    speaker: Option<String>,
+    #[serde(default)]
+    lines: Vec<LineFile>,
+}
+
+#[derive(Deserialize)]
+struct LineFile {
+    speaker: String,
+    text: String,
+}
+
+/// Lead first, then each other line speaker once.
+fn speakers_of(lead: Option<&str>, lines: &[(String, String)]) -> Vec<String> {
+    let mut v: Vec<String> = lead.into_iter().map(str::to_string).collect();
+    for (who, _) in lines {
+        if !v.contains(who) {
+            v.push(who.clone());
+        }
+    }
+    v
+}
+
+fn segment_lines(r: Option<&Ready>) -> Vec<(String, String)> {
+    r.map(|r| {
+        r.segment
+            .lines
+            .iter()
+            .map(|l| (l.speaker.clone(), l.text.clone()))
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 /// Written by hand: a `station` source titled "written by hand".
@@ -252,7 +288,15 @@ pub fn list(dirs: &Dirs) -> Vec<Jingle> {
             None => (None, None),
         };
         let (voiced_at, voiced_guessed) = voiced_time(segment_json.as_deref(), ready.as_ref());
+        let lines: Vec<(String, String)> = s
+            .lines
+            .iter()
+            .map(|l| (l.speaker.clone(), l.text.clone()))
+            .collect();
+        let speakers = speakers_of(s.speaker.as_deref(), &lines);
         out.push(Jingle {
+            speakers,
+            lines,
             key: format!("script:{}", s.id),
             origin: Origin::Script,
             title: title_of(&s.id, &s.sources),
@@ -284,7 +328,11 @@ pub fn list(dirs: &Dirs) -> Vec<Jingle> {
         let (voiced_at, voiced_guessed) = voiced_time(Some(&path), ready.as_ref());
         // Its created_at, else (older segments) when its file was written.
         let created = parse_time(v["created_at"].as_str());
+        let lines = segment_lines(ready.as_ref());
+        let speakers = speakers_of(v["speaker"].as_str(), &lines);
         out.push(Jingle {
+            speakers,
+            lines,
             key: format!("seg:{id}"),
             origin: Origin::Segment,
             title: id.clone(),
@@ -310,7 +358,11 @@ pub fn list(dirs: &Dirs) -> Vec<Jingle> {
             continue;
         };
         let id = ready.segment.id.clone();
+        let lines = segment_lines(Some(&ready));
+        let speakers = speakers_of(ready.segment.speaker.as_deref(), &lines);
         out.push(Jingle {
+            speakers,
+            lines,
             key: format!("lib:{id}"),
             origin: Origin::Library,
             title: library_title(&id),

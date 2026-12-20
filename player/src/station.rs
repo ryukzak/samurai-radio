@@ -86,6 +86,10 @@ pub struct JingleNow {
     pub duration: f64,
     /// When it went on air.
     pub started: Instant,
+    /// Who reads it (cast): "Viola Brandt"; a duet "Viola Brandt, with
+    /// Buster", the one speaking now first. None: the segment names no
+    /// speaker.
+    pub speaker: Option<String>,
 }
 
 /// The headline of a jingle on air: the segment's `title`, else the
@@ -573,12 +577,38 @@ impl Station {
             .or(*length)
             .unwrap_or(0.)
             .max(*position);
+        let mut headline = headline(item);
+        let mut speaker = None;
+        if let Some(seg) = item.ready.as_ref().map(|r| &r.segment) {
+            let cast = self.cast();
+            let all = seg.speakers();
+            if !all.is_empty() {
+                // The rolling line opens with who reads it: "VIOLA · ...".
+                let calls: Vec<String> =
+                    all.iter().map(|id| cast.call(id).to_uppercase()).collect();
+                headline = format!("{} · {headline}", calls.join(" & "));
+                let names: Vec<&str> = all.iter().map(|id| cast.name(id)).collect();
+                // A duet: the one speaking now, with the others.
+                speaker = Some(match seg.speaker_at(*position) {
+                    Some(now) if all.len() > 1 => {
+                        let others: Vec<&str> = all
+                            .iter()
+                            .filter(|id| **id != now)
+                            .map(|id| cast.call(id))
+                            .collect();
+                        format!("{}, with {}", cast.name(now), others.join(" & "))
+                    }
+                    _ => names.join(" & "),
+                });
+            }
+        }
         Some(JingleNow {
             kind: item.kind.clone(),
-            headline: headline(item),
+            headline,
             position: *position,
             duration,
             started: *started,
+            speaker,
         })
     }
 

@@ -39,7 +39,7 @@
 ┃ 17:15 · NEWS empty                                                   ┃│                                                                                                │
 ┃  ▼ 3 later (17:30 RETRO … 18:00 ROUTINE·sign_off)                    ┃│                                                                                                │
 ┃✓aired ●ready ◐writing/voicing ○planned ·empty –skipped/held ✗missed  ┃│                                                                                                │
-┃Enter air now F fill R regen e edit L lock X skip m move a add        ┃│ ────────────────────────────────────────────────────────────────────────────────────────────── │
+┃Enter air now F fill R regen e edit L lock X skip m move a add H host ┃│ ────────────────────────────────────────────────────────────────────────────────────────────── │
 ┃on a MEETING: E end now > extend C cancel silence   P programs        ┃│  ROUTINE·station id  station-id · lib-station-id-B                                             │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛│ You're listening to Samurai Radio! ... Stay tuned!                                             │
 ╭ STATION ─────────────────────────────────────────────────────────────╮│                                                                                                │

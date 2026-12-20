@@ -3,7 +3,8 @@
 //! pick a slot, Enter airs it now, F fills it (`radio-writer plan --slot`),
 //! R regenerates it, e edits its text (the slot is locked), L locks it, X
 //! skips it (a user slot is deleted), m moves it (↑/↓ ±5 min, shift ±1,
-//! enter done, esc back), a adds a user slot after it, h hides the past.
+//! enter done, esc back), a adds a user slot after it, h hides the past,
+//! H swaps its speaker (cast).
 
 use chrono::{DateTime, TimeDelta};
 
@@ -63,6 +64,9 @@ impl Ui {
     pub(super) fn schedule_key(&mut self, code: KeyCode, mods: KeyModifiers) -> Option<Vec<Out>> {
         if self.studio.slot_move.is_some() {
             return Some(self.move_key(code, mods));
+        }
+        if code != KeyCode::Char('H') {
+            self.speaker_confirm = None;
         }
         let utc = self.clock.utc();
         match code {
@@ -157,6 +161,11 @@ impl Ui {
                 let after = self.picked_slot();
                 Some(self.add_slot(after))
             }
+            KeyCode::Char('H') => {
+                let id = self.picked_slot()?;
+                self.swap_speaker(&id);
+                Some(vec![])
+            }
             KeyCode::Char('h') => {
                 self.studio.slot_hide_past = !self.studio.slot_hide_past;
                 self.studio.timeline_scroll = 0;
@@ -206,6 +215,127 @@ impl Ui {
         }
         self.studio.timeline_follow = true;
         vec![]
+    }
+
+    /// H: the next cast member reads the slot, pinned
+    /// (docs/cast-design.md 9.3). A slot with a script is written again
+    /// as them, with its hand-off neighbours (their texts name the old
+    /// speaker). A locked slot (the user's text) asks for a second H.
+    pub(super) fn swap_speaker(&mut self, id: &str) {
+        let utc = self.clock.utc();
+        let Some(s) = self
+            .station
+            .slots
+            .as_ref()
+            .and_then(|d| d.slot(id))
+            .cloned()
+        else {
+            return;
+        };
+        let cast = self.station.cast().clone();
+        let at = hm_local(s.at);
+        if s.locked
+            && s.script_id.is_some()
+            && !s.state.closed()
+            && self.speaker_confirm.as_deref() != Some(id)
+        {
+            let to = match (&s.speaker, &s.cohost) {
+                (Some(_), Some(co)) => co.clone(),
+                (Some(lead), None) => cast.next_after(lead).unwrap_or(lead).to_string(),
+                (None, _) => cast
+                    .lead()
+                    .and_then(|l| cast.next_after(l))
+                    .unwrap_or_default()
+                    .to_string(),
+            };
+            self.speaker_confirm = Some(id.to_string());
+            self.station.say(format!(
+                "{at}: you edited this text; H again rewrites it as {} (your edit goes), any other key keeps it",
+                cast.call(&to)
+            ));
+            return;
+        }
+        self.speaker_confirm = None;
+        let Some(desk) = self.station.slots.as_mut() else {
+            return;
+        };
+        let swap = match desk.swap_speaker(id, utc) {
+            Ok(w) => w,
+            Err(e) => {
+                self.station.say(e);
+                return;
+            }
+        };
+        let who = match &swap.cohost {
+            Some(co) => format!("{} (with {})", cast.call(&swap.to), cast.call(co)),
+            None => cast.call(&swap.to).to_string(),
+        };
+        let mut rewrite: Vec<String> = vec![];
+        if swap.regenerate {
+            rewrite.push(id.to_string());
+        }
+        rewrite.extend(swap.neighbours.iter().cloned());
+        let times: Vec<String> = rewrite
+            .iter()
+            .filter_map(|r| self.station.slots.as_ref()?.slot(r).map(|x| hm_local(x.at)))
+            .collect();
+        for r in &rewrite {
+            self.fill_slot(r, true);
+        }
+        let mut said = if times.is_empty() {
+            format!("{who} will read {at} (chosen by you)")
+        } else {
+            format!("{who} will read {at}; rewriting {}", times.join(" and "))
+        };
+        // Both ends of a hand-off now share a speaker: the link went.
+        let unlinked: Vec<String> = swap
+            .unlinked
+            .iter()
+            .filter_map(|u| self.station.slots.as_ref()?.slot(u).map(|x| hm_local(x.at)))
+            .collect();
+        if !unlinked.is_empty() {
+            said += &format!(
+                "; no hand-off from {} now (same speaker)",
+                unlinked.join(" or ")
+            );
+        }
+        self.station.say(said);
+        self.station.slots_soon();
+    }
+
+    /// A hand-off whose source did not air (skipped, missed): the target,
+    /// written and not on air yet, is written again so it does not thank
+    /// a host nobody heard (docs/cast-design.md 6.3). Less than 3 minutes
+    /// before it airs it stays as it is. Each target once.
+    pub fn retake_dangling(&mut self) {
+        let utc = self.clock.utc();
+        let Some(desk) = self.station.slots.as_ref() else {
+            return;
+        };
+        let mut todo = vec![];
+        for a in desk.slots() {
+            let Some(b) = a.handoff_to.as_deref().and_then(|b| desk.slot(b)) else {
+                continue;
+            };
+            if matches!(a.state, SlotState::Skipped | SlotState::Missed)
+                && b.script_id.is_some()
+                && matches!(b.state, SlotState::Voicing | SlotState::Ready)
+                && !b.locked
+                && b.at - utc >= TimeDelta::minutes(3)
+                && !self.retaken.contains(&b.id)
+            {
+                todo.push((a.at, b.id.clone(), b.at));
+            }
+        }
+        for (a_at, b, b_at) in todo {
+            self.retaken.insert(b.clone());
+            self.fill_slot(&b, true);
+            self.station.say(format!(
+                "{} did not air: rewriting {} so it thanks nobody",
+                hm_local(a_at),
+                hm_local(b_at)
+            ));
+        }
     }
 
     /// Enter / double-click: an aired slot shows its transcript; any other
@@ -415,6 +545,11 @@ impl Ui {
         self.station.slots_soon();
         outs
     }
+}
+
+/// "10:00", local.
+fn hm_local(t: DateTime<chrono::Utc>) -> String {
+    crate::timefmt::hm(t.with_timezone(&chrono::Local))
 }
 
 /// To the whole minute.

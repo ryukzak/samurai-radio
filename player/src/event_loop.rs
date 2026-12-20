@@ -142,6 +142,7 @@ pub fn run(
                 set_mouse(mouse_on);
             }
             ui.studio.tick(&mut ui.station, Instant::now());
+            ui.retake_dangling();
             if let Some(note) = ui.studio.take_note() {
                 ui.station.say(note);
             }

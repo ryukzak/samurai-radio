@@ -1,0 +1,60 @@
+╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
+║ SAMURAI RADIO   ▶ MANUAL   ON AIR: Workday · Morning show (Buster & Viola) · until 12:30   talk 0:00/4:00 this hour   slots: 1 ready, 1 vol ▕███████░░░▏ 70   10:05:00 ║
+╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
+╭ NOW ─────────────────────────────────────────────────────────────────╮╭ JINGLE STUDIO ─────────────────────────────────────────────────────────────────────────────────╮
+│ PLAYING   vol 70   #78 · 3rd newest of 80                            ││ RUNDOWN (0)                                                                                    │
+│ ▶ Episode 78: Artist 78  █████████░░░░░░░░░░░░░░░░░  23:10 / 1:04:07 ││   nothing scheduled · t on a jingle, or a in the timeline to add one there                     │
+│                                                                      ││                                                                                                │
+│ next slot 10:00  ROUTINE·time_check  voicing                         ││ JINGLES (1/1)  newest first · library last · f all kinds · h aired shown                       │
+│ next episode in 41 min · #77 Artist 77 · 10:45                       ││ ▸  ROUTINE·station id  station-id (library)                    voiced 0:02 (library)           │
+│                                                                      ││                                                                                                │
+╰──────────────────────────────────────────────────────────────────────╯│                                                                                                │
+┏ RUNDOWN · Mon 11 Jan · Workday 09:00–18:00 · talk cap 4 min/h ━━━━━━━┓│                                                                                                │
+┃ 09 ───────▲────────────────────────────────────────────────────── 18 ┃│                                                                                                │
+┃    Morning show 09:00–12:30 · ░ Lunch 12:30–13:30 · Afternoon 13:30–…┃│                                                                                                │
+┃ ── Morning show 09:00–12:30 · Buster & Viola · news :15 :45 ─────────┃│                                                                                                │
+┃ 09:00 ✓ ROUTINE·sign_on Bus+Vio aired · Good morning, Mo… aired 09:01┃│                                                                                                │
+┃ 09:15 ✓ NEWS Viola aired · sansara: two merged PRs        aired 09:16┃│                                                                                                │
+┃ 09:45 ● NEWS Buster → ready · codegen 0.9 released; sansara build g… ┃│                                                                                                │
+┃▸10:00 ◐ ROUTINE·time_check → Viola voicing… ⠋ 900 s · Thanks, Buste… ┃│                                                                                                │
+┃       Viola Brandt · takes it from 09:45 (Buster) · soft until 10:10…┃│                                                                                                │
+┃ ── now 10:05 ────────────────────────────────────────────────────────┃│                                                                                                │
+┃       ♪ #78 Artist 78 · mix on now, ends ~10:45                      ┃│                                                                                                │
+┃ 10:15 · NEWS Buster empty                                            ┃│                                                                                                │
+┃ 10:45 ○ NEWS •Buster planned · user: Buster reads this one           ┃│                                                                                                │
+┃       ♪ #77 Artist 77 · mix ~10:45–11:47                             ┃│                                                                                                │
+┃       ♪ #76 Artist 76 · mix ~11:47–12:48                             ┃│                                                                                                │
+┃ ── Lunch 12:30–13:30 · quiet, music only ────────────────────────────┃│                                                                                                │
+┃ ── Afternoon 13:30–17:00 · Viola · news :30 · weather 15:00 ─────────┃│                                                                                                │
+┃ 13:30 · NEWS Viola empty                                             ┃│                                                                                                │
+┃ ── Wrap-up 17:00–18:00 · Buster & Viola · news :15 :45 ──────────────┃│                                                                                                │
+┃ 17:30 · RETRO Bus+Vio empty · day retro                              ┃│                                                                                                │
+┃ 18:00 · ROUTINE·sign_off Bus+Vio empty                               ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃✓aired ●ready ◐writing/voicing ○planned ·empty –skipped/held ✗missed  ┃│                                                                                                │
+┃Enter air now F fill R regen e edit L lock X skip m move a add H host ┃│ ────────────────────────────────────────────────────────────────────────────────────────────── │
+┃on a MEETING: E end now > extend C cancel silence   P programs        ┃│  ROUTINE·station id  station-id · lib-station-id-B                                             │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛│ You're listening to Samurai Radio! ... Stay tuned!                                             │
+╭ STATION ─────────────────────────────────────────────────────────────╮│                                                                                                │
+│ writer                                                               ││                                                                                                │
+│ voice                                                                ││                                                                                                │
+│ player  playing · manual · 0 scheduled                               ││                                                                                                │
+╰──────────────────────────────────────────────────────────────────────╯│                                                                                                │
+╭ LOG ─────────────────────────────────────────────────────────────────╮│                                                                                                │
+│                                                                      ││                                                                                                │
+│                                                                      ││                                                                                                │
+│                                                                      ││                                                                                                │
+│                                                                      ││                                                                                                │
+│                                                                      ││                                                                                                │
+│                                                                      ││ write: [g news] [i routine] [r retro] [w my own]                                               │
+│                                                                      ││ item:  [▶ air] [o listen] [t schedule] [e edit] [v voice] [R regen] [x delete]                 │
+│                                                                      ││ enter air now  ↑/↓ choose  x on a schedule row unschedules  esc back                           │
+╰──────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────╯
+space play/pause  ←/→ seek (jingle ±5s)  k skip jingle  n/b next/prev  +/- vol  p playlist  j studio  tab focus  ↑/↓ pick slot  A auto  P programs  s settings  q quit

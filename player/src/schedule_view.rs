@@ -26,6 +26,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
+use crate::cast::Cast;
 use crate::mouse::{self, Target, hot_line};
 use crate::player_settings::AirMode;
 use crate::slots::program::{self, Block as RBlock, BlockKind, BlockState};
@@ -36,7 +37,7 @@ use crate::style::{BOLD, dim, fit};
 use crate::timefmt::clock;
 
 /// The slot keys, as the panel's bottom line shows them.
-pub const KEYS: [(&str, char, &str); 8] = [
+pub const KEYS: [(&str, char, &str); 9] = [
     ("Enter", '\n', "air now"),
     ("F", 'F', "fill"),
     ("R", 'R', "regen"),
@@ -45,6 +46,7 @@ pub const KEYS: [(&str, char, &str); 8] = [
     ("X", 'X', "skip"),
     ("m", 'm', "move"),
     ("a", 'a', "add"),
+    ("H", 'H', "host"),
 ];
 
 /// One line of the panel: the slot it shows (None: music, the now rule).
@@ -155,7 +157,39 @@ pub fn how_it_airs(s: &Slot, station: &Station, studio: &Studio, utc: DateTime<U
             }
         }
     }
-    parts.join(" · ")
+    let mut all = speaker_notes(s, station);
+    all.extend(parts);
+    all.join(" · ")
+}
+
+/// The picked row's cast notes: "Viola Brandt (chosen by you)", "with
+/// Buster", "hand-off to 10:00 (Viola)", "takes it from 09:45 (Buster)".
+fn speaker_notes(s: &Slot, station: &Station) -> Vec<String> {
+    let cast = station.cast();
+    let Some(id) = s.speaker.as_deref() else {
+        return vec![];
+    };
+    let mut v = vec![];
+    let mut who = cast.name(id).to_string();
+    if let Some(c) = &s.cohost {
+        who.push_str(&format!(" with {}", cast.call(c)));
+    }
+    if s.speaker_pinned == Some(true) {
+        who.push_str(" (chosen by you)");
+    } else if !speaker_final(s, handoff_source(station, &s.id).is_some()) {
+        who.push_str(" (tentative)");
+    }
+    v.push(who);
+    let desk = station.slots.as_ref();
+    if let Some(t) = s.handoff_to.as_deref().and_then(|t| desk?.slot(t)) {
+        let to = t.speaker.as_deref().map(|x| cast.call(x)).unwrap_or("?");
+        v.push(format!("hand-off to {} ({to})", hm(t.at)));
+    }
+    if let Some(a) = handoff_source(station, &s.id) {
+        let from = a.speaker.as_deref().map(|x| cast.call(x)).unwrap_or("?");
+        v.push(format!("takes it from {} ({from})", hm(a.at)));
+    }
+    v
 }
 
 /// A spinner frame for `secs` seconds (ten frames a second).
@@ -248,8 +282,56 @@ pub fn live(s: &Slot, studio: &Studio, utc: DateTime<Utc>) -> Option<Live> {
     }
 }
 
-/// A slot's row: `HH:MM G BADGE [HARD origin] state · headline   locked`
+/// A speaker's colour: the lead amber, the second magenta, more cyan.
+pub fn speaker_color(cast: &Cast, id: &str) -> Color {
+    match cast.speakers.iter().position(|x| x.id == id) {
+        Some(0) => Color::LightYellow,
+        Some(1) => Color::LightMagenta,
+        Some(_) => Color::LightCyan,
+        None => Color::Gray,
+    }
+}
+
+/// The slot's speaker final (docs/cast-design.md 2): written or later,
+/// pinned, or named by a hand-off (`taken`). Else tentative (dim).
+pub fn speaker_final(s: &Slot, taken: bool) -> bool {
+    taken
+        || s.speaker_pinned == Some(true)
+        || !matches!(
+            s.state,
+            SlotState::Empty | SlotState::Planned | SlotState::Skipped | SlotState::Missed
+        )
+}
+
+/// The RUNDOWN row's speaker (section 9.1): "Buster", a duet "Bus+Vio",
+/// "•" when pinned, "→" before a hand-off target (`taken`) and after a
+/// hand-off source. None: the slot names no speaker.
+pub fn speaker_chip(s: &Slot, cast: &Cast, taken: bool) -> Option<(String, Style)> {
+    let id = s.speaker.as_deref()?;
+    let mut t = String::new();
+    if taken {
+        t.push_str("→ ");
+    }
+    if s.speaker_pinned == Some(true) {
+        t.push('•');
+    }
+    match &s.cohost {
+        Some(c) => t.push_str(&cast.duet(id, c)),
+        None => t.push_str(cast.call(id)),
+    }
+    if s.handoff_to.is_some() {
+        t.push_str(" →");
+    }
+    let mut style = Style::default().fg(speaker_color(cast, id));
+    if !speaker_final(s, taken) {
+        style = style.add_modifier(Modifier::DIM);
+    }
+    Some((t, style))
+}
+
+/// A slot's row: `HH:MM G BADGE [HARD origin] speaker state · headline   locked`
 /// (`bracket`: "│ " or "└ " inside a meeting).
+#[allow(clippy::too_many_arguments)]
 fn slot_line(
     s: &Slot,
     live: Option<Live>,
@@ -257,6 +339,8 @@ fn slot_line(
     picked: bool,
     now: DateTime<Utc>,
     bracket: &str,
+    cast: &Cast,
+    taken: bool,
 ) -> Line<'static> {
     let past = s.at < now && s.state.closed();
     let base = if picked {
@@ -296,6 +380,12 @@ fn slot_line(
     }
     if !extra.is_empty() {
         spans.push(Span::styled(extra, base.fg(Color::Yellow)));
+    }
+    if let Some((chip, style)) = speaker_chip(s, cast, taken) {
+        spans.push(Span::styled(
+            format!(" {chip}"),
+            if picked { base } else { style.patch(base) },
+        ));
     }
     let right = if s.state == SlotState::Aired {
         s.aired_at
@@ -369,12 +459,29 @@ fn bracket_of<'a>(s: &Slot, blocks: &'a [RBlock]) -> Option<&'a RBlock> {
     })
 }
 
+/// The slot that passes the microphone to `id`, if any.
+pub fn handoff_source<'a>(station: &'a Station, id: &str) -> Option<&'a Slot> {
+    station
+        .slots
+        .as_ref()?
+        .slots()
+        .iter()
+        .find(|x| x.handoff_to.as_deref() == Some(id))
+}
+
 /// "Afternoon 13:30–17:00 · news :30 · weather 15:00" (a daypart's rule).
 fn daypart_text(station: &Station, d: &program::DayPart, utc: DateTime<Utc>) -> String {
     let mut t = format!("{} {}–{}", d.name, hm(d.from), hm(d.to));
     if d.quiet == Some(true) {
         t.push_str(" · quiet, music only");
         return t;
+    }
+    if let Some(desk) = station.slots.as_ref()
+        && let Some(p) = desk.day.as_ref().and_then(|x| x.program.as_ref())
+        && p.hosts.as_deref() == Some("by_daypart")
+        && let Some((hosts, host)) = p.hosts_at(d.from)
+    {
+        t.push_str(&format!(" · {}", desk.cast.on_air_text(hosts, host)));
     }
     if let Some(p) = station.slots.as_ref().and_then(|desk| desk.running(utc)) {
         let part = p.part(Some(&d.name));
@@ -574,9 +681,19 @@ pub fn lines(
                     Some(_) => "│ ",
                     None => "",
                 };
+                let taken = handoff_source(station, &s.id).is_some();
                 out.push(SLine {
                     slot: Some(s.id.clone()),
-                    line: slot_line(s, live(s, studio, utc), width, picked, utc, bracket),
+                    line: slot_line(
+                        s,
+                        live(s, studio, utc),
+                        width,
+                        picked,
+                        utc,
+                        bracket,
+                        station.cast(),
+                        taken,
+                    ),
                 });
                 if picked {
                     let how = how_it_airs(s, station, studio, utc);
@@ -1048,7 +1165,8 @@ pub fn header_counts(station: &Station) -> Option<String> {
     })
 }
 
-/// The header's program part: "ON AIR: Workday · Afternoon · until 17:00",
+/// The header's program part: "ON AIR: Workday · Afternoon (Viola) · until
+/// 17:00" (the hosts when the day file names them),
 /// during a meeting "■ MEETING Sprint review · silent until 14:45", and
 /// "talk 0:28 / 4:00 this hour" (a click on the program opens the picker).
 pub fn header_parts(station: &Station, utc: DateTime<Utc>) -> Vec<(Span<'static>, Option<Target>)> {
@@ -1059,10 +1177,13 @@ pub fn header_parts(station: &Station, utc: DateTime<Utc>) -> Vec<(Span<'static>
     let Some(p) = desk.program_on_air(utc) else {
         return out;
     };
-    let (part, until) = match p.daypart_at(utc) {
+    let (mut part, until) = match p.daypart_at(utc) {
         Some(d) => (format!(" · {}", d.name), d.to),
         None => (String::new(), p.ends_at),
     };
+    if let Some((hosts, host)) = p.hosts_at(utc) {
+        part.push_str(&format!(" ({})", desk.cast.on_air_text(hosts, host)));
+    }
     out.push((Span::raw("  "), None));
     out.push((
         Span::styled(
@@ -1201,21 +1322,33 @@ fn news_text(p: &program::Program) -> String {
     parts.join(" / ")
 }
 
-fn picker_row(p: &program::Program, picked: bool, width: usize) -> Line<'static> {
+/// The picker's hosts column: "Buster", "turns", "by part".
+fn hosts_cell(p: &program::Program, cast: &Cast) -> String {
+    match p.hosts() {
+        "alternate" => "turns".into(),
+        "by_daypart" => "by part".into(),
+        _ => cast
+            .call(p.cfg.part.host.as_deref().or(cast.lead()).unwrap_or(""))
+            .to_string(),
+    }
+}
+
+fn picker_row(p: &program::Program, cast: &Cast, picked: bool, width: usize) -> Line<'static> {
     let name = match (&p.preset, p.builtin) {
         (Some(id), false) => format!("{} ({id})", p.name()),
         _ => p.name().to_string(),
     };
     let auto = if p.auto() { " · auto" } else { "" };
     let text = format!(
-        "{} {:<28}{:<13}{:<16}{:<18}{:<10}{}{auto}",
+        "{} {:<24}{:<13}{:<16}{:<14}{:<10}{:<9}{}{auto}",
         if picked { "▸" } else { " " },
-        fit(&name, 27),
+        fit(&name, 23),
         fit(&p.span_text(), 12),
         fit(&news_text(p), 15),
-        fit(&weather_text(p), 17),
+        fit(&weather_text(p), 13),
         format!("{} min/h", p.base().talk_cap_seconds() / 60.),
-        p.meetings()
+        p.meetings(),
+        fit(&hosts_cell(p, cast), 8)
     );
     let style = if picked {
         Style::default().add_modifier(Modifier::REVERSED)
@@ -1247,6 +1380,14 @@ fn picker_plan(
         ),
         Style::default().add_modifier(BOLD),
     )));
+    let cast = station.cast();
+    out.push(Line::from(Span::raw(fit(
+        &format!(
+            "    hosts: {} · H changes it",
+            cast.hosts_text(p.hosts(), p.cfg.part.host.as_deref())
+        ),
+        width,
+    ))));
     let e = p.expand(utc, program::StartedBy::User);
     let mut rows: Vec<(DateTime<Utc>, String)> = vec![];
     if let Some(s) = e
@@ -1261,8 +1402,16 @@ fn picker_plan(
             format!("{} {}–{} · quiet, music only", d.name, hm(d.from), hm(d.to))
         } else {
             let part = p.part(Some(&d.name));
+            let who = if p.hosts() == "by_daypart" && d.host.is_some() {
+                format!(
+                    " · {}",
+                    cast.hosts_text(d.hosts.as_deref().unwrap_or("one"), d.host.as_deref())
+                )
+            } else {
+                String::new()
+            };
             format!(
-                "{} {}–{} · news {}",
+                "{} {}–{} · news {}{who}",
                 d.name,
                 hm(d.from),
                 hm(d.to),
@@ -1385,8 +1534,8 @@ pub fn draw_programs(
     lines.push(Line::from(Span::styled(
         fit(
             &format!(
-                "  PRESETS {:<22}{:<13}{:<16}{:<18}{:<10}meetings",
-                "", "length", "news", "weather", "talk cap"
+                "  PRESETS {:<18}{:<13}{:<16}{:<14}{:<10}{:<9}hosts",
+                "", "length", "news", "weather", "talk cap", "meetings"
             ),
             width,
         ),
@@ -1401,7 +1550,7 @@ pub fn draw_programs(
                 dim(),
             )));
         }
-        lines.push(picker_row(p, i == picker.pick, width));
+        lines.push(picker_row(p, &desk.cast, i == picker.pick, width));
     }
     if desk.programs.user.is_empty() {
         lines.push(Line::from(""));
@@ -1474,6 +1623,11 @@ pub fn draw_programs(
             Span::raw(format!(" start at {start} (auto)  ")),
             Some(Target::Key(KeyCode::Char('S'))),
         ),
+        (
+            Span::styled("H", key_style),
+            Some(Target::Key(KeyCode::Char('H'))),
+        ),
+        (Span::raw(" hosts  "), Some(Target::Key(KeyCode::Char('H')))),
         (
             Span::styled("x", key_style),
             Some(Target::Key(KeyCode::Char('x'))),

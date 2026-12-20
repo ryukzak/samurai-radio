@@ -40,7 +40,7 @@
 ┃ 16:45 · NEWS empty                                                   ┃│                                                                                                │
 ┃  ▼ 4 later (17:00 ROUTINE·time_check … 17:45 NEWS)                   ┃│                                                                                                │
 ┃✓aired ●ready ◐writing/voicing ○planned ·empty –skipped/held ✗missed  ┃│ ────────────────────────────────────────────────────────────────────────────────────────────── │
-┃Enter air now F fill R regen e edit L lock X skip m move a add        ┃│  ROUTINE·station id  station-id · lib-station-id-B                                             │
+┃Enter air now F fill R regen e edit L lock X skip m move a add H host ┃│  ROUTINE·station id  station-id · lib-station-id-B                                             │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛│ You're listening to Samurai Radio! ... Stay tuned!                                             │
 ╭ STATION ─────────────────────────────────────────────────────────────╮│                                                                                                │
 │ writer                                                               ││                                                                                                │
