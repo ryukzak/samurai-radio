@@ -108,6 +108,15 @@ pub struct Script {
     pub routine: Option<Routine>,
     #[serde(default)]
     pub covers: Option<Covers>,
+    /// Cast (contract v1, optional): who reads it. With `lines`, the lead.
+    #[serde(default)]
+    pub speaker: Option<String>,
+    /// The reference NAME the writer resolved for `speaker`.
+    #[serde(default)]
+    pub voice: Option<String>,
+    /// A two-voice jingle: 2 to 4 lines, each in its speaker's voice.
+    #[serde(default)]
+    pub lines: Option<Vec<Line>>,
     /// Writer-desk fields (contract v1, optional). The voice never interprets them: it copies
     /// them unchanged into the segment.
     #[serde(flatten)]
@@ -128,6 +137,22 @@ pub struct Desk {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub air_hint: Option<serde_json::Value>,
 }
+
+/// One line of a two-voice jingle. In a segment it also has where it sits in the audio.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Line {
+    pub speaker: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_seconds: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_seconds: Option<f64>,
+}
+
+/// Blank line between line texts: `text` / `transcript` of a two-voice jingle.
+pub const LINE_JOIN: &str = "\n\n";
 
 /// Ids become file names, so they must match the contract pattern `^[A-Za-z0-9._-]{1,120}$`
 /// (and not be `.`/`..`).
@@ -173,7 +198,86 @@ impl Script {
         {
             s.covers = None;
         }
+        s.check_cast();
         Ok(s)
+    }
+
+    /// Drop cast fields the segment schema would refuse (the jingle still renders): a bad
+    /// speaker id or reference name, or `lines` that are not 2 to 4 non-empty lines by two or
+    /// more valid speakers (then `text` is read single-voiced by the lead).
+    fn check_cast(&mut self) {
+        use crate::cast::{valid_speaker_id, valid_voice_ref};
+        if let Some(v) = &self.voice
+            && !valid_voice_ref(v)
+        {
+            crate::log(&format!(
+                "{}: voice {v:?} is not a reference name; ignored",
+                self.id
+            ));
+            self.voice = None;
+        }
+        if let Some(sp) = &self.speaker
+            && !valid_speaker_id(sp)
+        {
+            crate::log(&format!(
+                "{}: speaker {sp:?} is not a speaker id; ignored",
+                self.id
+            ));
+            self.speaker = None;
+        }
+        let Some(lines) = &mut self.lines else { return };
+        for l in lines.iter_mut() {
+            l.start_seconds = None;
+            l.end_seconds = None;
+            if l.voice.as_deref().is_some_and(|v| !valid_voice_ref(v)) {
+                l.voice = None;
+            }
+        }
+        let mut speakers: Vec<&str> = lines.iter().map(|l| l.speaker.as_str()).collect();
+        speakers.sort_unstable();
+        speakers.dedup();
+        let why = if !(2..=4).contains(&lines.len()) {
+            Some(format!("{} lines (2 to 4)", lines.len()))
+        } else if let Some(l) = lines
+            .iter()
+            .find(|l| l.text.trim().is_empty() || l.text.chars().count() > 1000)
+        {
+            Some(format!("a line by {} is empty or too long", l.speaker))
+        } else if let Some(sp) = speakers.iter().find(|s| !valid_speaker_id(s)) {
+            Some(format!("speaker {sp:?} is not a speaker id"))
+        } else if speakers.len() < 2 {
+            Some("one speaker only".to_string())
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            crate::log(&format!(
+                "{}: lines ignored ({why}); reading the text in one voice",
+                self.id
+            ));
+            if self.speaker.is_none() {
+                self.speaker = lines
+                    .first()
+                    .map(|l| l.speaker.clone())
+                    .filter(|s| valid_speaker_id(s));
+            }
+            self.lines = None;
+            return;
+        }
+        // The lead is the first line's speaker (the contract says they agree).
+        self.speaker = Some(lines[0].speaker.clone());
+    }
+
+    /// The text that is spoken: the joined lines of a two-voice jingle, else `text`.
+    pub fn spoken_text(&self) -> String {
+        match &self.lines {
+            Some(lines) => lines
+                .iter()
+                .map(|l| l.text.as_str())
+                .collect::<Vec<_>>()
+                .join(LINE_JOIN),
+            None => self.text.clone(),
+        }
     }
 
     pub fn load(path: &Path) -> Result<Script> {
@@ -223,6 +327,12 @@ pub struct Segment {
     pub routine: Option<Routine>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub covers: Option<Covers>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Vec<Line>>,
     #[serde(flatten)]
     pub desk: Desk,
 }
@@ -487,6 +597,9 @@ mod tests {
             effect: Some("am_1930s".into()),
             routine: None,
             covers: None,
+            speaker: None,
+            voice: None,
+            lines: None,
             desk: Desk::default(),
         };
         let j = serde_json::to_value(&s).unwrap();
@@ -554,5 +667,75 @@ mod tests {
                 .unwrap();
         let s = Script::parse(&retro.replace("2026-12-18T08:00:00Z", "this morning")).unwrap();
         assert!(s.covers.is_none());
+    }
+
+    fn pending_script(name: &str) -> String {
+        std::fs::read_to_string(
+            fixtures()
+                .join("pending/scripts")
+                .join(format!("{name}.script.json")),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn cast_fixtures_parse() {
+        let s = Script::parse(&pending_script("fx-014-retro-duet")).unwrap();
+        assert_eq!(s.speaker.as_deref(), Some("buster"));
+        let lines = s.lines.as_ref().unwrap();
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[1].speaker, "viola");
+        assert_eq!(lines[1].voice.as_deref(), Some("G"));
+        assert_eq!(s.spoken_text(), s.text);
+        let s = Script::parse(&pending_script("fx-013-handoff-news")).unwrap();
+        assert_eq!(
+            (s.speaker.as_deref(), s.voice.as_deref(), s.lines.is_none()),
+            (Some("buster"), Some("B"), true)
+        );
+        // the old fixtures have no cast fields
+        let s = Script::load(&fixtures().join("scripts/fx-007-news.script.json")).unwrap();
+        assert!(s.speaker.is_none() && s.voice.is_none() && s.lines.is_none());
+    }
+
+    /// Lines the segment schema would refuse are dropped (the text is read by the lead); a
+    /// bad speaker id or reference is dropped; the lead is always the first line's speaker.
+    #[test]
+    fn unusable_cast_fields_are_dropped() {
+        let base = pending_script("fx-014-retro-duet");
+        let with_lines = |lines: &str| {
+            let v: serde_json::Value = serde_json::from_str(&base).unwrap();
+            let mut v = v.as_object().unwrap().clone();
+            v.insert("lines".into(), serde_json::from_str(lines).unwrap());
+            Script::parse(&serde_json::Value::Object(v).to_string()).unwrap()
+        };
+        let one = with_lines(r#"[{"speaker":"viola","text":"a"},{"speaker":"viola","text":"b"}]"#);
+        assert!(one.lines.is_none());
+        assert_eq!(one.speaker.as_deref(), Some("buster"), "kept the script's");
+        let five = with_lines(
+            r#"[{"speaker":"a","text":"1"},{"speaker":"b","text":"2"},{"speaker":"a","text":"3"},{"speaker":"b","text":"4"},{"speaker":"a","text":"5"}]"#,
+        );
+        assert!(five.lines.is_none());
+        let empty = with_lines(r#"[{"speaker":"a","text":"1"},{"speaker":"b","text":"  "}]"#);
+        assert!(empty.lines.is_none());
+        let bad_id = with_lines(r#"[{"speaker":"a","text":"1"},{"speaker":"B B","text":"2"}]"#);
+        assert!(bad_id.lines.is_none());
+        let ok = with_lines(
+            r#"[{"speaker":"viola","text":"1","voice":"../x","start_seconds":3},{"speaker":"buster","text":"2"}]"#,
+        );
+        let l = ok.lines.as_ref().unwrap();
+        assert_eq!(ok.speaker.as_deref(), Some("viola"), "lead = first line");
+        assert_eq!((l[0].voice.as_ref(), l[0].start_seconds), (None, None));
+        assert_eq!(ok.spoken_text(), "1\n\n2");
+        let s = Script::parse(
+            &base
+                .replace(
+                    "\"speaker\": \"buster\",\n  \"voice\": \"B\",",
+                    "\"speaker\": \"Mr X\", \"voice\": \"a/b\",",
+                )
+                .replace(r#""lines": ["#, r#""unused": ["#),
+        );
+        // `unused` is an unknown field: ignored, so this is a single-voice script
+        let s = s.unwrap();
+        assert_eq!((s.speaker, s.voice, s.lines.is_none()), (None, None, true));
     }
 }

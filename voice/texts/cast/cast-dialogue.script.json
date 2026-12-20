@@ -1,0 +1,41 @@
+{
+  "v": 1,
+  "priority": 40,
+  "created_at": "2026-12-19T20:00:00Z",
+  "expires_at": "2030-01-01T00:00:00Z",
+  "origin": "template",
+  "id": "cast-dialogue",
+  "kind": "retro",
+  "target_seconds": 30,
+  "covers": {
+    "from": "2026-12-19T08:00:00Z",
+    "to": "2026-12-19T18:00:00Z",
+    "label": "today"
+  },
+  "text": "Good evening, ladies and gentlemen! Buster Hale here, and what a day it has been in the engine room. Three merges, one shiny release, and not a single red build!\n\nNot a single one, Buster? I distinctly remember a little smoke around lunchtime... but I'll let it pass. This is Viola Brandt, and the night shift is mine.\n\nShe's being modest, folks! Stay tuned, because Viola has the late news, and nobody tells it better. Over to you, Viola!",
+  "speaker": "buster",
+  "voice": "B",
+  "lines": [
+    {
+      "speaker": "buster",
+      "voice": "B",
+      "text": "Good evening, ladies and gentlemen! Buster Hale here, and what a day it has been in the engine room. Three merges, one shiny release, and not a single red build!"
+    },
+    {
+      "speaker": "viola",
+      "voice": "G",
+      "text": "Not a single one, Buster? I distinctly remember a little smoke around lunchtime... but I'll let it pass. This is Viola Brandt, and the night shift is mine."
+    },
+    {
+      "speaker": "buster",
+      "voice": "B",
+      "text": "She's being modest, folks! Stay tuned, because Viola has the late news, and nobody tells it better. Over to you, Viola!"
+    }
+  ],
+  "sources": [
+    {
+      "type": "station",
+      "title": "cast demo"
+    }
+  ]
+}
