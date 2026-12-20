@@ -68,7 +68,16 @@ fn done(o: &Output) -> Value {
     v
 }
 
+// The fallback line: "local model missing: <file> ..." in a build with the local model, or "local
+// model not in this build ..." where the local-llm deps are compiled out (Linux CI, --no-default-features).
 const MISSING: &str = "local model missing: ";
+const NOT_BUILT: &str = "local model not in this build";
+fn is_fallback(l: &str) -> bool {
+    l.contains(MISSING) || l.contains(NOT_BUILT)
+}
+fn fallbacks(s: &str) -> usize {
+    s.matches(MISSING).count() + s.matches(NOT_BUILT).count()
+}
 
 #[test]
 fn unset_backend_with_no_model_falls_back_to_claude_then_templates() {
@@ -82,21 +91,23 @@ fn unset_backend_with_no_model_falls_back_to_claude_then_templates() {
     assert_eq!(d["origin"], "claude", "{d}\n{err}");
     let line = err
         .lines()
-        .find(|l| l.contains(MISSING))
+        .find(|l| is_fallback(l))
         .unwrap_or_else(|| panic!("no fallback line: {err}"));
-    assert!(
-        line.contains("Qwen3-4B-Instruct-2507-Q4_K_M.gguf"),
-        "{line}"
-    );
-    assert!(
-        line.contains("(get it, 2.33 GiB: ") && line.contains(" models download qwen3-4b)"),
-        "{line}"
-    );
+    if line.contains(MISSING) {
+        assert!(
+            line.contains("Qwen3-4B-Instruct-2507-Q4_K_M.gguf"),
+            "{line}"
+        );
+        assert!(
+            line.contains("(get it, 2.33 GiB: ") && line.contains(" models download qwen3-4b)"),
+            "{line}"
+        );
+    }
     assert!(line.ends_with("; using Claude"), "{line}");
-    assert_eq!(err.matches(MISSING).count(), 1, "once per run: {err}");
+    assert_eq!(fallbacks(&err), 1, "once per run: {err}");
     assert!(t.join("asked.log").exists());
     // The same line is a progress event under --json.
-    assert!(String::from_utf8_lossy(&o.stdout).contains(MISSING));
+    assert!(fallbacks(&String::from_utf8_lossy(&o.stdout)) > 0);
 
     // A claude that is not signed in: the templates, never asked.
     let t = dir("signed-out");
@@ -126,7 +137,7 @@ fn explicit_choices_still_win() {
     let bin = stub(&t, true);
     let o = intro(&t, &bin, "[writer]\nlanguages = \"\"\nuse_claude = true\n");
     assert_eq!(done(&o)["origin"], "claude");
-    assert!(!String::from_utf8_lossy(&o.stderr).contains(MISSING));
+    assert!(fallbacks(&String::from_utf8_lossy(&o.stderr)) == 0);
     // use_claude = false: templates.
     let t = dir("use-claude-false");
     let bin = stub(&t, true);
@@ -161,7 +172,7 @@ fn explicit_choices_still_win() {
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(
         err.lines()
-            .any(|l| l.contains(MISSING) && l.ends_with("; using the templates")),
+            .any(|l| is_fallback(l) && l.ends_with("; using the templates")),
         "{err}"
     );
     assert!(!t.join("asked.log").exists());
@@ -189,5 +200,5 @@ fn doctor_shows_the_default_chain() {
         s.contains("words by       local, claude (if signed in) (then the templates)"),
         "{s}"
     );
-    assert!(s.contains(MISSING), "{s}");
+    assert!(fallbacks(&s) > 0, "{s}");
 }
