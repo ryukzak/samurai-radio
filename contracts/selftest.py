@@ -1,4 +1,4 @@
-"""Self-test of validate.py for programs (rundown): broken copies of the fixtures must fail.
+"""Self-test of validate.py for programs (rundown) and the cast: broken copies of the fixtures must fail.
 
 Usage: python3 contracts/selftest.py   (a dev tool, like validate.py; needs jsonschema)
 Writes the broken copies to a temporary folder and runs validate.py on each. Exit 1 if one is not caught.
@@ -39,7 +39,46 @@ pcases = {
  "no length nor end": lambda p: p["program"][0].pop("length"),
  "unknown key": lambda p: p["program"][0].__setitem__("volume", 3),
 }
+# Cast (v1 additive): (fixture path under contracts/fixtures, mutation).
+def ln(d, i): return d["lines"][i]
+ccases = {
+ "cohost equals speaker": ("pending/state/slots-2027-01-11.json", lambda d: d["slots"][0].__setitem__("cohost", "buster")),
+ "cohost without speaker": ("pending/state/slots-2027-01-11.json", lambda d: d["slots"][0].pop("speaker")),
+ "pinned without speaker": ("pending/state/slots-2027-01-11.json", lambda d: d["slots"][5].pop("speaker")),
+ "handoff to a missing slot": ("pending/state/slots-2027-01-11.json", lambda d: d["slots"][2].__setitem__("handoff_to", "20270111-1001-news")),
+ "handoff to an earlier slot": ("pending/state/slots-2027-01-11.json", lambda d: d["slots"][2].__setitem__("handoff_to", "20270111-0915-news")),
+ "handoff to the same speaker": ("pending/state/slots-2027-01-11.json", lambda d: d["slots"][3].__setitem__("speaker", "buster")),
+ "bad speaker id": ("pending/state/slots-2027-01-11.json", lambda d: d["slots"][4].__setitem__("speaker", "Buster Hale")),
+ "duplicate speaker id": ("config/cast.json", lambda d: d["speakers"][1].__setitem__("id", "buster")),
+ "duplicate speaker name": ("config/cast.json", lambda d: d["speakers"][1].__setitem__("name", "Buster Hale")),
+ "speaker without gender": ("config/cast.json", lambda d: d["speakers"][0].pop("gender")),
+ "gender other value": ("config/cast.json", lambda d: d["speakers"][0].__setitem__("gender", "robot")),
+ "bad voice ref": ("config/cast.json", lambda d: d["speakers"][0].__setitem__("voice", "station-B.wav")),
+ "host not a speaker": ("config/cast.json", lambda d: d.__setitem__("host", "arthur")),
+ "duets with one speaker": ("config/cast.json", lambda d: d["speakers"].pop()),
+ "unknown duet": ("config/cast.json", lambda d: d.__setitem__("duets", ["weather"])),
+ "program host not a speaker": ("config/programs.json", lambda d: d["program"][0].__setitem__("host", "arthur")),
+ "daypart hosts without by_daypart": ("config/programs.json", lambda d: d["program"][3]["daypart"][0].__setitem__("hosts", "alternate")),
+ "one line": ("pending/scripts/fx-014-retro-duet.script.json", lambda d: d.__setitem__("lines", d["lines"][:1])),
+ "five lines": ("pending/scripts/fx-014-retro-duet.script.json", lambda d: d["lines"].append(dict(ln(d, 0)))),
+ "text not the joined lines": ("pending/scripts/fx-014-retro-duet.script.json", lambda d: d.__setitem__("text", d["text"] + " Extra.")),
+ "one speaker in lines": ("pending/scripts/fx-014-retro-duet.script.json", lambda d: [l.__setitem__("speaker", "buster") for l in d["lines"]]),
+ "lead is not speaker": ("pending/scripts/fx-014-retro-duet.script.json", lambda d: d.__setitem__("speaker", "viola")),
+ "line times out of order": ("pending/segments/fx-014-retro-duet.segment.json", lambda d: ln(d, 2).__setitem__("start_seconds", 1.0)),
+ "line after the audio": ("pending/segments/fx-014-retro-duet.segment.json", lambda d: ln(d, 3).__setitem__("end_seconds", 99.0)),
+ "transcript not the joined lines": ("pending/segments/fx-014-retro-duet.segment.json", lambda d: d.__setitem__("transcript", "x")),
+}
 bad = 0
+for name, (rel, f) in ccases.items():
+    d = out/name.replace(" ", "_"); src = root/"contracts/fixtures"/rel
+    dst = d/rel; dst.parent.mkdir(parents=True)
+    x = json.loads(src.read_text()); f(x); dst.write_text(json.dumps(x, ensure_ascii=False))
+    if src.name.endswith(".segment.json"):
+        shutil.copy(src.parent/x["audio"], dst.parent/x["audio"])
+    r = subprocess.run([sys.executable, str(root/"contracts/validate.py"), str(d)], capture_output=True, text=True)
+    ok = r.returncode == 1
+    bad += not ok
+    print("fails as expected" if ok else "NOT CAUGHT     ", "|", name, "|", r.stdout.splitlines()[0][:150])
 for name, f in list(cases.items()) + list(pcases.items()):
     d = out/name.replace(" ", "_")
     if name in cases:

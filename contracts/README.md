@@ -9,6 +9,7 @@
 - `settings.v1.schema.json` — `<binary> settings --schema` descriptor
 - `restart.v1.schema.json` — station supervisor → player, `control/restart.json`
 - `station.v1.schema.json` — station supervisor (player reads), `state/station.json`
+- `cast.v1.schema.json` — the station's speakers: `config.toml` [station] + [[station.speakers]] (writer, voice and player read; only a human writes)
 - `slots.v1.schema.json` — program clock and programs (the RUNDOWN): `config.toml` [schedule] and [[program]] + day file `state/slots-YYYY-MM-DD.json` (writer and player, locked read-modify-write)
 
 `fixtures/` holds samples for standalone tests. `fx-004-expired` has `expires_at` in the past and
@@ -324,3 +325,55 @@ an active meeting holding a merge news, a hidden-title meeting later, a cancelle
 `validate.py` also checks: blocks sorted / unique / dated / not ending before they start, `block_id`, `daypart`
 and `program` of slots exist in the file, dayparts in order; in config: unique names, at most one `auto`,
 `auto` needs an HH:MM start, length or end present, dayparts in order.
+
+## Cast: speakers, duets, hand-offs (v1, additive)
+
+Asked by the user (2026-12-19): "Writer -- should know slots schedule and sex of the speaker. Also -- it will
+be nice if speakers will have names and can pass microphone to each other." Design, rules, prompts, TUI and test
+plan: `docs/cast-design.md`.
+
+**Config** (`cast.v1.schema.json`, `$defs/station_config`): the `[station]` table of `config.toml`.
+`[[station.speakers]]`: `id` (`^[a-z][a-z0-9_-]{0,31}$`), `name` (an ORIGINAL on-air name), `call?` (how the
+other host addresses them; default the first word of `name`), `names?` ({ru = "..."}), `voice` (ref NAME:
+`voice/ref/station-<NAME>`), `gender` (male | female: pronouns, ru/es grammatical gender), `style?` (persona
+notes), `speed?`. Plus `hosts` (one | alternate, when no program is on air; default alternate), `host`, `duets`
+(sign_on, sign_off, retro, roundup; default all four), `handoff` (true), `handoff_max_gap_minutes` (20),
+`handoff_max_per_hour` (2). No `[station]` table = the default cast:
+
+| id | name | voice | gender | style |
+|---|---|---|---|---|
+| buster | Buster Hale | B | male | excited, high-energy |
+| viola | Viola Brandt | G | female | warm, husky, dry humor |
+
+**Programs** (slots v1): `hosts` (one | alternate | by_daypart) and `host` existed; `host` is now a speaker id
+(pattern), dayparts gain `hosts` (one | alternate, with program `hosts = by_daypart`), the day file's `program`
+gains resolved `hosts` and `host`, and its `dayparts[]` gain `hosts`.
+
+**Slots** (day file): `speaker?` (who reads it; the lead of a duet), `cohost?` (the second voice of a duet,
+needs `speaker`, differs from it), `speaker_pinned?` (the user chose it with `H`; the writer never changes
+`speaker`/`cohost`), `handoff_to?` (a later slot id of the same file read by the other host: this slot's script
+ends with "over to <call>"). The writer assigns `speaker`/`cohost` (except pinned) and sets `handoff_to`; the
+player sets `speaker` + `speaker_pinned` on a swap. A speaker is final once the slot's script is written.
+
+**Scripts and segments**: `speaker?` (id), `voice?` (the ref the writer resolved), `lines?` (2 to 4
+`{speaker, text, voice?}`, at least two speakers; segments add `start_seconds`/`end_seconds` per line). With
+`lines`, `speaker` = `lines[0].speaker` and `text` (`transcript`) = the line texts joined by `"\n\n"`. The voice
+renders each line with its speaker's voice and joins them into one audio file; it copies `speaker`, `voice` and
+`lines` (with times) into the segment.
+
+**Rollout**: strict readers reject the new fields. Each reader must accept them in the same merge as it starts
+reading them, and nothing writes them before all three readers accept them: the writer (C2) emits `speaker`,
+`voice`, `lines` and the slot fields only when the voice (C3) and the player (C4) on master accept them (the
+writer's `cast.emit` gate, docs/cast-design.md section 10). The presets in `fixtures/config/programs.toml` keep
+`hosts = "one"` until the user decides (docs/cast-design.md D1).
+
+Fixtures: `fixtures/config/cast.toml` (= `cast.json`, plus a by_daypart program),
+`fixtures/pending/scripts/fx-013-handoff-news.script.json` (single voice, ends with a hand-off) and
+`fx-014-retro-duet.script.json` (four lines), their segments in `fixtures/pending/segments/` (placeholder audio
+fx-011), and `fixtures/pending/state/slots-2027-01-11.json` (a Monday Workday by_daypart: a duet sign-on, an
+alternating morning, a hand-off from 09:45 to 10:00, a pinned slot, duet retro and sign-off). They live in
+`pending/` so tests that count `fixtures/scripts/`, `fixtures/segments/` or `fixtures/state/` do not shift.
+`validate.py` also checks: unique speaker ids and names, `host` refs are speakers (the default cast when the
+file has no `[station]`), duets need two speakers, daypart `hosts` only with `by_daypart`, `cohost` differs from
+`speaker`, `handoff_to` exists, is later and has the other speaker, lines join into `text`/`transcript`, have
+two speakers and start with `speaker`, line times in order and inside the audio. `selftest.py` breaks each.

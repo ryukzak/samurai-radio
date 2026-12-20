@@ -195,6 +195,25 @@
     },
     "air_hint": {
       "$ref": "#/$defs/air_hint"
+    },
+    "speaker": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+      "description": "Optional (additive, v1, cast). The speaker id ([[station.speakers]]) who reads a single-voice jingle; with `lines`, the lead (= lines[0].speaker). Absent: the voice's default voice, as before."
+    },
+    "voice": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,32}$",
+      "description": "Optional (additive, v1, cast). The voice reference NAME the writer resolved for `speaker` (voice/ref/station-<NAME>). Absent: the voice looks `speaker` up in config.toml [station], else uses its default voice."
+    },
+    "lines": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 4,
+      "items": {
+        "$ref": "#/$defs/line"
+      },
+      "description": "Optional (additive, v1, cast). A two-voice jingle: 2 to 4 lines, at least two speakers, each rendered with its speaker's voice and joined with short natural gaps into one audio file. `text` (script) / `transcript` (segment) is the lines' texts joined with a blank line (\"\\n\\n\")."
     }
   },
   "$defs": {
@@ -292,6 +311,32 @@
         }
       ],
       "description": "Optional (additive, v1). Where the user asked this jingle to air. Absent = pool."
+    },
+    "line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "speaker",
+        "text"
+      ],
+      "properties": {
+        "speaker": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+          "description": "Speaker id ([[station.speakers]] id)."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "What this speaker says. Same plain-text rules as `text`."
+        },
+        "voice": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,32}$",
+          "description": "Voice reference NAME the writer resolved for this speaker (voice/ref/station-<NAME>). Absent: the voice looks the speaker up in config.toml [station], else uses its default voice."
+        }
+      }
     }
   }
 }

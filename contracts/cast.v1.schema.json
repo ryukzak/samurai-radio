@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://samurai-radio.local/contracts/cast.v1.schema.json",
+  "title": "Cast v1: the station's on-air speakers (config.toml [station] table)",
+  "description": "The [station] table of config.toml, shown as JSON (TOML maps 1:1). Absent table or absent `speakers` = the default cast (buster: Buster Hale, voice B, male; viola: Viola Brandt, voice G, female). Read by the writer (persona, gender, assignment), the voice (speaker id -> voice reference) and the player (names on screen). Only a human (or the TUI settings form) writes it. See docs/cast-design.md.",
+  "$ref": "#/$defs/station_config",
+  "$defs": {
+    "speaker_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+      "description": "Stable speaker id used in slots, scripts and segments (lower case, e.g. buster). Never shown on air."
+    },
+    "voice_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,32}$",
+      "description": "Voice reference NAME: voice/ref/station-<NAME>.wav + .txt (e.g. B, G)."
+    },
+    "speaker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "voice",
+        "gender"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/speaker_id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "On-air name. An ORIGINAL name: never a real or famous person's or a character's name."
+        },
+        "call": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "description": "How the other host addresses them on air (\"over to Viola\"). Default: the first word of `name`."
+        },
+        "names": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "propertyNames": {
+            "pattern": "^[a-z]{2}$"
+          },
+          "description": "The name as written in another language's phrases, by language code, e.g. {ru = \"Виола Брандт\"}. Absent language: `name`."
+        },
+        "voice": {
+          "$ref": "#/$defs/voice_ref"
+        },
+        "gender": {
+          "enum": [
+            "male",
+            "female"
+          ],
+          "description": "For pronouns and grammatical gender (ru: я рад / я рада; es: encantado / encantada) in the speaker's own lines and when the other host speaks about them."
+        },
+        "style": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Persona notes for the writer's prompt (manner, humor, pet phrases). Never read on air."
+        },
+        "speed": {
+          "type": "number",
+          "minimum": 0.8,
+          "maximum": 1.3,
+          "description": "Speaking rate for this speaker; absent = the voice's [voice] speed."
+        }
+      }
+    },
+    "hosts_mode": {
+      "enum": [
+        "one",
+        "alternate"
+      ],
+      "description": "one: the `host` speaks every single-voice jingle. alternate: single-voice jingles alternate between the speakers in rundown order."
+    },
+    "duet_occasion": {
+      "enum": [
+        "sign_on",
+        "sign_off",
+        "retro",
+        "roundup"
+      ],
+      "description": "sign_on / sign_off: a program's opening and closing. retro: day and week retros. roundup: a news slot with news_style roundup and 3 or more stories."
+    },
+    "station_config": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "speakers": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/speaker"
+          },
+          "description": "[[station.speakers]] tables, in order. The first is the lead (default host). Ids and names unique."
+        },
+        "hosts": {
+          "$ref": "#/$defs/hosts_mode",
+          "description": "Who speaks when no program is on air (the [schedule] clock, one-offs). Default alternate."
+        },
+        "host": {
+          "$ref": "#/$defs/speaker_id",
+          "description": "The host for hosts = one, and the first speaker of the day for alternate. Default: the first speaker."
+        },
+        "duets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/duet_occasion"
+          },
+          "uniqueItems": true,
+          "description": "When two speakers share one jingle (2 to 4 lines). Default [\"sign_on\", \"sign_off\", \"retro\", \"roundup\"]; [] = never. Needs 2 or more speakers."
+        },
+        "handoff": {
+          "type": "boolean",
+          "description": "Hosts may pass the microphone: a jingle ends with \"over to <next>\" when the next talk slot is soon and by the other speaker. Default true."
+        },
+        "handoff_max_gap_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60,
+          "description": "A hand-off only when the next talk slot is due within this many minutes. Default 20."
+        },
+        "handoff_max_per_hour": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "At most this many hand-offs per clock hour (keeps them special). Default 2."
+        }
+      }
+    }
+  }
+}

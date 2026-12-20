@@ -32,7 +32,10 @@ BY_PATH = [
     ("config", re.compile(r"^schedule\.clock\.json$"), "slots.v1.schema.json", "clock_config", None),
     # Programs (rundown): [[program]] tables shown as JSON (config/programs*.json).
     ("config", re.compile(r"^programs(\.[a-z0-9_-]+)?\.json$"), "slots.v1.schema.json", "programs_config", None),
+    # Cast: the [station] table (speakers) shown as JSON (config/cast*.json).
+    ("config", re.compile(r"^cast(\.[a-z0-9_-]+)?\.json$"), "cast.v1.schema.json", "station_config", None),
 ]
+DEFAULT_SPEAKERS = {"buster", "viola"}  # the default cast when config.toml has no [[station.speakers]]
 PRESETS = {"focus-2h", "half-day-4h", "long-6h", "workday"}
 # config/*.toml: the [schedule] table and the [[program]] tables are checked against slots v1 when a TOML reader is available
 # (Python 3.11 tomllib, or the tomli package); otherwise the TOML files are skipped with a note.
@@ -97,6 +100,88 @@ def day_file_problems(path, doc):
     if keys != sorted(keys):
         out.append("slots are not sorted by at, then id")
     out += rundown_problems(doc, stamp)
+    out += cast_slot_problems(doc)
+    return out
+
+
+def cast_slot_problems(doc):
+    """Cast: cohost differs from speaker; handoff_to names a later slot of the file read by the other host."""
+    out = []
+    by_id = {s.get("id"): s for s in doc["slots"] if isinstance(s, dict)}
+    for s in by_id.values():
+        sid = s.get("id")
+        if s.get("cohost") and s.get("cohost") == s.get("speaker"):
+            out.append(f"slot {sid}: cohost equals speaker")
+        h = s.get("handoff_to")
+        if not h:
+            continue
+        t = by_id.get(h)
+        if t is None:
+            out.append(f"slot {sid}: handoff_to {h} is not in the file")
+        elif t.get("at", "") <= s.get("at", ""):
+            out.append(f"slot {sid}: handoff_to {h} is not later")
+        elif t.get("speaker") == s.get("speaker"):
+            out.append(f"slot {sid}: handoff_to {h} has the same speaker")
+    prog = doc.get("program")
+    if isinstance(prog, dict):
+        for d in prog.get("dayparts", []):
+            if isinstance(d, dict) and d.get("hosts") == "alternate" and prog.get("hosts") != "by_daypart":
+                out.append(f"daypart {d.get('name')}: hosts only with program hosts = by_daypart")
+    return out
+
+
+def cast_problems(station, programs=None):
+    """Cast: unique ids and names, host refs exist, duets need two speakers (station = [station] table or None)."""
+    out = []
+    station = station if isinstance(station, dict) else {}
+    sp = [s for s in station.get("speakers", []) if isinstance(s, dict)]
+    ids = [s.get("id") for s in sp]
+    names = [s.get("name") for s in sp]
+    for what, xs in (("speaker ids", ids), ("speaker names", names)):
+        dup = sorted({x for x in xs if xs.count(x) > 1})
+        if dup:
+            out.append(f"duplicate {what}: {dup}")
+    known = set(ids) if sp else DEFAULT_SPEAKERS
+    if station.get("host") and station["host"] not in known:
+        out.append(f"[station] host {station['host']} is not a speaker")
+    if sp and len(sp) < 2 and station.get("duets"):
+        out.append("[station] duets need two or more speakers (set duets = [])")
+    for p in programs or []:
+        if not isinstance(p, dict):
+            continue
+        refs = [("", p.get("host"))] + [(f" daypart {d.get('name')}", d.get("host"))
+                                        for d in p.get("daypart", []) if isinstance(d, dict)]
+        out += [f"program {p.get('name')}{w}: host {h} is not a speaker" for w, h in refs if h and h not in known]
+        for d in p.get("daypart", []):
+            if isinstance(d, dict) and "hosts" in d and p.get("hosts") != "by_daypart":
+                out.append(f"program {p.get('name')} daypart {d.get('name')}: hosts only with hosts = by_daypart")
+    return out
+
+
+def lines_problems(doc, text_key):
+    """Cast: a two-voice jingle's text is its lines joined by a blank line, two speakers, lead = speaker."""
+    out = []
+    lines = doc.get("lines") if isinstance(doc, dict) else None
+    if not isinstance(lines, list) or not lines:
+        return out
+    lines = [l for l in lines if isinstance(l, dict)]
+    if doc.get(text_key) != "\n\n".join(l.get("text", "") for l in lines):
+        out.append(f"{text_key} is not the lines joined with a blank line")
+    if len({l.get("speaker") for l in lines}) < 2:
+        out.append("lines need at least two speakers")
+    if "speaker" in doc and doc["speaker"] != lines[0].get("speaker"):
+        out.append("speaker is not the first line's speaker")
+    prev = 0.0
+    for i, l in enumerate(lines):
+        a, b = l.get("start_seconds"), l.get("end_seconds")
+        if a is None and b is None:
+            continue
+        if a is None or b is None or not (prev <= a < b):
+            out.append(f"line {i}: start/end seconds missing or out of order")
+        elif b > doc.get("duration_seconds", b):
+            out.append(f"line {i}: ends after the audio")
+        else:
+            prev = b
     return out
 
 
@@ -176,7 +261,7 @@ def toml_schedule(path, vs):
     if _toml is None:
         return None
     doc = _toml.loads(path.read_text())
-    if "schedule" not in doc and "program" not in doc:
+    if "schedule" not in doc and "program" not in doc and "station" not in doc:
         return None
     out = []
     if "schedule" in doc:
@@ -185,6 +270,9 @@ def toml_schedule(path, vs):
         sub = {"program": doc["program"]}
         out += [f"[[program]] {e.message}" for e in vs[("slots.v1.schema.json", "programs_config")].iter_errors(sub)]
         out += [f"[[program]] {p}" for p in programs_problems(sub)]
+    if "station" in doc:
+        out += [f"[station] {e.message}" for e in vs[("cast.v1.schema.json", "station_config")].iter_errors(doc["station"])]
+    out += cast_problems(doc.get("station"), doc.get("program"))
     return out
 
 
@@ -220,6 +308,13 @@ def main(dirs):
                 problems += day_file_problems(path, doc)
             if suffix == ("slots.v1.schema.json", "programs_config"):
                 problems += programs_problems(doc)
+                problems += cast_problems(None, doc.get("program") if isinstance(doc, dict) else None)
+            if suffix == ("cast.v1.schema.json", "station_config"):
+                problems += cast_problems(doc)
+            if suffix == ".script.json":
+                problems += lines_problems(doc, "text")
+            if suffix == ".segment.json":
+                problems += lines_problems(doc, "transcript")
             if suffix == ".segment.json" and not (path.parent / doc.get("audio", "")).is_file():
                 problems.append(f"audio file missing: {doc.get('audio')}")
             for p in problems:

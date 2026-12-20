@@ -1,0 +1,47 @@
+{
+  "v": 1,
+  "id": "fx-014-retro-duet",
+  "kind": "retro",
+  "covers": {
+    "from": "2027-01-04T08:00:00Z",
+    "to": "2027-01-08T17:00:00Z",
+    "label": "this week"
+  },
+  "priority": 30,
+  "created_at": "2027-01-08T16:20:00Z",
+  "expires_at": "2030-01-01T00:00:00Z",
+  "target_seconds": 35,
+  "text": "Well, Viola, that's the week! Twelve merges, a brand-new release, and not one red build since Wednesday!\n\nNot one, Buster? I seem to recall Tuesday... but we'll let the record show a very good week.\n\nThe record shows a fine week, folks! Have a grand weekend!\n\nAnd see you Monday. ¡Buen fin de semana, amigos!",
+  "sources": [
+    {
+      "type": "git",
+      "title": "week summary"
+    }
+  ],
+  "origin": "claude",
+  "model": "claude-sonnet",
+  "speaker": "buster",
+  "voice": "B",
+  "lines": [
+    {
+      "speaker": "buster",
+      "voice": "B",
+      "text": "Well, Viola, that's the week! Twelve merges, a brand-new release, and not one red build since Wednesday!"
+    },
+    {
+      "speaker": "viola",
+      "voice": "G",
+      "text": "Not one, Buster? I seem to recall Tuesday... but we'll let the record show a very good week."
+    },
+    {
+      "speaker": "buster",
+      "voice": "B",
+      "text": "The record shows a fine week, folks! Have a grand weekend!"
+    },
+    {
+      "speaker": "viola",
+      "voice": "G",
+      "text": "And see you Monday. ¡Buen fin de semana, amigos!"
+    }
+  ]
+}

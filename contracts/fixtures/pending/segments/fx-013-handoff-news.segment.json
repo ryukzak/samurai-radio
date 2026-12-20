@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "id": "fx-013-handoff-news",
+  "script_id": "fx-013-handoff-news",
+  "kind": "news",
+  "priority": 50,
+  "expires_at": "2030-01-01T00:00:00Z",
+  "created_at": "2027-01-11T08:40:00Z",
+  "voiced_at": "2027-01-11T08:41:05Z",
+  "audio": "fx-011-desk-v2.m4a",
+  "duration_seconds": 11.8,
+  "loudness_lufs": -16,
+  "transcript": "Hot off the wire, folks! Codegen point nine is out the door, and the sansara build is green as a spring lawn! And now, over to Viola with the time!",
+  "origin": "template",
+  "speaker": "buster",
+  "voice": "B"
+}
