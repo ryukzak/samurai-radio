@@ -159,7 +159,7 @@ the assignment pass then recomputes non-final slots.
 ## 5. Persona and gender in prompts
 
 The writer adds a persona block to every generation and polish prompt (slot fills, desk drafts with a speaker,
-the Ask-Claude polish):
+the polish (ask line)):
 
 ```
 You are writing for BUSTER HALE, a male 1930s mid-Atlantic radio announcer on Samurai Radio.

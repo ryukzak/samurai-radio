@@ -56,8 +56,9 @@ A Writer tab in the TUI that makes writing jingles easy, from sources or by hand
 
 1. **Inbox:** every story worth a jingle with its score, age and whether it was already used or aired
    (the writer side is in master: `radio-writer sources`; the TUI tab is next).
-2. **Drafts:** tick stories and press `w`; Claude writes a draft that is never voiced until you send it.
-3. **Editor:** a real editor with a live "~23 s of 20 s" length gauge and an "ask Claude" line
+2. **Drafts:** tick stories and press `w`; the writer's LLM (the local model by default) writes a draft that is
+   never voiced until you send it.
+3. **Editor:** a real editor with a live "~23 s of 20 s" length gauge and a polish (ask) line
    ("shorter", "more 1930s", "add the author").
 4. **Send to air:** pick a break on the timeline; a new version replaces the old one once it is voiced.
 5. **Versions:** compare, regenerate with a note, restore.
