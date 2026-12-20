@@ -5,7 +5,7 @@
 #
 #   ci/run.sh                 everything
 #   ci/run.sh player          one crate: fmt, clippy, build, test, deny
-#   ci/run.sh integration     the station end to end: g3 (make demo-g3) and e2e (make demo-e2e), silent
+#   ci/run.sh integration     the station end to end: g3 (make demo-g3), tune-in, e2e (make demo-e2e), silent
 #   ci/run.sh contracts|shell|actions|hygiene|secrets
 #
 # Full logs: .ci-logs/<check>.log (gitignored).
@@ -87,10 +87,12 @@ e2e() {
   E2E_WRITER="$(release_dir "$ROOT" writer)/radio-writer" SILENT=1 integration/tests/e2e_merge_news.sh
 }
 
-# The station end to end: g3 (station.sh against fake binaries) and e2e (a merge becomes news on
+# The station end to end: g3 (station.sh against fake binaries), the tune-in test, and e2e (a merge becomes news on
 # the air: station.sh, the real player and writer, a stub voice; mpv silent).
 integration() {
   run "g3" env SILENT=1 integration/tests/g3_test.sh
+  # The tune-in during the build at start (station.sh, a slow fake build, the real mpv with --ao=null).
+  if have mpv; then run "tunein" env SILENT=1 integration/tests/tunein_test.sh; else skip "tunein" "mpv missing"; fi
   if ! have mpv; then skip "e2e" "mpv missing"
   elif ! have ffmpeg; then skip "e2e" "ffmpeg missing"
   else run "e2e" e2e; fi

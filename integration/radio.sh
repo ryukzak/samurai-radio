@@ -1,17 +1,24 @@
 #!/bin/sh
 # The single entrance: `make radio`. Starts the station's background workers, then opens the one TUI
 # (the player). Quitting the TUI stops everything it started.
-#   RADIO_HOME (default ~/.samurai-radio), VOICE=B|D, NO_RENDER=1 (skip jingle rendering)
+#   RADIO_HOME (default ~/.samurai-radio), VOICE=B|D, NO_RENDER=1 (skip jingle rendering), TUNE_IN=0 (no
+#   tune-in sound during the build; the other TUNE_* knobs: lib_tune.sh)
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(dirname "$HERE")
 # shellcheck source=integration/lib_env.sh
 . "$HERE/lib_env.sh"
 radio_env "$ROOT"
+# shellcheck source=integration/lib_tune.sh
+. "$HERE/lib_tune.sh"
 PLAYER=$RADIO_PLAYER_BIN
-build_crates "$ROOT" -q
 PIDS=""
-cleanup() { for p in $PIDS; do kill "$p" 2>/dev/null || true; done; }
-trap cleanup EXIT INT TERM
+cleanup() { tune_stop; for p in $PIDS; do kill "$p" 2>/dev/null || true; done; }
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM HUP
+# The build is a silent wait: the tune-in sound plays meanwhile and fades out once the player is up.
+tune_start "$HERE/tune/tune-in.ogg"
+build_crates "$ROOT" -q
 
 # Worker 1: jingle library. Renders integration/jingles/*.txt into segments/library/ (station voice + AM sound).
 # `radio-voice library`: only jingles whose text changed are rendered again.

@@ -43,3 +43,36 @@ symlink, else `$RADIO_HOME/models`, else `~/.samurai-radio/models`). No python i
   `voice-watch.log`. Changes to `station.sh` itself need a fresh `make station`.
 - `make demo-g3`: `tests/g3_test.sh`, the supervisor against a throwaway git repo with fake
   player/writer/voice binaries and a stub cargo (silent, about 15 s).
+
+## Tune-in at start: `make demo-tunein`
+
+`make station` and `make radio` build the crates before the player starts (~80 s after a merge, more on a
+clean checkout). That wait is not silent: an old AM radio "tunes in" (static, crackle, whistles sweeping as
+the dial moves, the hiss narrowing, then a faint steady carrier), starting near silent and rising to the
+listening level over ~24 s, then holding. When the player is up it fades out over 2 s and the music takes over.
+
+- The sound: `tune/tune-in.ogg` (Ogg Opus, 50 s, 229 KB), made by `tune/make-tune-in.sh` (a dev tool:
+  ffmpeg lavfi, fixed noise seeds, the same bytes on every run). Fully synthesized: nothing sampled, no
+  voice, no melody. 0-30 s: the sweep with the volume ramp baked in; 30-50 s: a steady tail that mpv loops
+  (`--ab-loop-a=30 --ab-loop-b=50`; the tail's last 0.5 s cross-fades into the 0.5 s before it starts, so the
+  seam has no step), so a 15 s or a 4 min build sounds the same and the ramp never restarts.
+- Loudness (ebur128): the held part is -18 LUFS (true peak -6 dBFS); the station's music measures about
+  -11 LUFS and the jingles are -16 LUFS. It plays at the listener's volume (`state/player.json`), so it
+  sits under the music the way the file does.
+- Handover (`lib_tune.sh`): a watcher polls every 0.2 s for the player to be up: the pid in
+  `state/player.lock` (or the pid station.sh started) is a live `radio-player` with its mpv child. Then it
+  waits `TUNE_GRACE` (1 s) and ramps the tune's mpv volume to 0 over 2 s through its IPC socket, then quits it.
+- Every exit path stops it: the station's exit trap (quit, Ctrl-C, SIGTERM, a failed build with nothing to
+  play, a player crash); a station killed hard is noticed by the watcher, which stops the tune itself. A
+  failed build with a previous build hands over like a good one. Rebuilds after a merge play under the music:
+  no tune there.
+- Knobs: `TUNE_IN=0` (off), `TUNE_VOLUME` (0-100), `TUNE_GRACE`, `TUNE_READY_MAX` (15 s: a player that never
+  starts its mpv still gets the handover), `TUNE_MAX` (1200 s cap), `SILENT=1` (--ao=null). Log:
+  `$RADIO_HOME/logs/tune-in.log`.
+- `make demo-tunein`: writes `$RADIO_HOME/tune-in-demo/tune-in-preview.wav` (35 s: ramp, hold, fade), prints
+  the loudness, then plays the tune for real through `lib_tune.sh` with a stand-in player that comes up at
+  33 s (the 2 s handover fade), and checks no mpv is left. `SILENT=1` for no sound.
+- Test: `tests/tunein_test.sh` (in `ci/run.sh integration`): station.sh with a slow fake build and the real
+  mpv silent: tune during the build, handover within a few seconds of the player's ready signal, no mpv
+  left after quit, a failed build (with and without a previous build), SIGINT, a player crash and kill -9;
+  `TUNE_IN=0` plays nothing.

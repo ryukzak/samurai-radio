@@ -12,7 +12,8 @@
 #   STATION_BRANCH (default master), STATION_POLL (default 10 s), RESTART_MODE=file|kill (default file: ask
 #   the player through control/restart.json, SIGTERM it if it has not taken the request in RESTART_WAIT s,
 #   default 10; kill: SIGTERM at once; the player resumes its position from its state), NO_BUILD=1 (skip the
-#   build at start), CARGO (default cargo).
+#   build at start), CARGO (default cargo), TUNE_IN=0 (no tune-in sound during the build at start; the other
+#   TUNE_* knobs: lib_tune.sh).
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 # The main checkout (master is checked out there and merges land there), also when run from a worktree.
@@ -27,6 +28,8 @@ RESTART_WAIT=${RESTART_WAIT:-10}
 # shellcheck source=integration/lib_env.sh
 . "$HERE/lib_env.sh"
 radio_env "$ROOT"
+# shellcheck source=integration/lib_tune.sh
+. "$HERE/lib_tune.sh"
 mkdir -p "$RADIO_HOME/control" "$RADIO_HOME/state" "$RADIO_HOME/status"
 LOG=$RADIO_HOME/logs/station.log
 BUILD_LOG=$RADIO_HOME/logs/station-build.log
@@ -204,7 +207,7 @@ if ! mkdir "$LOCK" 2>/dev/null; then
     exit 1
   fi
   log "a station that was killed hard (pid ${old:-?}) left $LOCK: stopping what it left running"
-  for f in "$LOCK/watcher.pid" "$LOCK/voice.pid" "$PIDFILE"; do
+  for f in "$LOCK/watcher.pid" "$LOCK/voice.pid" "$LOCK/tune.pid" "$PIDFILE"; do
     p=$(cat "$f" 2>/dev/null || true)
     [ -n "$p" ] && kill -0 "$p" 2>/dev/null && { log "stopping leftover pid $p ($(basename "$f"))"; kill_tree "$p"; }
   done
@@ -218,6 +221,7 @@ PIDS=""; VOICE_PID=""; PLAYER_PID=""; DONE=0; START_ERR=""
 # shellcheck disable=SC2329 # invoked through the traps below
 cleanup() {
   [ "$DONE" = 1 ] && return 0; DONE=1
+  tune_stop
   for p in $PIDS $VOICE_PID $PLAYER_PID; do kill_tree "$p"; done
   rm -f "$PIDFILE" "$KILLED" "$VOICE_ERR"
   status stopped "off the air"
@@ -231,6 +235,12 @@ trap 'cleanup; exit 143' TERM HUP
 
 log "station starting: root $ROOT, $BRANCH at $(short "$(master || true)"), restart mode $RESTART_MODE"
 status starting "building"
+# The silent wait for the build at start: the tune-in sound (lib_tune.sh) plays and rises; it fades out by
+# itself once the player is up (also after a failed build, when the previous build goes on air).
+if [ "${NO_BUILD:-0}" != 1 ]; then
+  TUNE_PLAYER_PIDFILE=$PIDFILE; tune_start "$HERE/tune/tune-in.ogg"
+  [ -z "$TUNE_PID" ] || { echo "$TUNE_PID" >"$LOCK/tune.pid"; status starting "building (tuning in)"; }
+fi
 # A failed build at start (ST-6): go on air with the previous build if there is one, and say so.
 [ "${NO_BUILD:-0}" = 1 ] || echo "=== $(now) build at start" >>"$BUILD_LOG"
 if [ "${NO_BUILD:-0}" != 1 ] && ! build_crates "$ROOT" --locked -q 2>>"$BUILD_LOG"; then

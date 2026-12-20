@@ -80,7 +80,7 @@ chmod +x "$T/bin/cargo"
 g add -A; g commit -q -m "initial"; C1=$(g rev-parse HEAD)
 
 start_station() {
-  env -u CARGO_TARGET_DIR PATH="$T/bin:$PATH" STATION_ROOT="$R" RADIO_HOME="$H" STATION_POLL=1 RESTART_WAIT=2 NO_RENDER=1 \
+  env -u CARGO_TARGET_DIR PATH="$T/bin:$PATH" STATION_ROOT="$R" RADIO_HOME="$H" STATION_POLL=1 RESTART_WAIT=2 NO_RENDER=1 TUNE_IN=0 \
     OFFLINE=0 "$@" "$ST" --headless-g3-test </dev/null >>"$T/station.out" 2>&1 &
   SPID=$!
 }
