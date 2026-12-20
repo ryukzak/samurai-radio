@@ -108,6 +108,13 @@ pub struct Gen {
     /// T3d: who did it, as speakable names (`[writer.people]` applied; `gh` for PR authors only
     /// when online).
     pub people: crate::people::Namer,
+    /// Cast (docs/cast-design.md): the persona and rundown blocks put before every prompt.
+    pub preamble: Option<String>,
+    /// Cast: this jingle is a duet; [`Gen::text`] asks for lines and keeps them in
+    /// [`Gen::lines_out`] (the returned text is the lines joined).
+    pub duet: Option<crate::duet::Duet>,
+    /// The lines of the last duet [`Gen::text`] wrote.
+    pub lines_out: std::sync::Mutex<Option<Vec<crate::duet::Line>>>,
 }
 
 /// Offline: template words, no model, nothing called out.
@@ -125,6 +132,9 @@ impl Default for Gen {
             relative_hours: when::DEFAULT_RELATIVE_HOURS,
             offline_reason: None,
             people: Default::default(),
+            preamble: None,
+            duet: None,
+            lines_out: Default::default(),
         }
     }
 }
@@ -156,6 +166,9 @@ impl Gen {
             breaking_score: s.breaking_score,
             relative_hours: s.relative_hours,
             people: crate::people::Namer::new(s.people.clone(), !offline),
+            preamble: None,
+            duet: None,
+            lines_out: Default::default(),
         }
     }
 
@@ -177,6 +190,9 @@ impl Gen {
         phrase: Option<Pick>,
         required: &[&str],
     ) -> Words {
+        if let Some(d) = &self.duet {
+            return self.duet_text(d, prompt, target_seconds, fallback, required);
+        }
         let template = |why: String| {
             crate::progress::stage("check", &format!("template words: {why}"));
             Words {
@@ -200,7 +216,10 @@ impl Gen {
             "prompt",
             &format!("{} words of prompt", prompt.split_whitespace().count()),
         );
-        let mut prompt = prompt.to_string();
+        let mut prompt = match &self.preamble {
+            Some(pre) => format!("{}\n\n{prompt}", pre.trim_end()),
+            None => prompt.to_string(),
+        };
         if let Some(p) = &phrase {
             prompt.push_str(&lang::phrase_request(p));
         }
@@ -236,6 +255,81 @@ impl Gen {
                     Err(e) => why.push(e),
                 },
                 Err(e) => why.push(e),
+            }
+        }
+        template(why.join("; "))
+    }
+
+    /// Cast: a duet's words: the model's lines (JSON, checked; one retry), else the template's
+    /// two lines. The lines go to [`Gen::lines_out`]; the text is them joined.
+    fn duet_text(
+        &self,
+        d: &crate::duet::Duet,
+        prompt: &str,
+        target_seconds: f64,
+        fallback: String,
+        required: &[&str],
+    ) -> Words {
+        use crate::duet;
+        let keep = |lines: Vec<duet::Line>, origin: Origin, title, why| {
+            let text = duet::joined(&lines);
+            *self.lines_out.lock().unwrap_or_else(|e| e.into_inner()) = Some(lines);
+            Words {
+                text,
+                origin,
+                title,
+                fallback: why,
+            }
+        };
+        let template = |why: String| {
+            crate::progress::stage("check", &format!("template duet: {why}"));
+            keep(d.template(&fallback), Origin::Template, None, Some(why))
+        };
+        if self.offline || self.llms.is_empty() {
+            return template(
+                self.offline_reason
+                    .clone()
+                    .unwrap_or_else(|| "offline".into()),
+            );
+        }
+        let mut p = match &self.preamble {
+            Some(pre) => format!("{}\n\n{prompt}", pre.trim_end()),
+            None => prompt.to_string(),
+        };
+        p.push_str(&d.request(required));
+        let p = crate::prompts::with_recent(&p, &self.recent);
+        let mut why = vec![];
+        // One retry: the first model twice when it is the only one, else the next one.
+        for attempt in 0..2 {
+            let m = &self.llms[attempt.min(self.llms.len() - 1)];
+            let name = m.name();
+            crate::progress::stage(name, &format!("asking {name} for a duet"));
+            let reply = m.complete_as(
+                llm::Reply::Lines,
+                duet::SYSTEM_PROMPT,
+                &p,
+                self.cancel.as_deref(),
+            );
+            if self.cancelled() {
+                return Words {
+                    text: fallback,
+                    origin: Origin::Template,
+                    title: None,
+                    fallback: None,
+                };
+            }
+            match reply {
+                Ok(raw) => match duet::check(&raw, d, target_seconds, required) {
+                    Ok((lines, title)) => return keep(lines, m.origin(), title, None),
+                    Err(e) => {
+                        eprintln!("  {name}'s duet unusable: {e}");
+                        why.push(format!("{name}: {e}"));
+                    }
+                },
+                Err(e) => {
+                    eprintln!("  {name} failed ({e:#}), duet template next");
+                    why.push(crate::util::one_line(&format!("{e:#}")));
+                }
             }
         }
         template(why.join("; "))
@@ -691,6 +785,51 @@ mod words_tests {
     }
 
     const REPLY: &str = r#"{"text": "Flash! The writer track landed. Back to the music!", "title": "Writer lands"}"#;
+
+    /// Cast: the persona preamble reaches every backend (claude and the local model alike),
+    /// and a duet asks for lines from either and keeps them.
+    #[test]
+    fn cast_preamble_and_duet_reach_claude_and_local() {
+        let st = crate::cast::Station::default();
+        let duet = crate::duet::Duet {
+            lead: st.speakers[1].clone(),
+            cohost: st.speakers[0].clone(),
+            occasion: "retro".into(),
+            langs: vec![],
+        };
+        for origin in [Origin::Claude, Origin::Local] {
+            let fake = Arc::new(Fake::always(REPLY).named("m", origin));
+            let mut g = gen_with(vec![fake.clone()]);
+            g.preamble = Some("You are writing for VIOLA BRANDT, a female announcer.".into());
+            let w = g.text("Write it.", 20.0, "Template.".into(), None, &[]);
+            assert_eq!(w.origin, origin);
+            let p = &fake.prompts()[0].prompt;
+            assert!(p.starts_with("You are writing for VIOLA BRANDT"), "{p}");
+            assert!(p.contains("Write it."), "{p}");
+            // A duet: the lines JSON, Viola first.
+            let lines = r#"{"lines": [{"speaker": "viola", "text": "Twelve merges this week, Buster."},
+                {"speaker": "buster", "text": "And not one red build, Viola!"}], "title": "A fine week"}"#;
+            let fake = Arc::new(Fake::always(lines).named("m", origin));
+            let mut g = gen_with(vec![fake.clone()]);
+            g.duet = Some(duet.clone());
+            let w = g.text(
+                "Write the retro.",
+                30.0,
+                "Twelve merges. No red builds.".into(),
+                None,
+                &[],
+            );
+            assert_eq!(w.origin, origin);
+            assert_eq!(
+                w.text,
+                "Twelve merges this week, Buster.\n\nAnd not one red build, Viola!"
+            );
+            let kept = g.lines_out.lock().unwrap().clone().unwrap();
+            assert_eq!(kept[0].speaker, "viola");
+            assert!(fake.prompts()[0].system.contains("\"lines\""));
+            assert!(fake.prompts()[0].prompt.contains("TWO-VOICE"));
+        }
+    }
 
     #[test]
     fn default_gen_is_offline_and_asks_nobody() {

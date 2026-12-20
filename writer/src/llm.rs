@@ -97,11 +97,33 @@ pub enum Reply {
     /// its own field for it (a small model leaves the line out, or runs it into the last
     /// sentence), and [`split_reply`] turns that field back into the `PHRASE:` line.
     WordsPhrase,
+    /// Cast: `{"lines": [{"speaker", "text"}], "title"}`: a two-voice jingle ([`crate::duet`]).
+    Lines,
 }
 
 impl Reply {
     /// Its JSON schema (for constrained generation).
     pub fn schema(self) -> serde_json::Value {
+        if self == Reply::Lines {
+            return serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "lines": {"type": "array", "minItems": 2, "maxItems": 4, "items": {
+                        "type": "object",
+                        "properties": {
+                            "speaker": {"type": "string", "minLength": 1, "maxLength": 32},
+                            "text": {"type": "string", "minLength": 1}
+                        },
+                        "required": ["speaker", "text"],
+                        "additionalProperties": false
+                    }},
+                    "title": {"type": "string", "minLength": 1, "maxLength": TITLE_SCHEMA_MAX}
+                },
+                "required": ["lines", "title"],
+                "additionalProperties": false,
+                "x-guidance": {"whitespace_flexible": false, "item_separator": ", ", "key_separator": ": "}
+            });
+        }
         // The title is asked for at most 60 characters, but the schema allows more: a constrained
         // model would be stopped mid-word at the limit ("...and demo cre"), while a longer one
         // is cut on a word boundary by `headline::clean`. The bound only stops a runaway.

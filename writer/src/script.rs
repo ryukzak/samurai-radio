@@ -133,7 +133,12 @@ pub fn path(dir: &Path, id: &str) -> PathBuf {
 /// atomically.
 pub fn write_json<T: Serialize + ?Sized>(dir: &Path, id: &str, s: &T) -> Result<PathBuf> {
     let p = path(dir, id);
-    let mut json = serde_json::to_string_pretty(s)?;
+    // Cast: with `[writer] cast_emit`, a script of the spool without a speaker gets the one the
+    // rundown gives its time (docs/cast-design.md); otherwise written exactly as before.
+    let mut json = match crate::slots::speakers::stamp(dir, s) {
+        Some(v) => serde_json::to_string_pretty(&v)?,
+        None => serde_json::to_string_pretty(s)?,
+    };
     json.push('\n');
     write_atomic(&p, json.as_bytes())?;
     Ok(p)

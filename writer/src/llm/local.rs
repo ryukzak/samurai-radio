@@ -157,6 +157,7 @@ impl Llm for Local {
                 Reply::Words => "words".into(),
                 Reply::Polish => "polish".into(),
                 Reply::WordsPhrase => "words_phrase".into(),
+                Reply::Lines => "lines".into(),
             },
             system: system.into(),
             prompt: prompt.into(),
@@ -192,6 +193,7 @@ impl Ask {
         match self.shape.as_str() {
             "polish" => Reply::Polish,
             "words_phrase" => Reply::WordsPhrase,
+            "lines" => Reply::Lines,
             _ => Reply::Words,
         }
     }

@@ -15,7 +15,7 @@ fn hm<Tz: TimeZone>(tz: &Tz, t: DateTime<Utc>) -> String {
         .to_string()
 }
 
-fn what(s: &Slot) -> String {
+pub fn what(s: &Slot) -> String {
     match (s.kind.as_str(), s.routine.as_deref()) {
         ("routine", Some("meeting_before")) => "meeting reminder".into(),
         ("routine", Some("meeting_after")) => "welcome back".into(),
@@ -175,6 +175,58 @@ pub fn render<Tz: TimeZone>(
     now: DateTime<Utc>,
     tz: &Tz,
 ) -> String {
+    render_cast(day, r, now, tz, None)
+}
+
+/// Cast: the speaker column of a row (docs/cast-design.md 9.1): the call name, "Bus+Vio" for
+/// a duet, `•` pinned, `→` before a hand-off target and after its source, `·` no speaker.
+pub fn speaker_col(day: &DayFile, s: &Slot, cast: Option<&crate::cast::Station>) -> String {
+    let call = |id: &str| -> String {
+        cast.and_then(|c| c.speaker(id))
+            .map(|x| x.call.clone())
+            .unwrap_or_else(|| {
+                let mut c = id.chars();
+                c.next()
+                    .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                    .unwrap_or_default()
+            })
+    };
+    let Some(sp) = s.speaker.as_deref() else {
+        return "·".into();
+    };
+    let name = match s.cohost.as_deref() {
+        Some(co) => {
+            let short = |x: String| x.chars().take(3).collect::<String>();
+            format!("{}+{}", short(call(sp)), short(call(co)))
+        }
+        None => call(sp),
+    };
+    let into = day
+        .slots
+        .iter()
+        .any(|a| a.handoff_to.as_deref() == Some(&s.id));
+    format!(
+        "{}{}{}{}",
+        if into { "→ " } else { "" },
+        if s.speaker_pinned == Some(true) {
+            "•"
+        } else {
+            ""
+        },
+        name,
+        if s.handoff_to.is_some() { " →" } else { "" }
+    )
+}
+
+/// [`render`] with the cast's names (a speaker column when the day has speakers).
+pub fn render_cast<Tz: TimeZone>(
+    day: &DayFile,
+    r: Option<&Running>,
+    now: DateTime<Utc>,
+    tz: &Tz,
+    cast: Option<&crate::cast::Station>,
+) -> String {
+    let with_cast = day.slots.iter().any(|s| s.speaker.is_some());
     let mut o = String::new();
     let date = chrono::NaiveDate::parse_from_str(&day.date, "%Y-%m-%d")
         .map(|d| d.format("%a %-d %b").to_string())
@@ -289,12 +341,19 @@ pub fn render<Tz: TimeZone>(
             .map(|x| format!("  {}", crate::util::truncate(&x, 60)))
             .unwrap_or_default();
         let lock = if s.locked { " [locked]" } else { "" };
+        let who = if with_cast {
+            let c = speaker_col(day, s, cast);
+            let pad = 13usize.saturating_sub(c.chars().count());
+            format!("{c}{} ", " ".repeat(pad))
+        } else {
+            String::new()
+        };
         rows.push((
             at,
             2,
             s.id.clone(),
             format!(
-                "{lead}{}  {:<20} {:<22}{extra}{lock}",
+                "{lead}{}  {:<20} {who}{:<22}{extra}{lock}",
                 hm(tz, at),
                 what(s),
                 state(s)

@@ -1,0 +1,6 @@
+hello: ¡Viola Brandt al micrófono, encantada de estar con ustedes!
+glad: ¡Encantada de estar con ustedes!
+about the co-host: mi compañero Buster
+co-host ready: ¡Mi compañero Buster ya está listo!
+hand-off to the co-host: ¡Y ahora, con ustedes, Buster!
+take from the co-host: ¡Gracias, Buster!

@@ -521,9 +521,10 @@ fn settings_schema_is_a_writer_descriptor() {
         .iter()
         .map(|s| s["key"].as_str().unwrap())
         .collect();
-    // CAL: plus the ten `calendar.*` keys of [writer.calendar].
+    // CAL: plus the ten `calendar.*` keys of [writer.calendar]. Cast: + cast_emit.
     let flat = keys.iter().filter(|k| !k.contains('.')).count();
-    assert_eq!(flat, 18, "{keys:?}");
+    assert_eq!(flat, 19, "{keys:?}");
+    assert!(keys.contains(&"cast_emit"));
     assert_eq!(
         keys.iter().filter(|k| k.starts_with("calendar.")).count(),
         10

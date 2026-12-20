@@ -59,6 +59,8 @@ pub struct DaypartCfg {
     pub talk_cap_min_per_hour: Option<f64>,
     pub merge_news: Option<bool>,
     pub host: Option<String>,
+    /// Cast: one | alternate, only with the program's hosts = by_daypart.
+    pub hosts: Option<String>,
 }
 
 /// One `[[program]]` table as written.
@@ -212,6 +214,9 @@ pub struct PartSettings {
     pub merge_news: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    /// Cast: the daypart's hosts mode (by_daypart programs); absent = one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hosts: Option<String>,
 }
 
 /// `news_every` -> the minutes (the :00 is the station id).
@@ -429,6 +434,7 @@ impl ProgramCfg {
                 &d.host,
             )
             .with_context(ctx)?;
+            check_enum("daypart hosts", &d.hosts, &["one", "alternate"]).with_context(ctx)?;
             // Order and overlap, when both ends are wall times (the schema's check).
             if let (Spec::Wall(f), Spec::Wall(t)) = (f, t) {
                 if let Some((prev_to, prev)) = &last
@@ -528,6 +534,7 @@ impl ProgramCfg {
             talk_cap_min_per_hour: self.talk_cap_min_per_hour.unwrap_or(4.0),
             merge_news: self.merge_news.unwrap_or(true),
             host: self.host.clone(),
+            hosts: None,
         };
         let dayparts = self
             .daypart
@@ -565,6 +572,7 @@ impl ProgramCfg {
                 if d.host.is_some() {
                     s.host = d.host.clone();
                 }
+                s.hosts = d.hosts.clone();
                 Daypart {
                     name: d.name.clone(),
                     from: d.from.clone(),
@@ -1262,10 +1270,13 @@ impl Running {
                         to: day::ts(p.to),
                         quiet: p.quiet.then_some(true),
                         host: p.s.host.clone(),
+                        hosts: None,
                         extra: Default::default(),
                     })
                 })
                 .collect(),
+            hosts: None,
+            host: None,
             extra: Default::default(),
         }
     }
@@ -1385,9 +1396,12 @@ pub const KEY_DOCS: &[(&str, &str)] = &[
     ),
     (
         "hosts",
-        "one, alternate or by_daypart (stored; acts in the cast step)",
+        "one, alternate or by_daypart: who reads the jingles ([station] speakers; a daypart may set hosts = one or alternate)",
     ),
-    ("host", "the host's name (program or daypart)"),
+    (
+        "host",
+        "speaker id of the host (program or daypart; default the first [station] speaker)",
+    ),
     (
         "quiet",
         "quiet blocks, music only: [{ from = \"HH:MM\", to = \"HH:MM\", label = \"Tea\" }]",

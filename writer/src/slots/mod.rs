@@ -20,6 +20,7 @@ pub mod oneoff;
 pub mod plan;
 pub mod program;
 pub mod rundown;
+pub mod speakers;
 pub mod view;
 
 pub use clock::Schedule;

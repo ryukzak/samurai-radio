@@ -619,6 +619,13 @@ impl Worker {
         g.recent = recent;
         g.cancel = Some(self.stop.clone());
         g.target_seconds = Some(self.cfg.target_seconds);
+        // Cast: the words in the persona of who reads them now (the script gets the same
+        // speaker when it is written, `script::write_json`).
+        if self.cfg.cast_emit {
+            let st = crate::cast::Station::load_or_default(&self.home);
+            let sp = crate::slots::speakers::speaker_at(&self.home, &st, Utc::now());
+            g.preamble = Some(crate::cast::persona(&st, &sp, &self.cfg.languages));
+        }
         g
     }
 
