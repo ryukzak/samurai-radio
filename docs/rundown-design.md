@@ -258,7 +258,7 @@ lists the events that overlap the program's span, every poll (60 s). For each, w
    program span), `title` or `title_hidden` by the privacy rules, `state: upcoming`.
 2. **Before**: a hard slot, `routine: meeting_before`, `origin: reminder`, at `starts_at -
    meeting_before_minutes` (default 5), `event_uid`, `block_id`. This IS the calendar reminder of Part B
-   (same id): no second reminder is made. The writer writes it as today (claude, template fallback), with the
+   (same id): no second reminder is made. The writer writes it as today (the configured LLM, local by default, then claude, then the template fallback), with the
    title only when it may be read: "Attention, Samurai Radio listeners! The Sprint review begins in five
    minutes, at two o'clock. The music takes a rest; see you after the meeting!"
 3. **During**: clock slots whose window ends inside the block are made `skipped` (`meeting`, `block_id`);
@@ -286,7 +286,7 @@ lists the events that overlap the program's span, every poll (60 s). For each, w
 
 ### P6.7 What the writer says (new routines)
 
-| Routine | Words (template; claude may vary, the facts survive verbatim) | Sources |
+| Routine | Words (template; the LLM may vary, the facts survive verbatim) | Sources |
 |---|---|---|
 | sign_on | "Good morning, this is Samurai Radio and the Workday is on the air. Two meetings today: the Sprint review at two, and one more at half past four." | program, calendar (span) |
 | sign_off | "That's the Workday on Samurai Radio. The music plays on; see you tomorrow, folks!" | program |
@@ -504,7 +504,7 @@ Writer (P2), fake clock + fake calendar + `--no-llm`:
 - Meetings: block + before (start - 5) + after (end); held slots `meeting`; joined meetings (gap < 10); a
   meeting at the program start moves the sign-on; a meeting over the end folds the sign-off into the reminder;
   moved / deleted / declined events cancel and remake; a hidden title never reaches the day file, a script or
-  the claude prompt (deny word, read_titles off).
+  the LLM prompt (deny word, read_titles off).
 - Quiet: Lunch holds the 12:45 / 13:00 / 13:15 slots; a merge news at 12:40 waits until 13:30.
 - Talk cap: a fixture hour with three merge news drops the tease, then the weather, then the station id, never
   a meeting_before; freed room un-skips; cap 3 vs 5 changes the result.
@@ -618,7 +618,7 @@ radio-writer plan [--until HH:MM | --ahead MIN] [--slot ID]... [--regenerate] [-
 | `--dry-run` | Read only: print what would happen per slot (fill with which sources, skip with which reason, wait), write nothing (no day file, no scripts, no ledger). |
 | `--json-progress` | JSON lines on stdout while working (below), for the TUI. Human log goes to stderr. |
 | `--json` | With `--dry-run`: the plan as one JSON document instead of a table. |
-| `--no-llm` | Template words only (tests, demos, no Claude). |
+| `--no-llm` | Template words only (tests, demos, offline: no model). |
 
 Exit codes: 0 done (also when nothing was to do), 1 error, 3 another `plan` holds `state/writer/plan.lock`
 (single instance; the TUI shows "already planning").
@@ -654,8 +654,8 @@ What it does, per slot, soonest first:
      `news_cap`); its items stay in the pool.
 4. Lock, re-read, set `planned` + `source_ids` + `headline`, unlock. Lock, set `writing`, unlock.
 5. Write the script (existing generators: `routine`, `retro`, the news composer with the picked items; the
-   slot's `brief` is passed as the instruction; claude, then the template fallback as today) to
-   `scripts/slot-<id>.script.json` (`air_hint {mode: at, at}`).
+   slot's `brief` is passed as the instruction; the local model by default, then claude, then the template
+   fallback) to `scripts/slot-<id>.script.json` (`air_hint {mode: at, at}`).
 6. Lock, re-read: if the slot is still `writing` and not `locked`, set `voicing` + `script_id`; otherwise
    (the user skipped, locked or edited it meanwhile) delete the script and leave the slot as it is.
 

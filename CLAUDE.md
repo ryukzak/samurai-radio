@@ -30,7 +30,9 @@ Write files as `<name>.tmp` then rename, so readers never see half-written files
   downloading anything over 1 GB, and delete what a spike no longer needs.
 - All Rust. Each track is a standalone crate in its folder (own Cargo.toml and Cargo.lock; no
   root workspace, so branches never conflict). No Python anywhere in the product.
-- No paid APIs. The writer's LLM is the signed-in Claude Code CLI: `claude -p ... --output-format json`.
+- No paid APIs. The writer's LLM is a LOCAL model by default (Qwen3-4B via `radio-writer llm-serve`,
+  `[writer.llm] backend = "local"`). The signed-in Claude Code CLI (`claude -p ... --output-format json`) is
+  optional (selectable, and the fallback when the local model is missing); the templates are the offline path.
 - Voice: an ORIGINAL 1930s mid-Atlantic radio announcer voice, rendered locally in Rust (a Candle/Metal
   Qwen3-TTS port). Never clone a
   real person's or a character's voice.

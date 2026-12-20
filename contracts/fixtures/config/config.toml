@@ -37,6 +37,15 @@ merged_prs = true
 enabled = true
 feed_url = "https://www.health-samurai.io/rss.xml"
 
+# Who writes the words (the writer's LLM backend); every key commented out at its default.
+# [writer.llm]
+# Words by: local = a model on this Mac (Qwen3-4B; get it: radio-writer models download qwen3-4b); claude = the signed-in Claude Code CLI (optional); template = the built-in templates (offline: no model, no network) (local, claude, template, default "local").
+# backend = "local"
+# Then try: backends tried in order when the first one fails or its model is missing; the templates come last anyway (default ["claude"]).
+# fallback = ["claude"]
+# Local model: a name in $RADIO_HOME/models/llm/ or a path to a .gguf; empty = the recommended one, qwen3-4b (default "").
+# model = ""
+
 [voice]
 # Speed: speaking rate of the announcer (0.8 to 1.3, default 1.05).
 # speed = 1.05

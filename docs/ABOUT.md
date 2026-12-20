@@ -13,8 +13,9 @@ voice is generated locally, and so is the crackle.
 
 - **Music:** streams [Music For Programming](https://musicforprogramming.net) through mpv, with seek,
   playlist and resume.
-- **News:** reads local git history (later GitHub, the blog, the calendar) and has Claude, through the
-  signed-in Claude Code CLI, write it up as a 1930s radio bulletin.
+- **News:** reads local git history (later GitHub, the blog, the calendar) and has a local model
+  (Qwen3-4B, on the Mac) write it up as a 1930s radio bulletin; the signed-in Claude Code CLI is an
+  optional backend and the templates an offline one.
 - **Voice:** an original announcer voice, designed from a text description and rendered locally with
   Qwen3-TTS on the Mac GPU (Rust, Candle, Metal). It greets the team in English, Russian and Spanish.
 - **Radio sound:** band-limited AM tone, hiss, crackle, hum, tube saturation and wow, applied live, so
@@ -28,8 +29,8 @@ voice is generated locally, and so is the crackle.
 Short description (paste into the repo's About field):
 
 > A local AI radio station for your Mac: music, fresh team news and office gossip read by a 1930s AM
-> announcer. Rust TUI, local Qwen3-TTS voice, news written by Claude. Built at the Health Samurai
-> Hackathon 2026.
+> announcer. Rust TUI, local Qwen3-TTS voice, news written by a local LLM (Claude optional).
+> Built at the Health Samurai Hackathon 2026.
 
 Topics: `rust`, `tui`, `ratatui`, `radio`, `text-to-speech`, `qwen3-tts`, `candle`, `metal`, `mpv`,
 `claude`, `ai-agents`, `hackathon`

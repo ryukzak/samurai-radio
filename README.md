@@ -11,8 +11,8 @@ A local radio station for your Mac. Music plays most of the time; between tracks
 jingles are read by an original 1930s mid-Atlantic AM-radio announcer, with an old-time radio sound.
 The news is written by an LLM from sources you choose (your local git history, GitHub activity,
 a blog feed). Everything runs on your machine: the voice is rendered locally (Qwen3-TTS on
-Candle/Metal, in Rust), and the writer uses the Claude Code CLI you are already signed in to.
-No paid APIs.
+Candle/Metal, in Rust), and the words by default come from a local model too (Qwen3-4B). The Claude
+Code CLI you are signed in to is optional; built-in templates work fully offline. No paid APIs.
 
 The announcer voice is original: it was designed from a text description, not cloned from a real
 person or a character. It greets the team in English, Russian and Spanish.
@@ -59,8 +59,11 @@ Files are written as `<name>.tmp` and then renamed, so a reader never sees a hal
 - macOS on Apple Silicon (arm64). The voice uses Metal; the player is tested on macOS.
 - [Rust](https://rustup.rs/) stable, 1.85 or newer (edition 2024).
 - `mpv` and `ffmpeg`: `brew install mpv ffmpeg`.
-- For the writer: the [Claude Code CLI](https://docs.claude.com/en/docs/claude-code) (`claude`),
-  signed in. Optional: `gh` (GitHub CLI, signed in) for GitHub news.
+- For the writer: the local model, by default (`radio-writer models download qwen3-4b`: Qwen3-4B
+  GGUF, about 2.5 GB, into `~/.samurai-radio/models/llm/`). Optional: the
+  [Claude Code CLI](https://docs.claude.com/en/docs/claude-code) (`claude`, signed in), used when
+  chosen in `[writer.llm]` or when the local model is missing; with neither, the built-in templates
+  write the news offline. Optional: `gh` (GitHub CLI, signed in) for GitHub news.
 - Voice model weights (Apache-2.0, downloaded from Hugging Face, never committed):
   - `make -C voice models-base`: Qwen3-TTS 0.6B Base + speech tokenizer, about 2.5 GB.
     This is what the station uses to speak.
