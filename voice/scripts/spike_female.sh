@@ -27,6 +27,16 @@
 #     VF_TAKE_LUFS (default -18), with a -1 dBFS limiter only if the gain would clip.
 # Round 1: `make spike-female`. Round 2: `make spike-female-2` (f4..f7, pitch gate 250 Hz).
 # Round 3: `make spike-female-3` (f8..f11, pitch gate 140..260 Hz, range >= 70 Hz, loudness matched).
+# Male round 1: `make spike-male` (VF_PREFIX=M: texts/m1..m4.desc -> M<N>_seed<S>.wav, pitch gate
+# 85..180 Hz, range >= 50 Hz). Its extra knobs:
+#  - VF_INCLUDE_B=1: the current voice B is one more blind letter. Its take is a dry 0.6B clone of
+#    ref/station-B.wav reading the same take text (B has no designed take of it); its reference is
+#    ref/station-B.wav as is; it airs like every other letter. ref_station-B_radio.wav is then NOT
+#    copied into the blind set (it would give B away); it stays the loudness yardstick in $TAKES.
+#  - VF_DUET=1: ref_station-G_radio.wav (Viola, voice G, on the same jingle) and duet_<L>.wav per
+#    letter: texts/vm_duet.script.json, one line by the letter (speaker buster) then one by Viola
+#    (voice G), rendered by `radio-voice render` exactly like a cast dialogue on air.
+#  - VF_TITLE: the README heading.
 # Takes already rendered are kept; delete $TAKES to redo them.
 set -eu
 cd "$(dirname "$0")/.."
@@ -47,6 +57,12 @@ TAKE_LUFS=${VF_TAKE_LUFS:--18}
 MAX_SEED=${VF_MAX_SEED:-9}
 MAX_TAKE_S=${VF_MAX_TAKE_S:-22}
 ROUND=${VF_ROUND:-VF}
+P=${VF_PREFIX:-F}                                   # take names P<N>_seed<S>.wav
+DP=$(echo "$P" | tr '[:upper:]' '[:lower:]')        # descriptions texts/<p><N>.desc
+TITLE=${VF_TITLE:-Female station voice}
+INCLUDE_B=${VF_INCLUDE_B:-0}
+DUET=${VF_DUET:-0}
+DUET_SCRIPT=texts/vm_duet.script.json
 mkdir -p "$TAKES/logs" spike/logs
 cargo build --release --example pitch -q
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/radio-vf.XXXXXX")
@@ -78,29 +94,40 @@ for v in $VOICES; do
   got=0; seed=0
   while [ "$got" -lt "$PER_VOICE" ]; do
     seed=$((seed + 1))
-    [ "$seed" -le "$MAX_SEED" ] || { echo "F$v: only $got takes pass the gate by seed $MAX_SEED" >&2; exit 1; }
-    out=$TAKES/F${v}_seed${seed}.wav
-    [ -f "$TAKES/rejected/F${v}_seed${seed}.wav" ] && continue
+    [ "$seed" -le "$MAX_SEED" ] || { echo "${P}$v: only $got takes pass the gate by seed $MAX_SEED" >&2; exit 1; }
+    out=$TAKES/${P}${v}_seed${seed}.wav
+    [ -f "$TAKES/rejected/${P}${v}_seed${seed}.wav" ] && continue
     if [ -f "$out" ]; then
       echo "have $out" >&2
     else
-      echo "== design F$v seed $seed" >&2
-      TIMINGS_CSV=$TAKES/logs/design_takes.csv scripts/timed.sh "design_${ROUND}_F${v}_seed${seed}" design \
-        --desc "$(cat "texts/f$v.desc")" --text-file texts/vf_take.txt --split none --seed "$seed" --out "$out"
+      echo "== design ${P}$v seed $seed" >&2
+      TIMINGS_CSV=$TAKES/logs/design_takes.csv scripts/timed.sh "design_${ROUND}_${P}${v}_seed${seed}" design \
+        --desc "$(cat "texts/${DP}$v.desc")" --text-file texts/vf_take.txt --split none --seed "$seed" --out "$out"
     fi
     why=$(reject "$out")
     if [ -n "$why" ]; then
-      echo "F$v seed $seed REJECTED: $why; next seed" >&2
+      echo "${P}$v seed $seed REJECTED: $why; next seed" >&2
       mv "$out" "$TAKES/rejected/"
       for x in ref.wav ref.txt radio.wav; do
-        [ -f "$TAKES/F${v}_seed${seed}_$x" ] && mv "$TAKES/F${v}_seed${seed}_$x" "$TAKES/rejected/"
+        [ -f "$TAKES/${P}${v}_seed${seed}_$x" ] && mv "$TAKES/${P}${v}_seed${seed}_$x" "$TAKES/rejected/"
       done
-      echo "F${v}_seed${seed}.wav,texts/f$v.desc,$seed,$why" >> "$REJ"
+      echo "${P}${v}_seed${seed}.wav,texts/${DP}$v.desc,$seed,$why" >> "$REJ"
       continue
     fi
     echo "$out" >> "$WORK/takes"; got=$((got + 1))
   done
 done
+# The current voice B as one more letter (not gated: it is what airs today).
+if [ "$INCLUDE_B" = 1 ]; then
+  if [ ! -f "$TAKES/station-B.wav" ]; then
+    echo "== take for the current voice B (dry clone of ref/station-B.wav, take text)" >&2
+    "$BIN" clone --ref ref/station-B.wav --ref-text "$(cat ref/station-B.txt)" \
+      --text-file texts/vf_take.txt --split none --seed 1 --out "$TAKES/station-B.wav" \
+      2> "$TAKES/logs/clone_station-B.log" < /dev/null || { cat "$TAKES/logs/clone_station-B.log" >&2; exit 1; }
+  fi
+  cp ref/station-B.wav "$TAKES/station-B_ref.wav"; cp ref/station-B.txt "$TAKES/station-B_ref.txt"
+  echo "$TAKES/station-B.wav" >> "$WORK/takes"
+fi
 
 # 2. reference per take: whole take, or the ident part of it.
 ident_chars=$(wc -m < texts/s1_ident.txt)
@@ -145,6 +172,30 @@ while IFS= read -r take; do
   air "$TAKES/${name}_ref.wav" "$TAKES/${name}_ref.txt" "$radio" < /dev/null
 done < "$WORK/takes"
 [ -f "$TAKES/station-B_radio.wav" ] || air ref/station-B.wav ref/station-B.txt "$TAKES/station-B_radio.wav"
+
+# 3b. Viola on the same jingle, and the duet check: the letter (speaker buster, voice T), then
+# Viola (voice G), one segment through the cast line renderer (per-line speed, level, gap, baked).
+if [ "$DUET" = 1 ]; then
+  [ -f "$TAKES/station-G_radio.wav" ] || air ref/station-G.wav ref/station-G.txt "$TAKES/station-G_radio.wav" < /dev/null
+  duet() { # REF_WAV REF_TXT DEST
+    ref=$WORK/ref; home=$WORK/home
+    rm -rf "$ref" "$home"; mkdir -p "$ref" "$home/seg"
+    cp "$1" "$ref/station-T.wav"; cp "$2" "$ref/station-T.txt"
+    cp ref/station-G.wav ref/station-G.txt "$ref/"
+    printf '[voice]\nvoice = "T"\n' > "$home/config.toml"
+    log=$TAKES/logs/duet_$(basename "$3" .wav).log
+    RADIO_VOICE_REF=$ref RADIO_HOME=$home "$BIN" render "$DUET_SCRIPT" --out-dir "$home/seg" 2> "$log" ||
+      { cat "$log" >&2; exit 1; }
+    mv "$home/seg/vm-duet.wav" "$3"
+  }
+  while IFS= read -r take; do
+    name=$(basename "$take" .wav)
+    d=$TAKES/${name}_duet.wav
+    [ -f "$d" ] && { echo "have $d"; continue; }
+    echo "== duet $name + Viola" >&2
+    duet "$TAKES/${name}_ref.wav" "$TAKES/${name}_ref.txt" "$d" < /dev/null
+  done < "$WORK/takes"
+fi
 
 # 4. blind set
 rm -rf "$OUT"; mkdir -p "$OUT"
@@ -196,29 +247,49 @@ while IFS= read -r take; do
   lead=$(( 200 + $(rnd) % 801 ))
   pad "$take" "$OUT/take_$L.wav" "$lead" "$TT"; norm "$OUT/take_$L.wav" "$TAKE_LUFS"
   pad "$TAKES/${name}_radio.wav" "$OUT/radio_$L.wav" 0 "$TR"; norm "$OUT/radio_$L.wav" "$RADIO_LUFS"
-  v=$(echo "$name" | sed 's/^F\([0-9]*\)_.*/\1/'); s=$(echo "$name" | sed 's/.*seed//')
-  if cmp -s "$TAKES/${name}_ref.txt" texts/vf_take.txt; then r=whole; else r="cut $(dur "$TAKES/${name}_ref.wav" | awk '{ printf "%.1f s", $1 }')"; fi
-  echo "$L,$name.wav,texts/f$v.desc,$s,$r,$lead" >> "$OUT/.key.csv"
+  if [ "$name" = station-B ]; then
+    echo "$L,station-B.wav (CURRENT voice B: dry 0.6B clone of ref/station-B.wav reading the take text),ref/station-B.wav (texts/v1.desc seed 2),-,ref/station-B.wav as is,$lead" >> "$OUT/.key.csv"
+  else
+    v=$(echo "$name" | sed "s/^${P}\([0-9]*\)_.*/\1/"); s=$(echo "$name" | sed 's/.*seed//')
+    if cmp -s "$TAKES/${name}_ref.txt" texts/vf_take.txt; then r=whole; else r="cut $(dur "$TAKES/${name}_ref.wav" | awk '{ printf "%.1f s", $1 }')"; fi
+    echo "$L,$name.wav,texts/${DP}$v.desc,$s,$r,$lead" >> "$OUT/.key.csv"
+  fi
+  if [ "$DUET" = 1 ]; then
+    ffmpeg -hide_banner -loglevel error -nostdin -y -i "$TAKES/${name}_duet.wav" -ar 44100 -ac 1 \
+      -c:a pcm_s16le "$OUT/duet_$L.wav"
+    norm "$OUT/duet_$L.wav" "$RADIO_LUFS"
+    metrics "duet_$L" "$TAKES/${name}_duet.wav" "$OUT/duet_$L.wav"
+  fi
   metrics "take_$L" "$take" "$OUT/take_$L.wav"
   metrics "radio_$L" "$TAKES/${name}_radio.wav" "$OUT/radio_$L.wav"
 done < "$WORK/order"
 metrics station-B ref/station-B.wav
-cp "$TAKES/station-B_radio.wav" "$OUT/ref_station-B_radio.wav"
-metrics station-B_radio "$TAKES/station-B_radio.wav" "$OUT/ref_station-B_radio.wav"
-# all.wav / all_radio.wav: every letter in order, 1 s of silence between.
-for kind in take radio; do
+if [ "$INCLUDE_B" != 1 ]; then
+  cp "$TAKES/station-B_radio.wav" "$OUT/ref_station-B_radio.wav"
+  metrics station-B_radio "$TAKES/station-B_radio.wav" "$OUT/ref_station-B_radio.wav"
+fi
+KINDS="take radio"
+if [ "$DUET" = 1 ]; then
+  ffmpeg -hide_banner -loglevel error -nostdin -y -i "$TAKES/station-G_radio.wav" -ar 44100 -ac 1 \
+    -c:a pcm_s16le "$OUT/ref_station-G_radio.wav"
+  norm "$OUT/ref_station-G_radio.wav" "$RADIO_LUFS"
+  metrics station-G_radio "$TAKES/station-G_radio.wav" "$OUT/ref_station-G_radio.wav"
+  KINDS="take radio duet"
+fi
+# all.wav / all_radio.wav (/ all_duet.wav): every letter in order, 1 s of silence between.
+for kind in $KINDS; do
   args=""; filt=""; n=0
   for L in $LETTERS; do
     args="$args -i $OUT/${kind}_$L.wav -f lavfi -t 1 -i anullsrc=r=44100:cl=mono"
     filt="${filt}[$n:a][$((n + 1)):a]"; n=$((n + 2))
   done
-  dst=$OUT/all.wav; [ "$kind" = radio ] && dst=$OUT/all_radio.wav
+  dst=$OUT/all_$kind.wav; [ "$kind" = take ] && dst=$OUT/all.wav
   # shellcheck disable=SC2086
   ffmpeg -hide_banner -loglevel error -nostdin -y $args -filter_complex "${filt}concat=n=$n:v=0:a=1" \
     -c:a pcm_s16le "$dst"
 done
 { echo "take,description,seed,reason"
-  tail -n +2 "$REJ" | grep -E "^F($(echo "$VOICES" | tr ' ' '|'))_" || true; } > "$OUT/.rejected.csv"
+  tail -n +2 "$REJ" | grep -E "^${P}($(echo "$VOICES" | tr ' ' '|'))_" || true; } > "$OUT/.rejected.csv"
 PREV_NOTE=""
 if [ -n "${VF_PREV:-}" ]; then
   pdir=${VF_PREV%%:*}
@@ -238,8 +309,9 @@ GATE=""
 [ -n "$MAX_PITCH" ] && GATE="
 Takes were kept only with a median pitch from $MIN_PITCH to $MAX_PITCH Hz$([ "$MIN_RANGE" -gt 0 ] && echo ", a pitch range (p90 - p10) of at least $MIN_RANGE Hz (not monotone)"), no clipping and no runaway;
 the seeds that failed were re-rendered with the next seed (listed in .rejected.csv)."
+if [ "$INCLUDE_B" != 1 ]; then
 cat > "$OUT/README.md" <<EOT
-# Female station voice, blind round ($ROUND)
+# $TITLE, blind round ($ROUND)
 
 $N original voices ($NV trait-only descriptions x $PER_VOICE seeds, Qwen3-TTS 1.7B VoiceDesign), shuffled
 into letters $RANGE. No real person's or character's voice is described, named or cloned.$GATE
@@ -265,4 +337,51 @@ $PREV_NOTE
 
 Pick one or two letters (one could join station-B as the second station voice).
 EOT
+else
+JT=$(sed -n 's/.*"text": "\(.*\)",$/\1/p' "$JINGLE")
+cat > "$OUT/README.md" <<EOT
+# $TITLE, blind round ($ROUND)
+
+$N voices shuffled into letters $RANGE: $((N - 1)) new original voices ($NV trait-only descriptions x
+$PER_VOICE seeds, Qwen3-TTS 1.7B VoiceDesign) and the station's CURRENT male voice, rendered through
+the same steps, so you can keep it if nothing beats it. Which letter is which is in .key.csv: open it
+only after you pick. No real person's or character's voice is described, named or cloned.$GATE
+
+Listen, in this order:
+
+    mpv --no-video $OUT/all.wav          # raw takes $LIST
+    mpv --no-video $OUT/all_radio.wav    # the same letters as they would air
+    mpv --no-video $OUT/all_duet.wav     # each letter, then Viola answers
+    mpv --no-video $OUT/ref_station-G_radio.wav   # Viola alone on the same jingle
+
+One letter, all three files (here C):
+
+    mpv --no-video $OUT/take_C.wav $OUT/radio_C.wav $OUT/duet_C.wav
+
+A letter next to Viola on the same jingle (here C):
+
+    mpv --no-video $OUT/radio_C.wav $OUT/ref_station-G_radio.wav
+
+What the files are:
+
+- take_$RANGE.wav: the raw take (dry, 24 kHz source), padded to $TT s, at $TAKE_LUFS LUFS. Text:
+  > $(cat texts/vf_take.txt)
+- radio_$RANGE.wav: the same letter made station-ready: the station clone model (0.6B Base) with this
+  take as its reference, reading the standard news jingle with the default settings (chime,
+  speed 1.05, baked 1930s AM sound), padded to $TR s. Text:
+  > $JT
+- duet_$RANGE.wav: a two-line exchange as it would air, the letter as the announcer, then Viola
+  (voice G), through the station's own two-voice line renderer (each speaker at their cast speed,
+  levels matched, a short natural gap, baked 1930s AM sound). Text:
+  > $(sed -n '/"lines"/,/]/s/.*"text": "\(.*\)"$/\1/p' "$DUET_SCRIPT" | paste -sd'|' - | sed 's/|/ \/ /')
+- ref_station-G_radio.wav: Viola (voice G) reading the standard news jingle, for comparison.
+- all.wav / all_radio.wav / all_duet.wav: $LIST with 1 s of silence between.
+- loudness: every radio_*, duet_* and ref_station-G_radio.wav plays at the station's on-air
+  loudness ($RADIO_LUFS LUFS, within 0.5 LU); every take_* at $TAKE_LUFS LUFS.
+- .key.csv (which description and seed each letter is, and which is the current voice),
+  .metrics.csv and .rejected.csv: open only after you pick.
+
+Pick one letter for the announcer (or two: a first and a second choice).
+EOT
+fi
 ls -la "$OUT"

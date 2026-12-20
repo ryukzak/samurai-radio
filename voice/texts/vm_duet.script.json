@@ -1,0 +1,36 @@
+{
+  "v": 1,
+  "priority": 40,
+  "created_at": "2026-12-19T20:00:00Z",
+  "expires_at": "2030-01-01T00:00:00Z",
+  "origin": "template",
+  "id": "vm-duet",
+  "kind": "retro",
+  "target_seconds": 15,
+  "covers": {
+    "from": "2026-12-19T08:00:00Z",
+    "to": "2026-12-19T18:00:00Z",
+    "label": "today"
+  },
+  "text": "Good evening, folks! The nightly build is green, and I could not be happier about it!\n\nEasy there, partner... the night is young, and so is that build.",
+  "speaker": "buster",
+  "voice": "T",
+  "lines": [
+    {
+      "speaker": "buster",
+      "voice": "T",
+      "text": "Good evening, folks! The nightly build is green, and I could not be happier about it!"
+    },
+    {
+      "speaker": "viola",
+      "voice": "G",
+      "text": "Easy there, partner... the night is young, and so is that build."
+    }
+  ],
+  "sources": [
+    {
+      "type": "station",
+      "title": "VM1 duet check"
+    }
+  ]
+}
