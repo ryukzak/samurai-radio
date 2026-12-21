@@ -15,6 +15,9 @@ pub struct Source {
     #[serde(rename = "type")]
     pub kind: String,
     pub title: String,
+    /// The inbox item this source is (inbox.v1 id), so the news slots do not repeat it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -120,7 +123,14 @@ impl Source {
         Source {
             kind: kind.into(),
             title: title.into(),
+            id: None,
         }
+    }
+
+    /// With the inbox item id it stands for.
+    pub fn with_id(mut self, id: impl Into<String>) -> Source {
+        self.id = Some(id.into());
+        self
     }
 }
 
@@ -183,6 +193,7 @@ pub fn label(s: &mut Script, origin: Origin, fallback_reason: Option<&str>) {
     s.sources.push(Source {
         kind: "station".into(),
         title: words_note(origin, fallback_reason),
+        id: None,
     });
 }
 

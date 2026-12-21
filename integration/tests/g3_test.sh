@@ -59,6 +59,7 @@ cat >"$R/writer/target/release/radio-writer" <<EOF
 if [ "\$1 \${2:-}" = "git-news --help" ]; then
   echo "Usage: radio-writer git-news [--repo R] [--since S] --out-dir D"
   [ -f "$FAKE/writer_old" ] || echo "      --since-commit <SHA>   --air-asap"
+  [ -f "$FAKE/writer_old" ] || [ -f "$FAKE/writer_pre_focus" ] || echo "      --air-asap-if-focus"
   exit 0
 fi
 echo "writer \$*" >>"$CALLS"
@@ -116,8 +117,8 @@ has '"reason":"merge"' "$CALLS" || fail "restart.json reason"
 ok "master moved: built (nice, --locked), control/restart.json {reason merge, commit $(printf '%.9s' "$C2")}, player exited 75"
 wait_for "player relaunched" is_count "player start" 2
 wait_for "merge news" has "writer git-news" "$CALLS"
-has "writer git-news --repo $R --since-commit $C1 --air-asap --out-dir $H/scripts" "$CALLS" || fail "news args"
-ok "relaunched; merge news: git-news --since-commit $(printf '%.9s' "$C1") --air-asap"
+has "writer git-news --repo $R --since-commit $C1 --air-asap-if-focus --out-dir $H/scripts" "$CALLS" || fail "news args"
+ok "relaunched; merge news: git-news --since-commit $(printf '%.9s' "$C1") --air-asap-if-focus (breaks in only when this repo is the writer's focus)"
 wait_for "state moved" has "$C2" "$H/state/station.json"
 wait_for "voice restarted on a new voice binary" is_count "voice watch" 2
 ok "state last_commit=$(printf '%.9s' "$C2"); voice worker restarted on the new voice binary"
@@ -136,15 +137,17 @@ if command -v python3 >/dev/null; then
 fi
 
 # 4. the fix lands, but this player ignores control/restart.json: SIGTERM fallback after RESTART_WAIT.
-rm -f "$FAKE/cargo_fail"; : >"$FAKE/player_ignores_restart"
+#    The writer is one from before the breaking-news focus (no --air-asap-if-focus): the old --air-asap.
+rm -f "$FAKE/cargo_fail"; : >"$FAKE/player_ignores_restart"; : >"$FAKE/writer_pre_focus"
 C4=$(merge "track/fix")
 wait_for "fallback relaunch" is_count "player start" 3
 has "fallback, SIGTERM" "$H/logs/station.log" || fail "fallback not logged"
 [ ! -f "$H/control/restart.json" ] || fail "restart.json left behind"
 ok "player ignored control/restart.json for 2 s: SIGTERM fallback, relaunched on $(printf '%.9s' "$C4")"
 rm -f "$FAKE/player_ignores_restart"
-wait_for "news since C2" has "writer git-news --repo $R --since-commit $C2 --air-asap" "$CALLS"
-ok "merge news covers the failed and the fixed merge: --since-commit $(printf '%.9s' "$C2")"
+wait_for "news since C2" has "writer git-news --repo $R --since-commit $C2 --air-asap --out-dir" "$CALLS"
+rm -f "$FAKE/writer_pre_focus"
+ok "merge news covers the failed and the fixed merge: --since-commit $(printf '%.9s' "$C2"); a writer without --air-asap-if-focus gets --air-asap"
 
 # 5. quit: the station stops with the player, takes its workers along.
 stop_station

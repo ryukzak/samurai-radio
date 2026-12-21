@@ -66,6 +66,11 @@ ccases = {
  "lead is not speaker": ("pending/scripts/fx-014-retro-duet.script.json", lambda d: d.__setitem__("speaker", "kaede")),
  "line times out of order": ("pending/segments/fx-014-retro-duet.segment.json", lambda d: ln(d, 2).__setitem__("start_seconds", 1.0)),
  "line after the audio": ("pending/segments/fx-014-retro-duet.segment.json", lambda d: ln(d, 3).__setitem__("end_seconds", 99.0)),
+ "focus pin without repo": ("state/focus.json", lambda d: d.pop("repo")),
+ "focus pin v2": ("state/focus.json", lambda d: d.__setitem__("v", 2)),
+ "focus pin unknown key": ("state/focus.json", lambda d: d.__setitem__("until", "never")),
+ "status breaking_focus bad how": ("status/writer.status.json", lambda d: d["breaking_focus"].__setitem__("how", "guess")),
+ "status breaking_focus without line": ("status/writer.status.json", lambda d: d["breaking_focus"].pop("line")),
  "transcript not the joined lines": ("pending/segments/fx-014-retro-duet.segment.json", lambda d: d.__setitem__("transcript", "x")),
 }
 bad = 0

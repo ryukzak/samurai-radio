@@ -209,7 +209,7 @@ const KEYS: &[(&str, KeyKind)] = &[
 ];
 
 /// Keys of the `[writer]` table that are sub-tables, not settings.
-pub const SUBTABLES: [&str; 5] = ["repos", "sources", "people", "calendar", "llm"];
+pub const SUBTABLES: [&str; 6] = ["repos", "sources", "people", "calendar", "llm", "breaking"];
 
 fn type_name(v: &toml::Value) -> &'static str {
     v.type_str()

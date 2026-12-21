@@ -128,6 +128,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Option<cmd::llm::ModelsCmd>,
     },
+    /// Where breaking news comes from: the repo you work in now (auto: the clone of
+    /// [[writer.repos]] with the newest local git activity in [writer.breaking]
+    /// focus_window_minutes), or the pinned one. `focus <path>` pins the repo holding that
+    /// folder (--for 2h: until then), `focus --clear` goes back to auto, `focus` alone prints it
+    /// and why. Every repo gives regular news; only the focus repo breaks in.
+    Focus(cmd::focus::FocusFlags),
     /// L3: is the writer ready: config, words backend, claude CLI, the local model (present,
     /// sha256), the watch worker's status. One line each; exit 1 when something needed is missing.
     Doctor,
@@ -257,6 +263,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::DumpFixtures(f) => cmd::collectors::dump_fixtures(home, f),
         Cmd::Eval(f) => cmd::llm::eval_cmd(f),
         Cmd::Models { cmd: c } => cmd::llm::models_cmd(c),
+        Cmd::Focus(f) => cmd::focus::focus_cmd(home, f),
         Cmd::Doctor => cmd::llm::doctor(home),
         Cmd::LlmServe {
             idle_secs,

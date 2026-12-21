@@ -266,6 +266,8 @@ mod tests {
             commits: vec![],
             people: vec![],
             pr: None,
+            repo: None,
+            sha: None,
         }
     }
 

@@ -176,11 +176,13 @@ pub struct Report {
     pub written: Vec<news::Written>,
 }
 
-/// Write the scripts for the items not announced yet, and record them in the ledger.
+/// Write the scripts for the items not announced yet, and record them in the ledger. `note`:
+/// a `station` source added to each (why the merge news is regular, not breaking).
 pub fn write(
     g: &Gen,
     found: &Found,
     air_asap: bool,
+    note: Option<&str>,
     home: &Path,
     out_dir: &Path,
     now: DateTime<Utc>,
@@ -219,6 +221,9 @@ pub fn write(
         }
         crate::progress::stage("write", &s.id);
         news::label(&mut s, origin, why.as_deref());
+        if let Some(n) = note {
+            s.sources.push(Source::new("station", n));
+        }
         written.push((news::write_script(out_dir, &s)?, origin, why));
         let mut l = load_ledger(home);
         l.v = 1;
@@ -310,8 +315,13 @@ fn template_roundup_with(
     )
 }
 
-fn source(e: &GitEvent) -> Source {
-    Source::new("git", e.title.clone())
+fn source(g: &Gen, e: &GitEvent, air_asap: bool) -> Source {
+    let s = Source::new("git", e.title.clone());
+    // Broke in (air_asap under the focus gate): its inbox item leaves the news slots' pool.
+    match news::item_id(g, e).filter(|_| air_asap) {
+        Some(id) => s.with_id(id),
+        None => s,
+    }
 }
 
 /// One merge or tag: a `news` script with the watch worker's id for the same item.
@@ -334,7 +344,7 @@ pub fn single(g: &Gen, e: &GitEvent, air_asap: bool, now: DateTime<Utc>) -> (Scr
         Duration::days(3),
         target,
         w.text.clone(),
-        vec![source(e)],
+        vec![source(g, e, air_asap)],
     )
     .air_asap(air_asap)
     .title(w.headline(&crate::headline::for_event(e, &who)));
@@ -382,7 +392,7 @@ pub fn roundup(
         Duration::days(3),
         target,
         w.text.clone(),
-        events.iter().map(source).collect(),
+        events.iter().map(|e| source(g, e, air_asap)).collect(),
     )
     .covers(
         from,

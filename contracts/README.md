@@ -9,6 +9,7 @@
 - `settings.v1.schema.json` — `<binary> settings --schema` descriptor
 - `restart.v1.schema.json` — station supervisor → player, `control/restart.json`
 - `station.v1.schema.json` — station supervisor (player reads), `state/station.json`
+- `focus.v1.schema.json` — writer only, `state/focus.json` (the pinned breaking-news repo; see "Breaking news focus")
 - `cast.v1.schema.json` — the station's speakers: `config.toml` [station] + [[station.speakers]] (writer, voice and player read; only a human writes)
 - `slots.v1.schema.json` — program clock and programs (the RUNDOWN): `config.toml` [schedule] and [[program]] + day file `state/slots-YYYY-MM-DD.json` (writer and player, locked read-modify-write)
 
@@ -28,7 +29,7 @@ use `<name>.$$.tmp`). Two writers (two threads, two processes, a TUI and a worke
 file and never rename each other's half-written bytes. Readers skip every `*.tmp` file. Each crate keeps its
 own small helper (no shared crate: tracks never import each other's code).
 
-Reserved, not contracts: `state/` holds each track's private state (`state/player.json`, `state/player-schedule.json`, `state/writer/`); `cache/` likewise. A track writes only its own entries there; `state/station.json` and `state/slots-*.json` are contract files (above).
+Reserved, not contracts: `state/` holds each track's private state (`state/player.json`, `state/player-schedule.json`, `state/writer/`); `cache/` likewise. A track writes only its own entries there; `state/station.json`, `state/slots-*.json` and `state/focus.json` are contract files (above).
 
 ## Jingle kinds (v1, additive)
 
@@ -160,9 +161,40 @@ player applies the 1930s radio chain live (mpv lavfi), using the "Radio sound" g
   `last_start`, and `news_since` while merge news is on its way; `v` optional, the file predates the schema).
   Only the supervisor writes it; the player reads it to show "merge news: writing / voicing". On every
   start where `master` moved since `last_commit`, it asks the writer for news about the merges in between
-  (`radio-writer git-news --since-commit <last_commit> --air-asap`), and the voice renders them as usual.
+  (`radio-writer git-news --since-commit <last_commit> --air-asap-if-focus`; an older writer without that
+  flag gets `--air-asap`), and the voice renders them as usual. The merges are `air_asap` only when the
+  station's repo is the breaking-news focus (below); otherwise they are regular news (no `air_asap`, priority
+  50, a `station` source says why). The rebuild and restart on a master move do not depend on the focus.
   Scripts and segments with `"air_asap": true` air as soon as they are voiced, even in manual mode.
   This is the one automatic airing in manual mode, approved by the user.
+
+## Breaking news focus (writer, v1 additive)
+
+Regular news comes from every `[[writer.repos]]` entry (the program clock's news slots). Breaking news
+(kind `breaking`, `"air_asap": true`: it breaks in at once) comes only from the FOCUS, the repo the user
+works in now. `config.toml` `[writer.breaking]`:
+
+- `mode = "focus"` (default): a pin wins (`radio-writer focus <path>` pins the entry holding that folder;
+  `--for 2h` or `pin_hours` make it expire; `radio-writer focus --clear` goes back to auto). Auto: among the
+  local clones of the entries (globs expanded, linked worktrees grouped under their entry), the one with the
+  newest local git activity (mtime of its git dir's `HEAD`, `index`, `logs/HEAD`, and for a main checkout
+  `refs/heads`, `refs/tags`; a worktree by its own git dir; fetches do not count) within
+  `focus_window_minutes` (default 30). None active: no focus, nothing breaks in, all news is regular.
+- `mode = "station_root"`: the station's own repo (the old behaviour; `$STATION_ROOT`, else the checkout the
+  writer binary was built in). `mode = "off"`: nothing breaks in.
+- What breaks in: a fresh merge into the focus repo's default branch or a tag (breaking_score), and an inbox
+  item hinted `breaking` (a release, a red CI on the default branch) of the focus repo when the desk writes
+  it without an explicit kind. The same from any other repo is downgraded to `news` with a `station` source
+  "regular news, not breaking: <repo> is not the breaking-news repo; ...". An explicit kind (the desk's
+  `--kind`, a slot's kind) is never changed.
+- A story that broke in carries its inbox item id in `sources[].id`, so the news slots do not repeat it.
+- The pin: `$RADIO_HOME/state/focus.json` (`focus.v1.schema.json`, writer-owned, tmp + rename; `--clear`
+  removes it). Other tracks read the focus through `radio-writer focus --json` or the writer status's optional
+  `breaking_focus` (`status.v1`: `line` "breaking news: samurai-radio (auto)", `how`
+  auto|pinned|station_root|none|off, `mode`, `repo`, `clone`, `last_activity`, `expires_at`). The player's
+  header could show `line`.
+
+Fixtures: `fixtures/state/focus.json`; `fixtures/status/writer.status.json` (`breaking_focus`).
 
 ## Jingle library (on demand)
 

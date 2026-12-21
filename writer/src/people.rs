@@ -731,6 +731,8 @@ mod tests {
                 &HashMap::new(),
             ),
             pr: Some((s("o/r"), 7)),
+            repo: None,
+            sha: None,
         };
         let mut n = Namer::new(PeopleCfg::default(), true);
         n.gh_bin = Some(gh.clone());

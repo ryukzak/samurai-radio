@@ -30,6 +30,8 @@ fn claude_phrase_is_checked() {
         commits: vec![],
         people: vec![],
         pr: None,
+        repo: None,
+        sha: None,
     };
     let g = Gen {
         offline: false,

@@ -26,7 +26,7 @@
     "news_since": {
       "type": "string",
       "pattern": "^[0-9a-f]{7,64}$",
-      "description": "Present while merge news is on its way: the commit the writer was asked for news since (`radio-writer git-news --since-commit <news_since> --air-asap`). Kept across a start without new merges within 10 minutes of last_start; absent otherwise."
+      "description": "Present while merge news is on its way: the commit the writer was asked for news since (`radio-writer git-news --since-commit <news_since> --air-asap-if-focus`). Kept across a start without new merges within 10 minutes of last_start; absent otherwise."
     }
   }
 }

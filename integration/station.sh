@@ -20,7 +20,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 if [ -z "${STATION_ROOT:-}" ]; then
   STATION_ROOT=$(dirname "$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir)")
 fi
-ROOT=$STATION_ROOT; export ROOT
+ROOT=$STATION_ROOT; export ROOT STATION_ROOT
 BRANCH=${STATION_BRANCH:-master}
 POLL=${STATION_POLL:-10}
 RESTART_MODE=${RESTART_MODE:-file}
@@ -130,8 +130,14 @@ merge_news() {
     log "first start: recording $BRANCH at $(short "$cur"), no merge news"
   elif [ -n "$cur" ] && [ "$cur" != "$last" ]; then
     off=""; [ "${OFFLINE:-0}" = 1 ] && off=--offline
-    if "$RADIO_WRITER_BIN" git-news --help 2>/dev/null | grep -q -- --since-commit; then
-      log "merge news: $BRANCH moved $(short "$last") -> $(short "$cur"); writer git-news --since-commit"
+    news_help=$("$RADIO_WRITER_BIN" git-news --help 2>/dev/null || true)
+    if printf '%s\n' "$news_help" | grep -q -- --since-commit; then
+      # Breaking (air_asap) only when the station's repo is the writer's breaking-news focus (the repo the user
+      # works in now, or pinned: `radio-writer focus`); otherwise the merges are regular news. A writer from
+      # before the focus gets --air-asap (the old rule: merge news always breaks in).
+      asap=--air-asap
+      if printf '%s\n' "$news_help" | grep -q -- --air-asap-if-focus; then asap=--air-asap-if-focus; fi
+      log "merge news: $BRANCH moved $(short "$last") -> $(short "$cur"); writer git-news --since-commit $asap"
       since=$last
       # A writer that fails puts last_commit back, so the next start asks again (ST-4). The state is
       # written first, so the put-back always comes after it.
@@ -139,7 +145,7 @@ merge_news() {
       (
         trap - EXIT INT TERM HUP
         rc=0
-        "$RADIO_WRITER_BIN" git-news --repo "$ROOT" --since-commit "$last" --air-asap \
+        "$RADIO_WRITER_BIN" git-news --repo "$ROOT" --since-commit "$last" "$asap" \
           --out-dir "$RADIO_HOME/scripts" ${off:+"$off"} >>"$RADIO_HOME/logs/station-news.log" 2>&1 || rc=$?
         if [ "$rc" != 0 ]; then
           log "merge news: the writer failed (exit $rc; logs/station-news.log): $(short "$last")..$(short "$cur") is tried again on the next start"

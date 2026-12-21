@@ -37,6 +37,7 @@ pub mod eval;
 pub mod event;
 pub mod filter;
 pub mod fixtures;
+pub mod focus;
 pub mod gh;
 pub mod github;
 pub mod gitlog;

@@ -216,6 +216,8 @@ pub struct WriterConfig {
     pub sources: Config,
     /// CAL: `[writer.calendar]`.
     pub calendar: crate::calendar::CalendarCfg,
+    /// `[writer.breaking]`: where breaking news may come from ([`crate::focus`]).
+    pub breaking: crate::focus::BreakingCfg,
 }
 
 impl WriterConfig {
@@ -225,6 +227,7 @@ impl WriterConfig {
             repos: vec![],
             sources: Config::default(),
             calendar: Default::default(),
+            breaking: Default::default(),
         }
     }
 
@@ -381,6 +384,9 @@ pub fn parse(text: &str, base: &WatchSettings) -> Result<(WriterConfig, Vec<Stri
     }
     if let Some(c) = w.get("calendar") {
         cfg.calendar = crate::calendar::config::from_value(c, &mut warnings)?;
+    }
+    if let Some(b) = w.get("breaking") {
+        cfg.breaking = crate::focus::from_value(b, &mut warnings)?;
     }
     Ok((cfg, warnings))
 }
@@ -642,6 +648,8 @@ pub fn render_writer(live: &toml::Table, repos: &[RepoEntry], sources: Option<&C
     s.push_str(&crate::llm::config::section_text());
     s.push('\n');
     s.push_str(&crate::calendar::config::section_text());
+    s.push('\n');
+    s.push_str(&crate::focus::section_text());
     s
 }
 
