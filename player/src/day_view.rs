@@ -383,6 +383,28 @@ pub fn draw_rundown(
     if inner.height < 2 || inner.width < 20 {
         return;
     }
+    // The button on the bottom border: B, breaking news now.
+    let label = " B breaking news now ";
+    let button = Rect {
+        x: area.x + 2,
+        y: area.y + area.height - 1,
+        width: (label.width() as u16).min(area.width.saturating_sub(4)),
+        height: 1,
+    };
+    frame.render_widget(
+        Paragraph::new(Span::styled(
+            label,
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Red)
+                .add_modifier(BOLD),
+        )),
+        button,
+    );
+    mouse::add(
+        button,
+        Target::ScheduleKey(ratatui::crossterm::event::KeyCode::Char('B')),
+    );
     // One column for the scrollbar.
     let width = inner.width.saturating_sub(1) as usize;
     let height = inner.height as usize;

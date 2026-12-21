@@ -533,6 +533,40 @@ impl Ui {
         vec![]
     }
 
+    /// B: collect breaking news now. A hard BREAKING slot a few minutes
+    /// ahead (time to collect, write and voice it); the writer fills it at
+    /// once and it airs by itself at its time (the user asked for it).
+    pub(super) fn breaking_now(&mut self) -> Vec<Out> {
+        let utc = self.clock.utc();
+        let at = utc + TimeDelta::minutes(BREAKING_LEAD_MINUTES);
+        let Some(desk) = self.station.slots.as_mut() else {
+            return vec![];
+        };
+        let made = desk.add_user(
+            at,
+            "breaking",
+            None,
+            Hardness::Hard,
+            Some("breaking news: the latest in the repo you are working in"),
+            None,
+            utc,
+        );
+        if let Some(id) = made {
+            self.station.say(format!(
+                "{id}: breaking news at {}: collecting, writing and voicing it now",
+                hm_local(at)
+            ));
+            self.studio.row_pick = Some(format!("slot:{id}"));
+            self.studio.slot_pick = Some(id.clone());
+            self.studio.detail_scroll = 0;
+            self.studio.timeline_follow = true;
+            self.focus(Focus::Timeline);
+            self.station.slots_soon();
+            self.fill_slot(&id, false);
+        }
+        vec![]
+    }
+
     /// A click on a RUNDOWN row picks it; a double-click airs it.
     pub(super) fn click_slot_row(&mut self, id: String, double: bool) -> Vec<Out> {
         self.focus(Focus::Timeline);
@@ -580,6 +614,9 @@ impl Ui {
 }
 
 /// "10:00", local.
+/// B: how far ahead the breaking slot goes (collect, write, voice).
+const BREAKING_LEAD_MINUTES: i64 = 3;
+
 fn hm_local(t: DateTime<chrono::Utc>) -> String {
     crate::timefmt::hm(t.with_timezone(&chrono::Local))
 }

@@ -387,3 +387,19 @@ fn tui_preview() {
     shot(&mut r, "after ↓↓↓");
     std::fs::write(&out, text).unwrap();
 }
+
+#[test]
+fn b_adds_a_hard_breaking_slot_three_minutes_ahead_and_writes_it() {
+    let mut r = rig("breaking-b", t(14, 50), |_| {});
+    r.ui.studio.focus = crate::studio::Focus::Timeline;
+    r.key(KeyCode::Char('B'));
+    let day = r.day();
+    let s = day
+        .slots
+        .iter()
+        .find(|s| s.kind == "breaking" && s.origin == crate::slots::Origin::User)
+        .expect("a breaking slot");
+    assert_eq!(s.at, t(14, 53));
+    assert_eq!(s.hardness, crate::slots::Hardness::Hard);
+    assert_eq!(r.ui.studio.slot_pick.as_deref(), Some(s.id.as_str()));
+}

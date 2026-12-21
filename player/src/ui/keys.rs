@@ -197,6 +197,10 @@ impl Ui {
         if code == KeyCode::Char('P') && self.studio.dialog.is_none() && self.station.slots_on() {
             return Step::Done(self.toggle_programs());
         }
+        // B: breaking news now, from anywhere on the program clock.
+        if code == KeyCode::Char('B') && self.studio.dialog.is_none() && self.station.slots_on() {
+            return Step::Done(self.breaking_now());
+        }
         // E / > / C during a meeting's silence act from anywhere.
         if let KeyCode::Char(c @ ('E' | '>' | 'C')) = code
             && self.studio.dialog.is_none()
