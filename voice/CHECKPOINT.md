@@ -85,11 +85,16 @@ a. **On air, Buster still speaks in B until two other tracks change.** The write
      `reads_the_contract_fixture` can go back to `assert_eq!(cast, default_cast())`.
 
    Until then, `[[station.speakers]] id = "buster" voice = "C"` in config.toml switches him now.
-b. **The jingle library still defaults to B.** This covers `radio-voice library` and `jingle`, where
-   `--voice` defaults to B. Library ids end in the voice name (`lib-intro-B`). A C library would sit
-   next to the B one and appear twice in the player's list, and the player's `render-break` names
-   `lib-news-flash-B`. To switch, run `radio-voice library --voice C` (about 1.5 min of model time),
-   remove the `lib-*-B` files, and make the player and writer follow. Say if you want this.
+b. **The jingle library is now C (done on track/library-c).** `radio-voice library` and `jingle`
+   take `--voice` from `voices::DEFAULT`, which is C. The library was rendered once in C:
+   `lib-<name>-C` for 6 jingles, one model load, 3 min 25 s wall time. The B files were moved,
+   not deleted, to `~/.samurai-radio/segments/library-old-B/`. The player now picks library
+   jingles by name and prefers C.
+   Loudness, measured with ffmpeg ebur128 as integrated LUFS (B -> C, delta):
+   back-to-music -17.2 -> -16.9 (+0.3), intro -15.9 -> -15.6 (+0.3), news-flash -16.0 -> -15.7
+   (+0.3), station-id -15.5 -> -15.6 (-0.1), top-of-hour -15.2 -> -15.6 (-0.4), weather
+   -16.5 -> -16.3 (+0.2). All are within 0.5 LU. The mean is -16.05 for B and -15.95 for C. True
+   peak is -1.5 dBTP on every file. `contracts/validate.py` reported 12 files, 0 errors.
 c. **Reference length.** C's reference is 15.9 s, just over the README's "about 15 s" guideline and
    under the roughly 20 s cache limit. Every VM1 render and today's render with it ran fine.
 d. **Names.** Buster Hale and Viola Brandt are unchanged. The new host names are still waiting for
