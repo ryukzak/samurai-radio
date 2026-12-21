@@ -396,9 +396,10 @@ impl Ui {
             return vec![];
         };
         if s.state == SlotState::Aired {
-            // Aired: Enter plays it again (on air, the music ducks).
+            // Aired: Enter plays its recording again from the history, for the listener
+            // only: nothing new airs, the RUNDOWN and the log stay as they are.
             return match self.slot_jingle(id).filter(|j| j.voiced()) {
-                Some(j) => self.act(crate::studio::Action::AirNow { key: j.key }),
+                Some(j) => self.act(crate::studio::Action::Preview { key: j.key }),
                 None => {
                     self.station
                         .say(format!("{id}: its audio is gone, nothing to replay"));

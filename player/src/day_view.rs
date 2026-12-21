@@ -1274,10 +1274,7 @@ pub fn draw_detail(
         use ratatui::crossterm::event::KeyCode;
         let voiced = crate::slots::migrate::jingle_for(s, &studio.list).is_some_and(|j| j.voiced());
         let buttons: Vec<(&str, KeyCode, Color)> = if s.state == SlotState::Aired {
-            vec![
-                (" ⏎ play again ", KeyCode::Enter, Color::Red),
-                (" o listen ", KeyCode::Char('o'), Color::Gray),
-            ]
+            vec![(" ⏎ play again ", KeyCode::Enter, Color::Red)]
         } else {
             let air = if s.state == SlotState::Ready {
                 " ⏎ air now "
