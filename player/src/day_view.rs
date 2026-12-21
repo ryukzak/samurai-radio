@@ -517,6 +517,28 @@ pub fn draw_rundown(
         button,
         Target::ScheduleKey(ratatui::crossterm::event::KeyCode::Char('B')),
     );
+    // P: the Programs panel (pick, start, set up the day's program).
+    let label = " P program ";
+    let prog = Rect {
+        x: button.x + button.width + 1,
+        y: button.y,
+        width: (label.width() as u16).min(area.width.saturating_sub(button.width + 6)),
+        height: 1,
+    };
+    frame.render_widget(
+        Paragraph::new(Span::styled(
+            label,
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Gray)
+                .add_modifier(BOLD),
+        )),
+        prog,
+    );
+    mouse::add(
+        prog,
+        Target::ScheduleKey(ratatui::crossterm::event::KeyCode::Char('P')),
+    );
     // One column for the scrollbar.
     let width = inner.width.saturating_sub(1) as usize;
     let height = inner.height as usize;
