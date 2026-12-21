@@ -49,6 +49,8 @@ pub enum What {
     Meeting(String),
     /// Merge news being written or voiced (no slot yet).
     Merge(String),
+    /// A jingle on air that has no slot (the studio, the library).
+    Airing(String),
     Now,
 }
 
@@ -103,11 +105,30 @@ fn title(s: &Slot) -> String {
         })
 }
 
+/// The slot whose jingle is on air now, if any.
+pub fn airing_slot(station: &Station) -> Option<String> {
+    let item = station.on_air()?;
+    let script = item.ready.as_ref().map(|r| r.segment.script_id.clone());
+    station.slots.as_ref()?.slots().iter().find_map(|s| {
+        let hit = s.segment_id.as_deref() == Some(item.id.as_str())
+            || (script.is_some() && s.script_id == script);
+        hit.then(|| s.id.clone())
+    })
+}
+
 /// The day's rows in time order, and the index of the "now" rule.
 pub fn rows(station: &Station, studio: &Studio, utc: DateTime<Utc>) -> (Vec<Row>, usize) {
     let mut items: Vec<(DateTime<Utc>, u8, What)> = vec![];
     let hide = studio.slot_hide_past;
     let local = utc.with_timezone(&Local);
+    // The jingle on air now sits under the "now" line, whatever its time.
+    let on_air = station.on_air();
+    let airing_slot = airing_slot(station);
+    match (&airing_slot, on_air) {
+        (Some(id), _) => items.push((utc, 3, What::Slot(id.clone()))),
+        (None, Some(item)) => items.push((utc, 3, What::Airing(item.title.clone()))),
+        _ => {}
+    }
     if let Some(desk) = &station.slots {
         if let Some(day) = desk.day.as_ref() {
             for b in &day.blocks {
@@ -119,6 +140,9 @@ pub fn rows(station: &Station, studio: &Studio, utc: DateTime<Utc>) -> (Vec<Row>
         }
         for s in desk.slots() {
             if hide && s.state.closed() && s.at < utc {
+                continue;
+            }
+            if airing_slot.as_deref() == Some(s.id.as_str()) {
                 continue;
             }
             items.push((s.at, 1, What::Slot(s.id.clone())));
@@ -146,7 +170,7 @@ pub fn rows(station: &Station, studio: &Studio, utc: DateTime<Utc>) -> (Vec<Row>
     }
     let app = &station.app;
     if !app.episodes.is_empty() {
-        items.push((utc, 3, What::OnNow));
+        items.push((utc, 4, What::OnNow));
         let left = app.duration.unwrap_or(app.position).max(app.position) - app.position;
         let mut end = utc + TimeDelta::milliseconds((left.max(0.) * 1000.) as i64);
         let mut index = app.current;
@@ -176,6 +200,7 @@ pub fn rows(station: &Station, studio: &Studio, utc: DateTime<Utc>) -> (Vec<Row>
                 What::Next { index, .. } => Some(format!("next:{index}")),
                 What::Meeting(id) => Some(format!("block:{id}")),
                 What::Merge(t) => Some(format!("merge:{t}")),
+                What::Airing(t) => Some(format!("airing:{t}")),
                 What::Now => {
                     now_at = i;
                     None
@@ -268,6 +293,20 @@ fn line(
             ))
         }
         What::Played(_) => tagged("✓", dim(), "music", dim(), String::new()),
+        What::Airing(title) => tagged(
+            "▶",
+            Style::default().fg(Color::Red).add_modifier(BOLD),
+            "JINGLE",
+            Style::default().fg(Color::Red).add_modifier(BOLD),
+            format!("{title} · on air"),
+        ),
+        What::OnNow if station.on_air().is_some() => tagged(
+            "♪",
+            music,
+            "music",
+            music,
+            "under the jingle, back after it".into(),
+        ),
         What::OnNow => {
             let what = if station.silence().is_some() {
                 "paused for the meeting"
@@ -302,7 +341,15 @@ fn line(
             let Some(s) = station.slots.as_ref().and_then(|d| d.slot(id)) else {
                 return Line::default();
             };
-            let lv = live(s, studio, utc);
+            let lv = live(s, studio, utc).or_else(|| {
+                (airing_slot(station).as_deref() == Some(s.id.as_str())).then(|| {
+                    crate::schedule_view::Live {
+                        glyph: "▶",
+                        text: "on air".into(),
+                        style: Style::default().fg(Color::Red).add_modifier(BOLD),
+                    }
+                })
+            });
             let (glyph, gstyle) = lv
                 .as_ref()
                 .map_or((s.state.glyph(), glyph_style(s.state)), |l| {
