@@ -116,6 +116,10 @@ impl Ui {
         if self.programs.is_some() && !ctrl_c {
             return self.programs_key(code);
         }
+        // So does the breaking-news source panel.
+        if self.breaking_src.is_some() && !ctrl_c {
+            return self.breaking_src_key(code);
+        }
         // Each dialog reads its keys first; ctrl+c always goes through.
         let step = match self.studio.dialog.clone() {
             _ if ctrl_c => Step::Next,
@@ -196,6 +200,10 @@ impl Ui {
         // P: the Programs picker (no dialog open, on the program clock).
         if code == KeyCode::Char('P') && self.studio.dialog.is_none() && self.station.slots_on() {
             return Step::Done(self.toggle_programs());
+        }
+        // W: where breaking news comes from.
+        if code == KeyCode::Char('W') && self.studio.dialog.is_none() && self.station.slots_on() {
+            return Step::Done(self.toggle_breaking_src());
         }
         // B: breaking news now, from anywhere on the program clock.
         if code == KeyCode::Char('B') && self.studio.dialog.is_none() && self.station.slots_on() {

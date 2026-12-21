@@ -103,6 +103,10 @@ pub struct Ui {
     /// Hand-off targets already rewritten because their source did not
     /// air (docs/cast-design.md 6.3), so each is asked for once.
     pub retaken: std::collections::HashSet<String>,
+    /// The breaking-news source panel (`W`), while it is open.
+    pub breaking_src: Option<crate::breaking_src::Picker>,
+    /// When the breaking chip was last read from the writer.
+    chip_read: Option<Instant>,
 }
 
 impl Ui {
@@ -131,6 +135,8 @@ impl Ui {
             programs: None,
             speaker_confirm: None,
             retaken: std::collections::HashSet::new(),
+            breaking_src: None,
+            chip_read: None,
         }
     }
 
@@ -148,6 +154,69 @@ impl Ui {
     /// [`Ui::draw`]). The voice worker is read by [`Studio::tick`].
     pub fn sense(&mut self, home: &Path) {
         self.status = Status::read(home, self.clock.utc());
+        // Where breaking news comes from: asked of the writer every 30 s.
+        if self.station.slots_on()
+            && self
+                .chip_read
+                .is_none_or(|t| t.elapsed() > Duration::from_secs(30))
+        {
+            self.chip_read = Some(Instant::now());
+            self.studio.breaking_chip = crate::breaking_src::focus_json(home)
+                .ok()
+                .map(|v| crate::breaking_src::chip(&v));
+        }
+    }
+
+    /// The spool root (config, state).
+    fn home(&self) -> std::path::PathBuf {
+        self.station
+            .dirs
+            .state
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(crate::home::radio_home)
+    }
+
+    /// W: opens (or closes) the breaking-news source panel.
+    pub fn toggle_breaking_src(&mut self) -> Vec<Out> {
+        if self.breaking_src.take().is_some() {
+            return vec![];
+        }
+        let repos = self
+            .form
+            .config("writer")
+            .map(|c| crate::config::Repo::list(&c.table))
+            .unwrap_or_default();
+        self.breaking_src = Some(crate::breaking_src::Picker::open(&repos, &self.home()));
+        vec![]
+    }
+
+    /// The panel's keys.
+    pub fn breaking_src_key(&mut self, code: KeyCode) -> Vec<Out> {
+        let home = self.home();
+        let Some(p) = self.breaking_src.as_mut() else {
+            return vec![];
+        };
+        match code {
+            KeyCode::Up => p.up(),
+            KeyCode::Down => p.down(),
+            KeyCode::Left => p.longer(-1),
+            KeyCode::Right => p.longer(1),
+            KeyCode::Enter => match p.apply(&home) {
+                Ok(line) => {
+                    self.studio.breaking_chip = p.info.as_ref().map(crate::breaking_src::chip);
+                    self.station.say(line);
+                    self.breaking_src = None;
+                }
+                Err(e) => {
+                    p.error = Some(e.clone());
+                    self.station.say(format!("breaking news source: {e}"));
+                }
+            },
+            KeyCode::Esc | KeyCode::Char('W') | KeyCode::Char('q') => self.breaking_src = None,
+            _ => {}
+        }
+        vec![]
     }
 
     /// Draws the screen for the frame's size and keeps its clickable
@@ -193,6 +262,20 @@ impl Ui {
                 crate::studio_view::centered(area, area.width, area.height)
             };
             crate::schedule_view::draw_programs(f, &self.station, p, self.clock.utc(), r);
+        }
+        if let Some(p) = &self.breaking_src {
+            let r = if wide {
+                let x = crate::studio_view::LEFT_COLUMNS;
+                ratatui::layout::Rect {
+                    x,
+                    y: 5,
+                    width: area.width.saturating_sub(x),
+                    height: area.height.saturating_sub(6),
+                }
+            } else {
+                crate::studio_view::centered(area, area.width, area.height)
+            };
+            crate::breaking_src::draw(f, p, r);
         }
         if shown > 0 {
             self.page = shown.saturating_sub(1).max(1);

@@ -385,6 +385,30 @@ fn tui_preview() {
         r.key(KeyCode::Down);
     }
     shot(&mut r, "after ↓↓↓");
+    r.ui.breaking_src = Some(crate::breaking_src::Picker {
+        choices: vec![
+            crate::breaking_src::Choice::Auto,
+            crate::breaking_src::Choice::Repo {
+                name: "samurai-radio".into(),
+                path: Some("~/src/samurai-radio".into()),
+            },
+            crate::breaking_src::Choice::Repo {
+                name: "sansara".into(),
+                path: Some("~/src/sansara".into()),
+            },
+            crate::breaking_src::Choice::Repo {
+                name: "aidbox-docs".into(),
+                path: None,
+            },
+        ],
+        cursor: 1,
+        duration: 2,
+        info: Some(
+            serde_json::json!({"line": "breaking news: samurai-radio (auto)", "how": "auto", "repo": "samurai-radio", "why": "auto: last activity 16:02 in ~/src/samurai-radio", "window_minutes": 30}),
+        ),
+        error: None,
+    });
+    shot(&mut r, "W: breaking news source");
     std::fs::write(&out, text).unwrap();
 }
 

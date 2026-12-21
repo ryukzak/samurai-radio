@@ -539,6 +539,32 @@ pub fn draw_rundown(
         prog,
         Target::ScheduleKey(ratatui::crossterm::event::KeyCode::Char('P')),
     );
+    // W: where breaking news comes from, with the source now.
+    let label = format!(
+        " W breaking from: {} ",
+        studio.breaking_chip.as_deref().unwrap_or("…")
+    );
+    let used = prog.x + prog.width + 1;
+    let src = Rect {
+        x: used,
+        y: button.y,
+        width: (label.width() as u16).min((area.x + area.width).saturating_sub(used + 2)),
+        height: 1,
+    };
+    frame.render_widget(
+        Paragraph::new(Span::styled(
+            label,
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Yellow)
+                .add_modifier(BOLD),
+        )),
+        src,
+    );
+    mouse::add(
+        src,
+        Target::ScheduleKey(ratatui::crossterm::event::KeyCode::Char('W')),
+    );
     // One column for the scrollbar.
     let width = inner.width.saturating_sub(1) as usize;
     let height = inner.height as usize;

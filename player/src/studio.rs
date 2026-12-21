@@ -151,6 +151,9 @@ pub struct Studio {
     pub row_pick: Option<String>,
     /// The DETAIL pane's scroll (lines).
     pub detail_scroll: u16,
+    /// Where breaking news comes from now ("samurai-radio (auto)"), for the
+    /// RUNDOWN's chip; refreshed by the UI now and then.
+    pub breaking_chip: Option<String>,
     /// `h` in the RUNDOWN: past slots and mixes are hidden.
     pub slot_hide_past: bool,
     /// `m`: the slot being moved, and where it was (esc puts it back).
@@ -202,6 +205,7 @@ impl Studio {
             slot_pick: None,
             row_pick: None,
             detail_scroll: 0,
+            breaking_chip: None,
             slot_hide_past: false,
             slot_move: None,
         };
