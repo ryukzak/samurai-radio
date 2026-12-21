@@ -406,7 +406,7 @@ fn draw_header(
 fn draw_now_small(frame: &mut Frame, station: &Station, view: &View, area: Rect) {
     let [position, next] =
         Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
-    crate::nowline::draw_position(frame, station, position);
+    crate::nowline::draw_position_with(frame, station, position, true);
     let utc = view.local.with_timezone(&Utc);
     let line = match crate::schedule_view::silence_lines(station, utc, next.width as usize) {
         Some([a, _]) => a,

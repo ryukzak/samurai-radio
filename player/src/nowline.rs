@@ -101,6 +101,12 @@ fn bar(ratio: f64, width: usize) -> (String, String) {
 /// Draws the position line in `area` (one row) and registers the bar as
 /// the seek target.
 pub fn draw_position(frame: &mut Frame, station: &Station, area: Rect) {
+    draw_position_with(frame, station, area, false);
+}
+
+/// The same line; `thin`: a slim `━━━●────` bar (the day view's header,
+/// where a solid block would touch the volume bar above).
+pub fn draw_position_with(frame: &mut Frame, station: &Station, area: Rect, thin: bool) {
     let width = area.width as usize;
     let red = style::red();
     let empty = style::dim();
@@ -163,7 +169,16 @@ pub fn draw_position(frame: &mut Frame, station: &Station, area: Rect) {
         (used, time, app.ratio())
     };
     let bar_w = width.saturating_sub(prefix_w + time.width());
-    let (done, left) = bar(ratio, bar_w);
+    let (done, left) = if thin {
+        let n =
+            ((ratio.clamp(0., 1.) * bar_w as f64).round() as usize).min(bar_w.saturating_sub(1));
+        (
+            format!("{}●", "━".repeat(n)),
+            "─".repeat(bar_w.saturating_sub(n + 1)),
+        )
+    } else {
+        bar(ratio, bar_w)
+    };
     let target = Target::Progress {
         x: area.x + prefix_w as u16,
         width: bar_w as u16,
