@@ -154,8 +154,10 @@ pub fn plan_at(
 /// The wide screen. Returns the playlist dialog's visible rows (0 when it
 /// is closed), for paging.
 pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view: &View) -> usize {
+    // The day view folds NOW into the header: two more lines.
+    let day = station.slots_on();
     let [header, body, keys] = Layout::vertical([
-        Constraint::Length(3),
+        Constraint::Length(if day { 5 } else { 3 }),
         Constraint::Min(0),
         Constraint::Length(1),
     ])
@@ -163,8 +165,8 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
     mouse::add(header, Target::Pane(Pane::Header));
     let badge = studio.voice_queue(view.now).badge();
     draw_header(frame, station, view, badge, header);
-    if station.slots_on() {
-        return draw_day(frame, station, studio, view, body, keys);
+    if day {
+        return draw_day(frame, station, studio, view, header, body, keys);
     }
     let [left, right] =
         Layout::horizontal([Constraint::Length(LEFT_COLUMNS), Constraint::Min(0)]).areas(body);
@@ -218,13 +220,20 @@ fn draw_day(
     station: &mut Station,
     studio: &Studio,
     view: &View,
+    header: Rect,
     body: Rect,
     keys: Rect,
 ) -> usize {
     let [left, right] =
         Layout::horizontal([Constraint::Length(LEFT_COLUMNS), Constraint::Min(0)]).areas(body);
-    let [now_area, rundown_area] =
-        Layout::vertical([Constraint::Length(4), Constraint::Min(6)]).areas(left);
+    let rundown_area = left;
+    // NOW: the header's second and third lines.
+    let now_area = Rect {
+        x: header.x + 2,
+        y: header.y + 2,
+        width: header.width.saturating_sub(4),
+        height: header.height.saturating_sub(3),
+    };
     let [detail_area, station_area, log_area] = Layout::vertical([
         Constraint::Min(10),
         Constraint::Length(5 + u16::from(view.status.update.is_some())),
@@ -392,15 +401,11 @@ fn draw_header(
     frame.render_widget(Paragraph::new(right), right_area);
 }
 
-/// The day view's NOW: two lines. The track and its progress, then the
+/// The day view's NOW, inside the header: two lines. The track and its progress, then the
 /// meeting silence or the next jingle (the RUNDOWN and DETAIL say the rest).
 fn draw_now_small(frame: &mut Frame, station: &Station, view: &View, area: Rect) {
-    let block = panel("NOW", false);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let [position, next] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)])
-        .horizontal_margin(1)
-        .areas(inner);
+    let [position, next] =
+        Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
     crate::nowline::draw_position(frame, station, position);
     let utc = view.local.with_timezone(&Utc);
     let line = match crate::schedule_view::silence_lines(station, utc, next.width as usize) {
