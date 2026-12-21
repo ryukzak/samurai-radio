@@ -5,7 +5,7 @@ BIN := ./target/release/radio-voice
 .PHONY: build test fmt clippy demo-cast-voice models-design models-base spike spike-design spike-blind \
         demo-v1 demo-v2c demo-v2d demo-v2e demo-r11 preview clean-spike \
         spike-female spike-female-2 spike-female-3 listen-female demo-vf \
-        spike-male listen-male demo-vm1
+        spike-male listen-male demo-vm1 demo-vm1-pick
 
 build:
 	cargo build --release
@@ -135,6 +135,12 @@ listen-male:
 demo-vm1:
 	@test -f $(VM_DIR)/all_duet.wav || $(MAKE) spike-male
 	@$(MAKE) --no-print-directory listen-male
+
+# VM1 pick installed: Buster Hale in voice C (texts/m4.desc seed 2) with the default cast. Renders
+# cast-dialogue (Buster / Viola / Buster) and cast-buster once into ~/.samurai-radio/cast-demo-c/
+# (OUT=...; RENDER=1 renders again), checks buster -> station-C at 1.08, then plays (SILENT=1).
+demo-vm1-pick: build
+	scripts/demo_vm1_pick.sh
 
 clean-spike:
 	rm -rf spike/takes spike/blind spike/takes-f spike/blind-f spike/demo spike/logs spike/*.wav

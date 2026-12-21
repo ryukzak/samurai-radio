@@ -14,11 +14,11 @@
   },
   "text": "Good evening, ladies and gentlemen! Buster Hale here, and what a day it has been in the engine room. Three merges, one shiny release, and not a single red build!\n\nNot a single one, Buster? I distinctly remember a little smoke around lunchtime... but I'll let it pass. This is Viola Brandt, and the night shift is mine.\n\nShe's being modest, folks! Stay tuned, because Viola has the late news, and nobody tells it better. Over to you, Viola!",
   "speaker": "buster",
-  "voice": "B",
+  "voice": "C",
   "lines": [
     {
       "speaker": "buster",
-      "voice": "B",
+      "voice": "C",
       "text": "Good evening, ladies and gentlemen! Buster Hale here, and what a day it has been in the engine room. Three merges, one shiny release, and not a single red build!"
     },
     {
@@ -28,7 +28,7 @@
     },
     {
       "speaker": "buster",
-      "voice": "B",
+      "voice": "C",
       "text": "She's being modest, folks! Stay tuned, because Viola has the late news, and nobody tells it better. Over to you, Viola!"
     }
   ],
