@@ -277,6 +277,11 @@ fn date_of_id(id: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(id.get(..8)?, "%Y%m%d").ok()
 }
 
+/// A breaking slot refreshes an inbox older than this.
+const BREAKING_FRESH_MINUTES: i64 = 1;
+/// The most items one breaking story covers.
+const BREAKING_ITEMS: usize = 3;
+
 const TAKEN: [&str; 5] = [
     day::PLANNED,
     day::WRITING,
@@ -755,6 +760,10 @@ impl Planner<'_> {
             }
             _ => {}
         }
+        // Breaking news: the newest items of the repo the user works in now (the focus).
+        if s.kind == "breaking" && s.source_ids.is_empty() {
+            return Ok(self.decide_breaking(d));
+        }
         let policy = s.policy();
         let late_kind = s.kind == "retro" || policy == "if_due";
         if late_kind && !asked && now < at - Duration::minutes(LATE_DECIDE_MINUTES) {
@@ -985,6 +994,77 @@ impl Planner<'_> {
     /// The pool for a news slot of day `d`: items not in any slot of the day that is
     /// planned..aired. Also the times of the skipped / missed slots whose items it takes (the
     /// fold).
+    /// A breaking slot: an inbox at most a minute old, then the newest items of the focus repo
+    /// (ones no other slot took first, else any of the last hours). Nothing there: skipped, so
+    /// no filler airs as "breaking".
+    fn decide_breaking(&mut self, d: &DayFile) -> Decision {
+        let now = self.now();
+        let cfg = read_cfg(&self.home);
+        let focus =
+            crate::focus::resolve_cfg(&self.home, &cfg, self.opts.cwd_repo.as_deref(), None, now);
+        let Some(name) = focus.name.clone() else {
+            return Decision::Skip(
+                "nothing_new",
+                Some(format!("no breaking news: {}", focus.why())),
+            );
+        };
+        let fresh = crate::sources::read_cache(&self.home)
+            .is_some_and(|c| now - c.fetched_at <= Duration::minutes(BREAKING_FRESH_MINUTES));
+        if !fresh && self.opts.refresh && !self.opts.dry_run {
+            // Forget the loaded pool: it is read again from the refreshed inbox.
+            self.pool = None;
+            if let Err(e) = self.refresh_inbox() {
+                eprintln!("plan: inbox refresh failed ({e:#}); using the cached inbox");
+            }
+        }
+        let pool = self.pool().clone();
+        let taken: BTreeSet<&str> = d
+            .slots
+            .iter()
+            .filter(|x| TAKEN.contains(&x.state.as_str()))
+            .flat_map(|x| x.source_ids.iter().map(String::as_str))
+            .collect();
+        let mut mine: Vec<Item> = pool
+            .into_iter()
+            .filter(|i| i.repo.as_deref().is_some_and(|r| focus.allows_label(r)))
+            .collect();
+        mine.sort_by_key(|i| std::cmp::Reverse(i.at));
+        let untaken: Vec<Item> = mine
+            .iter()
+            .filter(|i| !taken.contains(i.id.as_str()))
+            .take(BREAKING_ITEMS)
+            .cloned()
+            .collect();
+        let items = if untaken.is_empty() {
+            mine.into_iter().take(BREAKING_ITEMS).collect()
+        } else {
+            untaken
+        };
+        if items.is_empty() {
+            return Decision::Skip(
+                "nothing_new",
+                Some(format!("nothing new in {name} in the last {POOL_HOURS} h")),
+            );
+        }
+        let headline = crate::util::truncate(
+            &items
+                .iter()
+                .map(|i| i.title.as_str())
+                .collect::<Vec<_>>()
+                .join("; "),
+            160,
+        );
+        Decision::Fill {
+            items,
+            headline,
+            note: Some(format!(
+                "breaking news from {name} ({})",
+                focus.how.as_str()
+            )),
+            weather_fp: None,
+        }
+    }
+
     fn pool_for(&mut self, d: &DayFile, max: usize) -> (Vec<Item>, Vec<String>) {
         let pool = self.pool().clone();
         let taken: BTreeSet<&str> = d
