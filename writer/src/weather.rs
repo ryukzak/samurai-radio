@@ -653,6 +653,7 @@ pub fn script(
         vec![Source {
             kind: "station".into(),
             title: "repo weather: no repos configured".into(),
+            id: None,
         }]
     } else {
         ws.iter()
@@ -664,6 +665,7 @@ pub fn script(
                 }
                 .into(),
                 title: format!("{} weather: {}", w.name, w.facts()),
+                id: None,
             })
             .collect()
     };

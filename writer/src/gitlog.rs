@@ -71,6 +71,11 @@ pub struct GitEvent {
     /// T3d: a merged GitHub pull request: (owner/name from the `origin` remote, number); its
     /// author is asked of `gh` when online.
     pub pr: Option<(String, u32)>,
+    /// The common git dir of the repo it was read from (set by [`Repo::events`] and
+    /// [`Repo::merges_since_commit`]): breaking news only from the focus repo ([`crate::focus`]).
+    pub repo: Option<PathBuf>,
+    /// A merge: the merge commit's sha (the inbox item id `git:<repo>:sha:<7>`).
+    pub sha: Option<String>,
 }
 
 pub struct Repo {
@@ -433,6 +438,8 @@ impl Repo {
                     commits: vec![],
                     people: self.people(&contributions(&own, None)),
                     pr: None,
+                    repo: None,
+                    sha: None,
                 });
             }
             if !own.is_empty() {
@@ -450,8 +457,10 @@ impl Repo {
         // 5. Linked worktrees (the main one is the repo itself, never news).
         ev.extend(self.worktrees(since)?.into_iter().filter(|e| e.ts <= now));
 
+        let common = crate::focus::common_dir(&self.path);
         for e in &mut ev {
             e.score = score(e, now);
+            e.repo = common.clone();
         }
         ev.sort_by(|a, b| {
             b.score
@@ -518,8 +527,10 @@ impl Repo {
         ])?;
         tags.sort_by(|a, b| a.ts.cmp(&b.ts).then(a.id.cmp(&b.id)));
         ev.extend(tags);
+        let common = crate::focus::common_dir(&self.path);
         for e in &mut ev {
             e.score = score(e, now);
+            e.repo = common.clone();
         }
         Ok(ev)
     }
@@ -559,6 +570,8 @@ impl Repo {
                 p => p,
             },
             pr,
+            repo: None,
+            sha: Some(sha.clone()),
         })
     }
 
@@ -609,6 +622,8 @@ impl Repo {
                 commits: vec![],
                 people: self.people(&[(who.0, who.1, 0)]),
                 pr: None,
+                repo: None,
+                sha: None,
             });
         }
         Ok(v)
@@ -683,6 +698,8 @@ impl Repo {
                 commits: vec![],
                 people: vec![],
                 pr: None,
+                repo: None,
+                sha: None,
             });
         }
         Ok(v)
@@ -763,6 +780,8 @@ impl Repo {
                 .collect(),
             people: self.people(&contributions(commits, None)),
             pr: None,
+            repo: None,
+            sha: None,
         }
     }
 }

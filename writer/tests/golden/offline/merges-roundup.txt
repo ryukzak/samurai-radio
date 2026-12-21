@@ -10,19 +10,23 @@
   "sources": [
     {
       "type": "git",
-      "title": "Merge track/writer into master (2 commits): Merge track/writer: fresh news first, labelled fallback"
+      "title": "Merge track/writer into master (2 commits): Merge track/writer: fresh news first, labelled fallback",
+      "id": "git:<T>/news-repo:sha:e38de78"
     },
     {
       "type": "git",
-      "title": "Merge track/voice into master (1 commits): Merge track/voice: the voice workshop opens its doors"
+      "title": "Merge track/voice into master (1 commits): Merge track/voice: the voice workshop opens its doors",
+      "id": "git:<T>/news-repo:sha:11f8672"
     },
     {
       "type": "git",
-      "title": "Tag v0.3.0"
+      "title": "Tag v0.3.0",
+      "id": "git:<T>/news-repo:tag:v0.3.0"
     },
     {
       "type": "git",
-      "title": "Tag v0.3.1"
+      "title": "Tag v0.3.1",
+      "id": "git:<T>/news-repo:tag:v0.3.1"
     },
     {
       "type": "station",

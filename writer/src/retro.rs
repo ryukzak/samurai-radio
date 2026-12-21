@@ -283,10 +283,12 @@ pub fn retro_script(
     let mut sources = vec![Source {
         kind: "git".into(),
         title: format!("{covers_label} summary: {summary}"),
+        id: None,
     }];
     sources.extend(s.titles.iter().map(|t| Source {
         kind: "git".into(),
         title: t.clone(),
+        id: None,
     }));
     let ttl = match period {
         Period::Day => Duration::days(1),

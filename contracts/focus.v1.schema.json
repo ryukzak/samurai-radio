@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "samurai-radio/focus.v1",
+  "title": "Breaking-news focus pin v1 (writer)",
+  "description": "$RADIO_HOME/state/focus.json, written (tmp + rename) and removed only by the writer (`radio-writer focus <path>` pins, `radio-writer focus --clear` removes the file). Breaking news (kind breaking, air_asap) comes only from the focus repo; every repo gives regular news. With [writer.breaking] mode = \"focus\" (default), a pin that has not expired names the focus; without one the focus is the [[writer.repos]] clone with the newest local git activity within focus_window_minutes. Other tracks read the focus through `radio-writer focus --json` or the writer status's `breaking_focus`, never this file.",
+  "type": "object",
+  "required": [
+    "v",
+    "repo",
+    "path",
+    "pinned_at"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "repo": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The pinned [[writer.repos]] entry's label: OWNER/NAME when it has github, else its first path as written (the <repo> of inbox.v1 item ids)."
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The absolute folder given to `radio-writer focus` (a clone or a worktree of the entry)."
+    },
+    "pinned_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "expires_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Optional: the pin ends then (`radio-writer focus <path> --for 2h`, or [writer.breaking] pin_hours). Absent = no expiry."
+    }
+  }
+}

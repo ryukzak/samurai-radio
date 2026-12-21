@@ -35,8 +35,13 @@ symlink, else `$RADIO_HOME/models`, else `~/.samurai-radio/models`). No python i
   it (the player resumes its position from its state). `RESTART_MODE=kill` does that at once.
 - Merge news: `$RADIO_HOME/state/station.json` keeps `last_commit` and `last_start`. On every start where
   master moved since `last_commit` (a restart after a merge, or merges while the station was off), it runs
-  `radio-writer git-news --since-commit <last_commit> --air-asap` in the background; the voice worker voices
-  the script and the player airs it as soon as it is ready. A writer without `--since-commit` yet gets
+  `radio-writer git-news --since-commit <last_commit> --air-asap-if-focus` in the background; the voice
+  worker voices the script. It breaks in (air_asap, aired as soon as it is ready) only when the station's repo
+  is the writer's breaking-news focus (the repo you work in now, or the pinned one: `radio-writer focus`;
+  contracts/README.md "Breaking news focus"); otherwise it is regular news. A writer from before the focus
+  gets `--air-asap` (always breaks in). The rebuild and restart do not depend on the focus. STATION_ROOT is
+  exported, so a writer with `[writer.breaking] mode = "station_root"` knows the station's repo. A writer
+  without `--since-commit` yet gets
   `git-news --since <hours since last_start>h` instead (logged: no air_asap, the news waits on the timeline).
   The first start ever only records the commit.
 - Logs: `$RADIO_HOME/logs/station.log` (supervisor), `station-build.log`, `station-news.log`,

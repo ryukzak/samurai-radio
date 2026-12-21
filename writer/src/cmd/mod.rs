@@ -7,6 +7,7 @@
 //! - [`info`]: `people`, `status`, `config`, `settings`, `show`. [`watch`]: `watch`.
 //! - [`collectors`]: the T1 GitHub/blog commands (`setup`, `collect`, `preview`, `dump-fixtures`).
 //! - [`llm`]: `eval`, `llm-serve`.
+//! - [`focus`]: `focus` (where breaking news comes from: show, pin, clear).
 //! - [`program`]: `program list|show|start|stop|rundown` (docs/rundown-design.md Part A).
 
 use anyhow::{Context, Result};
@@ -14,6 +15,7 @@ use chrono::Utc;
 
 pub mod collectors;
 pub mod desk;
+pub mod focus;
 pub mod git_news;
 pub mod info;
 pub mod llm;

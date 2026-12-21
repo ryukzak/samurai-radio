@@ -78,6 +78,41 @@ pub fn priority_of(kind: &str) -> u32 {
     }
 }
 
+/// The kind the items suggest, under the focus gate ([`crate::focus`]): `breaking` (and
+/// `air_asap`) only when an item hinted "breaking" is of the focus repo; a "breaking" hint of
+/// any other repo gives `news` and the downgrade note. No gate (`g.focus` unset): [`kind_for`].
+pub fn gated_kind(g: &Gen, items: &[Item]) -> (String, bool, Option<String>) {
+    let kind = kind_for(items);
+    let Some(f) = &g.focus else {
+        return (kind, false, None);
+    };
+    if kind != news::KIND_BREAKING {
+        return (kind, false, None);
+    }
+    let hinted: Vec<&Item> = items
+        .iter()
+        .filter(|i| i.kind_hint.as_deref() == Some("breaking"))
+        .collect();
+    if hinted
+        .iter()
+        .any(|i| i.repo.as_deref().is_some_and(|r| f.allows_label(r)))
+    {
+        return (kind, true, None);
+    }
+    let mut names: Vec<String> = vec![];
+    for i in &hinted {
+        let n = repo_words(i.repo.as_deref());
+        if !names.contains(&n) {
+            names.push(n);
+        }
+    }
+    (
+        news::KIND_NEWS.into(),
+        false,
+        Some(f.downgrade_note(&names.join(", "))),
+    )
+}
+
 /// `breaking` if any item suggests it, else `news`.
 pub fn kind_for(items: &[Item]) -> String {
     if items
@@ -385,7 +420,12 @@ fn expires(kind: &str, now: DateTime<Utc>) -> DateTime<Utc> {
 
 /// One script about exactly `items` (not written yet: see [`write`]).
 pub fn from_items(g: &Gen, items: &[Item], ask: &Ask, now: DateTime<Utc>) -> (Value, Byline) {
-    let kind = ask.kind.clone().unwrap_or_else(|| kind_for(items));
+    // An explicit kind (the user's pick on the desk, a slot's kind) stands; the items' hint is
+    // gated by the focus.
+    let (kind, asap, downgraded) = match &ask.kind {
+        Some(k) => (k.clone(), false, None),
+        None => gated_kind(g, items),
+    };
     let target = ask
         .target_seconds
         .or(g.target_seconds)
@@ -426,6 +466,14 @@ pub fn from_items(g: &Gen, items: &[Item], ask: &Ask, now: DateTime<Utc>) -> (Va
     });
     if let Some(r) = &ask.routine {
         v["routine"] = json!(r);
+    }
+    if asap {
+        v["air_asap"] = json!(true);
+    }
+    if let Some(n) = downgraded
+        && let Some(a) = v["sources"].as_array_mut()
+    {
+        a.push(json!({"type": "station", "title": n}));
     }
     (v, w.byline())
 }
