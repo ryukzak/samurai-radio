@@ -1186,20 +1186,32 @@ pub fn draw_detail(
     // A slot's actions, as buttons on the top border.
     if let Some(What::Slot(id)) = row.map(|r| &r.what)
         && let Some(s) = station.slots.as_ref().and_then(|d| d.slot(id))
-        && !s.state.closed()
+        && (!s.state.closed() || s.state == SlotState::Aired)
     {
         use ratatui::crossterm::event::KeyCode;
-        let air = if s.state == SlotState::Ready {
-            " ⏎ air now "
+        let voiced = crate::slots::migrate::jingle_for(s, &studio.list).is_some_and(|j| j.voiced());
+        let buttons: Vec<(&str, KeyCode, Color)> = if s.state == SlotState::Aired {
+            vec![
+                (" ⏎ play again ", KeyCode::Enter, Color::Red),
+                (" o listen ", KeyCode::Char('o'), Color::Gray),
+            ]
         } else {
-            " ⏎ air when ready "
+            let air = if s.state == SlotState::Ready {
+                " ⏎ air now "
+            } else {
+                " ⏎ air when ready "
+            };
+            let mut b = vec![(air, KeyCode::Enter, Color::Red)];
+            if voiced {
+                b.push((" o listen ", KeyCode::Char('o'), Color::Gray));
+            }
+            b.extend([
+                (" R rewrite ", KeyCode::Char('R'), Color::Gray),
+                (" e edit ", KeyCode::Char('e'), Color::Gray),
+                (" X skip ", KeyCode::Char('X'), Color::Gray),
+            ]);
+            b
         };
-        let buttons: [(&str, KeyCode, Color); 4] = [
-            (air, KeyCode::Enter, Color::Red),
-            (" R rewrite ", KeyCode::Char('R'), Color::Gray),
-            (" e edit ", KeyCode::Char('e'), Color::Gray),
-            (" X skip ", KeyCode::Char('X'), Color::Gray),
-        ];
         let mut x = area.x + area.width.saturating_sub(2);
         for (label, code, color) in buttons.iter().rev() {
             let w = label.width() as u16;

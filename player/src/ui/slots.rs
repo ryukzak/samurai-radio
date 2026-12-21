@@ -150,6 +150,18 @@ impl Ui {
                 let id = self.picked_slot()?;
                 Some(self.edit_slot(&id))
             }
+            // o: listen to it yourself (not aired).
+            KeyCode::Char('o') => {
+                let id = self.picked_slot()?;
+                Some(match self.slot_jingle(&id).filter(|j| j.voiced()) {
+                    Some(j) => self.act(crate::studio::Action::Preview { key: j.key }),
+                    None => {
+                        self.station
+                            .say(format!("{id}: not voiced yet, nothing to listen to"));
+                        vec![]
+                    }
+                })
+            }
             // On a meeting (the picked row's, else the next one).
             KeyCode::Char(c @ ('E' | '>' | 'C')) => Some(self.meeting_key(c)),
             KeyCode::Char('L') => {
@@ -384,15 +396,15 @@ impl Ui {
             return vec![];
         };
         if s.state == SlotState::Aired {
-            let j = self.slot_jingle(id);
-            self.studio.aired_view = Some((
-                format!("{} · {}", s.badge(), s.summary()),
-                j.map(|j| j.text).unwrap_or_default(),
-            ));
-            if let Some(j) = self.slot_jingle(id) {
-                self.studio.select(Sel::Jingle(j.key));
-            }
-            return vec![];
+            // Aired: Enter plays it again (on air, the music ducks).
+            return match self.slot_jingle(id).filter(|j| j.voiced()) {
+                Some(j) => self.act(crate::studio::Action::AirNow { key: j.key }),
+                None => {
+                    self.station
+                        .say(format!("{id}: its audio is gone, nothing to replay"));
+                    vec![]
+                }
+            };
         }
         let needs_fill = matches!(
             s.state,
