@@ -11,7 +11,7 @@ never a real or famous person's), "start cast after programs merged".
 ## 1. In one paragraph
 
 The station gets a **cast**: two hosts with original on-air names, a voice reference each, a gender and a
-persona. **Buster Hale** (voice B, male) is the excited, high-energy one; **Viola Brandt** (voice G, female) is
+persona. **Buster Hale** (voice C, male) is the excited, high-energy one; **Viola Brandt** (voice G, female) is
 warm and husky, with dry humor. The writer's planner knows the whole rundown: for every slot it sees the slots
 before and after it, who reads them and when. It **assigns a speaker per slot** from the program's `hosts` mode
 (one, alternate, by_daypart), writes in that speaker's **persona and gender** (also in the ru/es phrases), and
@@ -52,7 +52,7 @@ id = "buster"                # stable id in slots, scripts, segments; never on a
 name = "Buster Hale"         # ORIGINAL on-air name
 call = "Buster"              # how the other host addresses him (default: first word of name)
 names = { ru = "Бастер Хейл" }   # the name inside ru phrases (absent: name)
-voice = "B"                  # voice/ref/station-B.wav + .txt
+voice = "C"                  # voice/ref/station-C.wav + .txt
 gender = "male"
 style = "Excited, high-energy newsreel barker; quick patter, big exclamations, loves a drumroll."
 speed = 1.08                 # optional, else [voice] speed
