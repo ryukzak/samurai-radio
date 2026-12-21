@@ -25,6 +25,9 @@ add lints with no code change. R0 adds both tests to `make ci` and CI and pins t
 on the host (macOS). A shell fixture that uses BSD-only or GNU-only flags (`date -v`, `date -d`,
 `sed -i ''`, `stat -f`) passes locally and fails on GitHub. Write fixtures that work with both
 (see `ago()` in writer/t3d_fixture.sh), or try them on Linux before merging.
+Feature parity is covered since 2026-12-21: on macOS `make ci` also runs `writer-nolocal`, the
+writer's clippy + tests with `--no-default-features` (Linux compiles out `local-llm` and
+`calendar`), which reproduces the three `tests/llm_default.rs` failures of 2026-12-20.
 
 | Check | player | writer | voice |
 |---|---|---|---|
