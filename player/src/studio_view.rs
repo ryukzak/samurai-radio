@@ -224,18 +224,17 @@ fn draw_day(
     let [left, right] =
         Layout::horizontal([Constraint::Length(LEFT_COLUMNS), Constraint::Min(0)]).areas(body);
     let [now_area, rundown_area] =
-        Layout::vertical([Constraint::Length(8), Constraint::Min(6)]).areas(left);
+        Layout::vertical([Constraint::Length(4), Constraint::Min(6)]).areas(left);
     let [detail_area, station_area, log_area] = Layout::vertical([
         Constraint::Min(10),
         Constraint::Length(5 + u16::from(view.status.update.is_some())),
         Constraint::Length(8),
     ])
     .areas(right);
-    let plan = plan_of(station, studio, view);
     let utc = view.local.with_timezone(&Utc);
     mouse::add(now_area, Target::Pane(Pane::Now));
     mouse::add(rundown_area, Target::Pane(Pane::Timeline));
-    draw_now(frame, station, &plan, view, now_area);
+    draw_now_small(frame, station, view, now_area);
     crate::day_view::draw_rundown(frame, station, studio, utc, rundown_area);
     if studio.focus == Focus::Studio {
         mouse::add(detail_area, Target::Pane(Pane::Studio));
@@ -391,6 +390,25 @@ fn draw_header(
     };
     let right = hot_line(right_area, right);
     frame.render_widget(Paragraph::new(right), right_area);
+}
+
+/// The day view's NOW: two lines. The track and its progress, then the
+/// meeting silence or the next jingle (the RUNDOWN and DETAIL say the rest).
+fn draw_now_small(frame: &mut Frame, station: &Station, view: &View, area: Rect) {
+    let block = panel("NOW", false);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let [position, next] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)])
+        .horizontal_margin(1)
+        .areas(inner);
+    crate::nowline::draw_position(frame, station, position);
+    let utc = view.local.with_timezone(&Utc);
+    let line = match crate::schedule_view::silence_lines(station, utc, next.width as usize) {
+        Some([a, _]) => a,
+        None => crate::schedule_view::next_line(station, utc)
+            .unwrap_or_else(|| Line::from(Span::styled("no jingle ahead today", dim()))),
+    };
+    frame.render_widget(Paragraph::new(line), next);
 }
 
 fn draw_now(frame: &mut Frame, station: &Station, plan: &Plan, view: &View, area: Rect) {
