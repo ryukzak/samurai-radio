@@ -145,7 +145,14 @@ pub fn rows(station: &Station, studio: &Studio, utc: DateTime<Utc>) -> (Vec<Row>
             if airing_slot.as_deref() == Some(s.id.as_str()) {
                 continue;
             }
-            items.push((s.at, 1, What::Slot(s.id.clone())));
+            // Late but still open (being written, voiced, waiting to air): under the now
+            // line, with the rest of what is still to come.
+            let place = if !s.state.closed() && s.at <= utc {
+                (utc, 3)
+            } else {
+                (s.at, 1)
+            };
+            items.push((place.0, place.1, What::Slot(s.id.clone())));
         }
     }
     let day_start = local
@@ -206,6 +213,15 @@ pub fn rows(station: &Station, studio: &Studio, utc: DateTime<Utc>) -> (Vec<Row>
                     None
                 }
             };
+            // A slot shows its own time wherever it sits.
+            let at = match &what {
+                What::Slot(id) => station
+                    .slots
+                    .as_ref()
+                    .and_then(|d| d.slot(id))
+                    .map_or(at, |s| s.at),
+                _ => at,
+            };
             Row { key, at, what }
         })
         .collect();
@@ -252,7 +268,15 @@ fn line(
     utc: DateTime<Utc>,
     width: usize,
 ) -> Line<'static> {
-    let past = row.at < utc && !matches!(row.what, What::OnNow | What::Now);
+    let past = match &row.what {
+        What::Slot(id) => station
+            .slots
+            .as_ref()
+            .and_then(|d| d.slot(id))
+            .is_some_and(|s| s.state.closed() && s.at < utc),
+        What::OnNow | What::Now => false,
+        _ => row.at < utc,
+    };
     let base = if picked {
         Style::default().add_modifier(Modifier::REVERSED)
     } else if past {
@@ -272,10 +296,16 @@ fn line(
     let tagged = |glyph: &str, gstyle: Style, tag: &str, tstyle: Style, rest: String| {
         let head = format!("{tag:<9}");
         let used = 7 + 2 + head.width();
+        // The picked row is one plain reversed bar (no coloured blocks in it).
+        let (g, t) = if picked {
+            (base, base.add_modifier(BOLD))
+        } else {
+            (gstyle.patch(base), tstyle.patch(base))
+        };
         Line::from(vec![
             time.clone(),
-            Span::styled(format!("{glyph} "), gstyle.patch(base)),
-            Span::styled(head, tstyle.patch(base)),
+            Span::styled(format!("{glyph} "), g),
+            Span::styled(head, t),
             Span::styled(fit(&rest, width.saturating_sub(used)), base),
         ])
     };
