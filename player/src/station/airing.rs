@@ -227,7 +227,7 @@ impl Station {
         let mut waiting = vec![];
         self.waiting = None;
         for e in due {
-            match list.iter().find(|j| j.key == e.jingle) {
+            match crate::jingles::find_in(&list, &e.jingle) {
                 None => {
                     self.schedule.remove(e.n);
                     let text = format!("{} is gone: unscheduled", e.title);
@@ -262,7 +262,7 @@ impl Station {
         let list = jingles::list(&self.dirs);
         let entries: Vec<Entry> = self.schedule.after_track().into_iter().cloned().collect();
         for e in entries {
-            match list.iter().find(|j| j.key == e.jingle) {
+            match crate::jingles::find_in(&list, &e.jingle) {
                 None => {
                     self.schedule.remove(e.n);
                     let text = format!("{} is gone: unscheduled", e.title);

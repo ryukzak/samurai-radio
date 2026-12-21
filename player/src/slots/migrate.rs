@@ -47,7 +47,7 @@ pub fn jingle_for<'a>(slot: &Slot, list: &'a [Jingle]) -> Option<&'a Jingle> {
         .as_deref()
         .and_then(|s| s.strip_prefix("library/"))
     {
-        return list.iter().find(|j| j.key == format!("lib:{lib}"));
+        return crate::jingles::find_in(list, &format!("lib:{lib}"));
     }
     if let Some(script) = &slot.script_id {
         let by_script = list.iter().find(|j| j.key == format!("script:{script}"));
@@ -151,7 +151,7 @@ pub fn migrate(desk: &mut Desk, path: &Path, list: &[Jingle], utc: DateTime<Utc>
     if !entries.is_empty() {
         desk.edit(|d| {
             for e in &entries {
-                let j = list.iter().find(|j| j.key == e.jingle);
+                let j = crate::jingles::find_in(list, &e.jingle);
                 let at = match e.when {
                     When::At { at } => at,
                     _ => utc,

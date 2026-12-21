@@ -378,3 +378,33 @@ fn player_schedule_json_moves_into_migrated_slots_once() {
 }
 
 use crate::schedule::{Schedule, When};
+
+#[test]
+fn a_slot_of_an_old_library_take_finds_the_station_voice_take() {
+    use crate::jingles::{self, STATION_VOICE, tests::add_take};
+    let (home, dirs) = jingles::tests::seed("slot-library-voice");
+    let mut slot = Slot::new(
+        "s1".into(),
+        local_at(friday(), 14, 30),
+        "routine",
+        Hardness::Hard,
+        Origin::User,
+    );
+    slot.segment_id = Some("library/lib-station-id-B".into());
+    let list = jingles::list(&dirs);
+    assert_eq!(
+        migrate::jingle_for(&slot, &list).unwrap().key,
+        "lib:lib-station-id-B"
+    );
+    // The station voice's take arrives and the B one is moved away.
+    add_take(&dirs, &format!("lib-station-id-{STATION_VOICE}"));
+    for ext in [".segment.json", ".m4a"] {
+        std::fs::remove_file(dirs.library.join(format!("lib-station-id-B{ext}"))).unwrap();
+    }
+    let list = jingles::list(&dirs);
+    assert_eq!(
+        migrate::jingle_for(&slot, &list).unwrap().key,
+        format!("lib:lib-station-id-{STATION_VOICE}")
+    );
+    std::fs::remove_dir_all(home).unwrap();
+}

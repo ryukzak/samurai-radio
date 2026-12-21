@@ -496,7 +496,7 @@ history:
    {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"air now","id":"fx-001-breaking","kind":"breaking","seconds":10.7,"title":"fx-001-breaking","type":"jingle"}
    {"at":"-","seconds":"-","type":"pause"}
    {"at":"-","seconds":"-","type":"pause"}
-   {"at":"2026-12-18T13:01:00+01:00","completed":true,"how":"scheduled","id":"fx-003-station-id","kind":"station_id","seconds":2.95,"title":"fx-003-station","type":"jingle"}
+   {"at":"2026-12-18T13:01:00+01:00","completed":true,"how":"scheduled","id":"fx-003-station-id","kind":"station_id","seconds":2.95,"title":"fx-003-station-id","type":"jingle"}
 schedule:
 aired:
    fx-001-breaking.aired.json {"aired_at":"2026-12-18T12:00:00.000Z","completed":true,"id":"fx-001-breaking","kind":"breaking","played_seconds":10.7,"script_id":"fx-001-breaking","transcript":"Stop the presses, Samurai listeners! ... Fresh off the wire: Aidbox just shipped a brand new release! The changelog is longer than my mustache, and twice as handsome. ... Back to the music!","v":1}
@@ -511,7 +511,7 @@ log:
    busy: wait a moment
    music back
    ducking for fx-003-station-id
-   cancelled: fx-003-station (paused before it went on air)
+   cancelled: fx-003-station-id (paused before it went on air)
    fade out
    paused
    fade in
@@ -742,7 +742,7 @@ history:
    {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"air now","id":"fx-001-breaking","kind":"breaking","seconds":10.7,"title":"fx-001-breaking","type":"jingle"}
    {"at":"-","seconds":"-","type":"pause"}
    {"at":"-","seconds":"-","type":"pause"}
-   {"at":"2026-12-18T13:01:00+01:00","completed":true,"how":"scheduled","id":"fx-003-station-id","kind":"station_id","seconds":2.95,"title":"fx-003-station","type":"jingle"}
+   {"at":"2026-12-18T13:01:00+01:00","completed":true,"how":"scheduled","id":"fx-003-station-id","kind":"station_id","seconds":2.95,"title":"fx-003-station-id","type":"jingle"}
 schedule:
 aired:
    fx-001-breaking.aired.json {"aired_at":"2026-12-18T12:00:00.000Z","completed":true,"id":"fx-001-breaking","kind":"breaking","played_seconds":10.7,"script_id":"fx-001-breaking","transcript":"Stop the presses, Samurai listeners! ... Fresh off the wire: Aidbox just shipped a brand new release! The changelog is longer than my mustache, and twice as handsome. ... Back to the music!","v":1}
@@ -757,7 +757,7 @@ log:
    busy: wait a moment
    music back
    break-in for fx-003-station-id
-   cancelled: fx-003-station (paused before it went on air)
+   cancelled: fx-003-station-id (paused before it went on air)
    fade out
    paused
    fade in
@@ -850,13 +850,13 @@ log:
    log {"event":"duck","from_volume":80.0,"id":"fx-001-breaking","level_percent":20.0,"seconds":0.7,"to_volume":46.78}
 -- shutdown while ducking [ducking fx-001-breaking]
 history:
-   {"at":"2026-12-18T13:02:00+01:00","completed":true,"how":"scheduled","id":"fx-003-station-id","kind":"station_id","seconds":2.95,"title":"fx-003-station","type":"jingle"}
+   {"at":"2026-12-18T13:02:00+01:00","completed":true,"how":"scheduled","id":"fx-003-station-id","kind":"station_id","seconds":2.95,"title":"fx-003-station-id","type":"jingle"}
    {"at":"2026-12-18T13:02:00+01:00","completed":false,"how":"scheduled","id":"fx-001-breaking","kind":"breaking","seconds":2.0,"title":"fx-001-breaking","type":"jingle"}
    {"from":0.0,"label":"Episode 03: Artist 3","number":3,"started":"-","to":0.0,"type":"music"}
-   {"at":"2026-12-18T13:02:00+01:00","completed":false,"how":"scheduled","id":"fx-003-station-id","kind":"station_id","seconds":0.0,"title":"fx-003-station","type":"jingle"}
+   {"at":"2026-12-18T13:02:00+01:00","completed":false,"how":"scheduled","id":"fx-003-station-id","kind":"station_id","seconds":0.0,"title":"fx-003-station-id","type":"jingle"}
 schedule:
    1 seg:fx-001-breaking "fx-001-breaking" at <now> "trace"
-   2 lib:fx-003-station-id "fx-003-station" at <now> "trace"
+   2 lib:fx-003-station-id "fx-003-station-id" at <now> "trace"
    3 seg:fx-001-breaking "fx-001-breaking" At { at: 2026-12-18T12:02:00Z } "trace"
 aired:
    fx-001-breaking.aired.json {"aired_at":"2026-12-18T12:02:00.000Z","completed":false,"id":"fx-001-breaking","kind":"breaking","played_seconds":2.0,"script_id":"fx-001-breaking","transcript":"Stop the presses, Samurai listeners! ... Fresh off the wire: Aidbox just shipped a brand new release! The changelog is longer than my mustache, and twice as handsome. ... Back to the music!","v":1}
@@ -875,7 +875,7 @@ log:
    music back
    ducking for fx-003-station-id
    ON AIR: station_id fx-003-station-id
-   fx-003-station was cut short: it airs again on the next start
+   fx-003-station-id was cut short: it airs again on the next start
    could not air fx-003-station-id: the player quit
    music coming back
    music back
@@ -922,12 +922,12 @@ log:
 -- run 11200..14000 [idle]
 history:
    {"from":0.0,"label":"Episode 03: Artist 3","number":3,"started":"-","to":3847.0,"type":"music"}
-   {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"fx-003-station-id","kind":"station_id","seconds":2.95,"title":"fx-003-station","type":"jingle"}
+   {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"fx-003-station-id","kind":"station_id","seconds":2.95,"title":"fx-003-station-id","type":"jingle"}
    {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"fx-001-breaking","kind":"breaking","seconds":10.7,"title":"fx-001-breaking","type":"jingle"}
    {"from":0.0,"label":"Episode 02: Artist 2","number":2,"started":"-","to":3000.0,"type":"music"}
    {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"hand-20261218-120000","kind":"station_id","seconds":2.95,"title":"written by hand","type":"jingle"}
 schedule:
-   3 lib:fx-003-station-id "fx-003-station" AfterTrack "trace"
+   3 lib:fx-003-station-id "fx-003-station-id" AfterTrack "trace"
 aired:
    fx-001-breaking.aired.json {"aired_at":"2026-12-18T12:00:00.000Z","completed":true,"id":"fx-001-breaking","kind":"breaking","played_seconds":10.7,"script_id":"fx-001-breaking","transcript":"Stop the presses, Samurai listeners! ... Fresh off the wire: Aidbox just shipped a brand new release! The changelog is longer than my mustache, and twice as handsome. ... Back to the music!","v":1}
    fx-003-station-id.aired.json {"aired_at":"2026-12-18T12:00:00.000Z","completed":true,"id":"fx-003-station-id","kind":"station_id","played_seconds":2.95,"script_id":"fx-003-station-id","transcript":"You're listening to Samurai Radio! ... Stay tuned!","v":1}
@@ -1074,12 +1074,12 @@ log:
    log {"event":"static","on":false}
 history:
    {"from":0.0,"label":"Episode 03: Artist 3","number":3,"started":"-","to":3847.0,"type":"music"}
-   {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"fx-003-station-id","kind":"station_id","seconds":2.95,"title":"fx-003-station","type":"jingle"}
+   {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"fx-003-station-id","kind":"station_id","seconds":2.95,"title":"fx-003-station-id","type":"jingle"}
    {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"fx-001-breaking","kind":"breaking","seconds":10.7,"title":"fx-001-breaking","type":"jingle"}
    {"from":0.0,"label":"Episode 02: Artist 2","number":2,"started":"-","to":3000.0,"type":"music"}
    {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"hand-20261218-120000","kind":"station_id","seconds":2.95,"title":"written by hand","type":"jingle"}
 schedule:
-   3 lib:fx-003-station-id "fx-003-station" AfterTrack "trace"
+   3 lib:fx-003-station-id "fx-003-station-id" AfterTrack "trace"
 aired:
    fx-001-breaking.aired.json {"aired_at":"2026-12-18T12:00:00.000Z","completed":true,"id":"fx-001-breaking","kind":"breaking","played_seconds":10.7,"script_id":"fx-001-breaking","transcript":"Stop the presses, Samurai listeners! ... Fresh off the wire: Aidbox just shipped a brand new release! The changelog is longer than my mustache, and twice as handsome. ... Back to the music!","v":1}
    fx-003-station-id.aired.json {"aired_at":"2026-12-18T12:00:00.000Z","completed":true,"id":"fx-003-station-id","kind":"station_id","played_seconds":2.95,"script_id":"fx-003-station-id","transcript":"You're listening to Samurai Radio! ... Stay tuned!","v":1}

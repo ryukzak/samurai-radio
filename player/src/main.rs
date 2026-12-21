@@ -445,9 +445,11 @@ fn render_break(argv: &[String]) -> Result<()> {
     let mut r = Render {
         out: manifest.join("out/pfx-demo.wav"),
         // The station's own voice when its library is rendered (the fixture is an old placeholder).
-        jingle: Some(crate_home().join("segments/library/lib-news-flash-B.wav"))
-            .filter(|p| p.is_file())
-            .unwrap_or_else(|| manifest.join("../contracts/fixtures/segments/fx-001-breaking.m4a")),
+        jingle: radio_player::jingles::library_audio(
+            &crate_home().join("segments/library"),
+            "news-flash",
+        )
+        .unwrap_or_else(|| manifest.join("../contracts/fixtures/segments/fx-001-breaking.m4a")),
         music: None,
         seconds: 20.,
         break_at: 3.,

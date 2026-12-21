@@ -241,14 +241,83 @@ fn title_of(id: &str, sources: &[Value]) -> String {
         .unwrap_or_else(|| id.to_string())
 }
 
+/// The station's default voice: the voice track's `voices::DEFAULT`.
+/// Library ids end in their voice (`lib-intro-C`); of several takes of one
+/// jingle the studio offers this voice's, else another one's (an older
+/// library still works).
+pub const STATION_VOICE: &str = "C";
+
+/// A library id's jingle name and voice: "lib-weather-B" → ("weather",
+/// Some("B")). A voice is 1-2 chars, an upper-case letter first
+/// ("lib-station-id" has none).
+fn library_parts(id: &str) -> (&str, Option<&str>) {
+    let t = id.strip_prefix("lib-").unwrap_or(id);
+    match t.rsplit_once('-') {
+        Some((name, v))
+            if !name.is_empty()
+                && (1..=2).contains(&v.len())
+                && v.starts_with(|c: char| c.is_ascii_uppercase())
+                && v.chars().all(|c| c.is_ascii_alphanumeric()) =>
+        {
+            (name, Some(v))
+        }
+        _ => (t, None),
+    }
+}
+
 /// A library id without its `lib-` prefix and voice suffix:
 /// "lib-weather-B" → "weather".
 fn library_title(id: &str) -> String {
-    let t = id.strip_prefix("lib-").unwrap_or(id);
-    match t.rsplit_once('-') {
-        Some((name, v)) if v.len() <= 2 && !name.is_empty() => name.to_string(),
-        _ => t.to_string(),
+    library_parts(id).0.to_string()
+}
+
+/// Of the library takes (sorted by file), one per jingle name: the
+/// station voice's, else the first other voice's. Keeps their order.
+fn one_take_each(takes: Vec<(String, PathBuf, Ready)>) -> Vec<(String, PathBuf, Ready)> {
+    let rank = |id: &str| library_parts(id).1 != Some(STATION_VOICE);
+    let mut best: HashMap<String, (bool, usize)> = HashMap::new();
+    for (i, (id, _, _)) in takes.iter().enumerate() {
+        let name = library_title(id);
+        let r = rank(id);
+        match best.get(&name) {
+            Some(&(br, _)) if br <= r => {}
+            _ => {
+                best.insert(name, (r, i));
+            }
+        }
     }
+    takes
+        .into_iter()
+        .enumerate()
+        .filter(|(i, (id, _, _))| best.get(&library_title(id)).is_some_and(|b| b.1 == *i))
+        .map(|(_, t)| t)
+        .collect()
+}
+
+/// The audio of library jingle `name` in `dir` (`lib-<name>-<voice>.wav`):
+/// the station voice's, else another voice's.
+pub fn library_audio(dir: &Path, name: &str) -> Option<PathBuf> {
+    let station = dir.join(format!("lib-{name}-{STATION_VOICE}.wav"));
+    if station.is_file() {
+        return Some(station);
+    }
+    files(dir, ".wav").into_iter().find(|p| {
+        p.file_stem().and_then(|s| s.to_str()).is_some_and(|id| {
+            let (n, v) = library_parts(id);
+            id.starts_with("lib-") && n == name && v.is_some()
+        })
+    })
+}
+
+/// The jingle with `key` in `list`; a library key (`lib:lib-intro-B`)
+/// whose take is gone finds the jingle's take in another voice.
+pub fn find_in<'a>(list: &'a [Jingle], key: &str) -> Option<&'a Jingle> {
+    list.iter().find(|j| j.key == key).or_else(|| {
+        let id = key.strip_prefix("lib:")?;
+        let name = library_title(id);
+        list.iter()
+            .find(|j| j.origin == Origin::Library && library_title(&j.id) == name)
+    })
 }
 
 /// Everything the studio lists: scripts (newest first), segments without
@@ -353,11 +422,14 @@ pub fn list(dirs: &Dirs) -> Vec<Jingle> {
             id,
         });
     }
-    for path in files(&dirs.library, SEGMENT_SUFFIX) {
-        let Ok(Some(ready)) = segments::read_segment(&path) else {
-            continue;
-        };
-        let id = ready.segment.id.clone();
+    let takes = files(&dirs.library, SEGMENT_SUFFIX)
+        .into_iter()
+        .filter_map(|path| {
+            let ready = segments::read_segment(&path).ok().flatten()?;
+            Some((ready.segment.id.clone(), path, ready))
+        })
+        .collect();
+    for (id, path, ready) in one_take_each(takes) {
         let lines = segment_lines(Some(&ready));
         let speakers = speakers_of(ready.segment.speaker.as_deref(), &lines);
         out.push(Jingle {
@@ -387,8 +459,9 @@ pub fn list(dirs: &Dirs) -> Vec<Jingle> {
 }
 
 /// The jingle with this key, looked up afresh.
+/// A library key whose take is gone finds the jingle in another voice.
 pub fn find(dirs: &Dirs, key: &str) -> Option<Jingle> {
-    list(dirs).into_iter().find(|j| j.key == key)
+    find_in(&list(dirs), key).cloned()
 }
 
 /// About how long a text takes to read on air (2.5 words a second),
@@ -616,17 +689,103 @@ pub(crate) mod tests {
             std::fs::create_dir_all(d).unwrap();
         }
         // The library: the station id, as a library item.
+        add_take(&dirs, "lib-station-id-B");
+        (home, dirs)
+    }
+
+    /// A library take `id` (the station id fixture under that id).
+    pub(crate) fn add_take(dirs: &Dirs, id: &str) {
         let seg = std::fs::read_to_string(fixtures().join("fx-003-station-id.segment.json"))
             .unwrap()
-            .replace("fx-003-station-id\"", "lib-station-id-B\"")
-            .replace("fx-003-station-id.m4a", "lib-station-id-B.m4a");
-        std::fs::write(dirs.library.join("lib-station-id-B.segment.json"), seg).unwrap();
+            .replace("fx-003-station-id\"", &format!("{id}\""))
+            .replace("fx-003-station-id.m4a", &format!("{id}.m4a"));
+        std::fs::write(dirs.library.join(format!("{id}.segment.json")), seg).unwrap();
         std::fs::copy(
             fixtures().join("fx-003-station-id.m4a"),
-            dirs.library.join("lib-station-id-B.m4a"),
+            dirs.library.join(format!("{id}.m4a")),
         )
         .unwrap();
-        (home, dirs)
+    }
+
+    fn library_keys(dirs: &Dirs) -> Vec<String> {
+        list(dirs)
+            .into_iter()
+            .filter(|j| j.origin == Origin::Library)
+            .map(|j| j.key)
+            .collect()
+    }
+
+    #[test]
+    fn library_ids_split_into_name_and_voice() {
+        assert_eq!(library_parts("lib-weather-B"), ("weather", Some("B")));
+        assert_eq!(library_parts("lib-intro-F1"), ("intro", Some("F1")));
+        assert_eq!(library_parts("lib-station-id"), ("station-id", None));
+        assert_eq!(
+            library_parts("fx-003-station-id"),
+            ("fx-003-station-id", None)
+        );
+        assert_eq!(library_title("lib-top-of-hour-C"), "top-of-hour");
+    }
+
+    #[test]
+    fn the_library_lists_each_jingle_once_in_the_station_voice_else_another() {
+        let (home, dirs) = seed("library-voices");
+        // An old B library only: B is listed.
+        add_take(&dirs, "lib-weather-B");
+        assert_eq!(
+            library_keys(&dirs),
+            ["lib:lib-station-id-B", "lib:lib-weather-B"]
+        );
+        // A station-voice take next to B: C wins, B is not listed twice.
+        add_take(&dirs, &format!("lib-station-id-{STATION_VOICE}"));
+        // Another non-station voice sorts before B; still one take, the station's.
+        add_take(&dirs, "lib-station-id-A");
+        add_take(&dirs, "lib-weather-D");
+        assert_eq!(
+            library_keys(&dirs),
+            ["lib:lib-station-id-C", "lib:lib-weather-B"],
+            "C preferred; else the first other voice; one row per jingle"
+        );
+        let titles: Vec<String> = list(&dirs)
+            .into_iter()
+            .filter(|j| j.origin == Origin::Library)
+            .map(|j| j.title)
+            .collect();
+        assert_eq!(titles, ["station-id", "weather"]);
+        // A schedule or slot that remembers the B take finds the C one.
+        assert_eq!(
+            find(&dirs, "lib:lib-station-id-B").unwrap().key,
+            "lib:lib-station-id-C"
+        );
+        // Once the B take is moved away it still resolves; a missing name does not.
+        for ext in [".segment.json", ".m4a"] {
+            std::fs::remove_file(dirs.library.join(format!("lib-weather-B{ext}"))).unwrap();
+        }
+        assert_eq!(
+            find(&dirs, "lib:lib-weather-B").unwrap().key,
+            "lib:lib-weather-D"
+        );
+        assert!(find(&dirs, "lib:lib-news-flash-B").is_none());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn library_audio_prefers_the_station_voice() {
+        let home = temp_dir("library-audio");
+        let wav = |id: &str| std::fs::write(home.join(format!("{id}.wav")), b"RIFF").unwrap();
+        assert_eq!(library_audio(&home, "news-flash"), None);
+        wav("lib-news-flash-B");
+        wav("lib-news-flash-extra-C");
+        assert_eq!(
+            library_audio(&home, "news-flash"),
+            Some(home.join("lib-news-flash-B.wav"))
+        );
+        wav(&format!("lib-news-flash-{STATION_VOICE}"));
+        assert_eq!(
+            library_audio(&home, "news-flash"),
+            Some(home.join(format!("lib-news-flash-{STATION_VOICE}.wav")))
+        );
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

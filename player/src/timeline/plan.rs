@@ -21,7 +21,7 @@ impl Item<'_> {
 fn item_row(at: DateTime<Local>, item: Item, input: &Input) -> (Row, f64, String) {
     match item {
         Item::Entry(e) => {
-            let j = input.jingles.iter().find(|j| j.key == e.jingle);
+            let j = crate::jingles::find_in(input.jingles, &e.jingle);
             let info = j
                 .map(|j| j.info.clone())
                 .unwrap_or_else(|| KindInfo::of(&e.kind));

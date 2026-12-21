@@ -275,7 +275,7 @@ impl Station {
             .cloned()
             .collect();
         for e in new {
-            let j = list.iter().find(|j| j.key == e.jingle);
+            let j = crate::jingles::find_in(list, &e.jingle);
             let asap = crate::asap::is_asap_entry(&e);
             let origin = if asap { Origin::Merge } else { Origin::User };
             let at = match e.when {
