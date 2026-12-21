@@ -517,6 +517,101 @@ fn source_line(v: &Value) -> String {
     format!("• {kind} · {title}{repo}{url}")
 }
 
+thread_local! {
+    /// The DETAIL pane's text width while it is built (for the wraps).
+    static WIDTH: std::cell::Cell<usize> = const { std::cell::Cell::new(80) };
+}
+
+/// `text` cut into lines of at most `width` columns, at spaces.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(10);
+    let mut lines = vec![];
+    let mut cur = String::new();
+    for word in text.split(' ') {
+        if !cur.is_empty() && cur.width() + 1 + word.width() > width {
+            lines.push(std::mem::take(&mut cur));
+        }
+        if !cur.is_empty() {
+            cur.push(' ');
+        }
+        cur.push_str(word);
+        while cur.width() > width {
+            let cut: String = cur.chars().take(width).collect();
+            let rest: String = cur.chars().skip(cut.chars().count()).collect();
+            lines.push(cut);
+            cur = rest;
+        }
+    }
+    if !cur.is_empty() || lines.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
+
+/// A time from a JSON field ("2026-12-21T12:44:16Z").
+fn at_of(v: Option<&Value>, key: &str) -> Option<DateTime<Utc>> {
+    v?.get(key)?.as_str()?.parse::<DateTime<Utc>>().ok()
+}
+
+/// One log entry: `13:44  WRITER   done in 42 s · the local model`, then
+/// its body lines under it. A step still to come is dim.
+fn step(
+    out: &mut Vec<Line<'static>>,
+    at: Option<DateTime<Utc>>,
+    what: &str,
+    color: Color,
+    text: String,
+    pending: bool,
+) {
+    let time = at.map(hm).unwrap_or_else(|| "  ·  ".into());
+    let style = if pending { dim() } else { Style::default() };
+    let room = WIDTH.with(|w| w.get()).saturating_sub(16);
+    let mut parts = wrap(&text, room).into_iter();
+    let text = parts.next().unwrap_or_default();
+    let rest: Vec<String> = parts.collect();
+    out.push(Line::from(vec![
+        Span::styled(
+            format!("{time}  "),
+            if pending {
+                dim()
+            } else {
+                Style::default().fg(Color::Cyan)
+            },
+        ),
+        Span::styled(
+            format!("{what:<8} "),
+            if pending {
+                dim()
+            } else {
+                Style::default().fg(color).add_modifier(BOLD)
+            },
+        ),
+        Span::styled(text, style),
+    ]));
+    for r in rest {
+        out.push(Line::from(Span::styled(format!("{:16}{r}", ""), style)));
+    }
+}
+
+/// A body line under a log entry (indented past the time and the step).
+fn body(out: &mut Vec<Line<'static>>, text: String, style: Style) {
+    let room = WIDTH.with(|w| w.get()).saturating_sub(16);
+    for r in wrap(&text, room) {
+        out.push(Line::from(Span::styled(format!("{:16}{r}", ""), style)));
+    }
+}
+
+fn took(a: DateTime<Utc>, b: DateTime<Utc>) -> String {
+    let s = (b - a).num_seconds().max(0);
+    if s < 90 {
+        format!("{s} s")
+    } else {
+        format!("{} min", (s + 30) / 60)
+    }
+}
+
+/// The picked slot as a log: what went in, the writer, the words, the
+/// voice, the air.
 fn slot_detail(
     station: &Station,
     studio: &Studio,
@@ -528,129 +623,45 @@ fn slot_detail(
         "clock" => " · program clock".to_string(),
         w => format!(" · {w}"),
     };
-    heading(
-        &mut out,
-        format!("{} · {}{from}", tag(s), hm(s.at)),
-        kind_color(s),
-    );
     let state = match live(s, studio, utc) {
         Some(l) => l.text,
         None => s.state.word().to_string(),
     };
-    field(&mut out, "State", format!("{} {state}", s.state.glyph()));
-    if let Some(r) = s.reason {
-        field(&mut out, "Why", r.text().to_string());
-    }
-    field(&mut out, "Airs", how_it_airs(s, station, studio, utc));
-    if let Some(a) = s.aired_at {
-        field(&mut out, "Aired", hm(a));
-    }
+    out.push(Line::from(vec![
+        Span::styled(
+            format!("{} · {}{from}", tag(s), hm(s.at)),
+            Style::default().fg(kind_color(s)).add_modifier(BOLD),
+        ),
+        Span::styled(
+            format!("   {} {state}", s.state.glyph()),
+            glyph_style(s.state),
+        ),
+    ]));
     let cast = station.cast();
-    let mut readers = vec![];
-    let j0 = crate::slots::migrate::jingle_for(s, &studio.list);
-    let ids: Vec<String> = match (&s.speaker, j0) {
+    let j = crate::slots::migrate::jingle_for(s, &studio.list);
+    let ids: Vec<String> = match (&s.speaker, j) {
         (Some(_), _) => s.speaker.iter().chain(s.cohost.iter()).cloned().collect(),
         (None, Some(j)) => j.speakers.clone(),
         _ => vec![],
     };
-    for id in &ids {
-        match cast.get(id) {
-            Some(sp) => readers.push(format!("{} (voice {})", sp.name, sp.voice)),
-            None => readers.push(id.clone()),
-        }
-    }
+    let readers: Vec<String> = ids
+        .iter()
+        .map(|id| match cast.get(id) {
+            Some(sp) => format!("{} (voice {})", sp.name, sp.voice),
+            None => id.clone(),
+        })
+        .collect();
     if !readers.is_empty() {
-        field(&mut out, "Read by", readers.join(" + "));
-    }
-    if let Some(to) = &s.handoff_to {
-        field(&mut out, "Hands off", format!("to the slot {to}"));
-    }
-    if let Some(src) = handoff_source(station, &s.id) {
-        field(
-            &mut out,
-            "Taken from",
-            format!("{} {}", hm(src.at), tag(src)),
-        );
+        out.push(Line::from(Span::styled(
+            format!("read by {}", readers.join(" + ")),
+            dim(),
+        )));
     }
     out.push(Line::default());
-    let j = crate::slots::migrate::jingle_for(s, &studio.list);
-    // The words.
-    match j {
-        Some(j) if !j.lines.is_empty() => {
-            out.push(Line::from(Span::styled(
-                "Text",
-                Style::default().fg(Color::Yellow),
-            )));
-            for (who, text) in &j.lines {
-                let name = cast
-                    .get(who)
-                    .map(|sp| {
-                        sp.name
-                            .split_whitespace()
-                            .next()
-                            .unwrap_or("")
-                            .to_uppercase()
-                    })
-                    .unwrap_or_else(|| who.to_uppercase());
-                out.push(Line::from(vec![
-                    Span::styled(format!("  {name}: "), Style::default().add_modifier(BOLD)),
-                    Span::raw(text.clone()),
-                ]));
-            }
-        }
-        Some(j) => {
-            out.push(Line::from(Span::styled(
-                "Text",
-                Style::default().fg(Color::Yellow),
-            )));
-            out.push(Line::from(Span::raw(format!("  {}", j.text))));
-        }
-        None => {
-            let why = match s.state {
-                SlotState::Empty => "not written yet (empty slot: F writes it)",
-                SlotState::Planned => "not written yet (planned)",
-                SlotState::Writing => "being written…",
-                _ if s.script_id.is_some() => "the script file is not in the spool any more",
-                _ => "no script (the station's own words)",
-            };
-            field(&mut out, "Text", why);
-        }
-    }
-    out.push(Line::default());
-    // How it is written.
     let script = j.and_then(|j| script_json(j.script.as_deref()));
-    let writer = script
-        .as_ref()
-        .and_then(|v| v["origin"].as_str().map(str::to_string));
-    let model = script
-        .as_ref()
-        .and_then(|v| v["model"].as_str().map(str::to_string));
-    let written = match (&writer, j.and_then(|j| j.created)) {
-        (Some(w), Some(t)) => format!(
-            "{} by {}{}",
-            hm(t),
-            writer_word(w),
-            model.map(|m| format!(" ({m})")).unwrap_or_default()
-        ),
-        (None, Some(t)) => hm(t),
-        (Some(w), None) => writer_word(w).to_string(),
-        (None, None) => match s.state {
-            SlotState::Empty | SlotState::Planned => {
-                "not yet: the writer fills it before it airs".into()
-            }
-            _ => "—".into(),
-        },
-    };
-    field(&mut out, "Written", written);
-    if let Some(j) = j {
-        if j.hand {
-            field(&mut out, "", "written by hand in the studio");
-        }
-        if let Some(sec) = script.as_ref().and_then(|v| v["target_seconds"].as_f64()) {
-            field(&mut out, "Length", format!("aimed at ~{} s", sec.round()));
-        }
-    }
-    // What it is written from.
+    let segment = j.and_then(|j| script_json(j.segment_json.as_deref()));
+
+    // 1. INPUT: what the writer got, and when it was collected.
     let mut inputs: Vec<String> = vec![];
     if let Some(b) = &s.brief {
         inputs.push(format!("brief: {b}"));
@@ -664,54 +675,248 @@ fn slot_detail(
         inputs.push(format!("program: {p}{dp}"));
     }
     if let Some(p) = s.policy {
-        inputs.push(format!(
-            "policy: {}",
+        inputs.push(
             match p {
-                crate::slots::Policy::Always => "always airs",
-                crate::slots::Policy::IfNews => "airs only if there is news (else skipped)",
-                crate::slots::Policy::IfDue => "airs if due (else skipped)",
+                crate::slots::Policy::Always => "policy: always airs",
+                crate::slots::Policy::IfNews => "policy: airs only if there is news",
+                crate::slots::Policy::IfDue => "policy: airs if due",
             }
-        ));
+            .into(),
+        );
     }
-    let sources: Vec<String> = j
-        .map(|j| j.sources.iter().map(source_line).collect())
+    let sources: Vec<&Value> = j
+        .map(|j| {
+            j.sources
+                .iter()
+                .filter(|v| v["type"].as_str() != Some("station"))
+                .collect()
+        })
         .unwrap_or_default();
-    if !s.source_ids.is_empty() && sources.is_empty() {
-        inputs.push(format!(
-            "{} source(s): {}",
-            s.source_ids.len(),
-            s.source_ids.join(", ")
-        ));
-    }
-    if inputs.is_empty() && sources.is_empty() {
-        inputs.push(match s.routine.as_deref() {
-            Some("station_id" | "time_check") => "the clock: station name + the time".into(),
+    let collected = at_of(script.as_ref(), "collected_at");
+    let head = match (sources.len(), s.source_ids.len()) {
+        (0, 0) => match s.routine.as_deref() {
+            Some("station_id" | "time_check") => "the clock: station name + the time".to_string(),
             Some("weather") => "CI runs, pull requests and commits in the watched repos".into(),
             Some("meeting_before" | "meeting_after") => "the calendar meeting".into(),
-            _ => "nothing yet".into(),
-        });
-    }
-    field(&mut out, "From", inputs.join("\n"));
-    for l in sources {
-        out.push(Line::from(Span::raw(format!("          {l}"))));
-    }
-    out.push(Line::default());
-    // How it is voiced.
-    let voiced = match j {
-        Some(j) if j.voiced() => format!(
-            "{}{}",
-            j.voiced_at.map(hm).unwrap_or_else(|| "voiced".into()),
-            j.duration()
-                .map(|d| format!(" · {}", duration(d)))
-                .unwrap_or_default()
-        ),
-        Some(_) if s.state == SlotState::Voicing => "being voiced…".into(),
-        Some(_) => "waiting for the voice".into(),
-        None => "after it is written".into(),
+            _ if j.is_some_and(|j| j.hand) => "written by hand in the studio".into(),
+            _ => "nothing collected yet".into(),
+        },
+        (0, n) => format!("{n} item(s): {}", s.source_ids.join(", ")),
+        (n, _) => format!("{n} item(s) collected"),
     };
-    field(&mut out, "Voiced", voiced);
+    step(&mut out, collected, "INPUT", Color::Blue, head, false);
+    for v in &sources {
+        let when = at_of(Some(v), "at")
+            .map(|t| format!("{} ", hm(t)))
+            .unwrap_or_default();
+        body(
+            &mut out,
+            format!("{when}{}", source_line(v)),
+            Style::default(),
+        );
+    }
+    for i in &inputs {
+        body(&mut out, i.clone(), dim());
+    }
+
+    // 2. WRITER: start, end, who, the words.
+    let origin = script
+        .as_ref()
+        .and_then(|v| v["origin"].as_str().map(str::to_string));
+    let model = script
+        .as_ref()
+        .and_then(|v| v["model"].as_str().map(str::to_string));
+    let started = at_of(script.as_ref(), "started_at");
+    let written = j.and_then(|j| j.created);
+    match (started, written) {
+        (Some(a), _) => step(
+            &mut out,
+            Some(a),
+            "WRITER",
+            Color::Magenta,
+            "started".into(),
+            false,
+        ),
+        (None, None) if s.state == SlotState::Writing => step(
+            &mut out,
+            s.updated_at,
+            "WRITER",
+            Color::Magenta,
+            live(s, studio, utc).map_or("writing…".into(), |l| l.text),
+            false,
+        ),
+        _ => {}
+    }
+    match written {
+        Some(t) => {
+            let who = origin
+                .as_deref()
+                .map(|w| {
+                    format!(
+                        " by {}{}",
+                        writer_word(w),
+                        model
+                            .as_ref()
+                            .map(|m| format!(" ({m})"))
+                            .unwrap_or_default()
+                    )
+                })
+                .unwrap_or_default();
+            let how_long = started
+                .map(|a| format!(" in {}", took(a, t)))
+                .unwrap_or_default();
+            let aim = script
+                .as_ref()
+                .and_then(|v| v["target_seconds"].as_f64())
+                .map(|x| format!(" · aimed at ~{} s", x.round()))
+                .unwrap_or_default();
+            step(
+                &mut out,
+                Some(t),
+                "WRITER",
+                Color::Magenta,
+                format!("done{how_long}{who}{aim}"),
+                false,
+            );
+            // The words.
+            match j {
+                Some(j) if !j.lines.is_empty() => {
+                    for (who, text) in &j.lines {
+                        let name = cast
+                            .get(who)
+                            .map(|sp| {
+                                sp.name
+                                    .split_whitespace()
+                                    .next()
+                                    .unwrap_or("")
+                                    .to_uppercase()
+                            })
+                            .unwrap_or_else(|| who.to_uppercase());
+                        body(&mut out, format!("{name}: {text}"), Style::default());
+                    }
+                }
+                Some(j) => body(&mut out, format!("“{}”", j.text), Style::default()),
+                None => {}
+            }
+        }
+        None if s.state != SlotState::Writing => step(
+            &mut out,
+            None,
+            "WRITER",
+            Color::Magenta,
+            match s.state {
+                SlotState::Empty | SlotState::Planned => {
+                    "waits: the writer fills it before it airs (F writes it now)".into()
+                }
+                _ if s.script_id.is_some() => "the script is not in the spool any more".into(),
+                _ => "no script: the station's own words".into(),
+            },
+            true,
+        ),
+        None => {}
+    }
+
+    // 3. VOICE: start, end, how long, which voice.
+    let v_started = at_of(segment.as_ref(), "started_at");
+    let voiced = j.filter(|j| j.voiced()).and_then(|j| j.voiced_at);
+    if let Some(a) = v_started {
+        step(
+            &mut out,
+            Some(a),
+            "VOICE",
+            Color::Green,
+            "started".into(),
+            false,
+        );
+    }
+    match (voiced, j) {
+        (Some(t), Some(j)) => {
+            let voice = segment
+                .as_ref()
+                .and_then(|v| v["voice"].as_str().map(|x| format!(" · voice {x}")))
+                .or_else(|| {
+                    ids.first()
+                        .and_then(|id| cast.get(id))
+                        .map(|sp| format!(" · voice {}", sp.voice))
+                })
+                .unwrap_or_default();
+            let len = j
+                .duration()
+                .map(|d| format!(" · {} long", duration(d)))
+                .unwrap_or_default();
+            let lufs = segment
+                .as_ref()
+                .and_then(|v| v["loudness_lufs"].as_f64())
+                .map(|l| format!(" · {l:.1} LUFS"))
+                .unwrap_or_default();
+            let how_long = v_started
+                .map(|a| format!(" in {}", took(a, t)))
+                .unwrap_or_default();
+            step(
+                &mut out,
+                Some(t),
+                "VOICE",
+                Color::Green,
+                format!("done{how_long}{len}{voice}{lufs}"),
+                false,
+            );
+        }
+        _ if s.state == SlotState::Voicing => step(
+            &mut out,
+            s.updated_at,
+            "VOICE",
+            Color::Green,
+            live(s, studio, utc).map_or("voicing…".into(), |l| l.text),
+            false,
+        ),
+        _ => step(
+            &mut out,
+            None,
+            "VOICE",
+            Color::Green,
+            if j.is_some() {
+                "waiting for the voice"
+            } else {
+                "after the words are written"
+            }
+            .into(),
+            true,
+        ),
+    }
+
+    // 4. AIR.
+    let how = how_it_airs(s, station, studio, utc);
+    match s.aired_at {
+        Some(a) => step(&mut out, Some(a), "AIR", Color::Red, how, false),
+        None => step(
+            &mut out,
+            Some(s.at),
+            "AIR",
+            Color::Red,
+            match s.reason {
+                Some(r) if s.state.closed() => format!("{} · {}", s.state.word(), r.text()),
+                _ => how,
+            },
+            !s.state.closed(),
+        ),
+    }
+    if let Some(to) = &s.handoff_to {
+        body(
+            &mut out,
+            format!("hands the microphone to the slot {to}"),
+            dim(),
+        );
+    }
+    if let Some(src) = handoff_source(station, &s.id) {
+        body(
+            &mut out,
+            format!("takes the microphone from {} {}", hm(src.at), tag(src)),
+            dim(),
+        );
+    }
     if let Some(j) = j {
-        field(&mut out, "Id", j.id.clone());
+        out.push(Line::default());
+        out.push(Line::from(Span::styled(format!("id {}", j.id), dim())));
     }
     out
 }
@@ -767,6 +972,7 @@ pub fn draw_detail(
         ));
     let inner = block.inner(area);
     frame.render_widget(block, area);
+    WIDTH.with(|w| w.set(inner.width as usize));
     let (rows, _) = rows(station, studio, utc);
     let pick = picked(&rows, studio);
     let row = pick
