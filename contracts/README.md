@@ -369,7 +369,7 @@ notes), `speed?`. Plus `hosts` (one | alternate, when no program is on air; defa
 
 | id | name | voice | gender | style |
 |---|---|---|---|---|
-| buster | Buster Hale | B | male | excited, high-energy |
+| buster | Buster Hale | C | male | excited, high-energy |
 | viola | Viola Brandt | G | female | warm, husky, dry humor |
 
 **Programs** (slots v1): `hosts` (one | alternate | by_daypart) and `host` existed; `host` is now a speaker id

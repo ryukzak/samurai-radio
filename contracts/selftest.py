@@ -53,7 +53,7 @@ ccases = {
  "duplicate speaker name": ("config/cast.json", lambda d: d["speakers"][1].__setitem__("name", "Buster Hale")),
  "speaker without gender": ("config/cast.json", lambda d: d["speakers"][0].pop("gender")),
  "gender other value": ("config/cast.json", lambda d: d["speakers"][0].__setitem__("gender", "robot")),
- "bad voice ref": ("config/cast.json", lambda d: d["speakers"][0].__setitem__("voice", "station-B.wav")),
+ "bad voice ref": ("config/cast.json", lambda d: d["speakers"][0].__setitem__("voice", "station-C.wav")),
  "host not a speaker": ("config/cast.json", lambda d: d.__setitem__("host", "arthur")),
  "duets with one speaker": ("config/cast.json", lambda d: d["speakers"].pop()),
  "unknown duet": ("config/cast.json", lambda d: d.__setitem__("duets", ["weather"])),

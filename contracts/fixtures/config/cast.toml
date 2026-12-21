@@ -13,7 +13,7 @@ id = "buster"
 name = "Buster Hale"
 call = "Buster"              # how the other host addresses him on air
 names = { ru = "Бастер Хейл" }
-voice = "B"                  # voice/ref/station-B.wav + .txt
+voice = "C"                  # voice/ref/station-C.wav + .txt
 gender = "male"              # ru: я рад; es: encantado
 style = "Excited, high-energy newsreel barker; quick patter, big exclamations, loves a drumroll."
 speed = 1.08

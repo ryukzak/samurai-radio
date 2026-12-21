@@ -21,11 +21,11 @@
   "origin": "claude",
   "model": "claude-sonnet",
   "speaker": "buster",
-  "voice": "B",
+  "voice": "C",
   "lines": [
     {
       "speaker": "buster",
-      "voice": "B",
+      "voice": "C",
       "text": "Well, Viola, that's the week! Twelve merges, a brand-new release, and not one red build since Wednesday!"
     },
     {
@@ -35,7 +35,7 @@
     },
     {
       "speaker": "buster",
-      "voice": "B",
+      "voice": "C",
       "text": "The record shows a fine week, folks! Have a grand weekend!"
     },
     {

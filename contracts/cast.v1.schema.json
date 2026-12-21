@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://samurai-radio.local/contracts/cast.v1.schema.json",
   "title": "Cast v1: the station's on-air speakers (config.toml [station] table)",
-  "description": "The [station] table of config.toml, shown as JSON (TOML maps 1:1). Absent table or absent `speakers` = the default cast (buster: Buster Hale, voice B, male; viola: Viola Brandt, voice G, female). Read by the writer (persona, gender, assignment), the voice (speaker id -> voice reference) and the player (names on screen). Only a human (or the TUI settings form) writes it. See docs/cast-design.md.",
+  "description": "The [station] table of config.toml, shown as JSON (TOML maps 1:1). Absent table or absent `speakers` = the default cast (buster: Buster Hale, voice C, male; viola: Viola Brandt, voice G, female). Read by the writer (persona, gender, assignment), the voice (speaker id -> voice reference) and the player (names on screen). Only a human (or the TUI settings form) writes it. See docs/cast-design.md.",
   "$ref": "#/$defs/station_config",
   "$defs": {
     "speaker_id": {
