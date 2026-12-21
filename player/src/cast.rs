@@ -4,7 +4,7 @@
 //! lets the user swap one (`H` on a RUNDOWN row, section 9.3).
 //!
 //! No `[station]` table, or no `speakers`: the default cast, Buster Hale
-//! (voice B, male) and Viola Brandt (voice G, female), both original
+//! (voice C, male) and Viola Brandt (voice G, female), both original
 //! on-air names.
 
 use std::collections::BTreeMap;
