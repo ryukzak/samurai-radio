@@ -105,9 +105,9 @@ enum Cmd {
         /// Output folder (default: $RADIO_HOME/segments/library).
         #[arg(long)]
         out_dir: Option<PathBuf>,
-        /// Station voice reference NAME. B: the library as rendered so far (its ids end in -B); the
-        /// station's default voice is now C (Buster, VM1), so `--voice C` renders a C library.
-        #[arg(long, default_value = "B")]
+        /// Station voice reference NAME (default: the station's default voice). Ids end in it
+        /// (`lib-intro-C`); the player prefers the default voice's take of each jingle.
+        #[arg(long, default_value = voices::DEFAULT)]
         voice: String,
         #[arg(long, default_value_t = library::TEMPO)]
         tempo: f64,
@@ -130,7 +130,8 @@ enum Cmd {
         sting: Option<String>,
         #[arg(long)]
         out: PathBuf,
-        #[arg(long, default_value = "B")]
+        /// Station voice reference NAME (default: the station's default voice).
+        #[arg(long, default_value = voices::DEFAULT)]
         voice: String,
         #[arg(long, default_value_t = library::TEMPO)]
         tempo: f64,
@@ -589,5 +590,19 @@ mod tests {
                 lang::Lang::En
             ]
         );
+    }
+
+    #[test]
+    fn library_and_jingle_default_to_the_station_voice() {
+        let Cmd::Library { voice, .. } = Cli::parse_from(["radio-voice", "library"]).cmd else {
+            panic!("library");
+        };
+        assert_eq!(voice, voices::DEFAULT);
+        let Cmd::Jingle { voice, .. } =
+            Cli::parse_from(["radio-voice", "jingle", "--text", "x", "--out", "o.wav"]).cmd
+        else {
+            panic!("jingle");
+        };
+        assert_eq!(voice, voices::DEFAULT);
     }
 }

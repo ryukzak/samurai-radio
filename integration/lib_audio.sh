@@ -7,7 +7,8 @@ ROOT=${ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
 . "$ROOT/integration/lib_env.sh"
 VOICE_BIN=$(release_dir "$ROOT" voice)/radio-voice
 [ -x "$VOICE_BIN" ] || { echo "missing binary: $VOICE_BIN (build it: make -C voice build)" >&2; exit 1; }
-V=${VOICE:-B}
+# The station's default voice (radio-voice's voices::DEFAULT) unless VOICE is set.
+V=${VOICE:-C}
 
 # render_jingle TEXT STING(chime|flash|none) OUT.wav : voice + stings, then the AM radio chain.
 render_jingle() {
