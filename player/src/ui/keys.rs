@@ -201,6 +201,10 @@ impl Ui {
         if code == KeyCode::Char('P') && self.studio.dialog.is_none() && self.station.slots_on() {
             return Step::Done(self.toggle_programs());
         }
+        // M: mute (the station stays on air).
+        if code == KeyCode::Char('M') && self.studio.dialog.is_none() {
+            return Step::Done(self.station.toggle_mute(Instant::now()));
+        }
         // W: where breaking news comes from.
         if code == KeyCode::Char('W') && self.studio.dialog.is_none() && self.station.slots_on() {
             return Step::Done(self.toggle_breaking_src());

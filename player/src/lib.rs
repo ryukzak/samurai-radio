@@ -7,6 +7,7 @@ pub mod cast;
 pub mod clock;
 pub mod compact_view;
 pub mod config;
+pub mod day_bar;
 pub mod day_view;
 pub mod deck;
 pub mod effect;

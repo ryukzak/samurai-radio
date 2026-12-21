@@ -1187,7 +1187,7 @@ pub fn header_parts(station: &Station, utc: DateTime<Utc>) -> Vec<(Span<'static>
     out.push((Span::raw("  "), None));
     out.push((
         Span::styled(
-            format!(" ON AIR: {}{part} · until {} ", p.name, hm(until)),
+            format!(" PROGRAM: {}{part} · until {} ", p.name, hm(until)),
             Style::default()
                 .fg(Color::Black)
                 .bg(Color::Magenta)

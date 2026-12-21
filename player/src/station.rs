@@ -241,6 +241,12 @@ pub struct Station {
     /// What happened (oldest first), for the timeline; earlier runs too
     /// when `history_path` is set.
     pub history: Vec<Past>,
+    /// ON AIR · MUTED: the station runs live (jingles air, the day goes on),
+    /// the listener hears nothing (`M`).
+    pub muted: bool,
+    /// When this player started (the day scrubber: before it, the station
+    /// was off unless the log says otherwise).
+    pub booted: DateTime<Utc>,
     history_path: Option<PathBuf>,
     /// Recent notes with their time, newest last.
     pub log_lines: VecDeque<(DateTime<Local>, String)>,
@@ -318,6 +324,8 @@ impl Station {
             music_since: None,
             paused_since: None,
             history: vec![],
+            muted: false,
+            booted: Utc::now(),
             history_path: None,
             log_lines: VecDeque::new(),
             asap: crate::asap::Asap::default(),
@@ -523,6 +531,7 @@ impl Station {
     /// The music's mpv volume now: the listener's volume, ducked and faded.
     pub fn music_volume(&self, now: Instant) -> f64 {
         f64::from(self.app.volume)
+            * if self.muted { 0. } else { 1. }
             * self.settings.music_level
             * self.duck.at(now)
             * self.fade.at(now)
@@ -531,7 +540,28 @@ impl Station {
     /// The jingles' mpv volume: the listener's volume times the mixer's
     /// jingle level.
     pub fn jingle_volume(&self) -> f64 {
+        if self.muted {
+            return 0.;
+        }
         f64::from(self.app.volume) * self.settings.jingle_level
+    }
+
+    pub fn started_at(&self) -> Option<DateTime<Utc>> {
+        Some(self.booted)
+    }
+
+    /// M: mute or unmute the listener; the station runs live either way.
+    pub fn toggle_mute(&mut self, now: Instant) -> Vec<Out> {
+        self.muted = !self.muted;
+        let mut out = vec![];
+        self.volume_out(now, true, &mut out);
+        out.push(Out::SegmentVolume(self.jingle_volume()));
+        self.say(if self.muted {
+            "muted: the station stays on air, you hear nothing (M unmutes)"
+        } else {
+            "unmuted: live"
+        });
+        out
     }
 
     /// True while a ramp or a pending pause needs ticks often (every few

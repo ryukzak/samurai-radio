@@ -105,6 +105,11 @@ pub enum Target {
     ScheduleKey(KeyCode),
     /// The header's [MANUAL|auto]: toggles the air mode.
     AirMode,
+    /// The header's day scrubber (its columns start at `x`).
+    DayBar {
+        x: u16,
+        width: u16,
+    },
     /// A mixer slider's label and number (the wheel moves it).
     MixLabel(Mix),
     /// A mixer slider's cells (click and drag).

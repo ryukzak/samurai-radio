@@ -232,6 +232,12 @@ impl Ui {
             Target::SlotRow(id) => self.click_slot_row(id, double),
             // The wheel moves it; a click on the cells is handled on press.
             Target::MixLabel(_) | Target::MixBar(_) => vec![],
+            // Replay from a moment of today: the next step (slice 2).
+            Target::DayBar { .. } => {
+                self.station
+                    .say("replay from the day bar comes next; for now the bar shows the day");
+                vec![]
+            }
             Target::RundownRow(k) => {
                 self.studio.detail_scroll = 0;
                 self.studio.row_pick = Some(k.clone());

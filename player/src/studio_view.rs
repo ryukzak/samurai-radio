@@ -320,6 +320,36 @@ fn draw_header(
             None,
         ));
         left.push((Span::raw("   "), None));
+        let (badge, style) = if station.muted {
+            (
+                " ◐ MUTED ",
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Yellow)
+                    .add_modifier(BOLD),
+            )
+        } else if app.paused {
+            (
+                " ⏸ PAUSED ",
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Gray)
+                    .add_modifier(BOLD),
+            )
+        } else {
+            (
+                " ● ON AIR ",
+                Style::default()
+                    .fg(Color::White)
+                    .bg(Color::Red)
+                    .add_modifier(BOLD),
+            )
+        };
+        left.push((
+            Span::styled(badge, style),
+            Some(Target::ScheduleKey(KeyCode::Char('M'))),
+        ));
+        left.push((Span::raw("   "), None));
     }
     if !day {
         left.push((
@@ -471,8 +501,31 @@ fn draw_mixer(frame: &mut Frame, station: &Station, x: u16, y: u16) {
 fn draw_now_small(frame: &mut Frame, station: &Station, view: &View, area: Rect) {
     let [position, next] =
         Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
-    crate::nowline::draw_position_with(frame, station, position, true);
     let utc = view.local.with_timezone(&Utc);
+    // The day scrubber: today from its first sound to now; the playhead is
+    // where the listener is (live: the right end).
+    let start = crate::day_bar::bar_start(station, utc);
+    let left = format!("{} ", start.with_timezone(&chrono::Local).format("%H:%M"));
+    let right = format!(" {} LIVE", view.local.format("%H:%M"));
+    let width = (position.width as usize).saturating_sub(left.width() + right.width());
+    let mut spans = vec![Span::styled(left.clone(), dim())];
+    spans.extend(crate::day_bar::bar(station, utc, width, None));
+    spans.push(Span::styled(
+        right.clone(),
+        Style::default().fg(Color::Yellow).add_modifier(BOLD),
+    ));
+    frame.render_widget(Paragraph::new(Line::from(spans)), position);
+    crate::mouse::add(
+        Rect {
+            x: position.x + left.width() as u16,
+            width: width as u16,
+            ..position
+        },
+        Target::DayBar {
+            x: position.x + left.width() as u16,
+            width: width as u16,
+        },
+    );
     let line = match crate::schedule_view::silence_lines(station, utc, next.width as usize) {
         Some([a, _]) => a,
         None => crate::schedule_view::next_line(station, utc)
