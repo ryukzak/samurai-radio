@@ -70,9 +70,10 @@ writer_nolocal_check() {
   # calendar (EventKit). --no-default-features builds the same code on the Mac, so tests and
   # clippy that only pass with the local model show up here, not first on GitHub. Own target dir,
   # so it never invalidates the main writer/target cache.
-  (cd writer && export CARGO_TARGET_DIR="$ROOT/writer/target/nolocal" &&
-    cargo clippy --locked --all-targets --no-default-features -- -D warnings &&
-    cargo test --locked --no-default-features)
+  _nolocal="$ROOT/writer/target/nolocal"
+  (cd writer &&
+    CARGO_TARGET_DIR="$_nolocal" cargo clippy --locked --all-targets --no-default-features -- -D warnings &&
+    CARGO_TARGET_DIR="$_nolocal" cargo test --locked --no-default-features)
 }
 
 writer_nolocal() {
