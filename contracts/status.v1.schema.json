@@ -88,6 +88,57 @@
         }
       },
       "description": "Optional (additive, v1). The worker's most recent failed item; kept until a later failure replaces it."
+    },
+    "breaking_focus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "line",
+        "how"
+      ],
+      "properties": {
+        "line": {
+          "type": "string",
+          "description": "One short human line: 'breaking news: samurai-radio (auto)', '... (pinned)', '... (station root)', 'breaking news: none', 'breaking news: off'."
+        },
+        "how": {
+          "enum": [
+            "auto",
+            "pinned",
+            "station_root",
+            "none",
+            "off"
+          ],
+          "description": "auto = the clone with the newest local git activity in the window; pinned = state/focus.json; station_root = [writer.breaking] mode station_root; none = no repo active in the window (nothing breaks in); off = mode off."
+        },
+        "mode": {
+          "enum": [
+            "focus",
+            "station_root",
+            "off"
+          ],
+          "description": "[writer.breaking] mode."
+        },
+        "repo": {
+          "type": "string",
+          "description": "The focus repo's short name (absent when how is none or off)."
+        },
+        "clone": {
+          "type": "string",
+          "description": "auto: the clone or worktree with the newest activity; pinned: the pinned folder; station_root: the station's checkout."
+        },
+        "last_activity": {
+          "type": "string",
+          "format": "date-time",
+          "description": "auto: when that clone was last active."
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "pinned: when the pin ends (absent = no expiry)."
+        }
+      },
+      "description": "Optional (additive, v1; writer only). Where breaking news comes from now (contracts/README.md \"Breaking news focus\"): only the focus repo breaks in, every repo gives regular news. The player's header could show `line`."
     }
   }
 }

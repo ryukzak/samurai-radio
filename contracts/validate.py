@@ -27,6 +27,8 @@ BY_PATH = [
     # Station supervisor files (whole schema, no $defs entry).
     ("control", re.compile(r"^restart\.json$"), "restart.v1.schema.json", None, None),
     ("state", re.compile(r"^station\.json$"), "station.v1.schema.json", None, None),
+    # Writer: the pinned breaking-news repo.
+    ("state", re.compile(r"^focus\.json$"), "focus.v1.schema.json", None, None),
     # Program clock (slots v1): the day files and the [schedule] table shown as JSON.
     ("state", re.compile(r"^slots-[0-9]{4}-[0-9]{2}-[0-9]{2}\.json$"), "slots.v1.schema.json", "day_file", None),
     ("config", re.compile(r"^schedule\.clock\.json$"), "slots.v1.schema.json", "clock_config", None),
