@@ -227,13 +227,17 @@ fn draw_day(
     let [left, right] =
         Layout::horizontal([Constraint::Length(LEFT_COLUMNS), Constraint::Min(0)]).areas(body);
     let rundown_area = left;
-    // NOW: the header's second and third lines.
+    // NOW: the header's second and third lines, left of the mixer.
+    let inner_w = header.width.saturating_sub(4);
+    let mixer_x = header.x + 2 + inner_w.saturating_sub(MIXER_RIGHT);
     let now_area = Rect {
         x: header.x + 2,
         y: header.y + 2,
-        width: header.width.saturating_sub(4),
+        // A shorter bar: at most 96 columns for the track line.
+        width: mixer_x.saturating_sub(header.x + 2 + 3).min(96),
         height: header.height.saturating_sub(3),
     };
+    draw_mixer(frame, station, mixer_x, header.y + 2);
     let [detail_area, station_area, log_area] = Layout::vertical([
         Constraint::Min(10),
         Constraint::Length(5 + u16::from(view.status.update.is_some())),
@@ -381,15 +385,26 @@ fn draw_header(
         left.push((Span::raw("   "), None));
         left.push((Span::styled(next, Style::default().fg(Color::Yellow)), None));
     }
-    // The volume slider and the clock on the right.
-    let mut right = mouse::volume_parts(app.volume, Style::default().fg(Color::Cyan));
+    // The volume slider and the clock on the right (the day view: the
+    // mixer's first row, ALL; MUSIC and JINGLES sit under it).
+    let mut right = if area.height >= 5 {
+        mouse::mixer_parts(
+            "ALL",
+            app.volume,
+            Style::default().fg(Color::Cyan),
+            Target::Volume,
+            Target::VolumeBar,
+        )
+    } else {
+        mouse::volume_parts(app.volume, Style::default().fg(Color::Cyan))
+    };
     right.push((Span::raw("  "), None));
     right.push((
         Span::styled(clock_text, Style::default().add_modifier(BOLD)),
         None,
     ));
     let right_w = right.iter().map(|(s, _)| s.content.width()).sum::<usize>() as u16;
-    let room = top.width.saturating_sub(right_w + 1);
+    let room = top.width.saturating_sub(right_w + 3);
     let left_area = Rect { width: room, ..top };
     frame.render_widget(Paragraph::new(hot_line(left_area, left)), left_area);
     let right_area = Rect {
@@ -399,6 +414,42 @@ fn draw_header(
     };
     let right = hot_line(right_area, right);
     frame.render_widget(Paragraph::new(right), right_area);
+}
+
+/// The mixer's column, from its left edge to the header's right edge:
+/// a slider row (24) + 2 + the clock (8).
+const MIXER_RIGHT: u16 = 34;
+
+/// The mixer's MUSIC and JINGLES rows (ALL is the header's first line).
+fn draw_mixer(frame: &mut Frame, station: &Station, x: u16, y: u16) {
+    let rows = [
+        (
+            "MUSIC",
+            station.settings.music_level,
+            crate::mouse::Mix::Music,
+        ),
+        (
+            "JINGLES",
+            station.settings.jingle_level,
+            crate::mouse::Mix::Jingle,
+        ),
+    ];
+    for (i, (label, level, mix)) in rows.into_iter().enumerate() {
+        let area = Rect {
+            x,
+            y: y + i as u16,
+            width: 24,
+            height: 1,
+        };
+        let parts = mouse::mixer_parts(
+            label,
+            (level * 100.).round() as u32,
+            Style::default().fg(Color::Cyan),
+            Target::MixLabel(mix),
+            Target::MixBar(mix),
+        );
+        frame.render_widget(Paragraph::new(hot_line(area, parts)), area);
+    }
 }
 
 /// The day view's NOW, inside the header: two lines. The track and its progress, then the

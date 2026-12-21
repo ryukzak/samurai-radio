@@ -103,6 +103,27 @@ pub enum Target {
     ScheduleKey(KeyCode),
     /// The header's [MANUAL|auto]: toggles the air mode.
     AirMode,
+    /// A mixer slider's label and number (the wheel moves it).
+    MixLabel(Mix),
+    /// A mixer slider's cells (click and drag).
+    MixBar(Mix),
+}
+
+/// The mixer's own channels (the listener's volume is "ALL").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mix {
+    Music,
+    Jingle,
+}
+
+impl Mix {
+    /// Its key in config.toml [player].
+    pub fn key(self) -> &'static str {
+        match self {
+            Mix::Music => "music_level",
+            Mix::Jingle => "jingle_level",
+        }
+    }
 }
 
 /// The clickable rectangles of one drawn screen, bottom first.
@@ -114,6 +135,7 @@ pub struct Hits(pub Vec<(Rect, Target)>);
 pub enum Wheel {
     Pane(Pane),
     Volume,
+    Mix(Mix),
 }
 
 impl Hits {
@@ -136,10 +158,12 @@ impl Hits {
             return Some(match t {
                 Target::Cancel => return None,
                 Target::Volume | Target::VolumeBar => Wheel::Volume,
+                Target::MixLabel(m) | Target::MixBar(m) => Wheel::Mix(*m),
                 Target::Pane(p) => Wheel::Pane(*p),
-                Target::TimelineRow { .. } | Target::AddAt(_) | Target::SlotRow(_) => {
-                    Wheel::Pane(Pane::Timeline)
-                }
+                Target::TimelineRow { .. }
+                | Target::AddAt(_)
+                | Target::SlotRow(_)
+                | Target::RundownRow(_) => Wheel::Pane(Pane::Timeline),
                 Target::StudioRow(_) => Wheel::Pane(Pane::Studio),
                 Target::PlaylistRow(_) => Wheel::Pane(Pane::Playlist),
                 Target::SettingRow(_) | Target::Slider { .. } | Target::SettingToggle(_) => {
@@ -198,6 +222,34 @@ pub fn volume_parts(volume: u32, style: Style) -> Vec<(Span<'static>, Option<Tar
         (
             Span::styled(format!(" {volume:<3}"), style),
             Some(Target::Volume),
+        ),
+    ]
+}
+
+/// A mixer row: `LABEL  ▕███████░░░▏ 70 `; the label and number take the
+/// wheel, the cells take clicks and drags.
+pub fn mixer_parts(
+    label: &str,
+    value: u32,
+    style: Style,
+    label_target: Target,
+    bar_target: Target,
+) -> Vec<(Span<'static>, Option<Target>)> {
+    let filled = (((value.min(100) + 5) / 10) as usize).min(VOLUME_CELLS as usize);
+    let bar = format!(
+        "▕{}{}▏",
+        "█".repeat(filled),
+        "░".repeat(VOLUME_CELLS as usize - filled)
+    );
+    vec![
+        (
+            Span::styled(format!("{label:<8}"), style),
+            Some(label_target.clone()),
+        ),
+        (Span::styled(bar, style), Some(bar_target)),
+        (
+            Span::styled(format!(" {value:<3}"), style),
+            Some(label_target),
         ),
     ]
 }

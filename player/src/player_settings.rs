@@ -168,6 +168,26 @@ pub fn descriptor() -> Descriptor {
             true,
             "Extra loudness for jingles over the music, with a limiter so peaks do not distort (0 = as rendered).",
         ),
+        number(
+            "music_level",
+            "Mixer: music",
+            ON_AIR,
+            100.,
+            (0., 100., 5.),
+            Some("%"),
+            true,
+            "The music's share of the volume (the mixer's MUSIC slider in the header).",
+        ),
+        number(
+            "jingle_level",
+            "Mixer: jingles",
+            ON_AIR,
+            100.,
+            (0., 100., 5.),
+            Some("%"),
+            true,
+            "The jingles' share of the volume (the mixer's JINGLES slider in the header).",
+        ),
         whole(number(
             "asap_delay_seconds",
             "Merge news delay",
@@ -312,6 +332,9 @@ pub struct PlayerSettings {
     pub duck_level: f64,
     /// Extra jingle loudness in dB (a limiter keeps the peaks clean).
     pub jingle_gain_db: f64,
+    /// The mixer: the music's and the jingles' share of the volume, 0–1.
+    pub music_level: f64,
+    pub jingle_level: f64,
     pub fade_seconds: f64,
     /// Merge news (air_asap) is scheduled this long after it is voiced.
     pub asap_delay_seconds: f64,
@@ -394,6 +417,8 @@ impl PlayerSettings {
                 .unwrap_or(true),
             duck_level: n("duck_level") / 100.,
             jingle_gain_db: n("jingle_gain_db"),
+            music_level: n("music_level") / 100.,
+            jingle_level: n("jingle_level") / 100.,
             fade_seconds: n("fade_seconds"),
             asap_delay_seconds: n("asap_delay_seconds"),
             air_mode: match text("air_mode").as_str() {

@@ -522,7 +522,16 @@ impl Station {
 
     /// The music's mpv volume now: the listener's volume, ducked and faded.
     pub fn music_volume(&self, now: Instant) -> f64 {
-        f64::from(self.app.volume) * self.duck.at(now) * self.fade.at(now)
+        f64::from(self.app.volume)
+            * self.settings.music_level
+            * self.duck.at(now)
+            * self.fade.at(now)
+    }
+
+    /// The jingles' mpv volume: the listener's volume times the mixer's
+    /// jingle level.
+    pub fn jingle_volume(&self) -> f64 {
+        f64::from(self.app.volume) * self.settings.jingle_level
     }
 
     /// True while a ramp or a pending pause needs ticks often (every few
@@ -889,7 +898,8 @@ impl Station {
             Some(Command::SetVolume(v)) => {
                 self.volume_out(now, true, &mut out);
                 self.static_out(now, true, &mut out);
-                out.push(Out::SegmentVolume(f64::from(v)));
+                let _ = v;
+                out.push(Out::SegmentVolume(self.jingle_volume()));
             }
             Some(c) => {
                 if matches!(c, Command::Play { .. }) {
@@ -999,6 +1009,13 @@ impl Station {
             Air::Ducking { item, .. } => !item.between() && !old.transition.on,
             _ => false,
         };
+        // The mixer.
+        if old.music_level != self.settings.music_level {
+            self.volume_out(now, true, &mut out);
+        }
+        if old.jingle_level != self.settings.jingle_level {
+            out.push(Out::SegmentVolume(self.jingle_volume()));
+        }
         if ducked && old.duck_level != self.settings.duck_level {
             let to = duck_factor(self.settings.duck_level);
             self.duck = Ramp::new(self.duck.at(now), to, now, MIN_DUCK).into();

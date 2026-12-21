@@ -22,6 +22,13 @@ impl Ui {
                 else {
                     return vec![];
                 };
+                if let Target::MixBar(mix) = target {
+                    let (x0, width) = (rect.x + 1, rect.width.saturating_sub(2));
+                    self.last_click = None;
+                    self.drag = Some(Drag::Mix { mix, x: x0, width });
+                    self.drag_column = Some(x);
+                    return self.set_mix(mix, mouse::volume_at(x, x0, width));
+                }
                 if target == Target::VolumeBar {
                     // The cells sit between the two edges.
                     let (x0, width) = (rect.x + 1, rect.width.saturating_sub(2));
@@ -65,6 +72,10 @@ impl Ui {
                     self.drag_column = Some(x);
                     let out = self.form.set_fraction(fraction(x, x0, width));
                     self.form_out(out)
+                }
+                Some(Drag::Mix { mix, x: x0, width }) => {
+                    self.drag_column = Some(x);
+                    self.set_mix(mix, mouse::volume_at(x, x0, width))
                 }
                 Some(Drag::Volume { x: x0, width }) => {
                     self.drag_column = Some(x);
@@ -219,6 +230,8 @@ impl Ui {
                 self.key(code, none, time_pos)
             }
             Target::SlotRow(id) => self.click_slot_row(id, double),
+            // The wheel moves it; a click on the cells is handled on press.
+            Target::MixLabel(_) | Target::MixBar(_) => vec![],
             Target::RundownRow(k) => {
                 self.studio.detail_scroll = 0;
                 self.studio.row_pick = Some(k.clone());
@@ -474,6 +487,10 @@ impl Ui {
     fn wheel(&mut self, x: u16, y: u16, up: bool, time_pos: Option<f64>) -> Vec<Out> {
         let by = if up { 1 } else { -1 };
         match self.hits.wheel_at(x, y) {
+            Some(Wheel::Mix(mix)) => {
+                let v = self.mix_level(mix) as i64 + 5 * by as i64;
+                return self.set_mix(mix, v.clamp(0, 100) as u32);
+            }
             Some(Wheel::Volume) => {
                 let key = if up { Key::VolumeUp } else { Key::VolumeDown };
                 return self.station.key(key, time_pos, self.page, Instant::now());

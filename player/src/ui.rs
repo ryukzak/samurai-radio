@@ -55,6 +55,12 @@ enum Drag {
         x: u16,
         width: u16,
     },
+    /// A mixer slider's cells.
+    Mix {
+        mix: crate::mouse::Mix,
+        x: u16,
+        width: u16,
+    },
     /// A planned jingle (schedule entry `n`, timeline row `index`) being
     /// dragged to another row.
     Row {
@@ -234,6 +240,26 @@ impl Ui {
 
     /// The outs of a settings form answer (a changed player setting is
     /// applied at once).
+    /// Sets a mixer level (0–100) and saves it in config.toml [player].
+    pub fn set_mix(&mut self, mix: crate::mouse::Mix, value: u32) -> Vec<Out> {
+        let v = f64::from(value.min(100));
+        let out = self.form.set_setting(
+            "player",
+            mix.key(),
+            crate::settings::SettingValue::Number(v),
+        );
+        self.form_out(out)
+    }
+
+    /// A mixer level now, 0–100.
+    pub fn mix_level(&self, mix: crate::mouse::Mix) -> u32 {
+        let l = match mix {
+            crate::mouse::Mix::Music => self.station.settings.music_level,
+            crate::mouse::Mix::Jingle => self.station.settings.jingle_level,
+        };
+        (l * 100.).round() as u32
+    }
+
     fn form_out(&mut self, out: FormOut) -> Vec<Out> {
         match out {
             FormOut::Nothing => vec![],
