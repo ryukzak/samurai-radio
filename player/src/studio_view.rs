@@ -163,6 +163,9 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
     mouse::add(header, Target::Pane(Pane::Header));
     let badge = studio.voice_queue(view.now).badge();
     draw_header(frame, station, view, badge, header);
+    if station.slots_on() {
+        return draw_day(frame, station, studio, view, body, keys);
+    }
     let [left, right] =
         Layout::horizontal([Constraint::Length(LEFT_COLUMNS), Constraint::Min(0)]).areas(body);
     // Left: NOW, TIMELINE, then STATION and LOG; right: the JINGLE STUDIO.
@@ -204,6 +207,48 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
     draw_station(frame, station, studio, view, station_area);
     draw_log(frame, station, studio, log_area);
     draw_keys(frame, keys, station.slots_on());
+    draw_dialogs(frame, station, studio, view)
+}
+
+/// The day view (program clock on): left the NOW panel and a plain
+/// RUNDOWN, one line per item; right the picked row's DETAIL (the JINGLE
+/// STUDIO instead while it has the focus), then STATION and LOG.
+fn draw_day(
+    frame: &mut Frame,
+    station: &mut Station,
+    studio: &Studio,
+    view: &View,
+    body: Rect,
+    keys: Rect,
+) -> usize {
+    let [left, right] =
+        Layout::horizontal([Constraint::Length(LEFT_COLUMNS), Constraint::Min(0)]).areas(body);
+    let [now_area, rundown_area] =
+        Layout::vertical([Constraint::Length(8), Constraint::Min(6)]).areas(left);
+    let [detail_area, station_area, log_area] = Layout::vertical([
+        Constraint::Min(10),
+        Constraint::Length(5 + u16::from(view.status.update.is_some())),
+        Constraint::Length(8),
+    ])
+    .areas(right);
+    let plan = plan_of(station, studio, view);
+    let utc = view.local.with_timezone(&Utc);
+    mouse::add(now_area, Target::Pane(Pane::Now));
+    mouse::add(rundown_area, Target::Pane(Pane::Timeline));
+    draw_now(frame, station, &plan, view, now_area);
+    crate::day_view::draw_rundown(frame, station, studio, utc, rundown_area);
+    if studio.focus == Focus::Studio {
+        mouse::add(detail_area, Target::Pane(Pane::Studio));
+        draw_studio(frame, station, studio, view, detail_area, true);
+    } else {
+        mouse::add(detail_area, Target::Pane(Pane::Studio));
+        crate::day_view::draw_detail(frame, station, studio, utc, detail_area);
+    }
+    mouse::add(station_area, Target::Pane(Pane::Station));
+    mouse::add(log_area, Target::Pane(Pane::Log));
+    draw_station(frame, station, studio, view, station_area);
+    draw_log(frame, station, studio, log_area);
+    draw_keys(frame, keys, true);
     draw_dialogs(frame, station, studio, view)
 }
 

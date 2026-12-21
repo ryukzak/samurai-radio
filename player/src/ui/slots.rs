@@ -42,6 +42,15 @@ impl Ui {
 
     /// The picked slot; none picked: the next one.
     pub(super) fn picked_slot(&mut self) -> Option<String> {
+        // The day view: a mix or a meeting picked is no slot.
+        if self
+            .studio
+            .row_pick
+            .as_ref()
+            .is_some_and(|k| !k.starts_with("slot:"))
+        {
+            return None;
+        }
         let ids = self.slot_ids();
         if let Some(p) = &self.studio.slot_pick
             && ids.contains(p)
@@ -76,6 +85,29 @@ impl Ui {
             | KeyCode::PageDown
             | KeyCode::Home
             | KeyCode::End => {
+                // The day view: every row (mixes, slots, meetings).
+                let (rows, _) = crate::day_view::rows(&self.station, &self.studio, utc);
+                let keys: Vec<String> = rows.iter().filter_map(|r| r.key.clone()).collect();
+                if !keys.is_empty() {
+                    let at = crate::day_view::picked(&rows, &self.studio)
+                        .and_then(|p| keys.iter().position(|k| *k == p))
+                        .unwrap_or(0) as i64;
+                    let to = match code {
+                        KeyCode::Up => at - 1,
+                        KeyCode::Down => at + 1,
+                        KeyCode::PageUp => at - 10,
+                        KeyCode::PageDown => at + 10,
+                        KeyCode::Home => 0,
+                        _ => keys.len() as i64 - 1,
+                    };
+                    let k = keys[to.clamp(0, keys.len() as i64 - 1) as usize].clone();
+                    self.studio.slot_pick = k.strip_prefix("slot:").map(str::to_string);
+                    self.studio.row_pick = Some(k);
+                    self.studio.detail_scroll = 0;
+                    self.studio.timeline_follow = true;
+                    self.studio.timeline_scroll = 0;
+                    return Some(vec![]);
+                }
                 let ids = self.slot_ids();
                 if ids.is_empty() {
                     return Some(vec![]);

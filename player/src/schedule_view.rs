@@ -56,7 +56,7 @@ pub struct SLine {
 }
 
 /// A kind's colour (as the studio's badges).
-fn kind_color(s: &Slot) -> Color {
+pub(crate) fn kind_color(s: &Slot) -> Color {
     match s.kind.as_str() {
         "routine" if s.routine.as_deref() == Some("reminder") => Color::Green,
         "routine" => Color::Blue,
@@ -76,7 +76,7 @@ pub const MEETING_KEYS: [(&str, char, &str); 4] = [
     ("P", 'P', "programs"),
 ];
 
-fn glyph_style(state: SlotState) -> Style {
+pub(crate) fn glyph_style(state: SlotState) -> Style {
     match state {
         SlotState::Aired => Style::default().fg(Color::Green),
         SlotState::Ready => Style::default().fg(Color::Green).add_modifier(BOLD),

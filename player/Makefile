@@ -395,3 +395,8 @@ demo-placeholder:
 	@$(CARGO) test --lib -- --test-threads=1 --nocapture ui::placeholder_tests 2>&1 | grep -E '^  |^test |test result' | sed 's/^test ui::placeholder_tests::/== /; s/ \.\.\. /\n/'
 	@echo "=== the real TUI in tmux (silent)"
 	@sh demo/placeholder-tmux.sh
+
+# The day view's preview (fast, no station): draws the fixture day at 170x60 into $(PREVIEW_OUT).
+PREVIEW_OUT ?= /tmp/tui-preview.txt
+tui-preview:
+	@PREVIEW_OUT=$(PREVIEW_OUT) cargo test -q --lib tui_preview -- --ignored >/dev/null && echo "$(PREVIEW_OUT)"

@@ -327,3 +327,63 @@ fn x_on_a_held_row_unskips_it() {
     );
     std::fs::remove_dir_all(r.home).unwrap();
 }
+
+/// The day view's fast preview (not a check): `make tui-preview` draws the
+/// fixture day at 170x60 with a few rows picked into PREVIEW_OUT.
+#[test]
+#[ignore]
+fn tui_preview() {
+    let out = std::env::var("PREVIEW_OUT").unwrap_or_else(|_| "/tmp/tui-preview.txt".into());
+    let mut r = rig("preview", t(14, 12), |_| {});
+    in_the_meeting(&mut r);
+    // A written script for the 14:07 merge news, so its detail has words.
+    let script = serde_json::json!({
+        "v": "1", "id": "git-merge-7aa01c2f", "kind": "news", "priority": 95,
+        "created_at": "2027-01-08T13:05:40Z", "target_seconds": 18.0,
+        "text": "Flash from the engine room! The program presets contract just landed on master: four presets, from a two-hour focus block to the full workday, all in one settings file. Back to the music, folks!",
+        "origin": "local", "model": "qwen3-4b-instruct-2507-q4_k_m", "speaker": "kenta",
+        "title": "Merged: program presets contract",
+        "sources": [{"type": "git", "title": "Merge track/prog-contract into master (3 commits)", "repo": "ryukzak/samurai-radio"},
+                    {"type": "github", "title": "PR #42 program presets contract", "repo": "ryukzak/samurai-radio", "url": "https://github.com/ryukzak/samurai-radio/pull/42"}]
+    });
+    std::fs::write(
+        r.ui.station
+            .dirs
+            .scripts
+            .join("git-merge-7aa01c2f.script.json"),
+        serde_json::to_string_pretty(&script).unwrap(),
+    )
+    .unwrap();
+    r.ui.studio.refresh();
+    r.ui.studio.focus = crate::studio::Focus::Timeline;
+    let mut text = String::new();
+    let mut shot = |r: &mut Rig, what: &str| {
+        text.push_str(&format!("=== {what}\n{}\n", r.screen(170, 60)));
+    };
+    shot(&mut r, "start: the mix on now picked");
+    let (rows, _) = crate::day_view::rows(&r.ui.station, &r.ui.studio, t(14, 12));
+    let keys: Vec<String> = rows.iter().filter_map(|x| x.key.clone()).collect();
+    for want in ["slot:", "block:", "next:", "played:"] {
+        if let Some(k) = keys.iter().find(|k| k.starts_with(want)) {
+            r.ui.studio.row_pick = Some(k.clone());
+            r.ui.studio.slot_pick = k.strip_prefix("slot:").map(str::to_string);
+            r.ui.studio.timeline_follow = true;
+            shot(&mut r, &format!("picked {k}"));
+        }
+    }
+    // A ready news slot with text, if any.
+    if let Some(k) = rows.iter().find_map(|x| {
+        let id = x.slot_id()?;
+        let s = r.ui.station.slots.as_ref()?.slot(id)?;
+        (s.kind == "news" && s.state == crate::slots::SlotState::Ready).then(|| x.key.clone())?
+    }) {
+        r.ui.studio.row_pick = Some(k.clone());
+        r.ui.studio.slot_pick = k.strip_prefix("slot:").map(str::to_string);
+        shot(&mut r, &format!("picked ready news {k}"));
+    }
+    for _ in 0..3 {
+        r.key(KeyCode::Down);
+    }
+    shot(&mut r, "after ↓↓↓");
+    std::fs::write(&out, text).unwrap();
+}

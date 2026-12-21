@@ -219,6 +219,18 @@ impl Ui {
                 self.key(code, none, time_pos)
             }
             Target::SlotRow(id) => self.click_slot_row(id, double),
+            Target::RundownRow(k) => {
+                self.studio.detail_scroll = 0;
+                self.studio.row_pick = Some(k.clone());
+                match k.strip_prefix("slot:") {
+                    Some(id) => self.click_slot_row(id.to_string(), double),
+                    None => {
+                        self.studio.slot_pick = None;
+                        self.studio.focus = crate::studio::Focus::Timeline;
+                        vec![]
+                    }
+                }
+            }
             Target::ScheduleKey(code) => {
                 self.focus(Focus::Timeline);
                 self.key(code, none, time_pos)

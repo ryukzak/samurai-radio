@@ -97,6 +97,8 @@ pub enum Target {
     AddAt(usize),
     /// A RUNDOWN row: the slot (its id).
     SlotRow(String),
+    /// A day-view RUNDOWN row (its `day_view::Row::key`).
+    RundownRow(String),
     /// A RUNDOWN key or button: focuses the RUNDOWN, then presses it.
     ScheduleKey(KeyCode),
     /// The header's [MANUAL|auto]: toggles the air mode.

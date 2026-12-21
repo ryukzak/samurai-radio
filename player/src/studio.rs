@@ -146,6 +146,11 @@ pub struct Studio {
     auto_voice: HashSet<String>,
     /// The RUNDOWN panel's picked slot (its id).
     pub slot_pick: Option<String>,
+    /// The day view's picked row (`day_view::Row::key`): a slot, a mix, a
+    /// meeting. None: the picked slot, else the mix on now.
+    pub row_pick: Option<String>,
+    /// The DETAIL pane's scroll (lines).
+    pub detail_scroll: u16,
     /// `h` in the RUNDOWN: past slots and mixes are hidden.
     pub slot_hide_past: bool,
     /// `m`: the slot being moved, and where it was (esc puts it back).
@@ -195,6 +200,8 @@ impl Studio {
             timeline_follow: false,
             auto_voice: HashSet::new(),
             slot_pick: None,
+            row_pick: None,
+            detail_scroll: 0,
             slot_hide_past: false,
             slot_move: None,
         };
