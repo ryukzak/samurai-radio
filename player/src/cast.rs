@@ -3,9 +3,10 @@
 //! player never assigns speakers (the writer does); it only shows them and
 //! lets the user swap one (`H` on a RUNDOWN row, section 9.3).
 //!
-//! No `[station]` table, or no `speakers`: the default cast, Buster Hale
-//! (voice C, male) and Viola Brandt (voice G, female), both original
-//! on-air names.
+//! No `[station]` table, or no `speakers`: the default cast, Kenta Ikazuchi
+//! (voice C, male) and Kaede Yūgure (voice G, female), both original
+//! samurai-style on-air names. The first default cast's ids (`buster`,
+//! `viola`) still read as theirs: [`LEGACY_IDS`].
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -76,6 +77,11 @@ impl Default for Cast {
     }
 }
 
+/// The ids of the first default cast (Buster Hale, Viola Brandt; renamed
+/// 2026-12-21) and the default ids that replaced them. Read wherever an id
+/// is read (day files, segments, `[station] host`), never written.
+pub const LEGACY_IDS: [(&str, &str); 2] = [("buster", "kenta"), ("viola", "kaede")];
+
 fn speaker(id: &str, name: &str, ru: &str, voice: &str, gender: &str, speed: f64) -> Speaker {
     Speaker {
         id: id.into(),
@@ -94,8 +100,15 @@ impl Cast {
     pub fn builtin() -> Self {
         Self {
             speakers: vec![
-                speaker("buster", "Buster Hale", "Бастер Хейл", "C", "male", 1.08),
-                speaker("viola", "Viola Brandt", "Виола Брандт", "G", "female", 1.0),
+                speaker(
+                    "kenta",
+                    "Kenta Ikazuchi",
+                    "Кента Икадзути",
+                    "C",
+                    "male",
+                    1.08,
+                ),
+                speaker("kaede", "Kaede Yūgure", "Каэдэ Югурэ", "G", "female", 1.0),
             ],
             hosts: "alternate".into(),
             host: None,
@@ -115,7 +128,7 @@ impl Cast {
                 if let Some(h) = st.hosts {
                     c.hosts = h;
                 }
-                c.host = st.host;
+                c.host = st.host.map(|h| c.canon(&h));
                 c
             }
             Err(e) => Self {
@@ -133,8 +146,27 @@ impl Cast {
         }
     }
 
+    /// The speaker of `id`; an old default id (`buster`, `viola`) that this
+    /// cast does not define reads as the new one (a user's own `buster`
+    /// stays theirs).
     pub fn get(&self, id: &str) -> Option<&Speaker> {
-        self.speakers.iter().find(|s| s.id == id)
+        self.speakers.iter().find(|s| s.id == id).or_else(|| {
+            let (_, n) = LEGACY_IDS.iter().find(|(o, _)| *o == id)?;
+            self.speakers.iter().find(|s| s.id == *n)
+        })
+    }
+
+    /// The id to write for an id read from a file: the speaker's own id
+    /// (`buster` -> `kenta`); an id not in the cast stays as it is.
+    pub fn canon(&self, id: &str) -> String {
+        self.get(id)
+            .map_or_else(|| id.to_string(), |s| s.id.clone())
+    }
+
+    /// The speaker's place in cast order (old ids included).
+    pub fn index(&self, id: &str) -> Option<usize> {
+        let id = self.get(id)?.id.as_str();
+        self.speakers.iter().position(|s| s.id == id)
     }
 
     /// The station's host: `host`, else the first speaker.
@@ -144,12 +176,12 @@ impl Cast {
             .or_else(|| self.speakers.first().map(|s| s.id.as_str()))
     }
 
-    /// "Viola"; an id not in the cast (removed from config) shows bare.
+    /// "Kaede"; an id not in the cast (removed from config) shows bare.
     pub fn call<'a>(&'a self, id: &'a str) -> &'a str {
         self.get(id).map_or(id, Speaker::call)
     }
 
-    /// "Viola Brandt"; an unknown id shows bare.
+    /// "Kaede Yūgure"; an unknown id shows bare.
     pub fn name<'a>(&'a self, id: &'a str) -> &'a str {
         self.get(id).map_or(id, |s| s.name.as_str())
     }
@@ -161,22 +193,18 @@ impl Cast {
         if n == 0 {
             return None;
         }
-        let i = self
-            .speakers
-            .iter()
-            .position(|s| s.id == id)
-            .map_or(0, |i| (i + 1) % n);
+        let i = self.index(id).map_or(0, |i| (i + 1) % n);
         Some(self.speakers[i].id.as_str())
     }
 
-    /// The short duet label: "Bus+Vio" (the first three letters of each
+    /// The short duet label: "Ken+Kae" (the first three letters of each
     /// call).
     pub fn duet(&self, lead: &str, cohost: &str) -> String {
         let short = |id: &str| self.call(id).chars().take(3).collect::<String>();
         format!("{}+{}", short(lead), short(cohost))
     }
 
-    /// "Buster & Viola", for the header and the picker.
+    /// "Kenta & Kaede", for the header and the picker.
     pub fn pair(&self) -> String {
         self.speakers
             .iter()
@@ -185,7 +213,7 @@ impl Cast {
             .join(" & ")
     }
 
-    /// The header's hosts: "Buster & Viola" (alternate), "Viola" (one).
+    /// The header's hosts: "Kenta & Kaede" (alternate), "Kaede" (one).
     pub fn on_air_text(&self, hosts: &str, host: Option<&str>) -> String {
         match hosts {
             "alternate" if self.speakers.len() > 1 => self.pair(),
@@ -193,8 +221,8 @@ impl Cast {
         }
     }
 
-    /// Who speaks under a hosts mode: "Buster", "Buster & Viola take
-    /// turns, Buster first", "by daypart".
+    /// Who speaks under a hosts mode: "Kenta", "Kenta & Kaede take
+    /// turns, Kenta first", "by daypart".
     pub fn hosts_text(&self, hosts: &str, host: Option<&str>) -> String {
         let host = host.or(self.lead()).unwrap_or("");
         match hosts {
@@ -215,20 +243,20 @@ mod tests {
     fn default_cast_without_a_station_table() {
         let c = Cast::from_text("[player]\nair_mode = \"auto\"\n");
         assert_eq!(c, Cast::builtin());
-        assert_eq!(c.call("buster"), "Buster");
-        assert_eq!(c.name("viola"), "Viola Brandt");
-        assert_eq!(c.get("viola").unwrap().gender, "female");
-        // Buster's default voice is C (blind round VM1); Viola stays on G.
-        assert_eq!(c.get("buster").unwrap().voice, "C");
-        assert_eq!(c.get("viola").unwrap().voice, "G");
-        assert_eq!(c.lead(), Some("buster"));
-        assert_eq!(c.next_after("buster"), Some("viola"));
-        assert_eq!(c.next_after("viola"), Some("buster"));
+        assert_eq!(c.call("kenta"), "Kenta");
+        assert_eq!(c.name("kaede"), "Kaede Yūgure");
+        assert_eq!(c.get("kaede").unwrap().gender, "female");
+        // Kenta's default voice is C (blind round VM1); Kaede stays on G.
+        assert_eq!(c.get("kenta").unwrap().voice, "C");
+        assert_eq!(c.get("kaede").unwrap().voice, "G");
+        assert_eq!(c.lead(), Some("kenta"));
+        assert_eq!(c.next_after("kenta"), Some("kaede"));
+        assert_eq!(c.next_after("kaede"), Some("kenta"));
         // A removed speaker shows bare and cycles to the first.
         assert_eq!(c.call("ghost"), "ghost");
-        assert_eq!(c.next_after("ghost"), Some("buster"));
-        assert_eq!(c.duet("buster", "viola"), "Bus+Vio");
-        assert_eq!(c.pair(), "Buster & Viola");
+        assert_eq!(c.next_after("ghost"), Some("kenta"));
+        assert_eq!(c.duet("kenta", "kaede"), "Ken+Kae");
+        assert_eq!(c.pair(), "Kenta & Kaede");
     }
 
     #[test]
@@ -241,14 +269,14 @@ mod tests {
         assert_eq!(c.error, None);
         assert_eq!(c.speakers.len(), 2);
         assert_eq!(c.hosts, "alternate");
-        assert_eq!(c.lead(), Some("buster"));
-        assert_eq!(c.get("buster").unwrap().voice, "C");
-        assert_eq!(c.get("viola").unwrap().names["ru"], "Виола Брандт");
+        assert_eq!(c.lead(), Some("kenta"));
+        assert_eq!(c.get("kenta").unwrap().voice, "C");
+        assert_eq!(c.get("kaede").unwrap().names["ru"], "Каэдэ Югурэ");
         assert_eq!(
-            c.hosts_text("alternate", Some("viola")),
-            "Buster & Viola take turns, Viola first"
+            c.hosts_text("alternate", Some("kaede")),
+            "Kenta & Kaede take turns, Kaede first"
         );
-        assert_eq!(c.hosts_text("one", None), "Buster");
+        assert_eq!(c.hosts_text("one", None), "Kenta");
     }
 
     #[test]
@@ -282,6 +310,40 @@ gender = "female"
         assert_eq!(c.lead(), Some("cleo"));
         assert_eq!(c.next_after("amos"), Some("bea"));
         assert_eq!(c.next_after("cleo"), Some("amos"));
+    }
+
+    /// The first default cast's ids (buster, viola) read as kenta and
+    /// kaede; a cast that defines them keeps its own.
+    #[test]
+    fn old_default_ids_read_as_the_new_ones() {
+        let c = Cast::builtin();
+        assert_eq!(c.call("buster"), "Kenta");
+        assert_eq!(c.name("viola"), "Kaede Yūgure");
+        assert_eq!(c.canon("viola"), "kaede");
+        assert_eq!(c.canon("ghost"), "ghost");
+        assert_eq!(c.index("viola"), Some(1));
+        assert_eq!(c.next_after("buster"), Some("kaede"));
+        assert_eq!(c.duet("buster", "viola"), "Ken+Kae");
+        let c = Cast::from_text("[station]\nhosts = \"one\"\nhost = \"viola\"\n");
+        assert_eq!(c.lead(), Some("kaede"));
+        assert_eq!(c.hosts_text("one", None), "Kaede");
+        let own = Cast::from_text(
+            r#"
+[[station.speakers]]
+id = "buster"
+name = "Buster Hale"
+voice = "C"
+gender = "male"
+[[station.speakers]]
+id = "viola"
+name = "Viola Brandt"
+voice = "G"
+gender = "female"
+"#,
+        );
+        assert_eq!(own.name("viola"), "Viola Brandt");
+        assert_eq!(own.canon("buster"), "buster");
+        assert_eq!(own.call("kenta"), "kenta");
     }
 
     #[test]

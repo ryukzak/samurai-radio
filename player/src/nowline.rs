@@ -2,10 +2,10 @@
 //! the jingle's rolling headline under it.
 //!
 //! Music: "▶ #80 Title  ████████░░░░  23:10 / 1:04:07". While a jingle
-//! airs: "JINGLE · NEWS · Viola Brandt · 0:07 / 0:18  ██████░░░░" (the
+//! airs: "JINGLE · NEWS · Kaede Yūgure · 0:07 / 0:18  ██████░░░░" (the
 //! speaker when the segment names one; a duet follows its line times),
 //! and the line under it scrolls the jingle's headline right to left
-//! ([`marquee`]), opening with who reads it ("VIOLA · ..."). A click or
+//! ([`marquee`]), opening with who reads it ("KAEDE · ..."). A click or
 //! drag on the bar seeks the music, or the jingle while one airs.
 
 use std::time::{Duration, Instant};
@@ -82,6 +82,17 @@ pub fn marquee(text: &str, width: usize, elapsed: Duration) -> String {
     out
 }
 
+/// "Kenta Ikazuchi, with Kaede" -> "Kenta, with Kaede": the speaker by
+/// the first word of the name.
+fn short_who(s: &str) -> String {
+    let (name, rest) = s.split_once(", ").map_or((s, None), |(a, b)| (a, Some(b)));
+    let first = name.split_whitespace().next().unwrap_or(name);
+    match rest {
+        Some(r) => format!("{first}, {r}"),
+        None => first.to_string(),
+    }
+}
+
 fn bar(ratio: f64, width: usize) -> (String, String) {
     let filled = ((ratio.clamp(0., 1.) * width as f64).round() as usize).min(width);
     ("█".repeat(filled), "░".repeat(width - filled))
@@ -95,18 +106,30 @@ pub fn draw_position(frame: &mut Frame, station: &Station, area: Rect) {
     let empty = style::dim();
     let mut parts: Vec<(Span<'static>, Option<Target>)> = vec![];
     let (prefix_w, time, ratio) = if let Some(j) = station.jingle_now() {
-        let who = j
-            .speaker
-            .as_ref()
-            .map(|s| format!("{s} · "))
-            .unwrap_or_default();
-        let label = format!(
-            " JINGLE · {} · {who}{} / {} · ←/→ ±5 s · k skip ",
-            j.kind.replace('_', " ").to_uppercase(),
-            clock(j.position),
-            clock(j.duration)
-        );
-        let label = fit(&label, width.saturating_sub(MIN_BAR + 2).max(1));
+        let room = width.saturating_sub(MIN_BAR + 2).max(1);
+        let label_with = |who: String| {
+            format!(
+                " JINGLE · {} · {who}{} / {} · ←/→ ±5 s · k skip ",
+                j.kind.replace('_', " ").to_uppercase(),
+                clock(j.position),
+                clock(j.duration)
+            )
+        };
+        // The time stays whole: a long name gives way first ("Kenta
+        // Ikazuchi, with Kaede" -> "Kenta, with Kaede"), then the key hints.
+        let whos = j.speaker.as_deref().map_or(vec![String::new()], |s| {
+            vec![format!("{s} · "), format!("{} · ", short_who(s))]
+        });
+        let full = label_with(whos[0].clone());
+        let label = whos
+            .iter()
+            .map(|w| label_with(w.clone()))
+            .find(|l| {
+                let keep = l.find(" · ←/→").unwrap_or(l.len());
+                l[..keep].width() < room
+            })
+            .unwrap_or(full);
+        let label = fit(&label, room);
         let label = label.trim_end().to_string() + " ";
         let w = label.width();
         parts.push((Span::styled(label, style::on_air()), None));
@@ -190,6 +213,13 @@ mod tests {
 
     fn at(ms: u64) -> Duration {
         Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn a_long_name_shortens_to_its_first_word() {
+        assert_eq!(short_who("Kenta Ikazuchi, with Kaede"), "Kenta, with Kaede");
+        assert_eq!(short_who("Kaede Yūgure"), "Kaede");
+        assert_eq!(short_who("kenta"), "kenta");
     }
 
     #[test]
