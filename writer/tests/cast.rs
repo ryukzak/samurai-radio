@@ -677,7 +677,7 @@ fn one_speaker_no_duets_no_handoffs() {
     let prog = prog.replace("host = \"viola\"", "host = \"buster\"");
     std::fs::write(
         h.join("config.toml"),
-        format!("{head}[[station.speakers]]\nid = \"buster\"\nname = \"Buster Hale\"\nvoice = \"B\"\ngender = \"male\"\n\n{prog}"),
+        format!("{head}[[station.speakers]]\nid = \"buster\"\nname = \"Buster Hale\"\nvoice = \"C\"\ngender = \"male\"\n\n{prog}"),
     )
     .unwrap();
     morning(&h, 60);
@@ -723,10 +723,14 @@ fn every_spool_script_gets_a_speaker() {
         matches!(sc["speaker"].as_str(), Some("buster" | "viola")),
         "{sc}"
     );
-    assert_eq!(
-        sc["voice"],
-        if sc["speaker"] == "buster" { "B" } else { "G" }
-    );
+    // The voice is the one the home's cast (the contracts fixture) gives that speaker.
+    let st = Station::parse(&std::fs::read_to_string(h.join("config.toml")).unwrap()).unwrap();
+    let who = st
+        .speakers
+        .iter()
+        .find(|s| sc["speaker"] == s.id.as_str())
+        .unwrap();
+    assert_eq!(sc["voice"], who.voice.as_str(), "{sc}");
     // Elsewhere than a spool's scripts/ (a test dir): written as before.
     let other = h.join("elsewhere");
     let out = ok(&mut rw(
