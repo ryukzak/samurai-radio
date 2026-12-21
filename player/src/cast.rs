@@ -94,7 +94,7 @@ impl Cast {
     pub fn builtin() -> Self {
         Self {
             speakers: vec![
-                speaker("buster", "Buster Hale", "Бастер Хейл", "B", "male", 1.08),
+                speaker("buster", "Buster Hale", "Бастер Хейл", "C", "male", 1.08),
                 speaker("viola", "Viola Brandt", "Виола Брандт", "G", "female", 1.0),
             ],
             hosts: "alternate".into(),
@@ -218,6 +218,9 @@ mod tests {
         assert_eq!(c.call("buster"), "Buster");
         assert_eq!(c.name("viola"), "Viola Brandt");
         assert_eq!(c.get("viola").unwrap().gender, "female");
+        // Buster's default voice is C (blind round VM1); Viola stays on G.
+        assert_eq!(c.get("buster").unwrap().voice, "C");
+        assert_eq!(c.get("viola").unwrap().voice, "G");
         assert_eq!(c.lead(), Some("buster"));
         assert_eq!(c.next_after("buster"), Some("viola"));
         assert_eq!(c.next_after("viola"), Some("buster"));
@@ -239,7 +242,7 @@ mod tests {
         assert_eq!(c.speakers.len(), 2);
         assert_eq!(c.hosts, "alternate");
         assert_eq!(c.lead(), Some("buster"));
-        assert_eq!(c.get("buster").unwrap().voice, "B");
+        assert_eq!(c.get("buster").unwrap().voice, "C");
         assert_eq!(c.get("viola").unwrap().names["ru"], "Виола Брандт");
         assert_eq!(
             c.hosts_text("alternate", Some("viola")),
