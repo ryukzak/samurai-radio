@@ -17,7 +17,7 @@ pub fn default_cast() -> Vec<Speaker> {
     vec![
         Speaker {
             id: "buster".into(),
-            voice: "B".into(),
+            voice: "C".into(),
             speed: Some(1.08),
         },
         Speaker {
@@ -144,7 +144,16 @@ mod tests {
         .unwrap();
         let (cast, errors) = parse(&text);
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(cast, default_cast());
+        // Same ids, voices and speeds as the default cast: buster reads in C (the VM1 pick), as
+        // the contracts fixture says since track/buster-c-contract.
+        let strip = |c: &[Speaker]| -> Vec<(String, Option<f64>)> {
+            c.iter().map(|s| (s.id.clone(), s.speed)).collect()
+        };
+        assert_eq!(strip(&cast), strip(&default_cast()));
+        let voices: Vec<&str> = cast.iter().map(|s| s.voice.as_str()).collect();
+        assert_eq!(voices, ["C", "G"]);
+        let voices: Vec<String> = default_cast().into_iter().map(|s| s.voice).collect();
+        assert_eq!(voices, ["C", "G"]);
     }
 
     #[test]

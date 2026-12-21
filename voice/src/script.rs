@@ -690,7 +690,7 @@ mod tests {
         let s = Script::parse(&pending_script("fx-013-handoff-news")).unwrap();
         assert_eq!(
             (s.speaker.as_deref(), s.voice.as_deref(), s.lines.is_none()),
-            (Some("buster"), Some("B"), true)
+            (Some("buster"), Some("C"), true)
         );
         // the old fixtures have no cast fields
         let s = Script::load(&fixtures().join("scripts/fx-007-news.script.json")).unwrap();
@@ -729,7 +729,7 @@ mod tests {
         let s = Script::parse(
             &base
                 .replace(
-                    "\"speaker\": \"buster\",\n  \"voice\": \"B\",",
+                    "\"speaker\": \"buster\",\n  \"voice\": \"C\",",
                     "\"speaker\": \"Mr X\", \"voice\": \"a/b\",",
                 )
                 .replace(r#""lines": ["#, r#""unused": ["#),

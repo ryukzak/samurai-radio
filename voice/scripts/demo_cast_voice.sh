@@ -1,6 +1,6 @@
 #!/bin/sh
 # C3 demo: the cast in the voice. The worker on a throwaway $RADIO_HOME (default cast: Buster Hale,
-# voice B; Viola Brandt, voice G; baked am_1930s sound) renders
+# voice C, the VM1 pick; Viola Brandt, voice G; baked am_1930s sound) renders
 #   - texts/cast/cast-dialogue: a 3-line Buster / Viola / Buster dialogue (one segment),
 #   - texts/cast/cast-buster and cast-viola: one single-voice jingle each,
 #   - contracts fx-014 (pending): the 4-line retro duet,

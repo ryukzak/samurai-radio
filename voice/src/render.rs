@@ -999,8 +999,8 @@ mod tests {
             r(Some("buster"), Some("G"), &all, &mut notes),
             rd("G", 1.08)
         );
-        // else the cast
-        assert_eq!(r(Some("buster"), None, &all, &mut notes), rd("B", 1.08));
+        // else the cast (buster: C, the VM1 pick)
+        assert_eq!(r(Some("buster"), None, &all, &mut notes), rd("C", 1.08));
         assert_eq!(r(Some("viola"), None, &all, &mut notes), rd("G", 1.0));
         // else the setting
         assert_eq!(r(None, None, &all, &mut notes), rd("D", 1.05));
@@ -1094,10 +1094,10 @@ mod tests {
         let out = render_script(&mut stub, &s, &cfg, &dir).unwrap();
         assert!(out.notes.is_empty(), "{:?}", out.notes);
         let voices: Vec<&str> = stub.calls.iter().map(|(v, _)| v.as_str()).collect();
-        assert_eq!(voices, ["B", "G", "B", "G"]);
+        assert_eq!(voices, ["C", "G", "C", "G"]);
         let seg = out.segment;
         assert_eq!(seg.speaker.as_deref(), Some("buster"));
-        assert_eq!(seg.voice.as_deref(), Some("B"));
+        assert_eq!(seg.voice.as_deref(), Some("C"));
         assert_eq!(seg.transcript, s.text);
         let lines = seg.lines.as_ref().unwrap();
         assert_eq!(lines.len(), 4);
@@ -1114,7 +1114,7 @@ mod tests {
                 a >= last_end && b > a && b <= seg.duration_seconds,
                 "{lines:?}"
             );
-            assert_eq!(l.voice.as_deref(), Some(if i % 2 == 0 { "B" } else { "G" }));
+            assert_eq!(l.voice.as_deref(), Some(if i % 2 == 0 { "C" } else { "G" }));
             // each line at its speaker's speed: Buster 1.08, Viola 1.0
             let spoken = l.text.chars().count() as f64 * 0.03
                 / if l.speaker == "buster" { 1.08 } else { 1.0 };
@@ -1190,15 +1190,17 @@ mod tests {
             ..Stub::default()
         };
         let out = render_script(&mut stub, &s, &Config::default(), &dir).unwrap();
-        assert!(stub.calls.iter().all(|(v, _)| v == "B"), "{:?}", stub.calls);
+        // buster's lines pin voice C in the fixture; viola falls back to the default voice, C
+        let voices: Vec<&str> = stub.calls.iter().map(|(v, _)| v.as_str()).collect();
+        assert_eq!(voices, ["C", "C", "C", "C"]);
         assert_eq!(
             out.notes,
-            vec!["no reference station-G for viola; reading in voice B".to_string()]
+            vec!["no reference station-G for viola; reading in voice C".to_string()]
         );
         let l = out.segment.lines.unwrap();
         assert_eq!(
             l[1].voice.as_deref(),
-            Some("B"),
+            Some("C"),
             "the segment says what was used"
         );
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1219,16 +1221,16 @@ mod tests {
         let raw = pending("fx-013-handoff-news");
         let spoken = |s: &Script| s.text.chars().count() as f64 * 0.03;
         let cases = [
-            (raw.clone(), Some("buster"), "B", 1.08),
+            (raw.clone(), Some("buster"), "C", 1.08),
             (
-                raw.replace("\"voice\": \"B\"", "\"voice\": \"G\""),
+                raw.replace("\"voice\": \"C\"", "\"voice\": \"G\""),
                 Some("buster"),
                 "G",
                 1.08,
             ),
             (
                 raw.replace(
-                    "\"speaker\": \"buster\",\n  \"voice\": \"B\"",
+                    "\"speaker\": \"buster\",\n  \"voice\": \"C\"",
                     "\"speaker\": \"viola\"",
                 ),
                 Some("viola"),
@@ -1236,9 +1238,9 @@ mod tests {
                 1.0,
             ),
             (
-                raw.replace(",\n  \"speaker\": \"buster\",\n  \"voice\": \"B\"", ""),
+                raw.replace(",\n  \"speaker\": \"buster\",\n  \"voice\": \"C\"", ""),
                 None,
-                "B",
+                "C",
                 1.05,
             ),
         ];

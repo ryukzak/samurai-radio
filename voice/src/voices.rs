@@ -5,10 +5,10 @@
 use std::path::Path;
 
 /// Shipped voices, used when the reference folder cannot be read (so the descriptor stays valid).
-pub const FALLBACK: &[&str] = &["B", "D", "G"];
+pub const FALLBACK: &[&str] = &["C", "B", "D", "G"];
 
-/// The default station voice.
-pub const DEFAULT: &str = "B";
+/// The default station voice: Buster's (the VM1 pick). B stays a choice.
+pub const DEFAULT: &str = "C";
 
 /// A usable voice name: 1-32 chars of `A-Z a-z 0-9 _ -` (it becomes part of a file name and a
 /// TOML value, so nothing else).
@@ -64,6 +64,8 @@ mod tests {
             "station-D.txt",
             "station-B.wav",
             "station-B.txt",
+            "station-C.wav",
+            "station-C.txt",
             "station-F1.wav",
             "station-F1.txt",
             "station-A.wav",
@@ -78,7 +80,7 @@ mod tests {
         ] {
             std::fs::write(dir.join(f), b"x").unwrap();
         }
-        assert_eq!(scan(&dir), ["B", "A", "D", "F1"]);
+        assert_eq!(scan(&dir), ["C", "A", "B", "D", "F1"]);
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(scan(&dir).is_empty());
     }
@@ -88,7 +90,7 @@ mod tests {
         let found = scan(&Path::new(env!("CARGO_MANIFEST_DIR")).join("ref"));
         assert_eq!(found[0], DEFAULT);
         assert!(
-            found.iter().any(|v| v == "D") && found.iter().any(|v| v == "G"),
+            ["B", "D", "G"].iter().all(|w| found.iter().any(|v| v == w)),
             "{found:?}"
         );
     }

@@ -1,91 +1,96 @@
-# C3: the cast in the voice (speakers and two-voice lines)
+# VM1 pick installed: Buster Hale speaks in voice C
 
-Branch `track/cast-voice` (worktree `~/src/samurai-radio-wt/cast-voice`). `track/cast-contract` is
-merged in. Nothing was pushed or merged into master. The previous voice report (VF) is in git history.
+Branch `track/voice-c` (worktree `~/src/samurai-radio-wt/voice-c`). Nothing was pushed or merged.
+The VM1 blind round report is in git history (commit 6e0adac).
 
 Try it:
 
 ```sh
-cd ~/src/samurai-radio-wt/cast-voice/voice && make demo-cast-voice   # SILENT=1: no sound
+cd ~/src/samurai-radio-wt/voice-c/voice && make demo-vm1-pick   # SILENT=1: no sound
 ```
 
-Or listen to the files it already made:
+The audio is already rendered, so the demo only plays it. Files are in `~/.samurai-radio/cast-demo-c/`:
+`dialogue.wav` (Buster / Viola / Buster) and `buster.wav` (Buster alone). `RENDER=1` renders them again.
 
-```sh
-afplay ~/.samurai-radio/cast-demo/dialogue.wav    # Buster / Viola / Buster, one segment
-afplay ~/.samurai-radio/cast-demo/buster.wav      # Buster Hale alone (voice B)
-afplay ~/.samurai-radio/cast-demo/viola.wav       # Viola Brandt alone (voice G)
-afplay ~/.samurai-radio/cast-demo/retro-duet.wav  # contracts fx-014, a 4-line retro duet
-```
+## 1. What was built
 
-## 1. What was built (docs/cast-design.md section 8)
-
-- **The cast** (`src/cast.rs`): the voice reads the `[station]` table of config.toml for each speaker's
-  id, `voice` and `speed`. With no table, or no `speakers`, it uses the default cast: buster = B at
-  1.08, viola = G at 1.0. A bad entry is skipped and reported. If no speaker is usable, the last cast
-  stays. The cast reloads live with the rest of config.toml.
-- **Script and segment fields** `speaker`, `voice` and `lines`. The voice is lenient. A bad speaker
-  id or reference name is dropped. Lines are also dropped, and the text is read by the lead, when there
-  are not 2 to 4 of them, a line is empty, or fewer than two speakers take part. The lead is always the
-  first line's speaker.
-- **Single voice with a speaker**: the reference is the script's `voice`, else the cast's, else the
-  `[voice] voice` setting. The speed is the speaker's, else `[voice] speed`. A reference with no files
-  falls back to the setting and adds a note. The note goes to the log and the worker's "wrote" line.
-  A script with no speaker renders exactly as before, with no new fields.
-- **Lines**: each line is rendered in its speaker's reference and trimmed. Its tempo is set to its
-  speaker's speed (ffmpeg atempo per line). Then it is matched to -20 LUFS: ebur128 measured through
-  the 300-3400 Hz band the AM chain keeps, with an RMS fallback. The lines are joined with gaps of
-  0.35 s ± 0.1 s, fixed per script id and line, or 0.6 s after "...". Then comes the usual single pass
-  over the whole: stings around it, the baked radio sound once, and loudness normalised once. The
-  final pass adds no tempo because each line already has its own speed.
-- The segment copies `speaker`, `voice` and `lines`. Each line gets its resolved `voice`, plus
-  `start_seconds` and `end_seconds` measured in the final audio, so they include the intro silence and
-  the sting. `transcript` is the lines joined with "\n\n".
-- **A failed line fails the whole segment** with an error like "line 2 (viola): ...", and no scratch
-  files are left behind.
-- `render_script` now works through a `Tts` trait, implemented by the model and by a stub in tests.
-- Make targets: `make fmt` (`cargo fmt --check`), `make clippy` (`-D warnings`) and
-  `make demo-cast-voice`. The demo scripts are in `texts/cast/`.
+- **Voice C.** In the VM1 blind round you picked letter C. The key says C is `M4_seed2`: trait-only
+  description `texts/m4.desc`, seed 2. Its cut reference is `vm-takes-1/M4_seed2_ref.wav` + `.txt`:
+  15.9 s, 24 kHz mono 16-bit, with the ident transcript. radio_C and duet_C were rendered from that
+  reference. It is now `ref/station-C.wav` + `.txt`, a byte-for-byte copy. No real person or character
+  is named or meant.
+- **The default cast** (`src/cast.rs`) now sets buster to voice C. His speed stays 1.08. Viola stays G
+  at 1.0. Voice B stays available as a choice: it was not deleted, it is just not Buster's default.
+- **The station default voice is now C as well.** `voices::DEFAULT` sets it, and `Config::default()`
+  reads it. This is the voice used by the `voice` setting, by jingles without a speaker, and as the
+  fallback when a speaker's reference is missing. Buster is the main host, so the station voice
+  follows him. The choice lists now read `C, B, D, G`: the descriptor, `FALLBACK` and the
+  config.toml comment. The help text names C (Buster), G (Viola), B (former station voice) and
+  D (alternative).
+- **Cast demo scripts.** `texts/cast/cast-buster` and `cast-dialogue` had pinned voice B for buster.
+  They now pin C. `cast-viola` is unchanged.
+- **Docs.** `ref/README.md` says what C is, and `scripts/demo_cast_voice.sh` names the new default
+  cast.
+- **`make demo-vm1-pick`** runs `scripts/demo_vm1_pick.sh`. Before rendering, it checks that
+  station-C is byte-identical to the VM1 reference and that no llm-serve is running. It renders
+  cast-dialogue and cast-buster once, using the default cast (no `[station]` table) and the baked
+  am_1930s sound. It then checks that every buster line used voice C at 1.08, prints the segments
+  and plays them.
 
 ## 2. How it was tested (real output)
 
-- `make test`: 96 unit tests passed, plus 2 real-model integration tests. `make fmt` and `make clippy`
-  are clean.
-- New stub-voice tests run the full ffmpeg pipeline with no model:
-  - the reference lookup order, the missing-ref fallback with its note, and an unknown speaker
-  - a cast read from config.toml
-  - gaps are stable and natural
-  - level matching
-  - fx-014 renders one file: B,G,B,G calls, times in order and inside the audio, each line's length
-    at its speaker's speed, gaps, B vs G level within 1.5 dB, no scratch files left, and validate.py
-    passes
-  - a failed line fails the segment and leaves no files
-  - a missing G falls back to B with a note, and the segment records "B"
-  - single-voice speaker cases (own voice and speed; none means the old behaviour)
-  - script parsing of the cast fields
-- Real render with `make demo-cast-voice` (SILENT=1, default cast, baked):
+- `cargo fmt --check` is clean. `cargo clippy --release --all-targets -- -D warnings` is clean.
+- `cargo test --release`: 96 unit tests pass, and both real-model tests pass in 89.6 s.
+  - The real-model tests are fx-003 and the 3-language line. They run by default whenever the
+    weights are present, so they now render with the default voice C.
+  - Tests changed for the new defaults:
+    - the cast lookup: buster with no script voice resolves to C at 1.08
+    - the default and fallback voice is C
+    - the descriptor choices are `["C","B","D","G"]`
+    - the config.toml comment and its `# voice = "C"` line
+    - the missing-reference fallback: viola reads in C, with a note
+    - a speakerless jingle reads in C
+    - the scan order
+- `reads_the_contract_fixture` now checks the default cast's ids and speeds against the fixture,
+  plus the voices on each side: `["B","G"]` in the fixture, `["C","G"]` in the default. See 3a.
+- One real render, `make demo-vm1-pick SILENT=1`. No llm-serve was running. 0.6B Base, one model
+  load. Output:
 
-```
-cast-buster        speaker=buster  voice=B  10.98 s -15.4 LUFS
-cast-dialogue      speaker=buster  voice=B  28.03 s -16.0 LUFS
-     2.29- 10.89  buster  (B)  Good evening, ladies and gentlemen! Buster Hale here, ...
-    11.15- 20.52  viola   (G)  Not a single one, Buster? I distinctly remember ...
-    20.96- 27.61  buster  (B)  She's being modest, folks! Stay tuned, ...
-cast-viola         speaker=viola   voice=G   9.88 s -15.7 LUFS
-fx-014-retro-duet  speaker=buster  voice=B  20.92 s -16.2 LUFS   (4 lines, 2.29 .. 20.51 s)
-contracts/validate.py: 4 files checked, 0 errors
-```
+  ```
+  == ref/station-C.wav + .txt are byte-identical to the VM1 reference M4_seed2_ref (letter C)
+  cast-dialogue: voicing duet 1/3 lines (buster, voice C, speed 1.08)
+  cast-dialogue: voicing duet 2/3 lines (viola, voice G, speed 1)
+  cast-dialogue: voicing duet 3/3 lines (buster, voice C, speed 1.08)
+  render cast-buster (kind news, ..., voice of speaker buster)
+  == buster -> station-C at 1.08 in the log and in both segments
+  cast-dialogue  speaker=buster voice=C 28.64 s -16.1 LUFS  (lines C / G / C)
+  cast-buster    speaker=buster voice=C 11.07 s -15.8 LUFS
+  ```
 
-  Render times: about 18 s for a single jingle, 57 s for the 3-line dialogue and 46 s for fx-014. The
-  model loads once.
+  The VM1 duet (`vm-takes-1/logs/duet_M4_seed2_duet.log`) went through the same path:
+  `radio-voice render`, the cast line renderer, `buster, voice T, speed 1.08`, and the same
+  reference bytes under the name T. Both segments pass `contracts/validate.py` (2 files, 0 errors).
+  `shellcheck scripts/demo_vm1_pick.sh` is clean.
 
-## 3. Decisions / notes for the user
+## 3. Decisions for the user
 
-- **Viola is still about 2 dB quieter than Buster on air** inside a duet: -15.3 / -17.1 / -15.1 LUFS
-  per line after the chain. The lines are matched before the chain, and the chain's compressor treats
-  the two voices differently. A fix would be a per-line trim after the chain, which needs a second
-  pass. Say if you hear it as a problem.
-- A missing reference is reported in the log and in the worker's "wrote ... note:" line. The status
-  file has no `last_failure` field today, so it is not shown in the TUI yet.
-- Viola's speed is 1.0 and Buster's 1.08, both from the default cast. Single jingles by a speaker
-  use that speed instead of `[voice] speed`.
+a. **On air, Buster still speaks in B until two other tracks change.** The writer resolves each
+   script's `voice` from its own default cast, `writer/src/cast.rs`, where buster is still B, and the
+   voice gives priority to the script's voice. The player's default cast (`player/src/cast.rs`) shows
+   B as well. Proposed follow-ups:
+   - **writer:** set buster's default voice to C.
+   - **player:** set buster's default voice to C.
+   - **contracts:** in `fixtures/config/cast.toml`, set buster to `voice = "C"`, and update the
+     default-cast text in `cast.v1.schema.json` ("buster: ... voice C"). Then
+     `reads_the_contract_fixture` can go back to `assert_eq!(cast, default_cast())`.
+
+   Until then, `[[station.speakers]] id = "buster" voice = "C"` in config.toml switches him now.
+b. **The jingle library still defaults to B.** This covers `radio-voice library` and `jingle`, where
+   `--voice` defaults to B. Library ids end in the voice name (`lib-intro-B`). A C library would sit
+   next to the B one and appear twice in the player's list, and the player's `render-break` names
+   `lib-news-flash-B`. To switch, run `radio-voice library --voice C` (about 1.5 min of model time),
+   remove the `lib-*-B` files, and make the player and writer follow. Say if you want this.
+c. **Reference length.** C's reference is 15.9 s, just over the README's "about 15 s" guideline and
+   under the roughly 20 s cache limit. Every VM1 render and today's render with it ran fine.
+d. **Names.** Buster Hale and Viola Brandt are unchanged. The new host names are still waiting for
+   your pick.

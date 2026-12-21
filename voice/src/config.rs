@@ -34,7 +34,7 @@ impl Default for Config {
     fn default() -> Self {
         // speed 1.05 and 0.22 s sentence pauses are what the jingles the user liked were made with.
         Config {
-            voice: "B".into(),
+            voice: voices::DEFAULT.into(),
             language: "auto".into(),
             speed: 1.05,
             intro_silence: 0.2,
@@ -363,7 +363,7 @@ impl Config {
         let mut settings = vec![json!({
             "key": "voice", "label": "Station voice", "group": "Delivery", "type": "choice",
             "default": d.voice, "choices": voices::available(), "live": false,
-            "help": "Which station reference to clone: B (station voice), G (second station voice, female), D (alternative), or any other station-<NAME> pair in voice/ref/."
+            "help": "Which station reference to clone: C (station voice, Buster), G (second station voice, female, Viola), B (former station voice), D (alternative), or any other station-<NAME> pair in voice/ref/."
         })];
         settings.push(json!({
             "key": "language", "label": "Language", "group": "Delivery", "type": "choice",
@@ -469,7 +469,7 @@ mod tests {
     #[test]
     fn unknown_voice_and_broken_toml_fall_back() {
         let (c, w) = parse("voice = \"Z\"");
-        assert_eq!(c.voice, "B");
+        assert_eq!(c.voice, "C");
         assert_eq!(w.len(), 1);
         let e = Config::from_config_toml("[voice]\nspeed = = 1", &Config::default()).unwrap_err();
         assert!(e.starts_with("line 2:"), "{e}");
@@ -487,13 +487,16 @@ mod tests {
 
     #[test]
     fn dropped_in_reference_becomes_a_voice_choice() {
-        let choices: Vec<String> = ["B", "D", "F1"].iter().map(|s| s.to_string()).collect();
+        let choices: Vec<String> = ["C", "B", "D", "F1"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         let t: toml::Table = toml::from_str("voice = \"F1\"").unwrap();
         let (c, r) = Config::from_table_with(&t, &Config::default(), &choices);
         assert_eq!((c.voice.as_str(), r), ("F1", Report::default()));
         let t: toml::Table = toml::from_str("voice = \"F2\"").unwrap();
         let (c, r) = Config::from_table_with(&t, &Config::default(), &choices);
-        assert_eq!((c.voice.as_str(), r.errors.len()), ("B", 1));
+        assert_eq!((c.voice.as_str(), r.errors.len()), ("C", 1));
     }
 
     #[test]
@@ -533,7 +536,7 @@ mod tests {
             let toml_line = format!("{} = {}", s["key"].as_str().unwrap(), s["default"]);
             assert_eq!(parse(&toml_line).0, Config::default(), "{toml_line}");
         }
-        assert_eq!(d["settings"][0]["choices"], json!(["B", "D", "G"]));
+        assert_eq!(d["settings"][0]["choices"], json!(["C", "B", "D", "G"]));
         assert_eq!(
             d["settings"][1]["choices"],
             json!(["auto", "en", "ru", "es"])

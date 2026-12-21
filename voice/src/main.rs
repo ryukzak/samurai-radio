@@ -105,7 +105,8 @@ enum Cmd {
         /// Output folder (default: $RADIO_HOME/segments/library).
         #[arg(long)]
         out_dir: Option<PathBuf>,
-        /// Station voice (B or D).
+        /// Station voice reference NAME. B: the library as rendered so far (its ids end in -B); the
+        /// station's default voice is now C (Buster, VM1), so `--voice C` renders a C library.
         #[arg(long, default_value = "B")]
         voice: String,
         #[arg(long, default_value_t = library::TEMPO)]

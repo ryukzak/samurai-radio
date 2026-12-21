@@ -692,7 +692,7 @@ mod tests {
         );
         assert_eq!(
             comment_for(&by("voice")),
-            "# Station voice: Which station reference to clone: B (station voice), G (second station voice, female), D (alternative), or any other station-<NAME> pair in voice/ref/ (B / D / G, default \"B\")."
+            "# Station voice: Which station reference to clone: C (station voice, Buster), G (second station voice, female, Viola), B (former station voice), D (alternative), or any other station-<NAME> pair in voice/ref/ (C / B / D / G, default \"C\")."
         );
         assert!(comment_for(&by("stings")).ends_with("(default true)."));
     }
@@ -717,7 +717,7 @@ mod tests {
         assert!(lines.contains(&"speed = 1.2"));
         assert!(lines.contains(&"# stings = true"));
         assert!(lines.contains(&"# loudness_lufs = -16.0"));
-        assert!(lines.contains(&"# voice = \"B\""));
+        assert!(lines.contains(&"# voice = \"C\""));
         assert!(lines.contains(&"oops = 1"));
         // Uncommenting any default line gives the default config back.
         let all = t
