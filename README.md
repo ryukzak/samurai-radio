@@ -114,6 +114,8 @@ make demo-news                     # intro + a news jingle from this repo's git 
 ```sh
 make ci            # every CI check locally: fmt, clippy -D warnings, build, test, cargo-deny,
                    # contracts, shellcheck, actionlint, publishing hygiene, gitleaks
+make ci-writer-nolocal  # the writer as GitHub's Linux runner builds it (no local model, no
+                   # calendar); part of make ci and ci-writer on macOS
 make ci-player     # one crate (also ci-writer, ci-voice, ci-contracts, ci-shell, ci-hygiene ...)
 make validate      # validate contracts/fixtures against the schemas
 ```

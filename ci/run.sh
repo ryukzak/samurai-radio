@@ -4,7 +4,8 @@
 # the binary into .tools/bin/); STRICT=1 turns SKIPs into failures.
 #
 #   ci/run.sh                 everything
-#   ci/run.sh player          one crate: fmt, clippy, build, test, deny
+#   ci/run.sh player          one crate: fmt, clippy, build, test, deny (writer: + writer-nolocal)
+#   ci/run.sh writer-nolocal  the writer as Linux builds it (no local model, no calendar), macOS only
 #   ci/run.sh integration     the station end to end: g3 (make demo-g3), tune-in, e2e (make demo-e2e), silent
 #   ci/run.sh contracts|shell|actions|hygiene|secrets
 #
@@ -63,6 +64,23 @@ crate_test() {
   esac
 }
 
+# shellcheck disable=SC2329 # invoked indirectly, through run()
+writer_nolocal_check() {
+  # Linux (GitHub CI) compiles out both macOS-only features: local-llm (mistral.rs on Metal) and
+  # calendar (EventKit). --no-default-features builds the same code on the Mac, so tests and
+  # clippy that only pass with the local model show up here, not first on GitHub. Own target dir,
+  # so it never invalidates the main writer/target cache.
+  (cd writer && export CARGO_TARGET_DIR="$ROOT/writer/target/nolocal" &&
+    cargo clippy --locked --all-targets --no-default-features -- -D warnings &&
+    cargo test --locked --no-default-features)
+}
+
+writer_nolocal() {
+  # On Linux the default build already is this build (GitHub's writer jobs run on ubuntu).
+  if [ "$(uname)" = Darwin ]; then run "writer-nolocal" writer_nolocal_check
+  else skip "writer-nolocal" "not macOS: the default build already has no local model"; fi
+}
+
 crate() {
   c=$1
   run "fmt:$c" sh -c "cd $c && cargo fmt --check -- --color=never"
@@ -76,6 +94,7 @@ crate() {
   else
     skip "deny:$c" "cargo-deny missing"
   fi
+  if [ "$c" = writer ]; then writer_nolocal; fi
 }
 
 # shellcheck disable=SC2329 # invoked indirectly, through run()
@@ -142,6 +161,7 @@ for t in $TARGETS; do
   case $t in
     all) for c in $CRATES; do crate "$c"; done; integration; contracts; shell; actions; hygiene; secrets ;;
     player|writer|voice) crate "$t" ;;
+    writer-nolocal) writer_nolocal ;;
     integration) integration ;;
     contracts) contracts ;;
     shell) shell ;;
