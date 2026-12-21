@@ -105,7 +105,7 @@ fn default_speakers() -> Vec<Speaker> {
             name: "Buster Hale".into(),
             call: "Buster".into(),
             names: [("ru".to_string(), "Бастер Хейл".to_string())].into(),
-            voice: "B".into(),
+            voice: "C".into(),
             gender: Gender::Male,
             style: Some(
                 "Excited, high-energy newsreel barker; quick patter, big exclamations, loves a drumroll."
@@ -130,7 +130,7 @@ fn default_speakers() -> Vec<Speaker> {
 }
 
 impl Default for Station {
-    /// The default cast: Buster Hale (B, male) and Viola Brandt (G, female).
+    /// The default cast: Buster Hale (C, male) and Viola Brandt (G, female).
     fn default() -> Self {
         Station {
             speakers: default_speakers(),
@@ -203,7 +203,7 @@ fn speaker_of(v: &toml::Value, n: usize) -> Result<Speaker, String> {
     let voice = need("voice")?;
     if !voice_ok(&voice) {
         return Err(format!(
-            "{at}: voice {voice:?}: want a reference NAME like B or G"
+            "{at}: voice {voice:?}: want a reference NAME like C or G"
         ));
     }
     let gender = match need("gender")?.as_str() {
@@ -615,6 +615,8 @@ mod tests {
         let st = Station::parse("[writer]\nuse_claude = false\n").unwrap();
         assert_eq!(st, Station::default());
         assert_eq!(st.speakers[0].name, "Buster Hale");
+        assert_eq!(st.speakers[0].voice, "C");
+        assert_eq!(st.speakers[1].voice, "G");
         assert_eq!(st.speakers[1].gender, Gender::Female);
         let st = Station::parse(
             "[[station.speakers]]\nid = \"ann\"\nname = \"Ann Quill\"\nvoice = \"G\"\ngender = \"female\"\n\

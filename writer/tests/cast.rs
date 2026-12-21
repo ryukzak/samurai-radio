@@ -677,7 +677,7 @@ fn one_speaker_no_duets_no_handoffs() {
     let prog = prog.replace("host = \"viola\"", "host = \"buster\"");
     std::fs::write(
         h.join("config.toml"),
-        format!("{head}[[station.speakers]]\nid = \"buster\"\nname = \"Buster Hale\"\nvoice = \"B\"\ngender = \"male\"\n\n{prog}"),
+        format!("{head}[[station.speakers]]\nid = \"buster\"\nname = \"Buster Hale\"\nvoice = \"C\"\ngender = \"male\"\n\n{prog}"),
     )
     .unwrap();
     morning(&h, 60);
