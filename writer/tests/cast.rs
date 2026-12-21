@@ -723,10 +723,14 @@ fn every_spool_script_gets_a_speaker() {
         matches!(sc["speaker"].as_str(), Some("buster" | "viola")),
         "{sc}"
     );
-    assert_eq!(
-        sc["voice"],
-        if sc["speaker"] == "buster" { "B" } else { "G" }
-    );
+    // The voice is the one the home's cast (the contracts fixture) gives that speaker.
+    let st = Station::parse(&std::fs::read_to_string(h.join("config.toml")).unwrap()).unwrap();
+    let who = st
+        .speakers
+        .iter()
+        .find(|s| sc["speaker"] == s.id.as_str())
+        .unwrap();
+    assert_eq!(sc["voice"], who.voice.as_str(), "{sc}");
     // Elsewhere than a spool's scripts/ (a test dir): written as before.
     let other = h.join("elsewhere");
     let out = ok(&mut rw(
