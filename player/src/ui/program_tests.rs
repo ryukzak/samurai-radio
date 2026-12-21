@@ -399,7 +399,7 @@ fn b_adds_a_hard_breaking_slot_three_minutes_ahead_and_writes_it() {
         .iter()
         .find(|s| s.kind == "breaking" && s.origin == crate::slots::Origin::User)
         .expect("a breaking slot");
-    assert_eq!(s.at, t(14, 53));
+    assert_eq!(s.at, t(14, 52));
     assert_eq!(s.hardness, crate::slots::Hardness::Hard);
     assert_eq!(r.ui.studio.slot_pick.as_deref(), Some(s.id.as_str()));
 }

@@ -1106,6 +1106,49 @@ pub fn draw_detail(
             dim(),
         ))],
     };
+    // A slot's actions, as buttons on the top border.
+    if let Some(What::Slot(id)) = row.map(|r| &r.what)
+        && let Some(s) = station.slots.as_ref().and_then(|d| d.slot(id))
+        && !s.state.closed()
+    {
+        use ratatui::crossterm::event::KeyCode;
+        let air = if s.state == SlotState::Ready {
+            " ⏎ air now "
+        } else {
+            " ⏎ air when ready "
+        };
+        let buttons: [(&str, KeyCode, Color); 4] = [
+            (air, KeyCode::Enter, Color::Red),
+            (" R rewrite ", KeyCode::Char('R'), Color::Gray),
+            (" e edit ", KeyCode::Char('e'), Color::Gray),
+            (" X skip ", KeyCode::Char('X'), Color::Gray),
+        ];
+        let mut x = area.x + area.width.saturating_sub(2);
+        for (label, code, color) in buttons.iter().rev() {
+            let w = label.width() as u16;
+            x = x.saturating_sub(w + 1);
+            if x <= area.x + 10 {
+                break;
+            }
+            let rect = Rect {
+                x,
+                y: area.y,
+                width: w,
+                height: 1,
+            };
+            frame.render_widget(
+                Paragraph::new(Span::styled(
+                    *label,
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(*color)
+                        .add_modifier(BOLD),
+                )),
+                rect,
+            );
+            mouse::add(rect, Target::ScheduleKey(*code));
+        }
+    }
     // The wheel scrolls it; never past its end. "▼ more" when it goes on.
     let max = lines.len().saturating_sub(inner.height as usize) as u16;
     let top = studio.detail_scroll.min(max);

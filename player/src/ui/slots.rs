@@ -553,7 +553,7 @@ impl Ui {
         );
         if let Some(id) = made {
             self.station.say(format!(
-                "{id}: breaking news at {}: collecting, writing and voicing it now",
+                "{id}: breaking news at {}: collecting, writing and voicing it now (Enter: air it as soon as it is ready)",
                 hm_local(at)
             ));
             self.studio.row_pick = Some(format!("slot:{id}"));
@@ -615,7 +615,7 @@ impl Ui {
 
 /// "10:00", local.
 /// B: how far ahead the breaking slot goes (collect, write, voice).
-const BREAKING_LEAD_MINUTES: i64 = 3;
+const BREAKING_LEAD_MINUTES: i64 = 2;
 
 fn hm_local(t: DateTime<chrono::Utc>) -> String {
     crate::timefmt::hm(t.with_timezone(&chrono::Local))

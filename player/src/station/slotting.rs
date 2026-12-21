@@ -49,6 +49,9 @@ struct Note {
     text: String,
 }
 
+/// Enter ("air now") puts a slot this many seconds after now.
+pub const AIR_NOW_SECONDS: i64 = 5;
+
 impl Station {
     /// The station on the program clock: `desk` is today's day file. The
     /// old `player-schedule.json` (if `old` exists) moves into `migrated`
@@ -593,25 +596,28 @@ impl Station {
     /// Enter on a slot: a ready one airs now (no news rules, any mode);
     /// one still being written or voiced airs as soon as it is ready.
     /// Returns what the LOG says.
+    /// Enter on a slot: it moves to now + this many seconds.
     pub fn air_slot_now(&mut self, id: &str, utc: DateTime<Utc>) -> Option<String> {
         let desk = self.slots.as_mut()?;
         let s = desk.slot(id)?.clone();
+        // "Now" is a few seconds ahead: the row moves to the current time.
+        let soon = utc + chrono::TimeDelta::seconds(AIR_NOW_SECONDS);
         if s.state == SlotState::Aired {
             return Some(format!("{} already aired", s.badge()));
         }
         if let Some(n) = desk.entry_of(id) {
             // Armed already: it airs now instead.
             self.schedule
-                .set_when(n, When::At { at: utc }, "slot: air now");
+                .set_when(n, When::At { at: soon }, "slot: air now");
             desk.air_soon.insert(id.to_string());
             return Some(format!("{} airs now", s.badge()));
         }
         desk.air_soon.insert(id.to_string());
         if matches!(s.state, SlotState::Skipped | SlotState::Missed) {
-            desk.set_at(id, Some(utc), 0, utc);
+            desk.set_at(id, Some(soon), 0, utc);
             desk.reopen(id, utc);
-        } else if s.at > utc {
-            desk.set_at(id, Some(utc), 0, utc);
+        } else if s.at > soon {
+            desk.set_at(id, Some(soon), 0, utc);
         }
         self.next_asap = Instant::now();
         Some(if s.state == SlotState::Ready {

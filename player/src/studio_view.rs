@@ -233,8 +233,10 @@ fn draw_day(
     let now_area = Rect {
         x: header.x + 2,
         y: header.y + 2,
-        // A shorter bar: at most 96 columns for the track line.
-        width: mixer_x.saturating_sub(header.x + 2 + 3).min(96),
+        // As wide as the RUNDOWN column under it.
+        width: LEFT_COLUMNS
+            .saturating_sub(3)
+            .min(mixer_x.saturating_sub(header.x + 2 + 3)),
         height: header.height.saturating_sub(3),
     };
     draw_mixer(frame, station, mixer_x, header.y + 2);
