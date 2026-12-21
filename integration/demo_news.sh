@@ -1,6 +1,6 @@
 #!/bin/sh
 # Integration demo (after the writer merge): local git history -> writer scripts -> station voice -> radio news.
-# Env: VOICE=B|D, SILENT=1, OFFLINE=1 (writer templates, no claude), REPO=path (default: this repo), WRITER_BIN=path
+# Env: VOICE=C|B|D (default C), SILENT=1, OFFLINE=1 (writer templates, no claude), REPO=path (default: this repo), WRITER_BIN=path
 set -eu
 # shellcheck source=integration/lib_audio.sh
 . "$(cd "$(dirname "$0")" && pwd)/lib_audio.sh"

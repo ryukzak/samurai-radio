@@ -45,7 +45,7 @@ export RADIO_WRITER_BIN RADIO_VOICE_BIN
 VOICE_BIN=$RADIO_VOICE_BIN
 [ -d "$LIBEXEC" ] && PATH="$LIBEXEC:$PATH" && export PATH
 
-V=${VOICE:-B}
+V=${VOICE:-C}
 TEMPO=${TEMPO:-1.05}
 
 # The voice model, found by radio-voice's own lookup (RADIO_VOICE_MODELS first).

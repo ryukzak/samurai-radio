@@ -282,7 +282,7 @@ impl Studio {
     }
 
     pub fn find(&self, key: &str) -> Option<&Jingle> {
-        self.list.iter().find(|j| j.key == key)
+        crate::jingles::find_in(&self.list, key)
     }
 
     /// How often a jingle aired, and when last (from aired/).
