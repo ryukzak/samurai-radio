@@ -2,13 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://samurai-radio.local/contracts/cast.v1.schema.json",
   "title": "Cast v1: the station's on-air speakers (config.toml [station] table)",
-  "description": "The [station] table of config.toml, shown as JSON (TOML maps 1:1). Absent table or absent `speakers` = the default cast (buster: Buster Hale, voice C, male; viola: Viola Brandt, voice G, female). Read by the writer (persona, gender, assignment), the voice (speaker id -> voice reference) and the player (names on screen). Only a human (or the TUI settings form) writes it. See docs/cast-design.md.",
+  "description": "The [station] table of config.toml, shown as JSON (TOML maps 1:1). Absent table or absent `speakers` = the default cast (kenta: Kenta Ikazuchi, voice C, male; kaede: Kaede Yūgure, voice G, female). The first default cast's ids buster and viola are read as kenta and kaede when the cast does not define them (written: never). Read by the writer (persona, gender, assignment), the voice (speaker id -> voice reference) and the player (names on screen). Only a human (or the TUI settings form) writes it. See docs/cast-design.md.",
   "$ref": "#/$defs/station_config",
   "$defs": {
     "speaker_id": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_-]{0,31}$",
-      "description": "Stable speaker id used in slots, scripts and segments (lower case, e.g. buster). Never shown on air."
+      "description": "Stable speaker id used in slots, scripts and segments (lower case, e.g. kenta). Never shown on air. Readers map the old default ids buster -> kenta and viola -> kaede when the cast has no speaker of that id."
     },
     "voice_ref": {
       "type": "string",
@@ -38,7 +38,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 20,
-          "description": "How the other host addresses them on air (\"over to Viola\"). Default: the first word of `name`."
+          "description": "How the other host addresses them on air (\"over to Kaede\"). Default: the first word of `name`."
         },
         "names": {
           "type": "object",
@@ -50,7 +50,7 @@
           "propertyNames": {
             "pattern": "^[a-z]{2}$"
           },
-          "description": "The name as written in another language's phrases, by language code, e.g. {ru = \"Виола Брандт\"}. Absent language: `name`."
+          "description": "The name as written in another language's phrases, by language code, e.g. {ru = \"Каэдэ Югурэ\"}. Absent language: `name`."
         },
         "voice": {
           "$ref": "#/$defs/voice_ref"
