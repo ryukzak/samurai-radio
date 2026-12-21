@@ -82,10 +82,10 @@ impl Duet {
              banter around the facts, the facts stay verbatim; they address each other by first \
              name (\"{lcall}\", \"{ccall}\"). Reply with {{\"lines\": [{{\"speaker\": \"{lid}\", \
              \"text\": \"...\"}}, {{\"speaker\": \"{cid}\", \"text\": \"...\"}}], \"title\": \"...\"}}.",
-            lead = self.lead.name,
+            lead = self.lead.spoken(),
             lid = self.lead.id,
             lg = self.lead.gender.as_str(),
-            co = self.cohost.name,
+            co = self.cohost.spoken(),
             cid = self.cohost.id,
             cg = self.cohost.gender.as_str(),
             lcall = self.lead.call,
@@ -130,11 +130,12 @@ impl Duet {
         let answer = match self.occasion.as_str() {
             "sign_on" => format!(
                 "And I'm {}, right here beside {}.{lang_line}",
-                co.name, lead.call
+                co.spoken(),
+                lead.call
             ),
             "sign_off" => format!(
                 "And from me, {}: thank you for listening, folks.{}",
-                co.name,
+                co.spoken(),
                 self.langs
                     .first()
                     .map(|l| format!(" {}", cast::colleague_ready(*l, lead)))
@@ -269,7 +270,7 @@ fn clean_line(raw: &str) -> Option<String> {
         .trim();
     match crate::speak::sanitize(t, 60.0) {
         Some(s) => Some(s.replace("\n\n", " ")),
-        // Shorter than the bulletin minimum ("Not one, Buster?"): kept when it has letters.
+        // Shorter than the bulletin minimum ("Not one, Kenta?"): kept when it has letters.
         None if !t.is_empty()
             && t.chars().any(|c| c.is_alphabetic())
             && t.split_whitespace().count() <= 60
@@ -317,24 +318,24 @@ mod tests {
         assert_eq!(l.len(), 2);
         assert_eq!(
             (l[0].speaker.as_str(), l[1].speaker.as_str()),
-            ("buster", "viola")
+            ("kenta", "kaede")
         );
         assert_eq!(l[0].text, "Twelve merges today. One release.");
         assert_eq!(
             l[1].text,
-            "Right you are, Buster! The build is green. Have a good night."
+            "Right you are, Kenta! The build is green. Have a good night."
         );
         let l = d.template("Word from the workshop ... At sansara, a merge. ... At codegen, a fix. ... Back to the music!");
         assert_eq!(l[0].text, "Word from the workshop ... At sansara, a merge.");
         assert_eq!(
             l[1].text,
-            "Right you are, Buster! At codegen, a fix. ... Back to the music!"
+            "Right you are, Kenta! At codegen, a fix. ... Back to the music!"
         );
         let d = duet("sign_on", vec![Lang::Ru]);
         let l = d.template("Good morning, this is Samurai Radio.");
         assert_eq!(
             l[1].text,
-            "And I'm Viola Brandt, right here beside Buster. Я рада быть с вами!"
+            "And I'm Kaede Yugure, right here beside Kenta. Я рада быть с вами!"
         );
         // A male co-host: the masculine form.
         let st = Station::default();
@@ -350,41 +351,41 @@ mod tests {
             "{}",
             l[1].text
         );
-        assert_eq!(l[0].speaker, "viola");
+        assert_eq!(l[0].speaker, "kaede");
     }
 
     #[test]
     fn check_accepts_good_and_refuses_bad_shapes() {
         let d = duet("retro", vec![]);
-        let good = r#"{"lines":[{"speaker":"buster","text":"Well, Viola, that's the week: twelve merges!"},
-            {"speaker":"viola","text":"Not one red build, Buster?"},
-            {"speaker":"buster","text":"Not one, folks!"}], "title":"A fine week"}"#;
+        let good = r#"{"lines":[{"speaker":"kenta","text":"Well, Kaede, that's the week: twelve merges!"},
+            {"speaker":"kaede","text":"Not one red build, Kenta?"},
+            {"speaker":"kenta","text":"Not one, folks!"}], "title":"A fine week"}"#;
         let (l, t) = check(good, &d, 35.0, &[]).unwrap();
         assert_eq!(l.len(), 3);
         assert_eq!(t.as_deref(), Some("A fine week"));
         assert!(joined(&l).contains("\n\nNot one red build"));
-        let one = r#"{"lines":[{"speaker":"buster","text":"Only me here today, folks."}]}"#;
+        let one = r#"{"lines":[{"speaker":"kenta","text":"Only me here today, folks."}]}"#;
         assert!(check(one, &d, 35.0, &[]).unwrap_err().contains("1 lines"));
         let five = format!(
             "{{\"lines\":[{}]}}",
             (0..5)
                 .map(|i| format!(
                     "{{\"speaker\":\"{}\",\"text\":\"Line number {i} here.\"}}",
-                    if i % 2 == 0 { "buster" } else { "viola" }
+                    if i % 2 == 0 { "kenta" } else { "kaede" }
                 ))
                 .collect::<Vec<_>>()
                 .join(",")
         );
         assert!(check(&five, &d, 35.0, &[]).is_err());
-        let wrong_lead = r#"{"lines":[{"speaker":"viola","text":"Me first, Buster."},{"speaker":"buster","text":"Fine by me, Viola."}]}"#;
+        let wrong_lead = r#"{"lines":[{"speaker":"kaede","text":"Me first, Kenta."},{"speaker":"kenta","text":"Fine by me, Kaede."}]}"#;
         assert!(
             check(wrong_lead, &d, 35.0, &[])
                 .unwrap_err()
-                .contains("buster")
+                .contains("kenta")
         );
-        let same = r#"{"lines":[{"speaker":"buster","text":"Me first."},{"speaker":"buster","text":"Me again."}]}"#;
+        let same = r#"{"lines":[{"speaker":"kenta","text":"Me first."},{"speaker":"kenta","text":"Me again."}]}"#;
         assert!(check(same, &d, 35.0, &[]).is_err());
-        let stranger = r#"{"lines":[{"speaker":"buster","text":"Hello there."},{"speaker":"zed","text":"Hi there."}]}"#;
+        let stranger = r#"{"lines":[{"speaker":"kenta","text":"Hello there."},{"speaker":"zed","text":"Hi there."}]}"#;
         assert!(check(stranger, &d, 35.0, &[]).is_err());
         assert!(check("not json", &d, 35.0, &[]).is_err());
         assert!(

@@ -39,7 +39,7 @@ test: build
 	python3 ../contracts/validate.py target/test-news
 
 # C2: the cast on the writer side (docs/cast-design.md): [writer] cast_emit = true, the default
-# cast (Buster Hale, Viola Brandt) and the fixture's "Cast workday" (by_daypart): the speakers of
+# cast (Kenta Ikazuchi, Kaede Yūgure) and the fixture's "Cast workday" (by_daypart): the speakers of
 # the whole day, a morning planned every 5 minutes with a stand-in player (alternation, hand-offs
 # and takes, a duet sign-on, a meeting), the rundown with speakers, the words line by line, the
 # persona + rundown blocks claude gets, an H swap with --keep-text, validate. Fake clock,

@@ -70,7 +70,11 @@ pub fn resolve_program(d: &mut DayFile, r: &Running) {
 
 /// (hosts mode, host id, the run key: a new key resets the turns).
 fn mode_at(d: &DayFile, st: &Station, s: &Slot) -> (String, String, String) {
-    let known = |h: &Option<String>| h.clone().filter(|h| st.speaker(h).is_some());
+    let known = |h: &Option<String>| {
+        h.as_deref()
+            .and_then(|h| st.speaker(h))
+            .map(|s| s.id.clone())
+    };
     let at = s.at_utc();
     if let (Some(p), Some(at), Some(_)) = (&d.program, at, &s.program)
         && p.started().is_some_and(|x| x <= at)
@@ -100,10 +104,38 @@ fn mode_at(d: &DayFile, st: &Station, s: &Slot) -> (String, String, String) {
     (st.hosts.clone(), st.host().id.clone(), "station".into())
 }
 
+/// Old default ids in a day file (`buster`, `viola`: [`crate::cast::LEGACY_IDS`]) become the
+/// cast's ids (`kenta`, `kaede`): slot `speaker` / `cohost`, the program's and its dayparts'
+/// `host`. Ids the cast does not know stay as they are. Returns whether anything changed.
+pub fn canon_ids(d: &mut DayFile, st: &Station) -> bool {
+    let mut changed = false;
+    let mut fix = |x: &mut Option<String>| {
+        if let Some(id) = x.as_mut() {
+            let c = st.canon(id);
+            if c != *id {
+                *id = c;
+                changed = true;
+            }
+        }
+    };
+    for s in d.slots.iter_mut() {
+        fix(&mut s.speaker);
+        fix(&mut s.cohost);
+    }
+    if let Some(p) = d.program.as_mut() {
+        fix(&mut p.host);
+        for dp in p.dayparts.iter_mut() {
+            fix(&mut dp.host);
+        }
+    }
+    changed
+}
+
 /// The assignment pass (design 4.2). `roundup(s)`: the slot is a news slot of a roundup
 /// part. Returns whether anything changed.
 pub fn assign(d: &mut DayFile, st: &Station, roundup: &dyn Fn(&Slot) -> bool) -> bool {
     d.sort();
+    let renamed = canon_ids(d, st);
     let before = d.slots.clone();
     let mut prev: Option<String> = None;
     let mut key: Option<String> = None;
@@ -134,7 +166,7 @@ pub fn assign(d: &mut DayFile, st: &Station, roundup: &dyn Fn(&Slot) -> bool) ->
         s.cohost = co;
         prev = Some(sp);
     }
-    d.slots != before
+    renamed || d.slots != before
 }
 
 /// Who reads a jingle that airs at `at` without a slot of its own yet (breaking news, a
@@ -359,7 +391,7 @@ fn who(st: &Station, id: Option<&str>) -> String {
     match id {
         Some(i) => st
             .speaker(i)
-            .map(|s| s.name.clone())
+            .map(|s| s.spoken())
             .unwrap_or_else(|| i.to_string()),
         None => "-".into(),
     }
@@ -425,7 +457,7 @@ pub fn context<Tz: TimeZone>(d: &DayFile, st: &Station, s: &Slot, t: &Turn, tz: 
     let mut rows: Vec<(DateTime<Utc>, String)> = vec![];
     let row = |x: &Slot, mark: &str, state: &str, tail: &str| -> String {
         format!(
-            "{mark} {}  {:<18}{:<14}{:<9}{tail}",
+            "{mark} {}  {:<18}{:<16}{:<9}{tail}",
             hm(tz, x.at_utc().unwrap_or_default()),
             super::view::what(x),
             who(st, x.speaker.as_deref()),
@@ -452,7 +484,7 @@ pub fn context<Tz: TimeZone>(d: &DayFile, st: &Station, s: &Slot, t: &Turn, tz: 
     };
     let mut me_row = row(s, ">", "(you)", &me);
     if let Some(c) = &t.cohost {
-        me_row.push_str(&format!(" · with {}", c.name));
+        me_row.push_str(&format!(" · with {}", c.spoken()));
     }
     rows.push((at, me_row));
     let next = next_talk(d, s);
@@ -497,7 +529,7 @@ pub fn context<Tz: TimeZone>(d: &DayFile, st: &Station, s: &Slot, t: &Turn, tz: 
         Some(a) => o.push_str(&format!(
             "HAND-OFF IN: {} passed the microphone to you. You may open by thanking {} in a few \
              words (\"Thank you, {}!\").\n",
-            a.name,
+            a.spoken(),
             a.gender.pick("him", "her"),
             a.call
         )),
@@ -513,7 +545,8 @@ pub fn context<Tz: TimeZone>(d: &DayFile, st: &Station, s: &Slot, t: &Turn, tz: 
             o.push_str(&format!(
                 "HAND-OFF OUT: allowed: the next talk is {} in {mins} min. End with one short \
                  sentence passing the microphone to \"{}\".\n",
-                sp.name, sp.call
+                sp.spoken(),
+                sp.call
             ));
         }
         None => {
@@ -526,7 +559,7 @@ pub fn context<Tz: TimeZone>(d: &DayFile, st: &Station, s: &Slot, t: &Turn, tz: 
     if t.names_self {
         o.push_str(&format!(
             "NAMING: say your name once (\"This is {}\").\n",
-            me.name
+            me.spoken()
         ));
     } else {
         o.push_str("NAMING: you spoke within the hour; no need to say your name.\n");
@@ -577,12 +610,12 @@ mod tests {
         });
         // A second pass changes nothing.
         assert!(!assign(&mut d, &st, &|_| false));
-        assert_eq!(sp(&d, "20270111-1015-news"), (o("buster"), None));
-        assert_eq!(sp(&d, "20270111-1330-news"), (o("viola"), None));
-        assert_eq!(sp(&d, "20270111-1730-retro"), (o("buster"), o("viola")));
+        assert_eq!(sp(&d, "20270111-1015-news"), (o("kenta"), None));
+        assert_eq!(sp(&d, "20270111-1330-news"), (o("kaede"), None));
+        assert_eq!(sp(&d, "20270111-1730-retro"), (o("kenta"), o("kaede")));
         assert_eq!(
             sp(&d, "20270111-1800-routine-sign_off"),
-            (o("buster"), o("viola"))
+            (o("kenta"), o("kaede"))
         );
     }
 
@@ -614,29 +647,26 @@ mod tests {
         let st = Station::default();
         let mut d = morning(5);
         assign(&mut d, &st, &|_| false);
-        assert_eq!(
-            speakers(&d),
-            ["buster", "viola", "buster", "viola", "buster"]
-        );
+        assert_eq!(speakers(&d), ["kenta", "kaede", "kenta", "kaede", "kenta"]);
         // A skipped slot does not count: the turns stay even.
         let mut d = morning(5);
         d.slots[1].state = day::SKIPPED.into();
         assign(&mut d, &st, &|_| false);
-        assert_eq!(speakers(&d), ["buster", "-", "viola", "buster", "viola"]);
+        assert_eq!(speakers(&d), ["kenta", "-", "kaede", "kenta", "kaede"]);
         // one: the program host reads everything.
         let mut d = morning(3);
         d.program.as_mut().unwrap().hosts = o("one");
-        d.program.as_mut().unwrap().host = o("viola");
+        d.program.as_mut().unwrap().host = o("kaede");
         assign(&mut d, &st, &|_| false);
-        assert_eq!(speakers(&d), ["viola", "viola", "viola"]);
+        assert_eq!(speakers(&d), ["kaede", "kaede", "kaede"]);
         // Final and pinned slots never change; the turns go on from them.
         let mut d = morning(4);
-        d.slots[1].speaker = o("buster");
+        d.slots[1].speaker = o("kenta");
         d.slots[1].speaker_pinned = Some(true);
         d.slots[2].state = day::AIRED.into();
-        d.slots[2].speaker = o("buster");
+        d.slots[2].speaker = o("kenta");
         assign(&mut d, &st, &|_| false);
-        assert_eq!(speakers(&d), ["buster", "buster", "buster", "viola"]);
+        assert_eq!(speakers(&d), ["kenta", "kenta", "kenta", "kaede"]);
     }
 
     #[test]
@@ -649,7 +679,7 @@ mod tests {
             s.speaker = None;
             s.cohost = None;
         }
-        // Two news in the Wrap-up, alternate from Buster, after an Afternoon of Viola.
+        // Two news in the Wrap-up, alternate from Kenta, after an Afternoon of Kaede.
         for (id, at, dp) in [
             ("a", "2027-01-11T15:45:00Z", "Afternoon"),
             ("b", "2027-01-11T16:00:00Z", "Wrap-up"),
@@ -661,11 +691,11 @@ mod tests {
             d.slots.push(s);
         }
         assign(&mut d, &st, &|_| false);
-        assert_eq!(sp(&d, "a").0, o("viola"));
-        assert_eq!(sp(&d, "b").0, o("buster"));
-        assert_eq!(sp(&d, "c").0, o("viola"));
-        // The retro restarts nothing (same daypart): Buster after Viola, Viola co-host.
-        assert_eq!(sp(&d, "20270111-1730-retro"), (o("buster"), o("viola")));
+        assert_eq!(sp(&d, "a").0, o("kaede"));
+        assert_eq!(sp(&d, "b").0, o("kenta"));
+        assert_eq!(sp(&d, "c").0, o("kaede"));
+        // The retro restarts nothing (same daypart): Kenta after Kaede, Kaede co-host.
+        assert_eq!(sp(&d, "20270111-1730-retro"), (o("kenta"), o("kaede")));
     }
 
     #[test]
@@ -678,8 +708,8 @@ mod tests {
         d.slots[0].kind = "routine".into();
         d.slots[0].routine = o("sign_on");
         assign(&mut d, &st, &|_| false);
-        assert_eq!(speakers(&d), ["buster", "viola", "buster"]);
-        assert_eq!(d.slots[0].cohost, o("viola"));
+        assert_eq!(speakers(&d), ["kenta", "kaede", "kenta"]);
+        assert_eq!(d.slots[0].cohost, o("kaede"));
         st.duets.clear();
         assign(&mut d, &st, &|_| false);
         assert_eq!(d.slots[0].cohost, None);
@@ -689,7 +719,7 @@ mod tests {
         d.slots[0].speaker = o("gone");
         d.slots[1].speaker = o("gone");
         assign(&mut d, &st, &|_| false);
-        assert_eq!(speakers(&d), ["gone", "buster", "viola"]);
+        assert_eq!(speakers(&d), ["gone", "kenta", "kaede"]);
     }
 
     /// Each rule of 6.1 broken alone.
@@ -710,7 +740,7 @@ mod tests {
         assert_eq!(handoff(&d, &off, &a, &hour), Err(NoHandoff::Off));
         // 2. same speaker
         let mut d2 = base();
-        d2.slots[1].speaker = o("buster");
+        d2.slots[1].speaker = o("kenta");
         assert_eq!(handoff(&d2, &st, &a, &hour), Err(NoHandoff::SameSpeaker));
         // 3. gap 21 min
         let mut d3 = base();
@@ -760,7 +790,7 @@ mod tests {
             Err(NoHandoff::Source)
         );
         let mut d6 = base();
-        d6.slots[0].cohost = o("viola");
+        d6.slots[0].cohost = o("kaede");
         assert_eq!(
             handoff(&d6, &st, &d6.slots[0].clone(), &hour),
             Err(NoHandoff::Source)
@@ -783,6 +813,48 @@ mod tests {
         assert_eq!(handoff(&d8, &wide, &a8, &hour), Ok("s02".into()));
     }
 
+    /// A day file written before the rename (buster / viola everywhere): one pass turns every
+    /// id into kenta / kaede, final and pinned slots included, and the result is the same as
+    /// the fixture with the new ids.
+    #[test]
+    fn legacy_ids_in_a_day_file_become_the_new_ids() {
+        let st = Station::default();
+        let new = fixture();
+        let text = serde_json::to_string(&new)
+            .unwrap()
+            .replace("\"kenta\"", "\"buster\"")
+            .replace("\"kaede\"", "\"viola\"");
+        let mut old: DayFile = serde_json::from_str(&text).unwrap();
+        assert_eq!(sp(&old, "20270111-1730-retro"), (o("buster"), o("viola")));
+        assert!(assign(&mut old, &st, &|_| false));
+        let json = serde_json::to_string(&old).unwrap();
+        assert!(
+            !json.contains("buster") && !json.contains("viola"),
+            "{json}"
+        );
+        let mut want = new.clone();
+        assign(&mut want, &st, &|_| false);
+        assert_eq!(old.slots, want.slots);
+        assert_eq!(
+            old.program.as_ref().unwrap().host,
+            want.program.as_ref().unwrap().host
+        );
+        // Nothing left to rename: a second pass changes nothing.
+        assert!(!assign(&mut old, &st, &|_| false));
+        // A cast that defines buster itself keeps the id.
+        let own = Station::parse(
+            "[[station.speakers]]\nid = \"buster\"\nname = \"Buster Hale\"\nvoice = \"C\"\ngender = \"male\"\n\
+             [[station.speakers]]\nid = \"viola\"\nname = \"Viola Brandt\"\nvoice = \"G\"\ngender = \"female\"\n",
+        )
+        .unwrap();
+        let mut theirs: DayFile = serde_json::from_str(&text).unwrap();
+        assert!(!canon_ids(&mut theirs, &own));
+        assert_eq!(
+            sp(&theirs, "20270111-1730-retro"),
+            (o("buster"), o("viola"))
+        );
+    }
+
     #[test]
     fn take_only_with_a_written_handoff() {
         let st = Station::default();
@@ -793,12 +865,12 @@ mod tests {
         d.slots[0].handoff_to = o("s01");
         assert_eq!(take_from(&d, &st, &b), None, "A not written yet");
         d.slots[0].state = day::VOICING.into();
-        assert_eq!(take_from(&d, &st, &b), o("buster"));
+        assert_eq!(take_from(&d, &st, &b), o("kenta"));
         d.slots[0].state = day::SKIPPED.into();
         assert_eq!(take_from(&d, &st, &b), None, "A skipped: nobody heard it");
     }
 
-    /// The fixture's 10:00 time check: Buster passed to Viola at 09:45.
+    /// The fixture's 10:00 time check: Kenta passed to Kaede at 09:45.
     #[test]
     fn context_block_for_the_fixture_10_00() {
         let st = Station::default();
@@ -808,17 +880,17 @@ mod tests {
         // As the writer sees it while writing: the 10:00 is being written.
         d2.slot_mut(&s.id).unwrap().state = day::WRITING.into();
         let t = turn(&d2, &st, &s, &hour).unwrap();
-        assert_eq!(t.speaker.id, "viola");
-        assert_eq!(t.take.as_ref().map(|x| x.id.as_str()), Some("buster"));
+        assert_eq!(t.speaker.id, "kaede");
+        assert_eq!(t.take.as_ref().map(|x| x.id.as_str()), Some("kenta"));
         let tz = chrono::FixedOffset::east_opt(3600).unwrap();
         let c = context(&d2, &st, &s, &t, &tz);
         let want = "RUNDOWN (local times):
-  09:45  news              Buster Hale   ready    \"codegen 0.9 released; sansara build green\"  <- previous talk
-> 10:00  station id + time Viola Brandt  (you)    soft, airs 10:00-10:10
-  10:15  news              Buster Hale   empty    <- next talk, in 15 min
-HAND-OFF IN: Buster Hale passed the microphone to you. You may open by thanking him in a few words (\"Thank you, Buster!\").
+  09:45  news              Kenta Ikazuchi  ready    \"codegen 0.9 released; sansara build green\"  <- previous talk
+> 10:00  station id + time Kaede Yugure    (you)    soft, airs 10:00-10:10
+  10:15  news              Kenta Ikazuchi  empty    <- next talk, in 15 min
+HAND-OFF IN: Kenta Ikazuchi passed the microphone to you. You may open by thanking him in a few words (\"Thank you, Kenta!\").
 HAND-OFF OUT: none (the next talk may not air). Do not pass the microphone.
-NAMING: say your name once (\"This is Viola Brandt\").
+NAMING: say your name once (\"This is Kaede Yugure\").
 ";
         assert_eq!(c, want, "\n{c}");
     }

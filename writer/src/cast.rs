@@ -64,12 +64,13 @@ pub struct Speaker {
 }
 
 impl Speaker {
-    /// The full name as written in `lang`'s phrases (absent: `name`).
-    pub fn name_in(&self, lang: Lang) -> &str {
-        self.names
-            .get(lang.code())
-            .map(String::as_str)
-            .unwrap_or(&self.name)
+    /// The name as spoken and as written into prompts and scripts ([`spoken_name`]).
+    pub fn spoken(&self) -> String {
+        spoken_name(&self.name)
+    }
+    /// The full name as spoken in `lang`'s phrases (absent: `name`), [`spoken_name`].
+    pub fn name_in(&self, lang: Lang) -> String {
+        spoken_name(self.names.get(lang.code()).unwrap_or(&self.name))
     }
     /// The call name in `lang`: the first word of the language's name when there is one.
     pub fn call_in(&self, lang: Lang) -> String {
@@ -101,27 +102,30 @@ pub const OCCASIONS: [&str; 4] = ["sign_on", "sign_off", "retro", "roundup"];
 fn default_speakers() -> Vec<Speaker> {
     vec![
         Speaker {
-            id: "buster".into(),
-            name: "Buster Hale".into(),
-            call: "Buster".into(),
-            names: [("ru".to_string(), "Бастер Хейл".to_string())].into(),
+            id: "kenta".into(),
+            name: "Kenta Ikazuchi".into(),
+            call: "Kenta".into(),
+            names: [("ru".to_string(), "Кента Икадзути".to_string())].into(),
             voice: "C".into(),
             gender: Gender::Male,
             style: Some(
-                "Excited, high-energy newsreel barker; quick patter, big exclamations, loves a drumroll."
+                "Excited, high-energy newsreel barker, a grinning showman; quick patter, big \
+                 exclamations, loves a drumroll. A samurai-style stage name on a 1930s-style radio \
+                 show."
                     .into(),
             ),
             speed: Some(1.08),
         },
         Speaker {
-            id: "viola".into(),
-            name: "Viola Brandt".into(),
-            call: "Viola".into(),
-            names: [("ru".to_string(), "Виола Брандт".to_string())].into(),
+            id: "kaede".into(),
+            name: "Kaede Yūgure".into(),
+            call: "Kaede".into(),
+            names: [("ru".to_string(), "Каэдэ Югурэ".to_string())].into(),
             voice: "G".into(),
             gender: Gender::Female,
             style: Some(
-                "Warm, husky late-evening voice with dry humor; teases Buster gently, never shouts."
+                "Warm, husky late-evening voice with dry humor; teases Kenta gently, never shouts. \
+                 A samurai-style stage name on a 1930s-style radio show."
                     .into(),
             ),
             speed: Some(1.0),
@@ -129,13 +133,43 @@ fn default_speakers() -> Vec<Speaker> {
     ]
 }
 
+/// The ids of the first default cast (Buster Hale, Viola Brandt; renamed 2026-12-21) and the
+/// default ids that replaced them. Read anywhere an id is read, never written.
+pub const LEGACY_IDS: [(&str, &str); 2] = [("buster", "kenta"), ("viola", "kaede")];
+
+/// The default id an old default id stands for (`buster` -> `kenta`).
+pub fn legacy_alias(id: &str) -> Option<&'static str> {
+    LEGACY_IDS.iter().find(|(o, _)| *o == id).map(|(_, n)| *n)
+}
+
+/// The name as spoken: Latin macron vowels (romanized Japanese) folded to plain ones ("Kaede Yūgure"
+/// -> "Kaede Yugure"), so the TTS reads a plain spelling. Every name the writer puts into a
+/// prompt or a script goes through this; the screen keeps the written name.
+pub fn spoken_name(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            'ā' => 'a',
+            'ē' => 'e',
+            'ī' => 'i',
+            'ō' => 'o',
+            'ū' => 'u',
+            'Ā' => 'A',
+            'Ē' => 'E',
+            'Ī' => 'I',
+            'Ō' => 'O',
+            'Ū' => 'U',
+            c => c,
+        })
+        .collect()
+}
+
 impl Default for Station {
-    /// The default cast: Buster Hale (C, male) and Viola Brandt (G, female).
+    /// The default cast: Kenta Ikazuchi (C, male) and Kaede Yūgure (G, female).
     fn default() -> Self {
         Station {
             speakers: default_speakers(),
             hosts: "alternate".into(),
-            host: "buster".into(),
+            host: "kenta".into(),
             duets: OCCASIONS.iter().map(|s| s.to_string()).collect(),
             handoff: true,
             handoff_max_gap_minutes: 20,
@@ -193,7 +227,7 @@ fn speaker_of(v: &toml::Value, n: usize) -> Result<Speaker, String> {
     let id = need("id")?;
     if !id_ok(&id) {
         return Err(format!(
-            "{at}: id {id:?}: want lower case letters, digits, _ or - (e.g. buster)"
+            "{at}: id {id:?}: want lower case letters, digits, _ or - (e.g. kenta)"
         ));
     }
     let name = need("name")?;
@@ -302,10 +336,10 @@ impl Station {
             st.hosts = h.into();
         }
         if let Some(h) = str_of(t, "host", "station")? {
-            if st.speaker(h).is_none() {
-                return Err(format!("station.host = {h:?}: not a speaker id"));
+            match st.speaker(h) {
+                Some(sp) => st.host = sp.id.clone(),
+                None => return Err(format!("station.host = {h:?}: not a speaker id")),
             }
-            st.host = h.into();
         }
         if let Some(v) = t.get("duets") {
             let a = v.as_array().ok_or("station.duets: want a list")?;
@@ -369,8 +403,21 @@ impl Station {
         })
     }
 
+    /// The speaker of `id`; an old default id (`buster`, `viola`) that this cast does not
+    /// define reads as the default id that replaced it ([`LEGACY_IDS`]).
     pub fn speaker(&self, id: &str) -> Option<&Speaker> {
-        self.speakers.iter().find(|s| s.id == id)
+        self.speakers.iter().find(|s| s.id == id).or_else(|| {
+            let n = legacy_alias(id)?;
+            self.speakers.iter().find(|s| s.id == n)
+        })
+    }
+
+    /// The id to write for an id read from a file: the speaker's own id (an old default id
+    /// becomes the new one); an id not in the cast stays as it is.
+    pub fn canon(&self, id: &str) -> String {
+        self.speaker(id)
+            .map(|s| s.id.clone())
+            .unwrap_or_else(|| id.to_string())
     }
 
     /// The station host (a known id, else the first speaker).
@@ -381,6 +428,7 @@ impl Station {
     /// The cast member after `id` in cast order (two speakers: the other one). An unknown id:
     /// the first speaker.
     pub fn next_after(&self, id: &str) -> &Speaker {
+        let id = self.canon(id);
         match self.speakers.iter().position(|s| s.id == id) {
             Some(i) => &self.speakers[(i + 1) % self.speakers.len()],
             None => &self.speakers[0],
@@ -406,7 +454,7 @@ pub fn persona(st: &Station, sp: &Speaker, langs: &[Lang]) -> String {
     let g = sp.gender;
     let mut o = format!(
         "You are writing for {}, a {} 1930s mid-Atlantic radio announcer on Samurai Radio.\n",
-        sp.name.to_uppercase(),
+        sp.spoken().to_uppercase(),
         g.as_str()
     );
     if let Some(s) = &sp.style {
@@ -417,14 +465,14 @@ pub fn persona(st: &Station, sp: &Speaker, langs: &[Lang]) -> String {
         g.his(),
         cap(g.he()),
         g.pick("him", "her"),
-        sp.name,
+        sp.spoken(),
         sp.call
     ));
     for c in &others {
         o.push_str(&format!(
             "{} co-host is {} ({}), called \"{}\"; about {}: {}/{}.\n",
             cap(g.his()),
-            c.name.to_uppercase(),
+            c.spoken().to_uppercase(),
             c.gender.as_str(),
             c.call,
             c.call,
@@ -436,6 +484,13 @@ pub fn persona(st: &Station, sp: &Speaker, langs: &[Lang]) -> String {
     for l in langs {
         o.push_str(&grammar_line(*l, sp, co));
         o.push('\n');
+    }
+    for c in others.iter().filter(|c| honorific_ok(c)) {
+        o.push_str(&format!(
+            "Now and then (not every time) you may playfully address {} with the Japanese \
+             honorific: \"{}-san\".\n",
+            c.call, c.call
+        ));
     }
     o.push_str("Never imitate any real person or character. Keep the facts verbatim.\n");
     o
@@ -463,7 +518,7 @@ fn grammar_line(l: Lang, sp: &Speaker, co: Option<&Speaker>) -> String {
                 g.pick("я был готов", "я была готова"),
                 g.his(),
                 sp.name_in(l),
-                sp.name
+                sp.spoken()
             );
             if let Some(c) = co {
                 s.push_str(&format!(
@@ -533,7 +588,7 @@ pub fn hello(l: Lang, sp: &Speaker) -> String {
     }
 }
 
-/// "my colleague Viola" / "моя коллега Виола" / "mi compañera Viola": the co-host's gender.
+/// "my colleague Kaede" / "моя коллега Каэдэ" / "mi compañera Kaede": the co-host's gender.
 pub fn colleague(l: Lang, co: &Speaker) -> String {
     let g = co.gender;
     match l {
@@ -563,11 +618,33 @@ pub fn colleague_ready(l: Lang, co: &Speaker) -> String {
     }
 }
 
-/// The hand-off sentence (the jingle's last), English on air.
-pub fn handoff_en(to: &Speaker, what: Option<&str>) -> String {
+/// The built-in hosts (Kenta, Kaede), as built in: their samurai-style names take the playful
+/// "-san" now and then. A user's own cast never gets it.
+pub fn honorific_ok(sp: &Speaker) -> bool {
+    default_speakers()
+        .iter()
+        .any(|d| d.id == sp.id && d.call == sp.call)
+}
+
+/// How a hand-off addresses `to`: about one time in three (the same for the same `seed`) a
+/// built-in host is "Kaede-san"; otherwise the call name.
+pub fn address(to: &Speaker, seed: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let h = Sha256::digest(format!("honorific:{seed}").as_bytes());
+    if honorific_ok(to) && h[0] % 3 == 0 {
+        format!("{}-san", to.call)
+    } else {
+        to.call.clone()
+    }
+}
+
+/// The hand-off sentence (the jingle's last), English on air. `seed` (the target slot id)
+/// picks the playful honorific now and then ([`address`]).
+pub fn handoff_en(to: &Speaker, what: Option<&str>, seed: &str) -> String {
+    let who = address(to, seed);
     match what {
-        Some(w) => format!("And now, over to {} with {w}!", to.call),
-        None => format!("And now, over to {}!", to.call),
+        Some(w) => format!("And now, over to {who} with {w}!"),
+        None => format!("And now, over to {who}!"),
     }
 }
 
@@ -579,7 +656,7 @@ pub fn handoff_in(l: Lang, to: &Speaker) -> String {
     }
 }
 
-/// The take: "Thank you, Buster!".
+/// The take: "Thank you, Kenta!".
 pub fn take_en(from: &Speaker) -> String {
     format!("Thank you, {}!", from.call)
 }
@@ -591,7 +668,7 @@ pub fn take_in(l: Lang, from: &Speaker) -> String {
     }
 }
 
-/// What the next slot is about, for "over to Viola with ...".
+/// What the next slot is about, for "over to Kaede with ...".
 pub fn handoff_what(kind: &str, routine: Option<&str>) -> Option<&'static str> {
     match (kind, routine) {
         ("routine", Some("time_check")) => Some("the time"),
@@ -614,7 +691,7 @@ mod tests {
     fn default_cast_and_call_default() {
         let st = Station::parse("[writer]\nuse_claude = false\n").unwrap();
         assert_eq!(st, Station::default());
-        assert_eq!(st.speakers[0].name, "Buster Hale");
+        assert_eq!(st.speakers[0].name, "Kenta Ikazuchi");
         assert_eq!(st.speakers[0].voice, "C");
         assert_eq!(st.speakers[1].voice, "G");
         assert_eq!(st.speakers[1].gender, Gender::Female);
@@ -674,8 +751,8 @@ mod tests {
         let t = include_str!("../../contracts/fixtures/config/cast.toml");
         let st = Station::parse(t).unwrap();
         assert_eq!(st.speakers.len(), 2);
-        assert_eq!(st.speakers[1].name_in(Lang::Ru), "Виола Брандт");
-        assert_eq!(st.speakers[1].call_in(Lang::Ru), "Виола");
+        assert_eq!(st.speakers[1].name_in(Lang::Ru), "Каэдэ Югурэ");
+        assert_eq!(st.speakers[1].call_in(Lang::Ru), "Каэдэ");
         assert_eq!(st.speakers[0].speed, Some(1.08));
     }
 
@@ -688,48 +765,128 @@ mod tests {
         assert_eq!(glad(Lang::Ru, v.gender), "Я рада быть с вами!");
         assert_eq!(glad(Lang::Es, b.gender), "¡Encantado de estar con ustedes!");
         assert_eq!(glad(Lang::Es, v.gender), "¡Encantada de estar con ustedes!");
-        assert_eq!(hello(Lang::Ru, b), "Бастер Хейл в эфире, рад вас слышать!");
         assert_eq!(
-            hello(Lang::Ru, v),
-            "Виола Брандт в эфире, рада вас слышать!"
+            hello(Lang::Ru, b),
+            "Кента Икадзути в эфире, рад вас слышать!"
         );
+        assert_eq!(hello(Lang::Ru, v), "Каэдэ Югурэ в эфире, рада вас слышать!");
         assert_eq!(
             hello(Lang::Es, v),
-            "¡Viola Brandt al micrófono, encantada de estar con ustedes!"
+            "¡Kaede Yugure al micrófono, encantada de estar con ustedes!"
         );
-        assert_eq!(colleague(Lang::Ru, v), "моя коллега Виола");
-        assert_eq!(colleague(Lang::Ru, b), "мой коллега Бастер");
-        assert_eq!(colleague(Lang::Es, v), "mi compañera Viola");
-        assert_eq!(colleague(Lang::Es, b), "mi compañero Buster");
+        assert_eq!(colleague(Lang::Ru, v), "моя коллега Каэдэ");
+        assert_eq!(colleague(Lang::Ru, b), "мой коллега Кента");
+        assert_eq!(colleague(Lang::Es, v), "mi compañera Kaede");
+        assert_eq!(colleague(Lang::Es, b), "mi compañero Kenta");
         assert_eq!(
             colleague_ready(Lang::Ru, v),
-            "Моя коллега Виола уже готова!"
+            "Моя коллега Каэдэ уже готова!"
         );
         assert_eq!(
             colleague_ready(Lang::Es, b),
-            "¡Mi compañero Buster ya está listo!"
+            "¡Mi compañero Kenta ya está listo!"
         );
-        assert_eq!(handoff_in(Lang::Ru, v), "Виола, тебе слово!");
-        assert_eq!(take_in(Lang::Ru, b), "Спасибо, Бастер!");
-        assert_eq!(take_in(Lang::Es, b), "¡Gracias, Buster!");
+        assert_eq!(handoff_in(Lang::Ru, v), "Каэдэ, тебе слово!");
+        assert_eq!(take_in(Lang::Ru, b), "Спасибо, Кента!");
+        assert_eq!(take_in(Lang::Es, b), "¡Gracias, Kenta!");
+        let seeds: Vec<String> = (0..60).map(|i| format!("s{i:02}")).collect();
+        let plain = seeds.iter().find(|s| address(v, s) == "Kaede").unwrap();
+        let san = seeds.iter().find(|s| address(v, s) == "Kaede-san").unwrap();
         assert_eq!(
-            handoff_en(v, Some("the time")),
-            "And now, over to Viola with the time!"
+            handoff_en(v, Some("the time"), plain),
+            "And now, over to Kaede with the time!"
         );
+        assert_eq!(handoff_en(v, None, san), "And now, over to Kaede-san!");
+    }
+
+    /// The playful honorific: now and then (not every time), the same for the same seed, and
+    /// only for the built-in hosts.
+    #[test]
+    fn honorific_now_and_then() {
+        let st = Station::default();
+        let k = &st.speakers[0];
+        let n = (0..300)
+            .filter(|i| address(k, &format!("slot-{i}")).ends_with("-san"))
+            .count();
+        assert!((50..=150).contains(&n), "{n} of 300");
+        assert_eq!(address(k, "slot-7"), address(k, "slot-7"));
+        let own = Station::parse(
+            "[[station.speakers]]\nid = \"ann\"\nname = \"Ann Quill\"\nvoice = \"G\"\ngender = \"female\"\n",
+        )
+        .unwrap();
+        assert!((0..100).all(|i| address(&own.speakers[0], &format!("s{i}")) == "Ann"));
+        // A user's own "kenta" with another call name: no honorific either.
+        let mut other = k.clone();
+        other.call = "Ken".into();
+        assert!(!honorific_ok(&other));
+        let p = persona(&st, k, &[]);
+        assert!(p.contains("\"Kaede-san\""), "{p}");
+        assert!(!persona(&own, &own.speakers[0], &[]).contains("-san"));
+    }
+
+    /// The written name keeps its macron; every spoken form is plain.
+    #[test]
+    fn spoken_names_are_plain() {
+        let st = Station::default();
+        let v = &st.speakers[1];
+        assert_eq!(v.name, "Kaede Yūgure");
+        assert_eq!(v.spoken(), "Kaede Yugure");
+        assert_eq!(v.name_in(Lang::Es), "Kaede Yugure");
+        assert_eq!(v.name_in(Lang::Ru), "Каэдэ Югурэ");
+        assert_eq!(spoken_name("Ōno Āki Ītō Ēma"), "Ono Aki Ito Ema");
+        let p = persona(&st, v, &[Lang::Es]);
+        assert!(
+            p.starts_with("You are writing for KAEDE YUGURE, a female"),
+            "{p}"
+        );
+        assert!(!p.contains('ū') && !p.contains('Ū'), "{p}");
+    }
+
+    /// The first default cast's ids read as the new ones (never written); a cast that defines
+    /// them keeps its own.
+    #[test]
+    fn legacy_ids_are_aliases() {
+        let st = Station::default();
+        assert_eq!(st.speaker("buster").unwrap().id, "kenta");
+        assert_eq!(st.speaker("viola").unwrap().id, "kaede");
+        assert_eq!(st.canon("buster"), "kenta");
+        assert_eq!(st.canon("viola"), "kaede");
+        assert_eq!(st.canon("kaede"), "kaede");
+        assert_eq!(st.canon("gone"), "gone");
+        assert_eq!(st.voice_of("viola").as_deref(), Some("G"));
+        assert_eq!(st.next_after("buster").id, "kaede");
+        assert_eq!(st.next_after("viola").id, "kenta");
+        // [station] host = "viola" with the default speakers: stored as kaede.
+        let st = Station::parse("[station]\nhost = \"viola\"\n").unwrap();
+        assert_eq!(st.host, "kaede");
+        assert_eq!(st.host().name, "Kaede Yūgure");
+        // A user's own Buster and Viola keep their names, and "viola" is theirs.
+        let own = Station::parse(
+            "[station]\nhost = \"viola\"\n\
+             [[station.speakers]]\nid = \"buster\"\nname = \"Buster Hale\"\nvoice = \"C\"\ngender = \"male\"\n\
+             [[station.speakers]]\nid = \"viola\"\nname = \"Viola Brandt\"\nvoice = \"G\"\ngender = \"female\"\n",
+        )
+        .unwrap();
+        assert_eq!(own.host, "viola");
+        assert_eq!(own.speaker("viola").unwrap().name, "Viola Brandt");
+        assert_eq!(own.canon("buster"), "buster");
+        // Their cast has no kenta: an alias has nothing to point at.
+        assert!(own.speaker("kenta").is_none());
+        assert_eq!(own.canon("kenta"), "kenta");
     }
 
     #[test]
     fn persona_blocks() {
         let st = Station::default();
         let p = persona(&st, &st.speakers[0], &[Lang::Ru, Lang::Es]);
-        assert!(p.starts_with("You are writing for BUSTER HALE, a male"));
+        assert!(p.starts_with("You are writing for KENTA IKAZUCHI, a male"));
         assert!(p.contains("я рад"));
         assert!(p.contains("encantado"));
-        assert!(p.contains("моя коллега Виола"));
+        assert!(p.contains("моя коллега Каэдэ"));
         let p = persona(&st, &st.speakers[1], &[Lang::Ru, Lang::Es]);
         assert!(p.contains("a female 1930s"));
         assert!(p.contains("я рада") && p.contains("encantada"));
-        assert!(p.contains("мой коллега Бастер") && p.contains("mi compañero Buster"));
+        assert!(p.contains("мой коллега Кента") && p.contains("mi compañero Kenta"));
         assert!(p.contains("refers to herself"));
     }
 }

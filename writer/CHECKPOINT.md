@@ -1,42 +1,34 @@
-# Writer track: checkpoint "Buster's default voice is C"
+# Writer track: checkpoint "Samurai-style default hosts: Kenta Ikazuchi and Kaede Yūgure"
 
-Branch `track/buster-c-writer`. Only `writer/` changes. Nothing is pushed or merged.
-(The L4 checkpoint: `git show master:writer/CHECKPOINT.md`.)
-
-## Why
-
-In the blind male-voice round VM1 (`~/.samurai-radio/vm-blind-1`) the user picked letter C
-(= `M4_seed2` per `.key.csv`; the old voice B was letter B). The voice track installs C as
-station voice `voice/ref/station-C.wav` + `.txt`; the writer makes it Buster's default.
+Branch `track/host-names` (one cross-track branch: writer, voice, player, contracts, docs). Nothing is
+pushed or merged. No demo target: you declined a demo; no voice model was run.
 
 ## What changed
 
-- `src/cast.rs`: the default cast is Buster Hale **voice "C"** (was "B"), male, and
-  Viola Brandt voice "G" (unchanged). Names are unchanged. The doc comment and the
-  bad-voice error ("want a reference NAME like C or G") follow.
-- Tests: `default_cast_and_call_default` now pins the defaults (`buster` = C, `viola` = G);
-  `tests/cast.rs` `one_speaker_no_duets_no_handoffs` writes Buster with voice C.
-  `every_spool_script_gets_a_speaker` no longer hardcodes a letter: it expects the voice the
-  home's cast (the contracts fixture) gives the speaker, so it passes both before and after
-  the contracts commit that moves the fixture to C (checked against
-  `track/buster-c-contract`'s `cast.toml`: `tests/cast.rs` 15 passed).
-- No writer-generated config template or comment lists voice choices (the settings help
-  for `cast_emit` names only the hosts), so there was nothing else to update.
+- `src/cast.rs`: the default cast is `kenta` Kenta Ikazuchi (male, voice C, speed 1.08, ru "Кента Икадзути",
+  the excited grinning showman) and `kaede` Kaede Yūgure (female, voice G, ru "Каэдэ Югурэ", warm, husky,
+  dry humor). The persona text adds "A samurai-style stage name on a 1930s-style radio show."
+- **Spoken spelling**: `name` keeps the macron; every name the writer puts into a prompt or script goes
+  through `spoken_name` ("Kaede Yugure"): persona, rundown block, duet prompt and templates, "X here.",
+  ru/es hellos.
+- **Honorific**: `cast::address` gives the hand-off template "over to Kaede-san" about one time in three
+  (fixed per target slot id); the persona block lets the model do the same "not every time". Only the
+  built-in hosts get it.
+- **Old ids** (`LEGACY_IDS`: buster -> kenta, viola -> kaede): `Station::speaker` / `canon` read them
+  (unless the user's cast defines them); `[station] host = "viola"` is stored as `kaede`; the assignment
+  pass (`speakers::canon_ids`, every `plan`) rewrites old ids in a day file (slot speaker/cohost, program
+  and daypart host); `--keep-text` reads an old script's line speakers as the new ids.
+- The rundown prompt's name column is 16 wide (was 14: "Kenta Ikazuchi" ran into the state word).
+- Goldens renamed (`persona-kenta`, `phrases-kaede-ru`, ...), demo script and Makefile comments, settings help.
 
 ## How it was tested
 
-`cargo fmt`, `cargo clippy --all-targets -- -D warnings` (clean), `cargo test`: all suites
-pass (unit 172 passed, 2 ignored; every integration suite ok). Stub voice only; no voice
-model runs.
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` clean; `cargo test`: lib 176 passed
+(2 ignored), `tests/cast.rs` 15 passed, every other test binary green. New tests:
+`legacy_ids_are_aliases`, `honorific_now_and_then`, `spoken_names_are_plain`,
+`legacy_ids_in_a_day_file_become_the_new_ids`; `claude_words_keep_the_handoff_and_persona` checks the
+prompt has no "ū". `make ci` at the root: see the branch report.
 
-## Decisions needed
+## Decisions
 
-- **Contract fixtures still say B** for buster: `contracts/fixtures/config/cast.toml`
-  (`voice = "B"  # voice/ref/station-B.wav`), `config/cast.json`, and the pending
-  `fx-013` / `fx-014` script and segment fixtures. The writer may not edit `contracts/`.
-  `track/buster-c-contract` changes them to "C"; the writer tests follow the fixture
-  either way.
-- A user's existing `config.toml` with an explicit `[[station.speakers]] voice = "B"` keeps
-  B; only configs relying on the default cast move to C.
-- `llm_ab.sh` / the L3 A/B kit still render with station voice B: a closed experiment, left
-  as it was.
+- Spoken spelling "Kaede Yugure" (no macron) everywhere the TTS reads; "Yūgure" on screen only.
