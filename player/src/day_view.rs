@@ -148,7 +148,7 @@ pub fn rows(station: &Station, studio: &Studio, utc: DateTime<Utc>) -> (Vec<Row>
             // Late but still open (being written, voiced, waiting to air): under the now
             // line, with the rest of what is still to come.
             let place = if !s.state.closed() && s.at <= utc {
-                (utc, 3)
+                (utc, 5)
             } else {
                 (s.at, 1)
             };
@@ -161,8 +161,21 @@ pub fn rows(station: &Station, studio: &Studio, utc: DateTime<Utc>) -> (Vec<Row>
         .and_then(|t| t.and_local_timezone(Local).earliest())
         .map(|t| t.with_timezone(&Utc))
         .unwrap_or(utc);
+    // The piece playing now is logged already: it shows once, as "on air".
+    let playing = station
+        .history
+        .iter()
+        .rposition(|p| matches!(p, Past::Music { .. }))
+        .filter(|&i| {
+            !station.app.episodes.is_empty()
+                && matches!(&station.history[i], Past::Music { number, .. }
+                    if *number == station.app.episode().number)
+        });
     if !hide {
         for (i, p) in station.history.iter().enumerate() {
+            if Some(i) == playing {
+                continue;
+            }
             if let Past::Music { started, .. } = p {
                 let started = started.with_timezone(&Utc);
                 if started >= day_start {
@@ -337,6 +350,38 @@ fn line(
             music,
             "under the jingle, back after it".into(),
         ),
+        What::OnNow if station.silence().is_none() && !station.between_tracks() => {
+            // Music as the activity in progress: a small bar and when it ends.
+            let app = &station.app;
+            let (bar, tail) = match app.duration {
+                Some(d) if d > 0. => {
+                    let n = 12usize;
+                    let k = ((app.position / d).clamp(0., 1.) * n as f64).round() as usize;
+                    let k = k.min(n - 1);
+                    let end =
+                        utc + TimeDelta::milliseconds(((d - app.position).max(0.) * 1000.) as i64);
+                    (
+                        format!("{}●{} ", "━".repeat(k), "─".repeat(n - 1 - k)),
+                        format!("until ~{}", hm(end)),
+                    )
+                }
+                _ => (String::new(), "on air".into()),
+            };
+            let glyph = if app.paused { "⏸" } else { "▶" };
+            let mut l = tagged(
+                glyph,
+                music.add_modifier(BOLD),
+                "music",
+                music,
+                String::new(),
+            );
+            l.spans.pop();
+            let style = if picked { base } else { music };
+            l.spans.push(Span::styled(bar, style));
+            l.spans
+                .push(Span::styled(tail, if picked { base } else { dim() }));
+            l
+        }
         What::OnNow => {
             let what = if station.silence().is_some() {
                 "paused for the meeting"
