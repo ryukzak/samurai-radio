@@ -272,6 +272,7 @@ impl Ui {
         match pane {
             Pane::Timeline => self.focus(Focus::Timeline),
             Pane::Studio => self.focus(Focus::Studio),
+            Pane::Detail => {}
             Pane::Log => self.focus(Focus::Log),
             _ => {}
         }
@@ -500,6 +501,11 @@ impl Ui {
                 self.studio.timeline_scroll += 2 * by
             }
             Some(Wheel::Pane(Pane::Studio)) => self.studio.step(&self.station, -by),
+            Some(Wheel::Pane(Pane::Detail)) => {
+                self.studio.detail_scroll = (i32::from(self.studio.detail_scroll) - 3 * by)
+                    .clamp(0, i32::from(u16::MAX))
+                    as u16;
+            }
             Some(Wheel::Pane(Pane::Log)) => self.studio.scroll_log(2 * by),
             Some(Wheel::Pane(Pane::Playlist)) => {
                 let key = if up { Key::Up } else { Key::Down };

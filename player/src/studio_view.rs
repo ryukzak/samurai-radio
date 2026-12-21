@@ -253,7 +253,7 @@ fn draw_day(
         mouse::add(detail_area, Target::Pane(Pane::Studio));
         draw_studio(frame, station, studio, view, detail_area, true);
     } else {
-        mouse::add(detail_area, Target::Pane(Pane::Studio));
+        mouse::add(detail_area, Target::Pane(Pane::Detail));
         crate::day_view::draw_detail(frame, station, studio, utc, detail_area);
     }
     mouse::add(station_area, Target::Pane(Pane::Station));

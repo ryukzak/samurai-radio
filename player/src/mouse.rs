@@ -24,6 +24,8 @@ pub enum Pane {
     Studio,
     Station,
     Log,
+    /// The day view's DETAIL pane (the wheel scrolls it).
+    Detail,
     /// The episode list (the playlist dialog or the compact screen's list).
     Playlist,
     Settings,

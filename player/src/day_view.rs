@@ -544,8 +544,15 @@ thread_local! {
     static WIDTH: std::cell::Cell<usize> = const { std::cell::Cell::new(80) };
 }
 
-/// `text` cut into lines of at most `width` columns, at spaces.
+/// `text` cut into lines of at most `width` columns, at spaces; its own
+/// line breaks (paragraphs) are kept.
 fn wrap(text: &str, width: usize) -> Vec<String> {
+    text.split('\n')
+        .flat_map(|para| wrap_one(para.trim_end(), width))
+        .collect()
+}
+
+fn wrap_one(text: &str, width: usize) -> Vec<String> {
     let width = width.max(10);
     let mut lines = vec![];
     let mut cur = String::new();
@@ -1099,11 +1106,26 @@ pub fn draw_detail(
             dim(),
         ))],
     };
+    // The wheel scrolls it; never past its end. "▼ more" when it goes on.
+    let max = lines.len().saturating_sub(inner.height as usize) as u16;
+    let top = studio.detail_scroll.min(max);
     frame.render_widget(
         Paragraph::new(lines)
             .wrap(Wrap { trim: false })
-            .scroll((studio.detail_scroll, 0)),
+            .scroll((top, 0)),
         inner,
     );
+    if top < max {
+        let label = " ▼ more · scroll ";
+        frame.render_widget(
+            Paragraph::new(Span::styled(label, Style::default().fg(Color::Yellow))),
+            Rect {
+                x: area.x + area.width.saturating_sub(label.width() as u16 + 2),
+                y: area.y + area.height - 1,
+                width: label.width() as u16,
+                height: 1,
+            },
+        );
+    }
     let _ = Instant::now();
 }

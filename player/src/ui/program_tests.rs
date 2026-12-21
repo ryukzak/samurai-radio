@@ -340,7 +340,7 @@ fn tui_preview() {
     let script = serde_json::json!({
         "v": "1", "id": "git-merge-7aa01c2f", "kind": "news", "priority": 95,
         "created_at": "2027-01-08T13:05:40Z", "target_seconds": 18.0,
-        "text": "Flash from the engine room! The program presets contract just landed on master: four presets, from a two-hour focus block to the full workday, all in one settings file. Back to the music, folks!",
+        "text": "Flash from the engine room! The program presets contract just landed on master: four presets, from a two-hour focus block to the full workday, all in one settings file. Back to the music, folks!\n\n¡Buen trabajo, equipo!",
         "origin": "local", "model": "qwen3-4b-instruct-2507-q4_k_m", "speaker": "kenta",
         "title": "Merged: program presets contract",
         "sources": [{"type": "git", "title": "Merge track/prog-contract into master (3 commits)", "repo": "ryukzak/samurai-radio"},
