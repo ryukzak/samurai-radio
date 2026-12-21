@@ -265,6 +265,7 @@ fn assert_status_v1(s: &Value) {
         "pid",
         "counters",
         "current",
+        "breaking_focus",
     ];
     assert!(
         s.as_object()

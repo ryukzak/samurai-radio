@@ -29,6 +29,9 @@ struct Doc<'a> {
     counters: &'a BTreeMap<String, f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     current: Option<&'a str>,
+    /// Where breaking news comes from now (contracts/status.v1 `breaking_focus`, additive).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    breaking_focus: Option<&'a serde_json::Value>,
 }
 
 pub fn status_path(home: &Path) -> PathBuf {
@@ -41,6 +44,7 @@ pub fn write(
     message: &str,
     counters: &BTreeMap<String, f64>,
     current: Option<&str>,
+    breaking_focus: Option<&serde_json::Value>,
 ) -> Result<()> {
     let d = Doc {
         v: 1,
@@ -51,6 +55,7 @@ pub fn write(
         pid: std::process::id(),
         counters,
         current,
+        breaking_focus,
     };
     let mut j = serde_json::to_string(&d)?;
     j.push('\n');

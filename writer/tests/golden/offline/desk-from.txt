@@ -1,4 +1,5 @@
 {
+  "air_asap": true,
   "created_at": "<NOW>",
   "expires_at": "2026-12-21T14:30:00Z",
   "id": "breaking-1218-1430-master-still-red",

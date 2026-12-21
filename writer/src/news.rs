@@ -115,6 +115,10 @@ pub struct Gen {
     pub duet: Option<crate::duet::Duet>,
     /// The lines of the last duet [`Gen::text`] wrote.
     pub lines_out: std::sync::Mutex<Option<Vec<crate::duet::Line>>>,
+    /// Breaking news only from the focus repo ([`crate::focus`]): a story of any other repo
+    /// that would be breaking is regular news; a focus one is breaking AND `air_asap`. `None` =
+    /// no gate (the score alone decides, nothing is air_asap): one-off tools and tests.
+    pub focus: Option<std::sync::Arc<crate::focus::Focus>>,
 }
 
 /// Offline: template words, no model, nothing called out.
@@ -135,6 +139,7 @@ impl Default for Gen {
             preamble: None,
             duet: None,
             lines_out: Default::default(),
+            focus: None,
         }
     }
 }
@@ -174,6 +179,7 @@ impl Gen {
             preamble: None,
             duet: None,
             lines_out: Default::default(),
+            focus: None,
         }
     }
 
@@ -643,8 +649,56 @@ pub fn priority_of(kind: &str) -> u32 {
     }
 }
 
-pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Byline) {
+/// The kind of a git story under the focus gate: `breaking` only for a merge or tag of the
+/// focus repo (when the score says breaking); else `news`, with the downgrade note when the score
+/// said breaking.
+pub fn gated_kind(g: &Gen, e: &GitEvent) -> (&'static str, Option<String>) {
     let kind = kind_for(e, g.breaking_score);
+    let Some(f) = &g.focus else {
+        return (kind, None);
+    };
+    if kind != KIND_BREAKING {
+        return (kind, None);
+    }
+    let qualifies = matches!(e.kind, GitKind::Merge | GitKind::Tag);
+    let from_focus = e.repo.as_deref().is_some_and(|c| f.allows_common(c));
+    if qualifies && from_focus {
+        return (KIND_BREAKING, None);
+    }
+    let what = e
+        .repo
+        .as_deref()
+        .and_then(|c| f.repo_of_common(c))
+        .map(|r| r.name.clone())
+        .unwrap_or_else(|| "this repo".into());
+    let note = if from_focus {
+        format!(
+            "regular news, not breaking: only merges and tags of {what} break in ({})",
+            f.line()
+        )
+    } else {
+        f.downgrade_note(&what)
+    };
+    (KIND_NEWS, Some(note))
+}
+
+/// The inbox item id of a merge or tag (`git:<label>:sha:<7>`, `git:<label>:tag:<name>`), so
+/// the news slots do not repeat a story that broke in.
+pub fn item_id(g: &Gen, e: &GitEvent) -> Option<String> {
+    let f = g.focus.as_ref()?;
+    let label = &f.repo_of_common(e.repo.as_deref()?)?.label;
+    match e.kind {
+        GitKind::Merge => Some(format!(
+            "git:{label}:sha:{}",
+            crate::sources::short(e.sha.as_deref()?)
+        )),
+        GitKind::Tag => Some(format!("git:{label}:tag:{}", e.subject)),
+        _ => None,
+    }
+}
+
+pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Byline) {
+    let (kind, downgraded) = gated_kind(g, e);
     let breaking = kind == KIND_BREAKING;
     let target = g
         .target_seconds
@@ -669,6 +723,17 @@ pub fn news(g: &Gen, e: &GitEvent, now: DateTime<Utc>) -> (Script, Byline) {
         vec![Source::new("git", e.title.clone())],
     )
     .title(w.headline(&crate::headline::for_event(e, &who)));
+    let mut s = s;
+    if breaking && g.focus.is_some() {
+        // From the focus repo: it breaks in at once; its inbox item leaves the news slots' pool.
+        s = s.air_asap(true);
+        if let Some(id) = item_id(g, e) {
+            s.sources[0].id = Some(id);
+        }
+    }
+    if let Some(n) = downgraded {
+        s.sources.push(Source::new("station", n));
+    }
     (s, w.byline())
 }
 

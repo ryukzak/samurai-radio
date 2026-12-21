@@ -415,6 +415,10 @@ struct Worker {
     cal_note: Option<String>,
     /// S2: the last plan step's line (logged when it changes).
     plan_note: Option<String>,
+    /// `[writer.breaking]`.
+    breaking: crate::focus::BreakingCfg,
+    /// Where breaking news may come from, as of the last scan ([`crate::focus`]).
+    focus: Option<Arc<crate::focus::Focus>>,
 }
 
 /// S2: how often the worker fills the day's slots.
@@ -470,7 +474,10 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
         last_held: 0,
         cal_note: None,
         plan_note: None,
+        breaking: wcfg.breaking.clone(),
+        focus: None,
     };
+    w.refresh_focus(Utc::now());
     w.set(
         State::Starting,
         format!("starting, {}", w.repo_phrase()),
@@ -511,6 +518,7 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
             }
             cal_cfg = wcfg.calendar.clone();
             w.entries = wcfg.repos;
+            w.breaking = wcfg.breaking;
             let cfg = wcfg.settings;
             if cfg.interval_seconds != w.cfg.interval_seconds {
                 log(&format!("interval now {} s", cfg.interval_seconds));
@@ -624,6 +632,14 @@ impl Worker {
         g.recent = recent;
         g.cancel = Some(self.stop.clone());
         g.target_seconds = Some(self.cfg.target_seconds);
+        // Breaking news only from the focus repo (no focus resolved yet: nothing breaks in).
+        g.focus = Some(self.focus.clone().unwrap_or_else(|| {
+            Arc::new(crate::focus::Focus::none(
+                self.breaking.mode,
+                crate::focus::How::None,
+                vec![],
+            ))
+        }));
         // Cast: the words in the persona of who reads them now (the script gets the same
         // speaker when it is written, `script::write_json`).
         if self.cfg.cast_emit {
@@ -666,12 +682,14 @@ impl Worker {
         self.state = state;
         self.message = message;
         self.current = current;
+        let bf = self.focus.as_ref().map(|f| f.status_json());
         if let Err(e) = status::write(
             &self.home,
             state,
             &self.message,
             &self.counters(),
             self.current.as_deref(),
+            bf.as_ref(),
         ) {
             log(&format!("status write failed: {e:#}"));
         }
@@ -685,6 +703,7 @@ impl Worker {
     /// same state and `current`, the message gains the elapsed seconds, `updated_at` ticks.
     fn with_heartbeat<T>(&self, f: impl FnOnce() -> T) -> T {
         let every = status_every();
+        let bf = self.focus.as_ref().map(|f| f.status_json());
         let done = AtomicBool::new(false);
         let start = std::time::Instant::now();
         std::thread::scope(|sc| {
@@ -700,6 +719,7 @@ impl Worker {
                             &msg,
                             &self.counters(),
                             self.current.as_deref(),
+                            bf.as_ref(),
                         ) {
                             log(&format!("status write failed: {e:#}"));
                         }
@@ -784,8 +804,22 @@ impl Worker {
         Ok(p)
     }
 
+    /// Where breaking news may come from now: resolved at every scan, logged when it changes.
+    fn refresh_focus(&mut self, now: DateTime<Utc>) {
+        let mut wc = crate::cfgfile::WriterConfig::defaults(&self.cfg);
+        wc.repos = self.entries.clone();
+        wc.breaking = self.breaking.clone();
+        let f = crate::focus::resolve_cfg(&self.home, &wc, self.start_repo.as_deref(), None, now);
+        let line = f.line();
+        if self.focus.as_ref().is_none_or(|o| o.line() != line) {
+            log(&format!("{line} ({})", f.why()));
+        }
+        self.focus = Some(Arc::new(f));
+    }
+
     fn scan(&mut self) {
         let now = Utc::now();
+        self.refresh_focus(now);
         let since = now - Duration::days(self.cfg.since_days as i64);
         let repos = self.repos();
         let mut all = Vec::new();
@@ -1050,6 +1084,7 @@ impl Worker {
         o.cancel = Some(self.stop.clone());
         let home = self.home.clone();
         let counters = self.counters();
+        let bf = self.focus.as_ref().map(|f| f.status_json());
         let mut sink = |v: &serde_json::Value| {
             if v["event"] != "slot" {
                 return;
@@ -1059,7 +1094,14 @@ impl Worker {
             match state {
                 "writing" => {
                     let msg = format!("writing: slot {id}");
-                    let _ = status::write(&home, State::Working, &msg, &counters, Some(id));
+                    let _ = status::write(
+                        &home,
+                        State::Working,
+                        &msg,
+                        &counters,
+                        Some(id),
+                        bf.as_ref(),
+                    );
                 }
                 "voicing" | "skipped" => {
                     let mut l = format!("plan: {id} -> {state}");
@@ -1117,6 +1159,8 @@ mod tests {
             commits: vec![],
             people: vec![],
             pr: None,
+            repo: None,
+            sha: None,
         }
     }
 

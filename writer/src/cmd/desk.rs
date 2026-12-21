@@ -292,7 +292,13 @@ pub fn git_news_from(
         Ok(i) => i,
         Err(m) => progress::fail("not_found", &m.to_string(), exit::NOT_FOUND),
     };
-    let (g, _) = words.words_gen(home, offline, false, &out_dir);
+    let (mut g, _) = words.words_gen(home, offline, false, &out_dir);
+    // A "breaking" hint breaks in only for the focus repo (an explicit --kind stands).
+    g.focus = Some(std::sync::Arc::new(super::git_news::focus_now(
+        home,
+        Path::new("."),
+        now,
+    )));
     let ask = Ask {
         kind: f
             .kind

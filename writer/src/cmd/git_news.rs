@@ -8,7 +8,7 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use clap::Args;
 use radio_writer::news::{self, Gen};
-use radio_writer::{gitlog, progress};
+use radio_writer::{focus, gitlog, progress};
 use std::path::{Path, PathBuf};
 
 #[derive(Args)]
@@ -34,6 +34,11 @@ pub struct GitNewsFlags {
     /// in manual mode) with a high priority.
     #[arg(long, requires = "since_commit")]
     air_asap: bool,
+    /// With --since-commit: "air_asap" only when the repo is the breaking-news repo now (the
+    /// focus, [writer.breaking]; `radio-writer focus`), else the merges are regular news. What
+    /// the station supervisor asks for on a restart.
+    #[arg(long, requires = "since_commit", conflicts_with = "air_asap")]
+    air_asap_if_focus: bool,
     #[arg(long)]
     out_dir: PathBuf,
     /// Use the built-in templates instead of a model (local or Claude).
@@ -51,7 +56,8 @@ pub fn git_news_cmd(home: &Path, f: GitNewsFlags) -> Result<()> {
         return desk::git_news_from(home, f.out_dir, f.offline, f.words, f.from);
     }
     let now = parse_now(f.from.now.as_deref())?;
-    let (g, settings) = f.words.words_gen(home, f.offline, true, &f.out_dir);
+    let (mut g, settings) = f.words.words_gen(home, f.offline, true, &f.out_dir);
+    g.focus = Some(std::sync::Arc::new(focus_now(home, &f.repo, now)));
     match &f.since_commit {
         Some(sha) => since_commit(home, &g, &f, sha, now),
         None => {
@@ -84,7 +90,40 @@ fn since_commit(
     };
     candidates.push(f.repo.clone());
     let found = radio_writer::merges::find(&candidates, sha, now)?;
-    let rep = radio_writer::merges::write(g, &found, f.air_asap, home, &f.out_dir, now)?;
+    let (air_asap, note) = if f.air_asap_if_focus {
+        let fo = g.focus.as_ref().expect("focus resolved");
+        let hit = found
+            .repos
+            .iter()
+            .filter_map(|r| focus::common_dir(r))
+            .find(|c| fo.allows_common(c));
+        let name = found
+            .repos
+            .iter()
+            .filter_map(|r| focus::common_dir(r))
+            .find_map(|c| fo.repo_of_common(&c).map(|r| r.name.clone()))
+            .or_else(|| {
+                found
+                    .repos
+                    .first()
+                    .and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().to_string())
+            })
+            .unwrap_or_else(|| "this repo".into());
+        eprintln!("{}; {}", fo.line(), fo.why());
+        if hit.is_some() {
+            eprintln!("merge news: {name} is the breaking-news repo: air_asap (breaks in)");
+            (true, None)
+        } else {
+            let n = fo.downgrade_note(&name);
+            eprintln!("merge news: {n}");
+            (false, Some(n))
+        }
+    } else {
+        (f.air_asap, None)
+    };
+    let rep =
+        radio_writer::merges::write(g, &found, air_asap, note.as_deref(), home, &f.out_dir, now)?;
     let repos: Vec<String> = found
         .repos
         .iter()
@@ -115,7 +154,11 @@ fn since_commit(
         .collect();
     report(
         &made,
-        serde_json::json!({"air_asap": f.air_asap, "skipped": rep.skipped.len()}),
+        serde_json::json!({
+            "air_asap": air_asap,
+            "skipped": rep.skipped.len(),
+            "breaking_focus": g.focus.as_ref().map(|fo| fo.status_json()),
+        }),
     );
     Ok(())
 }
@@ -171,6 +214,19 @@ fn window(
         serde_json::json!({"events": events.len(), "since": since, "min_score": min_score}),
     );
     Ok(())
+}
+
+/// The focus now, with config.toml's repos (none: `--repo` stands in for them) and the
+/// station root from `$STATION_ROOT` / the running binary (else `--repo`).
+pub fn focus_now(home: &Path, repo: &Path, now: DateTime<Utc>) -> focus::Focus {
+    let cfg = match radio_writer::cfgfile::load(home) {
+        Ok(l) => l.cfg,
+        Err(e) => {
+            eprintln!("config.toml not read ({e}); breaking news: --repo only");
+            radio_writer::cfgfile::WriterConfig::defaults(&Default::default())
+        }
+    };
+    focus::resolve_cfg(home, &cfg, Some(repo), Some(repo), now)
 }
 
 /// [`news::Made`] for a script already written (the merge news path).

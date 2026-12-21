@@ -264,6 +264,8 @@ pub fn doctor(home: &std::path::Path) -> Result<()> {
     }
     let (ok, t) = radio_writer::llm::models::doctor_line(&s.llm, backend, true);
     line(ok, "local model", &t);
+    let fo = super::focus::current(home, chrono::Utc::now());
+    line(true, "breaking", &format!("{}: {}", fo.line(), fo.why()));
     match std::fs::read_to_string(radio_writer::status::status_path(home))
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
