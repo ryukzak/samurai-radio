@@ -144,14 +144,14 @@ mod tests {
         .unwrap();
         let (cast, errors) = parse(&text);
         assert!(errors.is_empty(), "{errors:?}");
-        // Same ids and speeds as the default cast. The fixture still pins buster to voice B (a
-        // contracts change is proposed); the default cast reads him in C, the VM1 pick.
+        // Same ids, voices and speeds as the default cast: buster reads in C (the VM1 pick), as
+        // the contracts fixture says since track/buster-c-contract.
         let strip = |c: &[Speaker]| -> Vec<(String, Option<f64>)> {
             c.iter().map(|s| (s.id.clone(), s.speed)).collect()
         };
         assert_eq!(strip(&cast), strip(&default_cast()));
         let voices: Vec<&str> = cast.iter().map(|s| s.voice.as_str()).collect();
-        assert_eq!(voices, ["B", "G"]);
+        assert_eq!(voices, ["C", "G"]);
         let voices: Vec<String> = default_cast().into_iter().map(|s| s.voice).collect();
         assert_eq!(voices, ["C", "G"]);
     }
