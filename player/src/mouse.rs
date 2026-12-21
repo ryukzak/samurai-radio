@@ -237,12 +237,11 @@ pub fn mixer_parts(
     label_target: Target,
     bar_target: Target,
 ) -> Vec<(Span<'static>, Option<Target>)> {
-    let filled = (((value.min(100) + 5) / 10) as usize).min(VOLUME_CELLS as usize);
-    let bar = format!(
-        "▕{}{}▏",
-        "█".repeat(filled),
-        "░".repeat(VOLUME_CELLS as usize - filled)
-    );
+    // A thin line with a knob (solid blocks run together over three rows).
+    let cells = VOLUME_CELLS as usize;
+    let filled = (((value.min(100) + 5) / 10) as usize).min(cells);
+    let knob = filled.saturating_sub(1).min(cells - 1);
+    let bar = format!(" {}●{} ", "━".repeat(knob), "─".repeat(cells - 1 - knob));
     vec![
         (
             Span::styled(format!("{label:<8}"), style),

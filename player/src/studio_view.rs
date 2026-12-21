@@ -311,18 +311,30 @@ fn draw_header(
             None,
         ),
         (Span::raw("   "), None),
-        (
+    ];
+    // The day view: the clock right after the name (the mixer has the right edge).
+    let day = area.height >= 5;
+    if day {
+        left.push((
+            Span::styled(clock_text.clone(), Style::default().add_modifier(BOLD)),
+            None,
+        ));
+        left.push((Span::raw("   "), None));
+    }
+    if !day {
+        left.push((
             Span::styled(play, red().add_modifier(BOLD)),
             Some(Target::PlayPause),
-        ),
-    ];
+        ));
+    }
     // With a program on air its line takes the room of the episode's
     // title (NOW has it) and of the "off air" lamp.
     let program = station
         .slots
         .as_ref()
         .is_some_and(|d| d.program_on_air(view.local.with_timezone(&Utc)).is_some());
-    if !program {
+    // The day view has the title on the progress line under it.
+    if !program && !day {
         left.push((
             Span::styled(app.now_playing(), Style::default().add_modifier(BOLD)),
             None,
@@ -398,11 +410,13 @@ fn draw_header(
     } else {
         mouse::volume_parts(app.volume, Style::default().fg(Color::Cyan))
     };
-    right.push((Span::raw("  "), None));
-    right.push((
-        Span::styled(clock_text, Style::default().add_modifier(BOLD)),
-        None,
-    ));
+    if !day {
+        right.push((Span::raw("  "), None));
+        right.push((
+            Span::styled(clock_text, Style::default().add_modifier(BOLD)),
+            None,
+        ));
+    }
     let right_w = right.iter().map(|(s, _)| s.content.width()).sum::<usize>() as u16;
     let room = top.width.saturating_sub(right_w + 3);
     let left_area = Rect { width: room, ..top };
@@ -416,9 +430,9 @@ fn draw_header(
     frame.render_widget(Paragraph::new(right), right_area);
 }
 
-/// The mixer's column, from its left edge to the header's right edge:
-/// a slider row (24) + 2 + the clock (8).
-const MIXER_RIGHT: u16 = 34;
+/// The mixer's column, from its left edge to the header's right edge: a
+/// slider row.
+const MIXER_RIGHT: u16 = 24;
 
 /// The mixer's MUSIC and JINGLES rows (ALL is the header's first line).
 fn draw_mixer(frame: &mut Frame, station: &Station, x: u16, y: u16) {
