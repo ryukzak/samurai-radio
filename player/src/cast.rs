@@ -242,7 +242,7 @@ mod tests {
         assert_eq!(c.speakers.len(), 2);
         assert_eq!(c.hosts, "alternate");
         assert_eq!(c.lead(), Some("buster"));
-        assert_eq!(c.get("buster").unwrap().voice, "B");
+        assert_eq!(c.get("buster").unwrap().voice, "C");
         assert_eq!(c.get("viola").unwrap().names["ru"], "Виола Брандт");
         assert_eq!(
             c.hosts_text("alternate", Some("viola")),

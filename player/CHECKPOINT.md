@@ -19,9 +19,10 @@ voice model was not run.
 
 - The player has no voice-choice list in its settings or UI. A speaker's voice is only a letter
   in the cast, so there was nothing to add C to.
-- `the_fixture_cast_reads` still expects `"B"` for Buster. It reads
-  `contracts/fixtures/config/cast.toml`, which still says `voice = "B"`, and players cannot edit
-  `contracts/`. **Contract proposal:** change that fixture to `voice = "C"` too (and any contract
-  doc that lists the default cast), then update this assertion.
+- `the_fixture_cast_reads` now expects `"C"` for Buster, to match
+  `contracts/fixtures/config/cast.toml` on track/buster-c-contract (commit 2b9efd9). On this
+  branch alone the fixture still says `"B"`, so that one test fails until the contracts branch
+  is merged first. Tested with the contracts branch's fixture copied in: all tests pass (fixture
+  restored afterwards, not committed).
 - A config.toml with a `[station]` table that sets `voice = "B"` for Buster keeps B. Only the
   built-in default moved.
