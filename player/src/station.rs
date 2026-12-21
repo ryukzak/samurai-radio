@@ -86,8 +86,8 @@ pub struct JingleNow {
     pub duration: f64,
     /// When it went on air.
     pub started: Instant,
-    /// Who reads it (cast): "Viola Brandt"; a duet "Viola Brandt, with
-    /// Buster", the one speaking now first. None: the segment names no
+    /// Who reads it (cast): "Kaede Yūgure"; a duet "Kaede Yūgure, with
+    /// Kenta", the one speaking now first. None: the segment names no
     /// speaker.
     pub speaker: Option<String>,
 }
@@ -583,7 +583,7 @@ impl Station {
             let cast = self.cast();
             let all = seg.speakers();
             if !all.is_empty() {
-                // The rolling line opens with who reads it: "VIOLA · ...".
+                // The rolling line opens with who reads it: "KAEDE · ...".
                 let calls: Vec<String> =
                     all.iter().map(|id| cast.call(id).to_uppercase()).collect();
                 headline = format!("{} · {headline}", calls.join(" & "));

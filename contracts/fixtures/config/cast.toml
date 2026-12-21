@@ -1,45 +1,46 @@
 # The station's cast (cast v1, docs/cast-design.md): the [station] table of config.toml, plus a program
-# that uses it. Same data as cast.json. Names are original on-air names, not real or famous people.
+# that uses it. Same data as cast.json. Names are original samurai-style on-air names, not real or famous
+# people or characters. "Yūgure" is written with its macron; spoken text spells it "Yugure".
 [station]
 hosts = "alternate"          # who speaks when no program is on air: one | alternate
-host = "buster"              # the lead (hosts = one), the first speaker of the day (alternate)
+host = "kenta"               # the lead (hosts = one), the first speaker of the day (alternate)
 duets = ["sign_on", "sign_off", "retro", "roundup"]   # two-voice jingles (2-4 lines); [] = never
-handoff = true               # "...and now, over to Viola!" when the next talk is soon and by the other host
+handoff = true               # "...and now, over to Kaede!" when the next talk is soon and by the other host
 handoff_max_gap_minutes = 20
 handoff_max_per_hour = 2
 
 [[station.speakers]]
-id = "buster"
-name = "Buster Hale"
-call = "Buster"              # how the other host addresses him on air
-names = { ru = "Бастер Хейл" }
+id = "kenta"
+name = "Kenta Ikazuchi"
+call = "Kenta"               # how the other host addresses him on air
+names = { ru = "Кента Икадзути" }
 voice = "C"                  # voice/ref/station-C.wav + .txt
 gender = "male"              # ru: я рад; es: encantado
-style = "Excited, high-energy newsreel barker; quick patter, big exclamations, loves a drumroll."
+style = "Excited, high-energy newsreel barker, a grinning showman; quick patter, big exclamations, loves a drumroll. A samurai-style stage name on a 1930s-style radio show."
 speed = 1.08
 
 [[station.speakers]]
-id = "viola"
-name = "Viola Brandt"
-call = "Viola"
-names = { ru = "Виола Брандт" }
+id = "kaede"
+name = "Kaede Yūgure"
+call = "Kaede"
+names = { ru = "Каэдэ Югурэ" }
 voice = "G"                  # voice/ref/station-G.wav + .txt
 gender = "female"            # ru: я рада; es: encantada
-style = "Warm, husky late-evening voice with dry humor; teases Buster gently, never shouts."
+style = "Warm, husky late-evening voice with dry humor; teases Kenta gently, never shouts. A samurai-style stage name on a 1930s-style radio show."
 speed = 1.0
 
 [[program]]
 name = "Cast workday"
 preset = "workday"
 hosts = "by_daypart"
-host = "buster"              # time outside dayparts, dayparts without a host
+host = "kenta"               # time outside dayparts, dayparts without a host
 
 [[program.daypart]]
 name = "Morning show"
 from = "09:00"
 to = "12:30"
-host = "buster"
-hosts = "alternate"          # Buster opens, then they take turns
+host = "kenta"
+hosts = "alternate"          # Kenta opens, then they take turns
 
 [[program.daypart]]
 name = "Lunch"
@@ -51,11 +52,11 @@ quiet = true
 name = "Afternoon"
 from = "13:30"
 to = "17:00"
-host = "viola"
+host = "kaede"
 
 [[program.daypart]]
 name = "Wrap-up"
 from = "17:00"
 to = "18:00"
-host = "buster"
+host = "kenta"
 hosts = "alternate"

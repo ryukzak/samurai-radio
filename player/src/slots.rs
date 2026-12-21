@@ -834,8 +834,11 @@ impl Desk {
                 }
                 _ => {}
             }
-            let from = s.speaker.clone();
-            let (to, cohost) = match (&s.speaker, &s.cohost) {
+            // Old default ids (buster, viola) are read, and written, as the new ones.
+            let canon = |x: &Option<String>| x.as_deref().map(|i| cast.canon(i));
+            let (speaker, co) = (canon(&s.speaker), canon(&s.cohost));
+            let from = speaker.clone();
+            let (to, cohost) = match (&speaker, &co) {
                 (Some(lead), Some(co)) => (co.clone(), Some(lead.clone())),
                 (Some(lead), None) => match cast.next_after(lead) {
                     Some(n) => (n.to_string(), None),
@@ -847,7 +850,7 @@ impl Desk {
                 // No speaker yet: the writer's default is the lead, so
                 // the swap gives it to the one after the lead.
                 (None, _) => match cast.lead().and_then(|l| cast.next_after(l)) {
-                    Some(n) => (n.to_string(), s.cohost.clone()),
+                    Some(n) => (n.to_string(), co.clone()),
                     None => {
                         out = Err("the cast is empty".into());
                         return false;
@@ -882,7 +885,7 @@ impl Desk {
             // whose two ends now share a speaker is dropped, on either
             // side, whatever its state: an aired source's file must pass
             // too (the open neighbours are written again anyway).
-            let speaker_of = |d: &DayFile, x: &str| d.get(x).and_then(|x| x.speaker.clone());
+            let speaker_of = |d: &DayFile, x: &str| d.get(x).and_then(|x| canon(&x.speaker));
             let mut unlinked = vec![];
             for i in 0..d.slots.len() {
                 let x = &d.slots[i];
@@ -892,7 +895,7 @@ impl Desk {
                 if x.id != id && target != id {
                     continue;
                 }
-                if x.speaker == speaker_of(d, &target) {
+                if canon(&x.speaker) == speaker_of(d, &target) {
                     let x = &mut d.slots[i];
                     x.handoff_to = None;
                     x.updated_at = Some(utc);

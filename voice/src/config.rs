@@ -363,7 +363,7 @@ impl Config {
         let mut settings = vec![json!({
             "key": "voice", "label": "Station voice", "group": "Delivery", "type": "choice",
             "default": d.voice, "choices": voices::available(), "live": false,
-            "help": "Which station reference to clone: C (station voice, Buster), G (second station voice, female, Viola), B (former station voice), D (alternative), or any other station-<NAME> pair in voice/ref/."
+            "help": "Which station reference to clone: C (station voice, Kenta), G (second station voice, female, Kaede), B (former station voice), D (alternative), or any other station-<NAME> pair in voice/ref/."
         })];
         settings.push(json!({
             "key": "language", "label": "Language", "group": "Delivery", "type": "choice",

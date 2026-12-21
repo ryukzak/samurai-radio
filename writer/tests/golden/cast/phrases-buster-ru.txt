@@ -1,6 +1,0 @@
-hello: Бастер Хейл в эфире, рад вас слышать!
-glad: Я рад быть с вами!
-about the co-host: моя коллега Виола
-co-host ready: Моя коллега Виола уже готова!
-hand-off to the co-host: Виола, тебе слово!
-take from the co-host: Спасибо, Виола!

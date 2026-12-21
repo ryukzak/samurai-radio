@@ -35,7 +35,10 @@ BY_PATH = [
     # Cast: the [station] table (speakers) shown as JSON (config/cast*.json).
     ("config", re.compile(r"^cast(\.[a-z0-9_-]+)?\.json$"), "cast.v1.schema.json", "station_config", None),
 ]
-DEFAULT_SPEAKERS = {"buster", "viola"}  # the default cast when config.toml has no [[station.speakers]]
+# The default cast when config.toml has no [[station.speakers]]: kenta, kaede; the first default
+# cast's ids (buster, viola; renamed 2026-12-21) are still read as aliases of them.
+LEGACY_IDS = {"buster": "kenta", "viola": "kaede"}
+DEFAULT_SPEAKERS = {"kenta", "kaede", *LEGACY_IDS}
 PRESETS = {"focus-2h", "half-day-4h", "long-6h", "workday"}
 # config/*.toml: the [schedule] table and the [[program]] tables are checked against slots v1 when a TOML reader is available
 # (Python 3.11 tomllib, or the tomli package); otherwise the TOML files are skipped with a note.
@@ -141,7 +144,7 @@ def cast_problems(station, programs=None):
         dup = sorted({x for x in xs if xs.count(x) > 1})
         if dup:
             out.append(f"duplicate {what}: {dup}")
-    known = set(ids) if sp else DEFAULT_SPEAKERS
+    known = set(ids) | {o for o, n in LEGACY_IDS.items() if n in ids} if sp else DEFAULT_SPEAKERS
     if station.get("host") and station["host"] not in known:
         out.append(f"[station] host {station['host']} is not a speaker")
     if sp and len(sp) < 2 and station.get("duets"):

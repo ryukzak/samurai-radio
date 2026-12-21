@@ -162,8 +162,8 @@ pub fn how_it_airs(s: &Slot, station: &Station, studio: &Studio, utc: DateTime<U
     all.join(" · ")
 }
 
-/// The picked row's cast notes: "Viola Brandt (chosen by you)", "with
-/// Buster", "hand-off to 10:00 (Viola)", "takes it from 09:45 (Buster)".
+/// The picked row's cast notes: "Kaede Yūgure (chosen by you)", "with
+/// Kenta", "hand-off to 10:00 (Kaede)", "takes it from 09:45 (Kenta)".
 fn speaker_notes(s: &Slot, station: &Station) -> Vec<String> {
     let cast = station.cast();
     let Some(id) = s.speaker.as_deref() else {
@@ -284,7 +284,7 @@ pub fn live(s: &Slot, studio: &Studio, utc: DateTime<Utc>) -> Option<Live> {
 
 /// A speaker's colour: the lead amber, the second magenta, more cyan.
 pub fn speaker_color(cast: &Cast, id: &str) -> Color {
-    match cast.speakers.iter().position(|x| x.id == id) {
+    match cast.index(id) {
         Some(0) => Color::LightYellow,
         Some(1) => Color::LightMagenta,
         Some(_) => Color::LightCyan,
@@ -303,7 +303,7 @@ pub fn speaker_final(s: &Slot, taken: bool) -> bool {
         )
 }
 
-/// The RUNDOWN row's speaker (section 9.1): "Buster", a duet "Bus+Vio",
+/// The RUNDOWN row's speaker (section 9.1): "Kenta", a duet "Ken+Kae",
 /// "•" when pinned, "→" before a hand-off target (`taken`) and after a
 /// hand-off source. None: the slot names no speaker.
 pub fn speaker_chip(s: &Slot, cast: &Cast, taken: bool) -> Option<(String, Style)> {
@@ -1165,7 +1165,7 @@ pub fn header_counts(station: &Station) -> Option<String> {
     })
 }
 
-/// The header's program part: "ON AIR: Workday · Afternoon (Viola) · until
+/// The header's program part: "ON AIR: Workday · Afternoon (Kaede) · until
 /// 17:00" (the hosts when the day file names them),
 /// during a meeting "■ MEETING Sprint review · silent until 14:45", and
 /// "talk 0:28 / 4:00 this hour" (a click on the program opens the picker).
@@ -1322,7 +1322,7 @@ fn news_text(p: &program::Program) -> String {
     parts.join(" / ")
 }
 
-/// The picker's hosts column: "Buster", "turns", "by part".
+/// The picker's hosts column: "Kenta", "turns", "by part".
 fn hosts_cell(p: &program::Program, cast: &Cast) -> String {
     match p.hosts() {
         "alternate" => "turns".into(),

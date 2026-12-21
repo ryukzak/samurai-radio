@@ -1,32 +1,32 @@
 {
   "speakers": [
     {
-      "id": "buster",
-      "name": "Buster Hale",
-      "call": "Buster",
+      "id": "kenta",
+      "name": "Kenta Ikazuchi",
+      "call": "Kenta",
       "names": {
-        "ru": "Бастер Хейл"
+        "ru": "Кента Икадзути"
       },
       "voice": "C",
       "gender": "male",
-      "style": "Excited, high-energy newsreel barker; quick patter, big exclamations, loves a drumroll.",
+      "style": "Excited, high-energy newsreel barker, a grinning showman; quick patter, big exclamations, loves a drumroll. A samurai-style stage name on a 1930s-style radio show.",
       "speed": 1.08
     },
     {
-      "id": "viola",
-      "name": "Viola Brandt",
-      "call": "Viola",
+      "id": "kaede",
+      "name": "Kaede Yūgure",
+      "call": "Kaede",
       "names": {
-        "ru": "Виола Брандт"
+        "ru": "Каэдэ Югурэ"
       },
       "voice": "G",
       "gender": "female",
-      "style": "Warm, husky late-evening voice with dry humor; teases Buster gently, never shouts.",
+      "style": "Warm, husky late-evening voice with dry humor; teases Kenta gently, never shouts. A samurai-style stage name on a 1930s-style radio show.",
       "speed": 1.0
     }
   ],
   "hosts": "alternate",
-  "host": "buster",
+  "host": "kenta",
   "duets": [
     "sign_on",
     "sign_off",

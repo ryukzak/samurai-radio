@@ -13,13 +13,13 @@
     "mode": "manual",
     "hash": "9a31c0e7",
     "hosts": "by_daypart",
-    "host": "buster",
+    "host": "kenta",
     "dayparts": [
       {
         "name": "Morning show",
         "from": "2027-01-11T08:00:00Z",
         "to": "2027-01-11T11:30:00Z",
-        "host": "buster",
+        "host": "kenta",
         "hosts": "alternate"
       },
       {
@@ -32,13 +32,13 @@
         "name": "Afternoon",
         "from": "2027-01-11T12:30:00Z",
         "to": "2027-01-11T16:00:00Z",
-        "host": "viola"
+        "host": "kaede"
       },
       {
         "name": "Wrap-up",
         "from": "2027-01-11T16:00:00Z",
         "to": "2027-01-11T17:00:00Z",
-        "host": "buster",
+        "host": "kenta",
         "hosts": "alternate"
       }
     ]
@@ -59,9 +59,9 @@
       "source_ids": [],
       "program": "Workday",
       "daypart": "Morning show",
-      "speaker": "buster",
-      "cohost": "viola",
-      "headline": "Good morning, Monday: Buster and Viola; standup at 10:30",
+      "speaker": "kenta",
+      "cohost": "kaede",
+      "headline": "Good morning, Monday: Kenta and Kaede; standup at 10:30",
       "seconds": 24.0,
       "aired_at": "2027-01-11T08:01:40Z",
       "script_id": "slot-20270111-0900-routine-sign_on",
@@ -83,7 +83,7 @@
       ],
       "program": "Workday",
       "daypart": "Morning show",
-      "speaker": "viola",
+      "speaker": "kaede",
       "headline": "sansara: two merged PRs",
       "seconds": 13.0,
       "aired_at": "2027-01-11T08:16:10Z",
@@ -106,7 +106,7 @@
       ],
       "program": "Workday",
       "daypart": "Morning show",
-      "speaker": "buster",
+      "speaker": "kenta",
       "handoff_to": "20270111-1000-routine-time_check",
       "headline": "codegen 0.9 released; sansara build green",
       "script_id": "fx-013-handoff-news",
@@ -128,8 +128,8 @@
       "source_ids": [],
       "program": "Workday",
       "daypart": "Morning show",
-      "speaker": "viola",
-      "headline": "Thanks, Buster: ten o'clock",
+      "speaker": "kaede",
+      "headline": "Thanks, Kenta: ten o'clock",
       "seconds": 8.0,
       "script_id": "slot-20270111-1000-routine-time_check",
       "updated_at": "2027-01-11T08:50:00Z"
@@ -147,7 +147,7 @@
       "source_ids": [],
       "program": "Workday",
       "daypart": "Morning show",
-      "speaker": "buster",
+      "speaker": "kenta",
       "updated_at": "2027-01-11T08:50:00Z"
     },
     {
@@ -163,9 +163,9 @@
       "source_ids": [],
       "program": "Workday",
       "daypart": "Morning show",
-      "speaker": "buster",
+      "speaker": "kenta",
       "speaker_pinned": true,
-      "headline": "user: Buster reads this one",
+      "headline": "user: Kenta reads this one",
       "note": "speaker pinned by the user (H)",
       "updated_at": "2027-01-11T08:50:00Z"
     },
@@ -182,7 +182,7 @@
       "source_ids": [],
       "program": "Workday",
       "daypart": "Afternoon",
-      "speaker": "viola",
+      "speaker": "kaede",
       "updated_at": "2027-01-11T08:50:00Z"
     },
     {
@@ -198,8 +198,8 @@
       "source_ids": [],
       "program": "Workday",
       "daypart": "Wrap-up",
-      "speaker": "buster",
-      "cohost": "viola",
+      "speaker": "kenta",
+      "cohost": "kaede",
       "label": "day retro",
       "updated_at": "2027-01-11T08:50:00Z"
     },
@@ -217,8 +217,8 @@
       "source_ids": [],
       "program": "Workday",
       "daypart": "Wrap-up",
-      "speaker": "buster",
-      "cohost": "viola",
+      "speaker": "kenta",
+      "cohost": "kaede",
       "updated_at": "2027-01-11T08:50:00Z"
     }
   ]

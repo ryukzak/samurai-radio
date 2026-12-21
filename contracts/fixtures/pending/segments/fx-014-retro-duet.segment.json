@@ -15,36 +15,36 @@
     "to": "2027-01-08T17:00:00Z",
     "label": "this week"
   },
-  "transcript": "Well, Viola, that's the week! Twelve merges, a brand-new release, and not one red build since Wednesday!\n\nNot one, Buster? I seem to recall Tuesday... but we'll let the record show a very good week.\n\nThe record shows a fine week, folks! Have a grand weekend!\n\nAnd see you Monday. ¡Buen fin de semana, amigos!",
+  "transcript": "Well, Kaede, that's the week! Twelve merges, a brand-new release, and not one red build since Wednesday!\n\nNot one, Kenta-san? I seem to recall Tuesday... but we'll let the record show a very good week.\n\nThe record shows a fine week, folks! Have a grand weekend!\n\nAnd see you Monday. ¡Buen fin de semana, amigos!",
   "effect": "am_1930s",
   "origin": "claude",
   "model": "claude-sonnet",
-  "speaker": "buster",
+  "speaker": "kenta",
   "voice": "C",
   "lines": [
     {
-      "speaker": "buster",
+      "speaker": "kenta",
       "voice": "C",
-      "text": "Well, Viola, that's the week! Twelve merges, a brand-new release, and not one red build since Wednesday!",
+      "text": "Well, Kaede, that's the week! Twelve merges, a brand-new release, and not one red build since Wednesday!",
       "start_seconds": 0.0,
       "end_seconds": 7.6
     },
     {
-      "speaker": "viola",
+      "speaker": "kaede",
       "voice": "G",
-      "text": "Not one, Buster? I seem to recall Tuesday... but we'll let the record show a very good week.",
+      "text": "Not one, Kenta-san? I seem to recall Tuesday... but we'll let the record show a very good week.",
       "start_seconds": 8.0,
       "end_seconds": 15.9
     },
     {
-      "speaker": "buster",
+      "speaker": "kenta",
       "voice": "C",
       "text": "The record shows a fine week, folks! Have a grand weekend!",
       "start_seconds": 16.3,
       "end_seconds": 20.4
     },
     {
-      "speaker": "viola",
+      "speaker": "kaede",
       "voice": "G",
       "text": "And see you Monday. ¡Buen fin de semana, amigos!",
       "start_seconds": 20.8,

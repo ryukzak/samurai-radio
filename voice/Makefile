@@ -21,7 +21,7 @@ fmt:
 clippy:
 	cargo clippy --release --all-targets -- -D warnings
 
-# C3: the cast. Renders a 3-line Buster/Viola dialogue, one jingle each and the fx-014 retro duet
+# C3: the cast. Renders a 3-line Kenta/Kaede dialogue, one jingle each and the fx-014 retro duet
 # (default cast, baked sound), prints speakers and line times, validates, saves the audio to
 # ~/.samurai-radio/cast-demo/ (OUT=...) and plays it (SILENT=1: mpv --ao=null).
 demo-cast-voice: build
@@ -110,25 +110,25 @@ demo-vf:
 	@test -f $(VF_DIR)/all.wav || $(MAKE) spike-female
 	@$(MAKE) --no-print-directory listen-female
 
-# VM round 1: a new male voice for Buster. texts/m1..m4.desc (texts/male-descriptions.md) x 2
+# VM round 1: a new male voice for Kenta. texts/m1..m4.desc (texts/male-descriptions.md) x 2
 # seeds; gate: median pitch 85..300 Hz (station-B itself is 283), pitch range >= 50 Hz, no clipping, no runaway (next seed on
 # a failure). The CURRENT voice B joins as one more blind letter (9 letters A..I). Each letter:
 # take_X (raw, -18 LUFS), radio_X (on air, matched to station-B on air), duet_X (the letter, then
-# Viola, through the cast line renderer); plus ref_station-G_radio.wav. Set in $$RADIO_HOME/vm-blind-1/.
+# Kaede, through the cast line renderer); plus ref_station-G_radio.wav. Set in $$RADIO_HOME/vm-blind-1/.
 VM_TAKES = $(VF2_HOME)/vm-takes-1
 VM_DIR = $(VF2_HOME)/vm-blind-1
 spike-male: build
-	VF_ROUND=VM1 VF_PREFIX=M VF_TITLE="Male station voice (Buster)" VF_VOICES="1 2 3 4" \
+	VF_ROUND=VM1 VF_PREFIX=M VF_TITLE="Male station voice (Kenta)" VF_VOICES="1 2 3 4" \
 	VF_MIN_PITCH=85 VF_MAX_PITCH=300 VF_MIN_RANGE=50 VF_NORM=1 VF_INCLUDE_B=1 VF_DUET=1 \
 	VF_TAKES=$(VM_TAKES) VF_OUT=$(VM_DIR) scripts/spike_female.sh
 
-# Blind listening for VM1: raw takes, on air, duets with Viola, then Viola alone (SILENT=1: mpv --ao=null).
+# Blind listening for VM1: raw takes, on air, duets with Kaede, then Kaede alone (SILENT=1: mpv --ao=null).
 listen-male:
 	@test -f $(VM_DIR)/all_duet.wav || { echo "no blind set yet: make spike-male"; exit 1; }
 	@echo "== raw takes A..I (1 s gaps)"; mpv --no-video $(MPV_OUT) $(VM_DIR)/all.wav
 	@echo "== on air A..I (fx-007 news, cloned, baked 1930s sound)"; mpv --no-video $(MPV_OUT) $(VM_DIR)/all_radio.wav
-	@echo "== duets A..I: each letter, then Viola"; mpv --no-video $(MPV_OUT) $(VM_DIR)/all_duet.wav
-	@echo "== Viola alone on the same jingle"; mpv --no-video $(MPV_OUT) $(VM_DIR)/ref_station-G_radio.wav
+	@echo "== duets A..I: each letter, then Kaede"; mpv --no-video $(MPV_OUT) $(VM_DIR)/all_duet.wav
+	@echo "== Kaede alone on the same jingle"; mpv --no-video $(MPV_OUT) $(VM_DIR)/ref_station-G_radio.wav
 	@echo "== README: $(VM_DIR)/README.md"
 
 # VM1 milestone demo: build the blind set once (kept, so letters stay put), then listen.
@@ -136,9 +136,9 @@ demo-vm1:
 	@test -f $(VM_DIR)/all_duet.wav || $(MAKE) spike-male
 	@$(MAKE) --no-print-directory listen-male
 
-# VM1 pick installed: Buster Hale in voice C (texts/m4.desc seed 2) with the default cast. Renders
-# cast-dialogue (Buster / Viola / Buster) and cast-buster once into ~/.samurai-radio/cast-demo-c/
-# (OUT=...; RENDER=1 renders again), checks buster -> station-C at 1.08, then plays (SILENT=1).
+# VM1 pick installed: Kenta Ikazuchi in voice C (texts/m4.desc seed 2) with the default cast. Renders
+# cast-dialogue (Kenta / Kaede / Kenta) and cast-kenta once into ~/.samurai-radio/cast-demo-c/
+# (OUT=...; RENDER=1 renders again), checks kenta -> station-C at 1.08, then plays (SILENT=1).
 demo-vm1-pick: build
 	scripts/demo_vm1_pick.sh
 

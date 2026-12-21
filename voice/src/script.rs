@@ -681,16 +681,16 @@ mod tests {
     #[test]
     fn cast_fixtures_parse() {
         let s = Script::parse(&pending_script("fx-014-retro-duet")).unwrap();
-        assert_eq!(s.speaker.as_deref(), Some("buster"));
+        assert_eq!(s.speaker.as_deref(), Some("kenta"));
         let lines = s.lines.as_ref().unwrap();
         assert_eq!(lines.len(), 4);
-        assert_eq!(lines[1].speaker, "viola");
+        assert_eq!(lines[1].speaker, "kaede");
         assert_eq!(lines[1].voice.as_deref(), Some("G"));
         assert_eq!(s.spoken_text(), s.text);
         let s = Script::parse(&pending_script("fx-013-handoff-news")).unwrap();
         assert_eq!(
             (s.speaker.as_deref(), s.voice.as_deref(), s.lines.is_none()),
-            (Some("buster"), Some("C"), true)
+            (Some("kenta"), Some("C"), true)
         );
         // the old fixtures have no cast fields
         let s = Script::load(&fixtures().join("scripts/fx-007-news.script.json")).unwrap();
@@ -708,9 +708,9 @@ mod tests {
             v.insert("lines".into(), serde_json::from_str(lines).unwrap());
             Script::parse(&serde_json::Value::Object(v).to_string()).unwrap()
         };
-        let one = with_lines(r#"[{"speaker":"viola","text":"a"},{"speaker":"viola","text":"b"}]"#);
+        let one = with_lines(r#"[{"speaker":"kaede","text":"a"},{"speaker":"kaede","text":"b"}]"#);
         assert!(one.lines.is_none());
-        assert_eq!(one.speaker.as_deref(), Some("buster"), "kept the script's");
+        assert_eq!(one.speaker.as_deref(), Some("kenta"), "kept the script's");
         let five = with_lines(
             r#"[{"speaker":"a","text":"1"},{"speaker":"b","text":"2"},{"speaker":"a","text":"3"},{"speaker":"b","text":"4"},{"speaker":"a","text":"5"}]"#,
         );
@@ -720,16 +720,16 @@ mod tests {
         let bad_id = with_lines(r#"[{"speaker":"a","text":"1"},{"speaker":"B B","text":"2"}]"#);
         assert!(bad_id.lines.is_none());
         let ok = with_lines(
-            r#"[{"speaker":"viola","text":"1","voice":"../x","start_seconds":3},{"speaker":"buster","text":"2"}]"#,
+            r#"[{"speaker":"kaede","text":"1","voice":"../x","start_seconds":3},{"speaker":"kenta","text":"2"}]"#,
         );
         let l = ok.lines.as_ref().unwrap();
-        assert_eq!(ok.speaker.as_deref(), Some("viola"), "lead = first line");
+        assert_eq!(ok.speaker.as_deref(), Some("kaede"), "lead = first line");
         assert_eq!((l[0].voice.as_ref(), l[0].start_seconds), (None, None));
         assert_eq!(ok.spoken_text(), "1\n\n2");
         let s = Script::parse(
             &base
                 .replace(
-                    "\"speaker\": \"buster\",\n  \"voice\": \"C\",",
+                    "\"speaker\": \"kenta\",\n  \"voice\": \"C\",",
                     "\"speaker\": \"Mr X\", \"voice\": \"a/b\",",
                 )
                 .replace(r#""lines": ["#, r#""unused": ["#),

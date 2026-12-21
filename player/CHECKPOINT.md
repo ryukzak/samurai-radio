@@ -1,28 +1,24 @@
-# Player: Buster's default voice is now C
+# Player: checkpoint "Samurai-style default hosts: Kenta Ikazuchi and Kaede Yūgure"
 
-Branch `track/buster-c-player`. Only `player/` changed. Nothing was pushed or merged.
+Branch `track/host-names` (one cross-track branch). Nothing was pushed or merged. No demo (declined).
 
 ## What changed
 
-- `src/cast.rs`: the default cast (`Cast::builtin()`, used when config.toml has no `[station]`
-  table) now gives Buster Hale voice **C** instead of B. Your blind round VM1 picked C
-  (M4_seed2). Viola Brandt stays on **G**. Neither name changed.
-- `default_cast_without_a_station_table` now checks that Buster is on C and Viola is on G.
+- `src/cast.rs`: `Cast::builtin()` is `kenta` Kenta Ikazuchi (C, male) and `kaede` Kaede Yūgure (G,
+  female). `get` / `canon` / `index` read the old ids `buster` / `viola` as the new ones (unless the
+  user's cast defines them), so old day files and aired segments show "Kenta" / "Kaede";
+  `[station] host = "viola"` reads as `kaede`.
+- `src/slots.rs`: `H` reads a slot's old ids as the new ones and writes only new ids; the
+  same-speaker hand-off check compares the mapped ids.
+- `src/nowline.rs`: when the jingle label is too wide, the speaker shortens to the first word of the
+  name ("Kenta, with Kaede") so the time stays whole.
+- `src/schedule_view.rs`: speaker colours use `Cast::index` (old ids included). Doc comments renamed.
+- Snapshot `tests/snapshots/ui-cast-170x60.txt` regenerated: "Kenta & Kaede", "Ken+Kae",
+  "Kaede Yūgure · takes it from 09:45 (Kenta)". The macron is one column wide, rows stay aligned.
 
 ## How it was tested
 
-`cargo fmt --check` passes. `cargo clippy --all-targets -- -D warnings` passes. `cargo test`
-passes: 296 unit tests and all integration tests, 0 failures. Tests use the stub voice; the real
-voice model was not run.
-
-## Notes and decisions
-
-- The player has no voice-choice list in its settings or UI. A speaker's voice is only a letter
-  in the cast, so there was nothing to add C to.
-- `the_fixture_cast_reads` now expects `"C"` for Buster, to match
-  `contracts/fixtures/config/cast.toml` on track/buster-c-contract (commit 2b9efd9). On this
-  branch alone the fixture still says `"B"`, so that one test fails until the contracts branch
-  is merged first. Tested with the contracts branch's fixture copied in: all tests pass (fixture
-  restored afterwards, not committed).
-- A config.toml with a `[station]` table that sets `voice = "B"` for Buster keeps B. Only the
-  built-in default moved.
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` clean; `cargo test`: lib 297 passed,
+all integration binaries green. New: `old_default_ids_read_as_the_new_ones`,
+`old_ids_in_the_day_file_show_and_swap_as_the_new_cast` (fixture day file with buster/viola: rows
+show Kenta/Kaede, H writes kaede/kenta, validate.py passes), `a_long_name_shortens_to_its_first_word`.

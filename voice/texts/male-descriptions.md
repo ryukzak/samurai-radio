@@ -1,6 +1,7 @@
 # Male station voice: original descriptions (milestone VM, round 1)
 
-A new voice for the announcer Buster, the excited one of the cast. Each voice is described from
+A new voice for the announcer Buster, the excited one of the cast (renamed Kenta Ikazuchi on
+2026-12-21; this round is kept as it was). Each voice is described from
 traits only: age, pitch, energy, texture, accent, period manner. No real person, performer,
 announcer, film, radio or game character is named or meant. The VoiceDesign model (Qwen3-TTS 1.7B)
 invents a speaker from the text; the takes are then judged blind, next to the current voice B.

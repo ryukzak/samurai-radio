@@ -178,7 +178,7 @@ pub fn render<Tz: TimeZone>(
     render_cast(day, r, now, tz, None)
 }
 
-/// Cast: the speaker column of a row (docs/cast-design.md 9.1): the call name, "Bus+Vio" for
+/// Cast: the speaker column of a row (docs/cast-design.md 9.1): the call name, "Ken+Kae" for
 /// a duet, `•` pinned, `→` before a hand-off target and after its source, `·` no speaker.
 pub fn speaker_col(day: &DayFile, s: &Slot, cast: Option<&crate::cast::Station>) -> String {
     let call = |id: &str| -> String {

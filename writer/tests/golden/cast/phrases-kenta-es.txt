@@ -1,0 +1,6 @@
+hello: ¡Kenta Ikazuchi al micrófono, encantado de estar con ustedes!
+glad: ¡Encantado de estar con ustedes!
+about the co-host: mi compañera Kaede
+co-host ready: ¡Mi compañera Kaede ya está lista!
+hand-off to the co-host: ¡Y ahora, con ustedes, Kaede!
+take from the co-host: ¡Gracias, Kaede!

@@ -369,8 +369,20 @@ notes), `speed?`. Plus `hosts` (one | alternate, when no program is on air; defa
 
 | id | name | voice | gender | style |
 |---|---|---|---|---|
-| buster | Buster Hale | C | male | excited, high-energy |
-| viola | Viola Brandt | G | female | warm, husky, dry humor |
+| kenta | Kenta Ikazuchi | C | male | excited, high-energy, a grinning showman |
+| kaede | Kaede Yūgure | G | female | warm, husky, dry humor |
+
+Samurai-style stage names on a 1930s-style radio show (original; no real person or character). Russian
+forms: Кента Икадзути, Каэдэ Югурэ. The written name keeps the macron (`Yūgure`, shown on screen); every
+spoken text (prompts, templates, scripts) spells it plain, `Yugure`, and the voice folds Latin macron vowels
+before the TTS as a safety net. Hand-offs may now and then use the playful honorific ("Over to you,
+Kaede-san!"); only the built-in hosts get it.
+
+**Old ids** (renamed 2026-12-21): the first default cast was `buster` (Buster Hale) and `viola` (Viola
+Brandt). Every reader maps `buster` -> `kenta` and `viola` -> `kaede` wherever an id is read (`[station]
+host`, program / daypart `host`, slot `speaker` / `cohost`, script and segment `speaker` / `lines[].speaker`),
+unless the cast itself defines a speaker with that id (a user's own `buster` stays theirs). Writers write
+only the new ids. `validate.py` accepts both.
 
 **Programs** (slots v1): `hosts` (one | alternate | by_daypart) and `host` existed; `host` is now a speaker id
 (pattern), dayparts gain `hosts` (one | alternate, with program `hosts = by_daypart`), the day file's `program`

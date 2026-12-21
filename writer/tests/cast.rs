@@ -1,6 +1,6 @@
 //! C2: the cast on the writer side (docs/cast-design.md section 11, writer) through the binary:
 //! a Monday morning of the fixture's "Cast workday" (by_daypart, Morning show alternate from
-//! Buster) with a fake clock (`--now`, TZ=Europe/Amsterdam), a fake calendar (Standup
+//! Kenta) with a fake clock (`--now`, TZ=Europe/Amsterdam), a fake calendar (Standup
 //! 11:30-11:45), template words or a stub claude, a stand-in player that airs what is due.
 //! Checks: alternation and by_daypart, hand-offs only to a soon slot of the other speaker (and
 //! `handoff_to` only with the hand-off sentence), takes, duets (2-4 alternating lines, the lead
@@ -235,24 +235,24 @@ fn a_morning_alternates_hands_off_and_takes() {
     morning(&h, 210);
     let d = day(&h);
     let who = |id: &str| slot(&d, id)["speaker"].as_str().unwrap_or("-").to_string();
-    // Alternation in the Morning show, from Buster (the sign-on duet's lead).
+    // Alternation in the Morning show, from Kenta (the sign-on duet's lead).
     assert_eq!(
         [SIGN_ON, N0915, N0945, T1000, N1045, T1100].map(who),
-        ["buster", "viola", "buster", "viola", "viola", "buster"],
-        "10:15 is Buster between them"
+        ["kenta", "kaede", "kenta", "kaede", "kaede", "kenta"],
+        "10:15 is Kenta between them"
     );
-    assert_eq!(who("20270111-1015-news"), "buster");
-    // The sign-on is a duet: Buster leads, Viola answers (feminine in Russian).
+    assert_eq!(who("20270111-1015-news"), "kenta");
+    // The sign-on is a duet: Kenta leads, Kaede answers (feminine in Russian).
     let s = slot(&d, SIGN_ON);
-    assert_eq!(s["cohost"], "viola");
+    assert_eq!(s["cohost"], "kaede");
     let sc = script_of(&h, &s);
-    lines_ok(&sc, "buster", "viola");
+    lines_ok(&sc, "kenta", "kaede");
     assert!(
         sc["lines"][1]["text"].as_str().unwrap().contains("Я рада"),
         "{sc}"
     );
     assert_eq!(sc["lines"][1]["voice"], "G");
-    // Hand-offs: 09:45 Buster -> 10:00 Viola (15 min, the time check always airs).
+    // Hand-offs: 09:45 Kenta -> 10:00 Kaede (15 min, the time check always airs).
     assert_eq!(slot(&d, N0945)["handoff_to"], T1000);
     let t = script_of(&h, &slot(&d, N0945))["text"]
         .as_str()
@@ -260,7 +260,8 @@ fn a_morning_alternates_hands_off_and_takes() {
         .to_string();
     let body = t.split("\n\n").next().unwrap();
     assert!(
-        body.ends_with("And now, over to Viola with the time!"),
+        // The 10:00 slot id draws the playful honorific (cast::address).
+        body.ends_with("And now, over to Kaede-san with the time!"),
         "{t}"
     );
     // ... and only with the sentence; never across lunch (12:15 -> 13:45), never from the
@@ -290,12 +291,15 @@ fn a_morning_alternates_hands_off_and_takes() {
     }
     assert!(slot(&d, N1215)["handoff_to"].is_null());
     assert!(slot(&d, "20270111-1125-reminder-8b6b5cb8")["handoff_to"].is_null());
-    // The take: 10:45 Viola passed to 11:00 Buster before it was written.
+    // The take: 10:45 Kaede passed to 11:00 Kenta before it was written.
     let t = script_of(&h, &slot(&d, T1100))["text"]
         .as_str()
         .unwrap()
         .to_string();
-    assert!(t.starts_with("Thank you, Viola! Buster Hale here."), "{t}");
+    assert!(
+        t.starts_with("Thank you, Kaede! Kenta Ikazuchi here."),
+        "{t}"
+    );
     // 10:00 was written before 09:45 passed to it: no take.
     let t = script_of(&h, &slot(&d, T1000))["text"]
         .as_str()
@@ -339,37 +343,37 @@ fn by_daypart_gives_every_slot_of_the_day_a_speaker() {
     let p = &d["program"];
     assert_eq!(
         (p["hosts"].as_str(), p["host"].as_str()),
-        (Some("by_daypart"), Some("buster"))
+        (Some("by_daypart"), Some("kenta"))
     );
     assert_eq!(p["dayparts"][0]["hosts"], "alternate");
-    assert_eq!(p["dayparts"][2]["host"], "viola");
+    assert_eq!(p["dayparts"][2]["host"], "kaede");
     for s in d["slots"].as_array().unwrap() {
         let id = s["id"].as_str().unwrap();
         let hhmm = &id[9..13];
         match s["state"].as_str().unwrap() {
             "skipped" => assert!(s["speaker"].is_null(), "{id}: held slots get nobody"),
-            _ if ("1330".."1700").contains(&hhmm) => assert_eq!(s["speaker"], "viola", "{id}"),
+            _ if ("1330".."1700").contains(&hhmm) => assert_eq!(s["speaker"], "kaede", "{id}"),
             _ => assert!(s["speaker"].is_string(), "{id}"),
         }
     }
-    assert_eq!(slot(&d, "20270111-1730-retro")["cohost"], "viola");
-    assert_eq!(slot(&d, "20270111-1730-retro")["speaker"], "buster");
+    assert_eq!(slot(&d, "20270111-1730-retro")["cohost"], "kaede");
+    assert_eq!(slot(&d, "20270111-1730-retro")["speaker"], "kenta");
     assert_eq!(
         slot(&d, "20270111-1800-routine-sign_off")["speaker"],
-        "buster"
+        "kenta"
     );
     assert_eq!(
         slot(&d, "20270111-1700-routine-time_check")["speaker"],
-        "buster"
+        "kenta"
     );
-    assert_eq!(slot(&d, "20270111-1715-news")["speaker"], "viola");
+    assert_eq!(slot(&d, "20270111-1715-news")["speaker"], "kaede");
     // The rundown shows them.
     let out = ok(&mut rw(
         &h,
         &["program", "rundown", "--date", DATE, "--now", &at(0)],
     ));
     let r = String::from_utf8_lossy(&out.stdout);
-    assert!(r.contains("retro (end of day)   Bus+Vio"), "{r}");
+    assert!(r.contains("retro (end of day)   Ken+Kae"), "{r}");
     validate(&[h.join("state")]);
 }
 
@@ -446,18 +450,18 @@ fn sign_on_with(name: &str, replies: &[&str]) -> (PathBuf, Value, String) {
 }
 
 const GOOD_LINES: &str = r#"{"lines": [
- {"speaker": "buster", "text": "Good morning, Samurai Radio! Buster Hale here, and the Cast workday is on the air!"},
- {"speaker": "viola", "text": "And Viola Brandt beside him. One meeting today, Buster: Standup at half past eleven."},
- {"speaker": "buster", "text": "Standup at half past eleven, folks! Now, music!"}], "title": "Buster and Viola open the day"}"#;
+ {"speaker": "kenta", "text": "Good morning, Samurai Radio! Kenta Ikazuchi here, and the Cast workday is on the air!"},
+ {"speaker": "kaede", "text": "And Kaede Yūgure beside him. One meeting today, Kenta: Standup at half past eleven."},
+ {"speaker": "kenta", "text": "Standup at half past eleven, folks! Now, music!"}], "title": "Kenta and Kaede open the day"}"#;
 
 #[test]
 fn duet_lines_from_claude() {
     let (h, sc, log) = sign_on_with("duet-claude", &[GOOD_LINES]);
     assert_eq!(sc["origin"], "claude");
-    lines_ok(&sc, "buster", "viola");
+    lines_ok(&sc, "kenta", "kaede");
     assert_eq!(sc["lines"].as_array().unwrap().len(), 3);
     assert_eq!(log.matches("=== call").count(), 1);
-    assert!(log.contains("You are writing for BUSTER HALE"), "{log}");
+    assert!(log.contains("You are writing for KENTA IKAZUCHI"), "{log}");
     assert!(log.contains("TWO-VOICE jingle"), "{log}");
     assert!(log.contains("RUNDOWN (local times):"), "{log}");
     assert!(
@@ -470,16 +474,16 @@ fn duet_lines_from_claude() {
 #[test]
 fn bad_duet_json_retries_once_then_the_template() {
     let one_line =
-        r#"{"lines": [{"speaker": "buster", "text": "Only me today, folks."}], "title": "Solo"}"#;
+        r#"{"lines": [{"speaker": "kenta", "text": "Only me today, folks."}], "title": "Solo"}"#;
     let (_, sc, log) = sign_on_with("duet-retry", &[one_line, GOOD_LINES]);
     assert_eq!(sc["origin"], "claude");
     assert_eq!(log.matches("=== call").count(), 2);
-    lines_ok(&sc, "buster", "viola");
-    let wrong_lead = r#"{"lines": [{"speaker": "viola", "text": "Me first, Buster."}, {"speaker": "buster", "text": "Fine by me."}]}"#;
+    lines_ok(&sc, "kenta", "kaede");
+    let wrong_lead = r#"{"lines": [{"speaker": "kaede", "text": "Me first, Kenta."}, {"speaker": "kenta", "text": "Fine by me."}]}"#;
     let (h, sc, log) = sign_on_with("duet-template", &[wrong_lead, "not json at all"]);
     assert_eq!(log.matches("=== call").count(), 2);
     assert_eq!(sc["origin"], "template");
-    lines_ok(&sc, "buster", "viola");
+    lines_ok(&sc, "kenta", "kaede");
     assert_eq!(sc["lines"].as_array().unwrap().len(), 2);
     let note = sc["sources"].to_string();
     assert!(note.contains("duet"), "{note}");
@@ -513,18 +517,20 @@ fn claude_words_keep_the_handoff_and_persona() {
         t.split("\n\n")
             .next()
             .unwrap()
-            .ends_with("over to Viola with the time!"),
+            .ends_with("over to Kaede-san with the time!"),
         "{t}"
     );
     let log = std::fs::read_to_string(h.join("bin/log")).unwrap();
     assert!(
-        log.contains("You are writing for BUSTER HALE, a male"),
+        log.contains("You are writing for KENTA IKAZUCHI, a male"),
         "{log}"
     );
     assert!(
-        log.contains("HAND-OFF OUT: allowed: the next talk is Viola Brandt in 15 min."),
+        log.contains("HAND-OFF OUT: allowed: the next talk is Kaede Yugure in 15 min."),
         "{log}"
     );
+    // The prompt spells every name plain (the screen keeps "Yūgure").
+    assert!(!log.contains('ū'), "{log}");
 }
 
 #[test]
@@ -536,8 +542,8 @@ fn keep_text_swaps_only_the_speaker() {
     let old = script_of(&h, &slot(&d, SIGN_ON));
     for s in d["slots"].as_array_mut().unwrap() {
         if s["id"] == SIGN_ON {
-            s["speaker"] = "viola".into();
-            s["cohost"] = "buster".into();
+            s["speaker"] = "kaede".into();
+            s["cohost"] = "kenta".into();
             s["speaker_pinned"] = true.into();
             s["locked"] = true.into();
         }
@@ -561,12 +567,12 @@ fn keep_text_swaps_only_the_speaker() {
     let s = slot(&d, SIGN_ON);
     assert_eq!(
         (s["speaker"].as_str(), s["locked"].as_bool()),
-        (Some("viola"), Some(true))
+        (Some("kaede"), Some(true))
     );
     let new = script_of(&h, &s);
     assert_eq!(new["text"], old["text"]);
     assert_eq!(new["replaces"], old["id"]);
-    lines_ok(&new, "viola", "buster");
+    lines_ok(&new, "kaede", "kenta");
     assert_eq!(new["lines"][0]["text"], old["lines"][0]["text"]);
     assert_eq!(new["lines"][0]["voice"], "G");
     validate(&[h.join("state"), h.join("scripts")]);
@@ -581,11 +587,11 @@ fn keep_text_drops_a_handoff_to_the_same_speaker() {
     let p = h.join(format!("state/slots-{DATE}.json"));
     let mut d = day(&h);
     assert_eq!(slot(&d, N0945)["handoff_to"], T1000);
-    assert_eq!(slot(&d, T1000)["speaker"], "viola");
+    assert_eq!(slot(&d, T1000)["speaker"], "kaede");
     let old = script_of(&h, &slot(&d, N0945));
     for s in d["slots"].as_array_mut().unwrap() {
         if s["id"] == N0945 {
-            s["speaker"] = "viola".into();
+            s["speaker"] = "kaede".into();
             s["speaker_pinned"] = true.into();
             s["locked"] = true.into();
         }
@@ -613,11 +619,11 @@ fn keep_text_drops_a_handoff_to_the_same_speaker() {
     );
     let d = day(&h);
     let s = slot(&d, N0945);
-    assert_eq!(s["speaker"], "viola");
+    assert_eq!(s["speaker"], "kaede");
     assert!(s["handoff_to"].is_null(), "{s}");
     let new = script_of(&h, &s);
     assert_eq!(new["text"], old["text"]);
-    assert_eq!(new["speaker"], "viola");
+    assert_eq!(new["speaker"], "kaede");
     validate(&[h.join("state"), h.join("scripts")]);
 }
 
@@ -657,10 +663,10 @@ fn a_roundup_of_three_stories_is_a_duet() {
     assert!(r["source_ids"].as_array().unwrap().len() >= 3);
     assert_eq!(
         (r["speaker"].as_str(), r["cohost"].as_str()),
-        (Some("viola"), Some("buster"))
+        (Some("kaede"), Some("kenta"))
     );
     let sc = script_of(&h, &r);
-    lines_ok(&sc, "viola", "buster");
+    lines_ok(&sc, "kaede", "kenta");
     let n = slot(&d, "20270111-1145-news");
     assert!(n["cohost"].is_null());
     assert!(script_of(&h, &n)["lines"].is_null());
@@ -674,10 +680,10 @@ fn one_speaker_no_duets_no_handoffs() {
     let cfg = std::fs::read_to_string(h.join("config.toml")).unwrap();
     let head = &cfg[..cfg.find("[station]").unwrap()];
     let prog = &cfg[cfg.find("[[program]]").unwrap()..];
-    let prog = prog.replace("host = \"viola\"", "host = \"buster\"");
+    let prog = prog.replace("host = \"kaede\"", "host = \"kenta\"");
     std::fs::write(
         h.join("config.toml"),
-        format!("{head}[[station.speakers]]\nid = \"buster\"\nname = \"Buster Hale\"\nvoice = \"C\"\ngender = \"male\"\n\n{prog}"),
+        format!("{head}[[station.speakers]]\nid = \"kenta\"\nname = \"Kenta Ikazuchi\"\nvoice = \"C\"\ngender = \"male\"\n\n{prog}"),
     )
     .unwrap();
     morning(&h, 60);
@@ -685,7 +691,7 @@ fn one_speaker_no_duets_no_handoffs() {
     for s in d["slots"].as_array().unwrap() {
         assert!(s["cohost"].is_null() && s["handoff_to"].is_null(), "{s}");
         if s["state"] != "skipped" {
-            assert_eq!(s["speaker"], "buster", "{s}");
+            assert_eq!(s["speaker"], "kenta", "{s}");
         }
     }
     let sc = script_of(&h, &slot(&d, SIGN_ON));
@@ -720,7 +726,7 @@ fn every_spool_script_gets_a_speaker() {
         .to_string();
     let sc: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
     assert!(
-        matches!(sc["speaker"].as_str(), Some("buster" | "viola")),
+        matches!(sc["speaker"].as_str(), Some("kenta" | "kaede")),
         "{sc}"
     );
     // The voice is the one the home's cast (the contracts fixture) gives that speaker.

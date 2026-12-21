@@ -1496,9 +1496,9 @@ impl Planner<'_> {
                     slot.routine.as_deref(),
                     Some("sign_on" | "time_check" | "station_id" | "intro")
                 )
-                && !first.text.contains(&t.speaker.name);
+                && !first.text.contains(&t.speaker.spoken());
             if ident {
-                first.text = format!("{} here. {}", t.speaker.name, first.text);
+                first.text = format!("{} here. {}", t.speaker.spoken(), first.text);
             }
             if let Some(a) = &t.take {
                 first.text = format!("{} {}", cast::take_en(a), first.text);
@@ -1518,7 +1518,7 @@ impl Planner<'_> {
                 .as_ref()
                 .and_then(|d| d.slot(b))
                 .and_then(|x| cast::handoff_what(&x.kind, x.routine.as_deref()));
-            last.text = with_handoff(&last.text, to, what, template);
+            last.text = with_handoff(&last.text, to, what, template, b);
         }
         if t.cohost.is_some() && lines.len() >= 2 {
             v["text"] = json!(crate::duet::joined(&lines));
@@ -1565,14 +1565,15 @@ impl Planner<'_> {
                 o.remove(k);
             }
         }
-        let old_lead = old["speaker"].as_str().map(String::from);
+        // An old default id (`buster`) compares as the new one (`kenta`).
+        let st = self.station.clone().unwrap_or_default();
+        let old_lead = old["speaker"].as_str().map(|x| st.canon(x));
         if let (Some(lines), Some(lead)) = (old["lines"].as_array(), slot.speaker.clone()) {
             let co = slot.cohost.clone();
-            let st = self.station.clone().unwrap_or_default();
             let new: Vec<Value> = lines
                 .iter()
                 .map(|l| {
-                    let was = l["speaker"].as_str().map(String::from);
+                    let was = l["speaker"].as_str().map(|x| st.canon(x));
                     let who = if was == old_lead {
                         lead.clone()
                     } else {
@@ -1937,7 +1938,13 @@ fn is_phrase(p: &str) -> bool {
 /// The words with the hand-off as the last spoken sentence (before a team-language phrase
 /// paragraph). A template's "Now, back to the music!" gives way to it; a model's words keep
 /// theirs when they already pass to the next host by name.
-pub fn with_handoff(text: &str, to: &cast::Speaker, what: Option<&str>, template: bool) -> String {
+pub fn with_handoff(
+    text: &str,
+    to: &cast::Speaker,
+    what: Option<&str>,
+    template: bool,
+    seed: &str,
+) -> String {
     let (body, phrase) = match text.rsplit_once("\n\n") {
         Some((b, p)) if is_phrase(p) => (b.trim_end().to_string(), Some(p.trim().to_string())),
         _ => (text.trim_end().to_string(), None),
@@ -1949,7 +1956,7 @@ pub fn with_handoff(text: &str, to: &cast::Speaker, what: Option<&str>, template
     let body = if !template && tail.contains(&to.call) {
         body
     } else {
-        let line = cast::handoff_en(to, what);
+        let line = cast::handoff_en(to, what, seed);
         let mut sents = crate::duet::sentences(&body);
         if template
             && sents

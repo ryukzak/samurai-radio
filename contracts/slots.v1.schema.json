@@ -410,7 +410,7 @@
         },
         "handoff_to": {
           "$ref": "#/$defs/slot_id",
-          "description": "Optional (cast). Set by the writer when this slot's script ends by passing the microphone (\"over to Viola\") to that later slot of the same day, whose speaker is the other host. The target may open by thanking this slot's speaker."
+          "description": "Optional (cast). Set by the writer when this slot's script ends by passing the microphone (\"over to Kaede\") to that later slot of the same day, whose speaker is the other host. The target may open by thanking this slot's speaker."
         }
       },
       "allOf": [

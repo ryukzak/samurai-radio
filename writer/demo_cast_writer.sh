@@ -2,8 +2,8 @@
 # make demo-cast-writer (C2): the cast on the writer side (docs/cast-design.md).
 #   Fake clock (Monday 11 Jan 2027, Europe/Amsterdam), a fake calendar (Standup 11:30-11:45),
 #   template words (--no-llm: no claude, no gh), a throwaway RADIO_HOME (deleted on exit),
-#   [writer] cast_emit = true, the default cast (Buster Hale, Viola Brandt), the fixture's
-#   "Cast workday" program (by_daypart: Morning show alternate from Buster, Afternoon Viola).
+#   [writer] cast_emit = true, the default cast (Kenta Ikazuchi, Kaede Yūgure), the fixture's
+#   "Cast workday" program (by_daypart: Morning show alternate from Kenta, Afternoon Kaede).
 #   Silent: no audio. A stand-in player marks each written slot aired when its time comes.
 #   1. the cast and the persona block       2. start the program: the speakers of the whole day
 #   3. a morning, plan every 5 minutes       4. the rundown with speakers, hand-offs (→), duets
@@ -67,7 +67,7 @@ words() { # every slot script of the day: time, who, the words (duets line by li
 	python3 - "$DAY" "$H/scripts" <<'PYEOF'
 import json, sys, os, textwrap
 d = json.load(open(sys.argv[1])); sd = sys.argv[2]
-names = {"buster": "Buster Hale", "viola": "Viola Brandt"}
+names = {"kenta": "Kenta Ikazuchi", "kaede": "Kaede Yūgure", "buster": "Kenta Ikazuchi", "viola": "Kaede Yūgure"}
 for s in d["slots"]:
     sid = s.get("script_id")
     if not sid or not os.path.exists(f"{sd}/{sid}.script.json"): continue
@@ -101,7 +101,7 @@ for m in $(seq 0 5 180); do
 	rw plan --no-llm --no-refresh --now "$now" 2>&1 | grep -E " -> voicing" | sed "s/^/    $(echo "$now" | cut -c12-16)Z /" | sed 's/ | script_id.*//'
 done
 echo
-echo "== 4. the rundown at 12:00 (→ = hand-off, Bus+Vio = duet, • = pinned)"
+echo "== 4. the rundown at 12:00 (→ = hand-off, Ken+Kae = duet, • = pinned)"
 rw program rundown --date 2027-01-11 --now 2027-01-11T11:00:00Z | sed -n '/── Morning/,/── Lunch/p' | sed 's/^/    /'
 echo
 echo "== 5. the words (templates; claude varies them, the facts and the hand-offs stay)"
@@ -117,13 +117,13 @@ chmod +x "$H/claude"
 RADIO_WRITER_CLAUDE="$H/claude" rw plan --no-refresh --slot 20270111-1215-news --regenerate --now 2027-01-11T11:10:00Z >/dev/null 2>&1 || true
 sed -n '/^You are writing for/,/^NAMING/p' "$H/claude.log" | head -24 | sed 's/^/    /'
 echo
-echo "== 6. the studio swaps 12:15 to Viola (player key H) on a user-edited slot: --regenerate --keep-text"
+echo "== 6. the studio swaps 12:15 to Kaede (player key H) on a user-edited slot: --regenerate --keep-text"
 python3 - "$DAY" <<'PYEOF'
 import json, sys
 p = sys.argv[1]; d = json.load(open(p))
 for s in d["slots"]:
     if s["id"] == "20270111-1215-news":
-        s["speaker"] = "viola"; s["speaker_pinned"] = True; s["locked"] = True
+        s["speaker"] = "kaede"; s["speaker_pinned"] = True; s["locked"] = True
 d["rev"] += 1; json.dump(d, open(p, "w"), indent=2)
 PYEOF
 rw plan --no-llm --no-refresh --slot 20270111-1215-news --regenerate --keep-text --now 2027-01-11T11:12:00Z 2>&1 | grep voicing | sed 's/^/    /'

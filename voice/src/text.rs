@@ -38,9 +38,29 @@ const ABBREVIATIONS: &[&str] = &[
     "no.", "mt.", "ft.", "approx.", "dept.", "inc.", "ltd.", "co.",
 ];
 
-/// Normalize whitespace and typography the tokenizer handles poorly.
+/// Latin macron vowels (romanized Japanese: "Yūgure") as plain ones: the writer already
+/// spells the cast's names plain in spoken text; this catches a model that did not.
+pub fn fold_macrons(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            'ā' => 'a',
+            'ē' => 'e',
+            'ī' => 'i',
+            'ō' => 'o',
+            'ū' => 'u',
+            'Ā' => 'A',
+            'Ē' => 'E',
+            'Ī' => 'I',
+            'Ō' => 'O',
+            'Ū' => 'U',
+            c => c,
+        })
+        .collect()
+}
+
+/// Normalize whitespace and typography the tokenizer handles poorly, and fold macron vowels.
 pub fn normalize(text: &str) -> String {
-    let t = text
+    let t = fold_macrons(text)
         .replace(['\u{2018}', '\u{2019}'], "'")
         .replace(['\u{201C}', '\u{201D}'], "\"")
         .replace('\u{2026}', "...")
@@ -348,6 +368,16 @@ mod tests {
         let c = chunks("Wait for it, folks... Here it comes now!", Split::Sentence);
         assert_eq!(c.len(), 2, "{c:?}");
         assert_eq!(c[0].pause_ms, ELLIPSIS_PAUSE_MS);
+    }
+
+    #[test]
+    fn macron_vowels_read_plain() {
+        assert_eq!(
+            normalize("Over to you, Kaede Yūgure! Ōsaka, Tōkyō."),
+            "Over to you, Kaede Yugure! Osaka, Tokyo."
+        );
+        // Spanish and Russian letters stay.
+        assert_eq!(normalize("¡Señora! Каэдэ Югурэ"), "¡Señora! Каэдэ Югурэ");
     }
 
     #[test]

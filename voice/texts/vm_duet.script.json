@@ -13,16 +13,16 @@
     "label": "today"
   },
   "text": "Good evening, folks! The nightly build is green, and I could not be happier about it!\n\nEasy there, partner... the night is young, and so is that build.",
-  "speaker": "buster",
+  "speaker": "kenta",
   "voice": "T",
   "lines": [
     {
-      "speaker": "buster",
+      "speaker": "kenta",
       "voice": "T",
       "text": "Good evening, folks! The nightly build is green, and I could not be happier about it!"
     },
     {
-      "speaker": "viola",
+      "speaker": "kaede",
       "voice": "G",
       "text": "Easy there, partner... the night is young, and so is that build."
     }

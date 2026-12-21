@@ -11,12 +11,12 @@ never a real or famous person's), "start cast after programs merged".
 ## 1. In one paragraph
 
 The station gets a **cast**: two hosts with original on-air names, a voice reference each, a gender and a
-persona. **Buster Hale** (voice C, male) is the excited, high-energy one; **Viola Brandt** (voice G, female) is
+persona. **Kenta Ikazuchi** (voice C, male) is the excited, high-energy one; **Kaede Yūgure** (voice G, female) is
 warm and husky, with dry humor. The writer's planner knows the whole rundown: for every slot it sees the slots
 before and after it, who reads them and when. It **assigns a speaker per slot** from the program's `hosts` mode
 (one, alternate, by_daypart), writes in that speaker's **persona and gender** (also in the ru/es phrases), and
 when the next talk slot is soon and read by the other host, it may **pass the microphone** ("...and now, over to
-Viola with the time!"); the next jingle may open by taking it ("Thank you, Buster!"). Sign-on, sign-off, the day
+Kaede with the time!"); the next jingle may open by taking it ("Thank you, Kenta!"). Sign-on, sign-off, the day
 and week retros and big roundups become **duets**: 2 to 4 lines, both voices. The voice renders each line with
 its speaker's reference and joins them with natural gaps into one segment. The player shows the speaker's name
 in the RUNDOWN rows and in NOW, and **`H` swaps the speaker** of the selected slot.
@@ -31,7 +31,7 @@ in the RUNDOWN rows and in NOW, and **`H` swaps the speaker** of the selected sl
 | talk slot | A slot that will air talk: state not `skipped` / `missed`, not held by a block. |
 | duet | A two-voice jingle: `lines` (2 to 4), the slot has `speaker` (lead) + `cohost`. |
 | hand-off | The last sentence of a jingle passes the microphone to the next talk slot's speaker by `call` name; the slot gets `handoff_to`. |
-| take | The next jingle's opening that thanks the previous host ("Thank you, Buster!"). |
+| take | The next jingle's opening that thanks the previous host ("Thank you, Kenta!"). |
 | final speaker | A slot's speaker no longer changes by itself: its script is written (state writing and later), it aired, or it is pinned. |
 
 ## 3. Config
@@ -41,30 +41,30 @@ in the RUNDOWN rows and in NOW, and **`H` swaps the speaker** of the selected sl
 ```toml
 [station]
 hosts = "alternate"          # who speaks when no program is on air: one | alternate (default alternate)
-host = "buster"              # lead for hosts = one; first speaker of the day for alternate (default: first speaker)
+host = "kenta"               # lead for hosts = one; first speaker of the day for alternate (default: first speaker)
 duets = ["sign_on", "sign_off", "retro", "roundup"]   # default all four; [] = never
 handoff = true               # default true
 handoff_max_gap_minutes = 20 # the next talk slot must be due within this (default 20)
 handoff_max_per_hour = 2     # default 2
 
 [[station.speakers]]
-id = "buster"                # stable id in slots, scripts, segments; never on air
-name = "Buster Hale"         # ORIGINAL on-air name
-call = "Buster"              # how the other host addresses him (default: first word of name)
-names = { ru = "Бастер Хейл" }   # the name inside ru phrases (absent: name)
+id = "kenta"                 # stable id in slots, scripts, segments; never on air
+name = "Kenta Ikazuchi"      # ORIGINAL on-air name
+call = "Kenta"               # how the other host addresses him (default: first word of name)
+names = { ru = "Кента Икадзути" }  # the name inside ru phrases (absent: name)
 voice = "C"                  # voice/ref/station-C.wav + .txt
 gender = "male"
-style = "Excited, high-energy newsreel barker; quick patter, big exclamations, loves a drumroll."
+style = "Excited, high-energy newsreel barker, a grinning showman; quick patter, big exclamations, loves a drumroll. A samurai-style stage name on a 1930s-style radio show."
 speed = 1.08                 # optional, else [voice] speed
 
 [[station.speakers]]
-id = "viola"
-name = "Viola Brandt"
-call = "Viola"
-names = { ru = "Виола Брандт" }
+id = "kaede"
+name = "Kaede Yūgure"
+call = "Kaede"
+names = { ru = "Каэдэ Югурэ" }
 voice = "G"
 gender = "female"
-style = "Warm, husky late-evening voice with dry humor; teases Buster gently, never shouts."
+style = "Warm, husky late-evening voice with dry humor; teases Kenta gently, never shouts. A samurai-style stage name on a 1930s-style radio show."
 speed = 1.0
 ```
 
@@ -76,6 +76,27 @@ TUI settings form lists only the refs that exist (`radio-voice settings --schema
 
 Naming rule: on-air names are original and must not be a real or famous person's or a character's name. The
 TUI settings form does not check this (it cannot); the doc and the form's help say it.
+
+### 3.2 Names and old ids (2026-12-21)
+
+The default hosts are **Kenta Ikazuchi** (`kenta`, "Kenta", ru "Кента Икадзути", male, voice C, speed 1.08, the
+excited grinning showman) and **Kaede Yūgure** (`kaede`, "Kaede", ru "Каэдэ Югурэ", female, voice G, warm, husky,
+dry humor): samurai-style stage names on a 1930s-style radio show, invented for the station (no real person or
+character).
+
+- **Written vs spoken.** `name` keeps the macron ("Yūgure"); the player shows it. Every name the writer puts into
+  a prompt or a script is the plain spelling, "Kaede Yugure" (`cast::spoken_name` folds Latin macron vowels), so
+  the TTS never meets "ū". The voice folds macron vowels too before rendering (`text::normalize`), in case a
+  model writes them anyway.
+- **Honorific.** The writer's hand-off template now and then (about one in three, fixed per target slot) says
+  "over to Kaede-san"; the persona block lets the model do the same, "not every time". Only the built-in hosts
+  get it; a user's own cast never does.
+- **Old ids.** The first default cast was `buster` (Buster Hale) and `viola` (Viola Brandt). Every track reads
+  `buster` as `kenta` and `viola` as `kaede` wherever an id is read (`[station] host`, program and daypart
+  `host`, slot `speaker`/`cohost`, script and segment `speaker`/`lines[].speaker`) and writes only the new ids:
+  the writer's assignment pass rewrites a day file's old ids, the voice writes segments with the new ids, the
+  player's `H` writes the new ids. A `[[station.speakers]]` list that defines `buster` or `viola` itself keeps
+  them (the user's own names); the alias applies only when the cast has no speaker of that id.
 
 Only a human (or the TUI settings form, format-preserving, like every config edit) writes `[station]`. Every
 program re-reads `config.toml` once a second, as today; a changed cast applies to slots whose speaker is not
@@ -94,8 +115,8 @@ Already in slots v1 (stored since the programs step); now they act. `host` is a 
 Time outside every daypart, and dayparts with no `host`, use the program's `host` and mode (`one`). The day
 file's `program` carries the resolved `hosts`, `host` and per-daypart `host`/`hosts` for the header.
 
-Example (fixture `contracts/fixtures/config/cast.toml`): Workday by_daypart: Morning show alternate from Buster,
-Lunch quiet, Afternoon Viola alone, Wrap-up alternate from Buster. Whether the built-in presets change their
+Example (fixture `contracts/fixtures/config/cast.toml`): Workday by_daypart: Morning show alternate from Kenta,
+Lunch quiet, Afternoon Kaede alone, Wrap-up alternate from Kenta. Whether the built-in presets change their
 default (today `hosts = "one"`) is decision D1.
 
 ## 4. Speaker assignment (writer, `radio-writer plan`)
@@ -126,11 +147,11 @@ by a meeting or quiet block). Keep `prev` = the speaker of the last talk slot wa
 5. Kinds: breaking and merge news follow the rule like any slot (they are hard; the writer assigns at
    creation from the slots before them). A calendar reminder / meeting_before / meeting_after: the rule too, so
    a meeting's before and after are often read by different hosts; meeting_after may then take the hand-off
-   back ("Welcome back! Viola here...").
+   back ("Welcome back! Kaede here...").
 
 Skips do not reshuffle final speakers. Non-final slots after a skip are recomputed on the next pass, so the
 turns stay even; a written slot never changes speaker by itself (its text names it). Two talks in a row by the
-same host can happen (a pinned slot, a final slot after a skip); that is fine ("Buster again, folks!").
+same host can happen (a pinned slot, a final slot after a skip); that is fine ("Kenta again, folks!").
 
 ### 4.3 What the planner tells the LLM
 
@@ -138,12 +159,12 @@ The per-slot prompt gets a **rundown context** block, from the day file (no new 
 
 ```
 RUNDOWN (local times):
-  09:45  news            Buster Hale   aired  "codegen 0.9 released"        <- previous talk
-> 10:00  time check      Viola Brandt  (you)  soft, airs 10:00-10:10
-  10:15  news            Buster Hale   planned                              <- next talk, in 15 min
+  09:45  news            Kenta Ikazuchi   aired  "codegen 0.9 released"        <- previous talk
+> 10:00  time check      Kaede Yūgure  (you)  soft, airs 10:00-10:10
+  10:15  news            Kenta Ikazuchi   planned                              <- next talk, in 15 min
   10:30  MEETING Standup (silence until 10:45)
-HAND-OFF IN: Buster Hale passed the microphone to you ("over to Viola with the time").
-HAND-OFF OUT: allowed: the next talk is Buster Hale in 15 min. End with one short sentence passing to "Buster".
+HAND-OFF IN: Kenta Ikazuchi passed the microphone to you ("over to Kaede with the time").
+HAND-OFF OUT: allowed: the next talk is Kenta Ikazuchi in 15 min. End with one short sentence passing to "Kenta".
 ```
 
 Plus the persona block (section 5). The template fallback (no LLM, `--no-llm`, timeout) uses the same facts:
@@ -162,12 +183,12 @@ The writer adds a persona block to every generation and polish prompt (slot fill
 the polish (ask line)):
 
 ```
-You are writing for BUSTER HALE, a male 1930s mid-Atlantic radio announcer on Samurai Radio.
+You are writing for KENTA IKAZUCHI, a male 1930s mid-Atlantic radio announcer on Samurai Radio.
 Persona: Excited, high-energy newsreel barker; quick patter, big exclamations, loves a drumroll.
-Write in his voice, first person. He refers to himself as "Buster Hale" / "your announcer, Buster".
-His co-host is VIOLA BRANDT (female), called "Viola".
-Grammar: in Russian phrases use masculine forms for him (я рад, я был готов) and feminine for Viola
-(Виола рассказала); in Spanish masculine for him (encantado, listo) and feminine for Viola (mi compañera Viola).
+Write in his voice, first person. He refers to himself as "Kenta Ikazuchi" / "your announcer, Kenta".
+His co-host is KAEDE YUGURE (female), called "Kaede".
+Grammar: in Russian phrases use masculine forms for him (я рад, я был готов) and feminine for Kaede
+(Каэдэ рассказала); in Spanish masculine for him (encantado, listo) and feminine for Kaede (mi compañera Kaede).
 Never imitate any real person or character. Keep the facts verbatim.
 ```
 
@@ -176,11 +197,11 @@ Rules:
 - **Self-references** follow the speaker's gender in every language: ru past tense and short adjectives
   (рад/рада, готов/готова, был/была), es adjectives and participles (encantado/encantada, listo/lista,
   cansado/cansada). English needs no change except pronouns when the co-host talks about them.
-- **About the other host**: the co-host's gender ("my colleague Viola... she", "mi compañera Viola",
-  "моя коллега Виола" / "мой коллега Бастер").
+- **About the other host**: the co-host's gender ("my colleague Kaede... she", "mi compañera Kaede",
+  "моя коллега Каэдэ" / "мой коллега Кента").
 - **Names in ru phrases** come from `names.ru` (Cyrillic for the TTS), es uses `name`. `call` is used in
   hand-offs and takes.
-- **Sign-on and station ids** name the speaker: "This is Buster Hale on Samurai Radio." A routine time check
+- **Sign-on and station ids** name the speaker: "This is Kenta Ikazuchi on Samurai Radio." A routine time check
   does not need the name every time (the prompt says: name yourself at most once per hour, the writer counts
   from the day file's aired slots).
 - **Templates** (no LLM): every phrase that has a gendered form has both variants, picked by the speaker's
@@ -204,15 +225,15 @@ All of these:
    not a duet (a duet already has both voices).
 6. Fewer than `handoff_max_per_hour` (2) hand-offs already planned in A's clock hour.
 
-Then the writer writes A's last sentence as the hand-off ("And now, over to Viola with the time!"; ru: "А
-теперь слово Виоле!"; es: "¡Y ahora, con ustedes, Viola!") and sets A's `handoff_to = B.id`. B's speaker
+Then the writer writes A's last sentence as the hand-off ("And now, over to Kaede with the time!"; ru: "А
+теперь слово Каэдэ!"; es: "¡Y ahora, con ustedes, Kaede!") and sets A's `handoff_to = B.id`. B's speaker
 becomes final at that moment (the writer pins nothing, but treats B as final in later passes because A's
 text names B's speaker; only a user swap changes it, section 9.3).
 
 ### 6.2 The take
 
-When B is written and some slot A has `handoff_to = B.id`, B may open by taking it ("Thank you, Buster!" /
-"Спасибо, Бастер!" / "¡Gracias, Buster!"), one short phrase, not every time (the prompt says "may"; the
+When B is written and some slot A has `handoff_to = B.id`, B may open by taking it ("Thank you, Kenta!" /
+"Спасибо, Кента!" / "¡Gracias, Kenta!"), one short phrase, not every time (the prompt says "may"; the
 template does it when A aired within `handoff_max_gap_minutes` or is still ahead of B and ready).
 
 ### 6.3 When things move
@@ -223,7 +244,7 @@ template does it when A aired within `handoff_max_gap_minutes` or is still ahead
 - A airs but B is skipped or missed: A's hand-off dangled; nothing to do (it has aired). The talk cap prefers
   to drop a slot that is not a hand-off target (section 6.4).
 - The user moves A or B so the rule in 6.1 no longer holds: the player clears nothing by itself; the card shows
-  "hand-off to 10:00 (Viola)" so the user can regenerate (R) if they care.
+  "hand-off to 10:00 (Kaede)" so the user can regenerate (R) if they care.
 
 ### 6.4 Talk cap
 
@@ -253,7 +274,7 @@ Everything else is single-voice. A duet never hands off (6.1 rule 5), so the slo
   not know `lines`). `speaker` = the lead; every line has `speaker` and the resolved `voice`.
 - Talk cap: a duet's `seconds` is its whole length (one segment).
 - Template fallback: fixed duet templates per occasion (2 lines), filled with the same facts.
-- The LLM returns JSON `{"lines":[{"speaker":"buster","text":"..."},...]}`; the writer checks 2-4 lines,
+- The LLM returns JSON `{"lines":[{"speaker":"kenta","text":"..."},...]}`; the writer checks 2-4 lines,
   known speakers, alternation, lead first; otherwise it retries once, then uses the template.
 
 ## 8. Voice: rendering speakers and lines
@@ -269,7 +290,7 @@ Everything else is single-voice. A duet never hands off (6.1 rule 5), so the slo
   on the whole, one segment, one audio file.
 - The segment copies `speaker`, `voice` and `lines`, and adds each line's `start_seconds` / `end_seconds`
   (after the trim and gaps) so the player can show who is speaking.
-- A failure on one line fails the whole segment (worker `last_failure`: "line 3 (viola): ..."); no partial duet
+- A failure on one line fails the whole segment (worker `last_failure`: "line 3 (kaede): ..."); no partial duet
   airs. Retries as today.
 - Speed budget: a 4-line duet renders about as long as the same text single-voiced (one more reference warm-up
   the first time). The voice status shows "voicing duet 2/4 lines".
@@ -278,25 +299,25 @@ Everything else is single-voice. A duet never hands off (6.1 rule 5), so the slo
 
 ### 9.1 RUNDOWN rows
 
-A speaker column (8 wide) after the kind: the speaker's `call` ("Buster", "Viola"); a duet "Bus+Vio";
-tentative (not final) speakers dim; no speaker `·`. A hand-off source row ends with `→` ("Buster →"), its
+A speaker column (8 wide) after the kind: the speaker's `call` ("Kenta", "Kaede"); a duet "Ken+Kae";
+tentative (not final) speakers dim; no speaker `·`. A hand-off source row ends with `→` ("Kenta →"), its
 target starts with `→`; a pinned speaker has a `•`.
 
 ```
- 09:45  news         Buster →   ready    codegen 0.9 released; sansara build green
- 10:00  time check → Viola      voicing  Thanks, Buster: ten o'clock
- 10:15  news         Buster     ·empty
- 10:45  news         •Buster    planned  user: Buster reads this one
- 17:30  retro        Bus+Vio    ·empty   day retro
+ 09:45  news         Kenta →   ready    codegen 0.9 released; sansara build green
+ 10:00  time check → Kaede      voicing  Thanks, Kenta: ten o'clock
+ 10:15  news         Kenta     ·empty
+ 10:45  news         •Kenta    planned  user: Kenta reads this one
+ 17:30  retro        Ken+Kae    ·empty   day retro
 ```
 
-Header with a program: "ON AIR: Workday · Morning show (Buster & Viola) · until 12:30"; a by_daypart
+Header with a program: "ON AIR: Workday · Morning show (Kenta & Kaede) · until 12:30"; a by_daypart
 daypart with one host shows just that name.
 
 ### 9.2 NOW
 
-While a jingle plays: "▶ ON AIR · Viola Brandt · time check" (full `name`). During a duet the name follows the
-segment's line times: "▶ ON AIR · Buster Hale & Viola Brandt · retro (Viola)" with the current speaker in the
+While a jingle plays: "▶ ON AIR · Kaede Yūgure · time check" (full `name`). During a duet the name follows the
+segment's line times: "▶ ON AIR · Kenta Ikazuchi & Kaede Yūgure · retro (Kaede)" with the current speaker in the
 brackets. Segments without `speaker` show as today.
 
 ### 9.3 Swap: `H` (RUNDOWN focused, and `[Speaker ▾]` in the slot card)
@@ -306,8 +327,8 @@ brackets. Segments without `speaker` show as today.
 | Slot | What `H` does |
 |---|---|
 | empty / planned (no script) | speaker = the next cast member (two: the other one); duet: lead and cohost swap. Sets `speaker_pinned = true`. Writer fills it later as that speaker. |
-| writing / voicing / ready (a script, not aired, not locked) | as above, then regenerates it (`plan --slot ID --regenerate`); the old segment stays ready until the new one is voiced (existing rule). Also regenerates, if not aired, the slot with `handoff_to = ID` and the slot `ID.handoff_to` (their texts name the old speaker). The status line says "Viola will read 10:00; rewriting it and 09:45". |
-| locked (user-edited text) | asks "the text was edited by you; rewrite it in Viola's voice? [y/N]"; N = only the voice changes: the player asks for a re-voice of the same text (`plan --slot ID --regenerate --keep-text`, a writer flag in C2 that copies the text and changes `speaker`/`voice`). |
+| writing / voicing / ready (a script, not aired, not locked) | as above, then regenerates it (`plan --slot ID --regenerate`); the old segment stays ready until the new one is voiced (existing rule). Also regenerates, if not aired, the slot with `handoff_to = ID` and the slot `ID.handoff_to` (their texts name the old speaker). The status line says "Kaede will read 10:00; rewriting it and 09:45". |
+| locked (user-edited text) | asks "the text was edited by you; rewrite it in Kaede's voice? [y/N]"; N = only the voice changes: the player asks for a re-voice of the same text (`plan --slot ID --regenerate --keep-text`, a writer flag in C2 that copies the text and changes `speaker`/`voice`). |
 | aired / skipped / missed | refuses: "already aired" / no-op. |
 
 With more than two speakers `H` cycles through the cast. There is no unpin: a pinned slot stays pinned (the
@@ -348,7 +369,7 @@ Writer (C2), unit tests against `fixtures/pending/state/slots-2027-01-11.json` a
 - Hand-off: each rule of 6.1 has a test that breaks only it (gap 21 min, a block between, if_news unplanned,
   same speaker, sign_off, the per-hour limit); `handoff_to` is set only with the hand-off sentence.
 - Take: B opens with the take only when A has `handoff_to = B`.
-- Prompts (golden): the persona block for Buster and for Viola; the rundown context block for the fixture's
+- Prompts (golden): the persona block for Kenta and for Kaede; the rundown context block for the fixture's
   10:00 slot.
 - Gender (templates, no LLM): ru and es self-references in both genders (рад/рада, encantado/encantada), the
   co-host phrases; a golden per speaker per language.
@@ -366,17 +387,18 @@ times (fake clock); `H` on each state of the 9.3 table changes the day file as d
 fields; the pending cast fixtures move into `fixtures/`, counts updated.
 
 End-to-end (C5): `make demo-cast-day`, silent (`--ao=null`), x60 clock, stub voice, `--no-llm` writer: the
-Morning show airs Buster/Viola alternately, the 09:45 news ends "over to Viola", 10:00 opens "Thank you,
-Buster", the sign-on is a duet, an `H` swap rewrites the slot and its neighbour; every file validates.
+Morning show airs Kenta/Kaede alternately, the 09:45 news ends "over to Kaede", 10:00 opens "Thank you,
+Kenta", the sign-on is a duet, an `H` swap rewrites the slot and its neighbour; every file validates.
 
 ## 12. Decisions for the user
 
-- **D1. Preset defaults.** Today all four presets have `hosts = "one"` (only Buster speaks single-voice jingles;
-  Viola only in duets). Proposal: `focus-2h`, `half-day-4h`, `long-6h` -> `alternate`; Workday -> `by_daypart`
-  with Morning show alternate from Buster, Afternoon Viola, Wrap-up alternate from Buster (the fixture
+- **D1. Preset defaults.** Today all four presets have `hosts = "one"` (only Kenta speaks single-voice jingles;
+  Kaede only in duets). Proposal: `focus-2h`, `half-day-4h`, `long-6h` -> `alternate`; Workday -> `by_daypart`
+  with Morning show alternate from Kenta, Afternoon Kaede, Wrap-up alternate from Kenta (the fixture
   `cast.toml` program). Changing the presets changes `fixtures/config/programs.toml` and both tracks' built-ins
   in one merge (C2 + C4), so it waits for your yes.
-- **D2. Names.** Buster Hale (B) and Viola Brandt (G): original names chosen by us. Keep?
+- **D2. Names.** Decided 2026-12-21: Kenta Ikazuchi (C) and Kaede Yūgure (G), samurai-style names on a
+  1930s-style show, replacing Buster Hale and Viola Brandt (section 3.2).
 - **D3. Duet occasions.** sign-on, sign-off, retros, big roundups (default). Also meeting_after ("welcome back"
   by both)? Proposal: no, keep it short.
 - **D4. Hand-off frequency.** At most 2 per hour, only within 20 minutes. More or fewer?
