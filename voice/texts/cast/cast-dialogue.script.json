@@ -12,24 +12,24 @@
     "to": "2026-12-19T18:00:00Z",
     "label": "today"
   },
-  "text": "Good evening, ladies and gentlemen! Buster Hale here, and what a day it has been in the engine room. Three merges, one shiny release, and not a single red build!\n\nNot a single one, Buster? I distinctly remember a little smoke around lunchtime... but I'll let it pass. This is Viola Brandt, and the night shift is mine.\n\nShe's being modest, folks! Stay tuned, because Viola has the late news, and nobody tells it better. Over to you, Viola!",
-  "speaker": "buster",
+  "text": "Good evening, ladies and gentlemen! Kenta Ikazuchi here, and what a day it has been in the engine room. Three merges, one shiny release, and not a single red build!\n\nNot a single one, Kenta? I distinctly remember a little smoke around lunchtime... but I'll let it pass. This is Kaede Yugure, and the night shift is mine.\n\nShe's being modest, folks! Stay tuned, because Kaede has the late news, and nobody tells it better. Over to you, Kaede-san!",
+  "speaker": "kenta",
   "voice": "C",
   "lines": [
     {
-      "speaker": "buster",
+      "speaker": "kenta",
       "voice": "C",
-      "text": "Good evening, ladies and gentlemen! Buster Hale here, and what a day it has been in the engine room. Three merges, one shiny release, and not a single red build!"
+      "text": "Good evening, ladies and gentlemen! Kenta Ikazuchi here, and what a day it has been in the engine room. Three merges, one shiny release, and not a single red build!"
     },
     {
-      "speaker": "viola",
+      "speaker": "kaede",
       "voice": "G",
-      "text": "Not a single one, Buster? I distinctly remember a little smoke around lunchtime... but I'll let it pass. This is Viola Brandt, and the night shift is mine."
+      "text": "Not a single one, Kenta? I distinctly remember a little smoke around lunchtime... but I'll let it pass. This is Kaede Yugure, and the night shift is mine."
     },
     {
-      "speaker": "buster",
+      "speaker": "kenta",
       "voice": "C",
-      "text": "She's being modest, folks! Stay tuned, because Viola has the late news, and nobody tells it better. Over to you, Viola!"
+      "text": "She's being modest, folks! Stay tuned, because Kaede has the late news, and nobody tells it better. Over to you, Kaede-san!"
     }
   ],
   "sources": [

@@ -16,16 +16,34 @@ pub struct Speaker {
 pub fn default_cast() -> Vec<Speaker> {
     vec![
         Speaker {
-            id: "buster".into(),
+            id: "kenta".into(),
             voice: "C".into(),
             speed: Some(1.08),
         },
         Speaker {
-            id: "viola".into(),
+            id: "kaede".into(),
             voice: "G".into(),
             speed: Some(1.0),
         },
     ]
+}
+
+/// The ids of the first default cast (Buster Hale, Viola Brandt; renamed 2026-12-21) and the
+/// default ids that replaced them (Kenta Ikazuchi, Kaede Yūgure). Read, never written.
+pub const LEGACY_IDS: [(&str, &str); 2] = [("buster", "kenta"), ("viola", "kaede")];
+
+/// The cast entry of `id`; an old default id the cast does not define reads as the new one
+/// (a user's own `buster` stays theirs).
+pub fn find<'a>(cast: &'a [Speaker], id: &str) -> Option<&'a Speaker> {
+    cast.iter().find(|s| s.id == id).or_else(|| {
+        let (_, n) = LEGACY_IDS.iter().find(|(o, _)| *o == id)?;
+        cast.iter().find(|s| s.id == *n)
+    })
+}
+
+/// The id to write for an id read from a script: the cast entry's own id; unknown ids stay.
+pub fn canon(cast: &[Speaker], id: &str) -> String {
+    find(cast, id).map_or_else(|| id.to_string(), |s| s.id.clone())
 }
 
 /// `^[a-z][a-z0-9_-]{0,31}$`
@@ -144,8 +162,8 @@ mod tests {
         .unwrap();
         let (cast, errors) = parse(&text);
         assert!(errors.is_empty(), "{errors:?}");
-        // Same ids, voices and speeds as the default cast: buster reads in C (the VM1 pick), as
-        // the contracts fixture says since track/buster-c-contract.
+        // Same ids, voices and speeds as the default cast: kenta reads in C (the VM1 pick), as
+        // the contracts fixture says.
         let strip = |c: &[Speaker]| -> Vec<(String, Option<f64>)> {
             c.iter().map(|s| (s.id.clone(), s.speed)).collect()
         };
@@ -214,13 +232,32 @@ speed = 3
 
     #[test]
     fn id_and_ref_patterns() {
-        for ok in ["buster", "v", "a1_b-c"] {
+        for ok in ["kenta", "v", "a1_b-c"] {
             assert!(valid_speaker_id(ok), "{ok}");
         }
-        for bad in ["", "Buster", "1a", "a b", &"a".repeat(33)] {
+        for bad in ["", "Kenta", "1a", "a b", &"a".repeat(33)] {
             assert!(!valid_speaker_id(bad), "{bad}");
         }
         assert!(valid_voice_ref("B") && valid_voice_ref("female_3"));
         assert!(!valid_voice_ref("") && !valid_voice_ref("a/b") && !valid_voice_ref("a.b"));
+    }
+
+    #[test]
+    fn legacy_ids_read_as_the_new_ones() {
+        let c = default_cast();
+        assert_eq!(find(&c, "buster").map(|s| s.voice.as_str()), Some("C"));
+        assert_eq!(find(&c, "viola").map(|s| s.voice.as_str()), Some("G"));
+        assert_eq!(canon(&c, "buster"), "kenta");
+        assert_eq!(canon(&c, "viola"), "kaede");
+        assert_eq!(canon(&c, "kenta"), "kenta");
+        assert_eq!(canon(&c, "zed"), "zed");
+        // A user's own buster stays theirs; with no kenta in the cast there is nothing to map.
+        let (own, _) = parse(
+            "[[station.speakers]]\nid = \"buster\"\nvoice = \"B\"\n[[station.speakers]]\nid = \"ada\"\nvoice = \"D\"\n",
+        );
+        assert_eq!(find(&own, "buster").map(|s| s.voice.as_str()), Some("B"));
+        assert_eq!(canon(&own, "buster"), "buster");
+        assert!(find(&own, "viola").is_none());
+        assert_eq!(canon(&own, "viola"), "viola");
     }
 }

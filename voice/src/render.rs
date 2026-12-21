@@ -136,7 +136,7 @@ pub fn resolve(
     has_voice: &dyn Fn(&str) -> bool,
     notes: &mut Vec<String>,
 ) -> Reader {
-    let entry = speaker.and_then(|id| cfg.cast.iter().find(|c| c.id == id));
+    let entry = speaker.and_then(|id| crate::cast::find(&cfg.cast, id));
     let who = speaker.unwrap_or("the jingle");
     if let (Some(id), None, None) = (speaker, entry, voice) {
         notes.push(format!(
@@ -501,6 +501,9 @@ pub fn render_script<T: Tts + ?Sized>(
     out_dir: &Path,
 ) -> Result<Rendered> {
     let mut notes = Vec::new();
+    // An old default id (buster, viola) is read, and written to the segment, as the new one.
+    let canon = canon_speakers(s, &cfg.cast);
+    let s = canon.as_ref().unwrap_or(s);
     let segment = match &s.lines {
         None if s.speaker.is_none() && s.voice.is_none() => {
             let (voice, rate) = tts.speak_in(&s.text, &cfg.voice, cfg)?;
@@ -544,6 +547,23 @@ pub fn render_script<T: Tts + ?Sized>(
         crate::log(&format!("{}: {n}", s.id));
     }
     Ok(Rendered { segment, notes })
+}
+
+/// The script with its speaker ids as the cast writes them (`buster` -> `kenta`,
+/// [`crate::cast::LEGACY_IDS`]); `None` when nothing changes.
+fn canon_speakers(s: &Script, cast: &[crate::cast::Speaker]) -> Option<Script> {
+    let c = |id: &str| crate::cast::canon(cast, id);
+    let same = s.speaker.as_deref().is_none_or(|id| c(id) == id)
+        && s.lines.iter().flatten().all(|l| c(&l.speaker) == l.speaker);
+    if same {
+        return None;
+    }
+    let mut out = s.clone();
+    out.speaker = s.speaker.as_deref().map(c);
+    for l in out.lines.iter_mut().flatten() {
+        l.speaker = c(&l.speaker);
+    }
+    Some(out)
 }
 
 fn render_lines<T: Tts + ?Sized>(
@@ -995,13 +1015,10 @@ mod tests {
             speed: s,
         };
         // the script's voice wins, the cast's speed stays
-        assert_eq!(
-            r(Some("buster"), Some("G"), &all, &mut notes),
-            rd("G", 1.08)
-        );
-        // else the cast (buster: C, the VM1 pick)
-        assert_eq!(r(Some("buster"), None, &all, &mut notes), rd("C", 1.08));
-        assert_eq!(r(Some("viola"), None, &all, &mut notes), rd("G", 1.0));
+        assert_eq!(r(Some("kenta"), Some("G"), &all, &mut notes), rd("G", 1.08));
+        // else the cast (kenta: C, the VM1 pick)
+        assert_eq!(r(Some("kenta"), None, &all, &mut notes), rd("C", 1.08));
+        assert_eq!(r(Some("kaede"), None, &all, &mut notes), rd("G", 1.0));
         // else the setting
         assert_eq!(r(None, None, &all, &mut notes), rd("D", 1.05));
         assert_eq!(r(None, Some("B"), &all, &mut notes), rd("B", 1.05));
@@ -1013,10 +1030,10 @@ mod tests {
         // a missing reference falls back to the setting, with a note
         let no_g = |v: &str| v != "G";
         notes.clear();
-        assert_eq!(r(Some("viola"), None, &no_g, &mut notes), rd("D", 1.0));
+        assert_eq!(r(Some("kaede"), None, &no_g, &mut notes), rd("D", 1.0));
         assert_eq!(
             notes,
-            vec!["no reference station-G for viola; reading in voice D".to_string()]
+            vec!["no reference station-G for kaede; reading in voice D".to_string()]
         );
     }
 
@@ -1036,9 +1053,9 @@ mod tests {
                 speed: 1.2
             }
         );
-        // buster is not in this cast any more
+        // kenta is not in this cast any more
         assert_eq!(
-            resolve(&c, Some("buster"), None, &|_| true, &mut notes).voice,
+            resolve(&c, Some("kenta"), None, &|_| true, &mut notes).voice,
             "B"
         );
         assert_eq!(notes.len(), 1);
@@ -1079,7 +1096,7 @@ mod tests {
         assert_eq!(j.len(), 60_000);
     }
 
-    /// fx-014 (a 4-line Buster/Viola retro) through the whole pipeline with the stub voice:
+    /// fx-014 (a 4-line Kenta/Kaede retro) through the whole pipeline with the stub voice:
     /// each line in its speaker's reference, one audio file, line times in order and inside the
     /// audio, the joined transcript, speaker/voice/lines in the segment, validate.py passes.
     #[test]
@@ -1096,7 +1113,7 @@ mod tests {
         let voices: Vec<&str> = stub.calls.iter().map(|(v, _)| v.as_str()).collect();
         assert_eq!(voices, ["C", "G", "C", "G"]);
         let seg = out.segment;
-        assert_eq!(seg.speaker.as_deref(), Some("buster"));
+        assert_eq!(seg.speaker.as_deref(), Some("kenta"));
         assert_eq!(seg.voice.as_deref(), Some("C"));
         assert_eq!(seg.transcript, s.text);
         let lines = seg.lines.as_ref().unwrap();
@@ -1115,9 +1132,9 @@ mod tests {
                 "{lines:?}"
             );
             assert_eq!(l.voice.as_deref(), Some(if i % 2 == 0 { "C" } else { "G" }));
-            // each line at its speaker's speed: Buster 1.08, Viola 1.0
+            // each line at its speaker's speed: Kenta 1.08, Kaede 1.0
             let spoken = l.text.chars().count() as f64 * 0.03
-                / if l.speaker == "buster" { 1.08 } else { 1.0 };
+                / if l.speaker == "kenta" { 1.08 } else { 1.0 };
             assert!(
                 ((b - a) - spoken).abs() < 0.1,
                 "line {i}: {} vs {spoken}",
@@ -1172,7 +1189,7 @@ mod tests {
             .err()
             .unwrap();
         assert!(
-            format!("{e:#}").starts_with("line 2 (viola): model ran away"),
+            format!("{e:#}").starts_with("line 2 (kaede): model ran away"),
             "{e:#}"
         );
         assert_eq!(stub.calls.len(), 2, "stops at the failed line");
@@ -1190,12 +1207,12 @@ mod tests {
             ..Stub::default()
         };
         let out = render_script(&mut stub, &s, &Config::default(), &dir).unwrap();
-        // buster's lines pin voice C in the fixture; viola falls back to the default voice, C
+        // kenta's lines pin voice C in the fixture; kaede falls back to the default voice, C
         let voices: Vec<&str> = stub.calls.iter().map(|(v, _)| v.as_str()).collect();
         assert_eq!(voices, ["C", "C", "C", "C"]);
         assert_eq!(
             out.notes,
-            vec!["no reference station-G for viola; reading in voice C".to_string()]
+            vec!["no reference station-G for kaede; reading in voice C".to_string()]
         );
         let l = out.segment.lines.unwrap();
         assert_eq!(
@@ -1221,27 +1238,38 @@ mod tests {
         let raw = pending("fx-013-handoff-news");
         let spoken = |s: &Script| s.text.chars().count() as f64 * 0.03;
         let cases = [
-            (raw.clone(), Some("buster"), "C", 1.08),
+            (raw.clone(), Some("kenta"), "C", 1.08),
             (
                 raw.replace("\"voice\": \"C\"", "\"voice\": \"G\""),
-                Some("buster"),
+                Some("kenta"),
                 "G",
                 1.08,
             ),
             (
                 raw.replace(
-                    "\"speaker\": \"buster\",\n  \"voice\": \"C\"",
-                    "\"speaker\": \"viola\"",
+                    "\"speaker\": \"kenta\",\n  \"voice\": \"C\"",
+                    "\"speaker\": \"kaede\"",
                 ),
-                Some("viola"),
+                Some("kaede"),
                 "G",
                 1.0,
             ),
             (
-                raw.replace(",\n  \"speaker\": \"buster\",\n  \"voice\": \"C\"", ""),
+                raw.replace(",\n  \"speaker\": \"kenta\",\n  \"voice\": \"C\"", ""),
                 None,
                 "C",
                 1.05,
+            ),
+            // An old script by the first default cast's "viola": Kaede's voice and speed, and
+            // the segment names kaede.
+            (
+                raw.replace(
+                    "\"speaker\": \"kenta\",\n  \"voice\": \"C\"",
+                    "\"speaker\": \"viola\"",
+                ),
+                Some("kaede"),
+                "G",
+                1.0,
             ),
         ];
         for (json, speaker, voice, speed) in cases {
@@ -1265,6 +1293,41 @@ mod tests {
             assert_eq!(j.get("speaker").is_some(), speaker.is_some());
             validate(&dir);
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// fx-014 as an old script wrote it (buster / viola): read as kenta / kaede, voices C / G
+    /// with no note, and the segment carries only the new ids.
+    #[test]
+    fn a_duet_with_the_old_ids_reads_as_the_new_cast() {
+        let dir = temp("legacy-duet");
+        let raw = pending("fx-014-retro-duet")
+            .replace("\"speaker\": \"kenta\"", "\"speaker\": \"buster\"")
+            .replace("\"speaker\": \"kaede\"", "\"speaker\": \"viola\"");
+        let s = Script::parse(&raw).unwrap();
+        assert_eq!(s.speaker.as_deref(), Some("buster"));
+        let cfg = Config {
+            bake_effect: false,
+            ..Config::default()
+        };
+        let mut stub = Stub::default();
+        let out = render_script(&mut stub, &s, &cfg, &dir).unwrap();
+        assert!(out.notes.is_empty(), "{:?}", out.notes);
+        let voices: Vec<&str> = stub.calls.iter().map(|(v, _)| v.as_str()).collect();
+        assert_eq!(voices, ["C", "G", "C", "G"]);
+        assert_eq!(out.segment.speaker.as_deref(), Some("kenta"));
+        let who: Vec<&str> = out
+            .segment
+            .lines
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|l| l.speaker.as_str())
+            .collect();
+        assert_eq!(who, ["kenta", "kaede", "kenta", "kaede"]);
+        let j = std::fs::read_to_string(script::segment_path(&dir, &s.id)).unwrap();
+        assert!(!j.contains("buster") && !j.contains("viola"), "{j}");
+        validate(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -33,8 +33,8 @@
 #    ref/station-B.wav reading the same take text (B has no designed take of it); its reference is
 #    ref/station-B.wav as is; it airs like every other letter. ref_station-B_radio.wav is then NOT
 #    copied into the blind set (it would give B away); it stays the loudness yardstick in $TAKES.
-#  - VF_DUET=1: ref_station-G_radio.wav (Viola, voice G, on the same jingle) and duet_<L>.wav per
-#    letter: texts/vm_duet.script.json, one line by the letter (speaker buster) then one by Viola
+#  - VF_DUET=1: ref_station-G_radio.wav (Kaede, voice G, on the same jingle) and duet_<L>.wav per
+#    letter: texts/vm_duet.script.json, one line by the letter (speaker kenta) then one by Kaede
 #    (voice G), rendered by `radio-voice render` exactly like a cast dialogue on air.
 #  - VF_TITLE: the README heading.
 # Takes already rendered are kept; delete $TAKES to redo them.
@@ -173,8 +173,8 @@ while IFS= read -r take; do
 done < "$WORK/takes"
 [ -f "$TAKES/station-B_radio.wav" ] || air ref/station-B.wav ref/station-B.txt "$TAKES/station-B_radio.wav"
 
-# 3b. Viola on the same jingle, and the duet check: the letter (speaker buster, voice T), then
-# Viola (voice G), one segment through the cast line renderer (per-line speed, level, gap, baked).
+# 3b. Kaede on the same jingle, and the duet check: the letter (speaker kenta, voice T), then
+# Kaede (voice G), one segment through the cast line renderer (per-line speed, level, gap, baked).
 if [ "$DUET" = 1 ]; then
   [ -f "$TAKES/station-G_radio.wav" ] || air ref/station-G.wav ref/station-G.txt "$TAKES/station-G_radio.wav" < /dev/null
   duet() { # REF_WAV REF_TXT DEST
@@ -192,7 +192,7 @@ if [ "$DUET" = 1 ]; then
     name=$(basename "$take" .wav)
     d=$TAKES/${name}_duet.wav
     [ -f "$d" ] && { echo "have $d"; continue; }
-    echo "== duet $name + Viola" >&2
+    echo "== duet $name + Kaede" >&2
     duet "$TAKES/${name}_ref.wav" "$TAKES/${name}_ref.txt" "$d" < /dev/null
   done < "$WORK/takes"
 fi
@@ -351,14 +351,14 @@ Listen, in this order:
 
     mpv --no-video $OUT/all.wav          # raw takes $LIST
     mpv --no-video $OUT/all_radio.wav    # the same letters as they would air
-    mpv --no-video $OUT/all_duet.wav     # each letter, then Viola answers
-    mpv --no-video $OUT/ref_station-G_radio.wav   # Viola alone on the same jingle
+    mpv --no-video $OUT/all_duet.wav     # each letter, then Kaede answers
+    mpv --no-video $OUT/ref_station-G_radio.wav   # Kaede alone on the same jingle
 
 One letter, all three files (here C):
 
     mpv --no-video $OUT/take_C.wav $OUT/radio_C.wav $OUT/duet_C.wav
 
-A letter next to Viola on the same jingle (here C):
+A letter next to Kaede on the same jingle (here C):
 
     mpv --no-video $OUT/radio_C.wav $OUT/ref_station-G_radio.wav
 
@@ -370,11 +370,11 @@ What the files are:
   take as its reference, reading the standard news jingle with the default settings (chime,
   speed 1.05, baked 1930s AM sound), padded to $TR s. Text:
   > $JT
-- duet_$RANGE.wav: a two-line exchange as it would air, the letter as the announcer, then Viola
+- duet_$RANGE.wav: a two-line exchange as it would air, the letter as the announcer, then Kaede
   (voice G), through the station's own two-voice line renderer (each speaker at their cast speed,
   levels matched, a short natural gap, baked 1930s AM sound). Text:
   > $(sed -n '/"lines"/,/]/s/.*"text": "\(.*\)"$/\1/p' "$DUET_SCRIPT" | paste -sd'|' - | sed 's/|/ \/ /')
-- ref_station-G_radio.wav: Viola (voice G) reading the standard news jingle, for comparison.
+- ref_station-G_radio.wav: Kaede (voice G) reading the standard news jingle, for comparison.
 - all.wav / all_radio.wav / all_duet.wav: $LIST with 1 s of silence between.
 - loudness: every radio_*, duet_* and ref_station-G_radio.wav plays at the station's on-air
   loudness ($RADIO_LUFS LUFS, within 0.5 LU); every take_* at $TAKE_LUFS LUFS.

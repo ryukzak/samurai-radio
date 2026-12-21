@@ -1,8 +1,8 @@
 #!/bin/sh
-# C3 demo: the cast in the voice. The worker on a throwaway $RADIO_HOME (default cast: Buster Hale,
-# voice C, the VM1 pick; Viola Brandt, voice G; baked am_1930s sound) renders
-#   - texts/cast/cast-dialogue: a 3-line Buster / Viola / Buster dialogue (one segment),
-#   - texts/cast/cast-buster and cast-viola: one single-voice jingle each,
+# C3 demo: the cast in the voice. The worker on a throwaway $RADIO_HOME (default cast: Kenta Ikazuchi,
+# voice C, the VM1 pick; Kaede Yūgure, voice G; baked am_1930s sound) renders
+#   - texts/cast/cast-dialogue: a 3-line Kenta / Kaede / Kenta dialogue (one segment),
+#   - texts/cast/cast-kenta and cast-kaede: one single-voice jingle each,
 #   - contracts fx-014 (pending): the 4-line retro duet,
 # prints each segment's speaker/voice and the line times, validates, copies the audio to
 # $OUT (default ~/.samurai-radio/cast-demo/) and plays it. SILENT=1: decode with mpv --ao=null.
@@ -35,12 +35,12 @@ if python3 -c 'import jsonschema' 2>/dev/null; then
   python3 ../contracts/validate.py "$RADIO_HOME/segments"
 fi
 cp "$RADIO_HOME/segments/cast-dialogue.wav" "$OUT/dialogue.wav"
-cp "$RADIO_HOME/segments/cast-buster.wav" "$OUT/buster.wav"
-cp "$RADIO_HOME/segments/cast-viola.wav" "$OUT/viola.wav"
+cp "$RADIO_HOME/segments/cast-kenta.wav" "$OUT/kenta.wav"
+cp "$RADIO_HOME/segments/cast-kaede.wav" "$OUT/kaede.wav"
 cp "$RADIO_HOME/segments/fx-014-retro-duet.wav" "$OUT/retro-duet.wav"
 cp "$RADIO_HOME/segments/cast-dialogue.segment.json" "$OUT/dialogue.segment.json"
-echo "== saved: $OUT/{dialogue,buster,viola,retro-duet}.wav"
-for f in dialogue buster viola retro-duet; do
+echo "== saved: $OUT/{dialogue,kenta,kaede,retro-duet}.wav"
+for f in dialogue kenta kaede retro-duet; do
   echo "== play $f"
   scripts/play.sh "$OUT/$f.wav"
 done
