@@ -264,6 +264,11 @@ pub struct Station {
     log_path: Option<PathBuf>,
     /// Recent notes with their time, newest last.
     pub log_lines: VecDeque<(DateTime<Local>, String)>,
+    /// The writer's and the voice's story lines ([`crate::log_story`]),
+    /// oldest first.
+    pub track_lines: VecDeque<(DateTime<Local>, crate::station_log::Source, String)>,
+    /// `logs/voice-watch.log`, read for the voice's lines (with the log file).
+    voice_tail: Option<crate::voice_tail::VoiceTail>,
     /// Merge news that airs by itself (G3).
     pub asap: crate::asap::Asap,
     next_asap: Instant,
@@ -347,6 +352,8 @@ impl Station {
             history_path: None,
             log_path: None,
             log_lines: VecDeque::new(),
+            track_lines: VecDeque::new(),
+            voice_tail: None,
             asap: crate::asap::Asap::default(),
             next_asap: now,
             banner: None,
@@ -487,15 +494,68 @@ impl Station {
     /// read back (older lines dropped from the file), and every new line is
     /// appended there.
     pub fn with_log(mut self, path: PathBuf) -> Self {
-        let mut lines: VecDeque<_> = crate::station_log::load(&path, Utc::now()).into();
+        use crate::station_log::Source;
+        let mut lines = VecDeque::new();
+        let mut tracks = VecDeque::new();
+        for (at, source, text) in crate::station_log::load_all(&path, Utc::now()) {
+            match source {
+                Source::Player => lines.push_back((at, text)),
+                _ => tracks.push_back((at, source, text)),
+            }
+        }
         while lines.len() > LOG_LINES {
             lines.pop_front();
+        }
+        while tracks.len() > LOG_LINES {
+            tracks.pop_front();
         }
         // Lines said before this (the schedule's errors) stay last.
         lines.extend(self.log_lines.drain(..));
         self.log_lines = lines;
+        let voice = path.with_file_name("voice-watch.log");
+        self.voice_tail = Some(crate::voice_tail::VoiceTail::new(
+            voice,
+            tracks
+                .iter()
+                .filter(|l| l.1 == Source::Voice)
+                .map(|(at, _, t)| (*at, t.clone())),
+        ));
+        self.track_lines = tracks;
         self.log_path = Some(path);
         self
+    }
+
+    /// A story line from the writer or the voice (for the LOG and its file).
+    pub fn note_from(
+        &mut self,
+        source: crate::station_log::Source,
+        at: DateTime<Local>,
+        text: impl Into<String>,
+    ) {
+        let text = text.into();
+        if let Some(path) = &self.log_path {
+            crate::station_log::append_from(path, at, source, &text);
+        }
+        // Kept in time order (a backfilled line may be older).
+        let i = self.track_lines.partition_point(|l| l.0 <= at);
+        self.track_lines.insert(i, (at, source, text));
+        while self.track_lines.len() > LOG_LINES {
+            self.track_lines.pop_front();
+        }
+    }
+
+    /// The voice's new lines in `logs/voice-watch.log` (with a log file
+    /// only; once per tick).
+    pub fn read_voice_log(&mut self) {
+        let Some(mut tail) = self.voice_tail.take() else {
+            return;
+        };
+        let now = Local::now();
+        let since = now - crate::station_log::KEEP;
+        for (at, text) in tail.poll(now, since, self.cast()) {
+            self.note_from(crate::station_log::Source::Voice, at, text);
+        }
+        self.voice_tail = Some(tail);
     }
 
     /// Notes something for the timeline (and its file).

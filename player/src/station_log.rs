@@ -1,7 +1,9 @@
-//! The LOG kept for two days: every line the station says is appended to
-//! `$RADIO_HOME/logs/player-log.jsonl` (`{"at": rfc3339, "text": ...}`,
-//! one per line), and the last 48 hours are read back at start (older
-//! lines are dropped from the file then).
+//! The LOG kept for two days: every line the station says, and the story
+//! lines of the writer and the voice, are appended to
+//! `$RADIO_HOME/logs/player-log.jsonl` (`{"at": rfc3339, "source":
+//! "player|writer|voice", "text": ...}`, one per line; an old line without
+//! `source` is the player's), and the last 48 hours are read back at start
+//! (older lines are dropped from the file then).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -11,6 +13,36 @@ use chrono::{DateTime, Local, TimeDelta, Utc};
 /// How long a line is kept.
 pub const KEEP: TimeDelta = TimeDelta::hours(48);
 
+/// Which part of the station a log line is about.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Source {
+    #[default]
+    Player,
+    Writer,
+    Voice,
+}
+
+impl Source {
+    pub const ALL: [Source; 3] = [Source::Player, Source::Writer, Source::Voice];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Source::Player => "player",
+            Source::Writer => "writer",
+            Source::Voice => "voice",
+        }
+    }
+
+    /// "writer", "voice"; anything else (or nothing) is the player.
+    pub fn parse(s: Option<&str>) -> Self {
+        match s {
+            Some("writer") => Source::Writer,
+            Some("voice") => Source::Voice,
+            _ => Source::Player,
+        }
+    }
+}
+
 /// `$RADIO_HOME/logs/player-log.jsonl`.
 pub fn default_path() -> PathBuf {
     crate::home::radio_home()
@@ -18,12 +50,18 @@ pub fn default_path() -> PathBuf {
         .join("player-log.jsonl")
 }
 
-/// Appends one line (creates the folder and file).
+/// Appends one player line (creates the folder and file).
 pub fn append(path: &Path, at: DateTime<Local>, text: &str) {
+    append_from(path, at, Source::Player, text);
+}
+
+/// Appends one line from `source` (creates the folder and file).
+pub fn append_from(path: &Path, at: DateTime<Local>, source: Source, text: &str) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let line = serde_json::json!({"at": at.to_rfc3339(), "text": text}).to_string();
+    let line = serde_json::json!({"at": at.to_rfc3339(), "source": source.as_str(), "text": text})
+        .to_string();
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -33,10 +71,21 @@ pub fn append(path: &Path, at: DateTime<Local>, text: &str) {
     }
 }
 
-/// The lines of the last 48 hours before `now`, oldest first. When the
+/// The player's lines of the last 48 hours before `now`, oldest first
+/// ([`load_all`]).
+pub fn load(path: &Path, now: DateTime<Utc>) -> Vec<(DateTime<Local>, String)> {
+    load_all(path, now)
+        .into_iter()
+        .filter(|l| l.1 == Source::Player)
+        .map(|(at, _, text)| (at, text))
+        .collect()
+}
+
+/// Every line of the last 48 hours before `now`, oldest first (by time:
+/// backfilled voice lines may be appended after newer ones). When the
 /// file holds older (or unreadable) lines, it is rewritten without them
 /// (`.tmp`, then rename).
-pub fn load(path: &Path, now: DateTime<Utc>) -> Vec<(DateTime<Local>, String)> {
+pub fn load_all(path: &Path, now: DateTime<Utc>) -> Vec<(DateTime<Local>, Source, String)> {
     let Ok(body) = std::fs::read_to_string(path) else {
         return vec![];
     };
@@ -49,13 +98,17 @@ pub fn load(path: &Path, now: DateTime<Utc>) -> Vec<(DateTime<Local>, String)> {
             .ok()
             .and_then(|v| {
                 let at = DateTime::parse_from_rfc3339(v["at"].as_str()?).ok()?;
-                Some((at.with_timezone(&Local), v["text"].as_str()?.to_string()))
+                Some((
+                    at.with_timezone(&Local),
+                    Source::parse(v["source"].as_str()),
+                    v["text"].as_str()?.to_string(),
+                ))
             });
         match line {
-            Some((at, text)) if at.with_timezone(&Utc) >= from => {
+            Some((at, source, text)) if at.with_timezone(&Utc) >= from => {
                 kept_raw.push_str(raw);
                 kept_raw.push('\n');
-                kept.push((at, text));
+                kept.push((at, source, text));
             }
             _ => dropped = true,
         }
@@ -63,6 +116,7 @@ pub fn load(path: &Path, now: DateTime<Utc>) -> Vec<(DateTime<Local>, String)> {
     if dropped {
         let _ = crate::home::write_atomically(path, kept_raw.as_bytes());
     }
+    kept.sort_by_key(|l| l.0);
     kept
 }
 
@@ -100,6 +154,40 @@ mod tests {
         // Appending goes on after a prune.
         append(&path, Local::now(), "after");
         assert_eq!(load(&path, now + TimeDelta::seconds(1)).len(), 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sources_round_trip_and_old_lines_are_the_players() {
+        let dir = home("sources");
+        let path = dir.join("logs/player-log.jsonl");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let now = Utc::now();
+        let at = |m: i64| (now - TimeDelta::minutes(m)).with_timezone(&Local);
+        std::fs::write(
+            &path,
+            format!(
+                "{}\n",
+                serde_json::json!({"at": at(9).to_rfc3339(), "text": "old"})
+            ),
+        )
+        .unwrap();
+        append_from(&path, at(5), Source::Voice, "v");
+        append_from(&path, at(7), Source::Writer, "w");
+        append(&path, at(1), "p");
+        let all = load_all(&path, now);
+        let got: Vec<(Source, &str)> = all.iter().map(|l| (l.1, l.2.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                (Source::Player, "old"),
+                (Source::Writer, "w"),
+                (Source::Voice, "v"),
+                (Source::Player, "p")
+            ],
+            "by time"
+        );
+        assert_eq!(load(&path, now).len(), 2, "the player's own");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

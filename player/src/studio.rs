@@ -90,28 +90,6 @@ pub enum Focus {
     Log,
 }
 
-/// What the STATION · LOG panel shows (its border buttons).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum LogView {
-    Log,
-    Station,
-    /// The station lines on top, the log below.
-    #[default]
-    Both,
-}
-
-impl LogView {
-    pub const ALL: [LogView; 3] = [LogView::Log, LogView::Station, LogView::Both];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            LogView::Log => "LOG",
-            LogView::Station => "STATION",
-            LogView::Both => "BOTH",
-        }
-    }
-}
-
 pub struct Studio {
     pub dirs: Dirs,
     pub jobs: Jobs,
@@ -125,8 +103,8 @@ pub struct Studio {
     pub timeline_pick: Option<Pick>,
     /// The log's scroll (lines back from the newest).
     pub log_scroll: usize,
-    /// What the STATION · LOG panel shows.
-    pub log_view: LogView,
+    /// Whose lines the LOG shows (its border buttons).
+    pub log_filter: crate::log_story::Filter,
     /// The repo `g` reads (None: no git top level and no setting).
     pub repo: Option<PathBuf>,
     next_refresh: Instant,
@@ -208,7 +186,7 @@ impl Studio {
             timeline_scroll: 0,
             timeline_pick: None,
             log_scroll: 0,
-            log_view: LogView::Both,
+            log_filter: crate::log_story::Filter::All,
             repo,
             next_refresh: Instant::now(),
             confirm: None,
@@ -527,6 +505,12 @@ impl Studio {
     pub fn tick(&mut self, station: &mut Station, now: Instant) -> Vec<serde_json::Value> {
         let mut logs = vec![];
         let done = self.jobs.poll(now);
+        // After the poll: every event of a job that ended is in by now.
+        for v in self.jobs.progress() {
+            if let Some(text) = crate::log_story::writer_story(&v) {
+                station.note_from(crate::station_log::Source::Writer, Local::now(), text);
+            }
+        }
         if !done.is_empty() || now >= self.next_refresh {
             self.refresh();
         }

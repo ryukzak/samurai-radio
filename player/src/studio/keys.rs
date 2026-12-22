@@ -107,7 +107,7 @@ impl Studio {
                     KeyCode::PageUp => 5,
                     _ => -5,
                 };
-                self.scroll_log(by, station.log_lines.len());
+                self.scroll_log(by, crate::log_story::count(station, self.log_filter));
             }
             KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown if focus_studio => {
                 let by = match code {

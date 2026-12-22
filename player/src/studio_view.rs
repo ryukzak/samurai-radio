@@ -1,6 +1,6 @@
 //! The wide screen (from 120 columns; drawn for 170 × 60): a full-width
 //! header (no position bar: that is NOW's, [`crate::nowline`]), NOW and the TIMELINE on the left, the JINGLE STUDIO and
-//! the STATION · LOG panel on the right, a key bar at the bottom. Settings, write,
+//! the LOG panel on the right, a key bar at the bottom. Settings, write,
 //! schedule and the playlist open as centered dialogs. Below 120 columns
 //! the compact screen ([`crate::compact_view::draw`]) is used, with the studio as
 //! an overlay on `j`.
@@ -39,7 +39,7 @@ mod station_panel;
 mod studio_panel;
 
 pub use dialogs::draw_dialogs;
-pub use station_panel::{name_ids, slot_name, station_lines};
+pub use station_panel::{name_ids, slot_name, station_line_parts, station_lines};
 pub use studio_panel::draw_studio;
 
 pub const WIDE_FROM: u16 = 120;
@@ -172,7 +172,7 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
     }
     let [left, right] =
         Layout::horizontal([Constraint::Length(LEFT_COLUMNS), Constraint::Min(0)]).areas(body);
-    // Left: NOW, TIMELINE, then STATION · LOG; right: the JINGLE STUDIO.
+    // Left: NOW, TIMELINE, then the LOG; right: the JINGLE STUDIO.
     let [now_area, timeline_area, log_area] = Layout::vertical([
         Constraint::Length(8),
         Constraint::Min(10),
@@ -212,7 +212,7 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
 
 /// The day view (program clock on): left the NOW panel and a plain
 /// RUNDOWN, one line per item; right the picked row's DETAIL (the JINGLE
-/// STUDIO instead while it has the focus), then STATION · LOG (one panel).
+/// STUDIO instead while it has the focus), then the LOG (one panel, a STATION line on top).
 fn draw_day(
     frame: &mut Frame,
     station: &mut Station,

@@ -70,9 +70,12 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "THE STATION · LOG PANEL",
+        "THE LOG PANEL",
         &[
-            ("[LOG] [STATION] [BOTH]", "click: what the panel shows"),
+            (
+                "all · player · writer · voice",
+                "click: whose lines it shows (one list, newest at the bottom)",
+            ),
             (
                 "wheel · PgUp PgDn",
                 "scroll the log (the keys: after a click on it)",
@@ -124,11 +127,11 @@ impl Ui {
             self.help = false;
             return Some(vec![]);
         }
-        // The STATION · LOG panel, once clicked: PgUp/PgDn scroll the log,
+        // The LOG panel, once clicked: PgUp/PgDn scroll the log,
         // Home/End go to its oldest/newest line. Any other key is the
         // rundown's again.
         if self.studio.focus == Focus::Log {
-            let lines = self.station.log_lines.len();
+            let lines = crate::log_story::count(&self.station, self.studio.log_filter);
             let page = 6;
             match code {
                 KeyCode::PageUp => return Some(self.log_by(page, lines)),

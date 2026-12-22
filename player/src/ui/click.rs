@@ -293,9 +293,10 @@ impl Ui {
                 self.key(code, none, time_pos)
             }
             Target::AirMode => self.toggle_air_mode(),
-            Target::LogView(v) => {
+            Target::LogFilter(f) => {
                 self.focus(Focus::Log);
-                self.studio.log_view = v;
+                self.studio.log_filter = f;
+                self.studio.log_scroll = 0;
                 vec![]
             }
             Target::LogNewest => {
@@ -560,9 +561,10 @@ impl Ui {
                     .clamp(0, i32::from(u16::MAX))
                     as u16;
             }
-            Some(Wheel::Pane(Pane::Log)) => {
-                self.studio.scroll_log(2 * by, self.station.log_lines.len())
-            }
+            Some(Wheel::Pane(Pane::Log)) => self.studio.scroll_log(
+                2 * by,
+                crate::log_story::count(&self.station, self.studio.log_filter),
+            ),
             Some(Wheel::Pane(Pane::Playlist)) => {
                 let key = if up { Key::Up } else { Key::Down };
                 return self.station.key(key, time_pos, self.page, Instant::now());

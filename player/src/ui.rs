@@ -169,6 +169,7 @@ impl Ui {
     /// [`Ui::draw`]). The voice worker is read by [`Studio::tick`].
     pub fn sense(&mut self, home: &Path) {
         self.status = Status::read(home, self.clock.utc());
+        self.station.read_voice_log();
         // Where breaking news comes from: asked of the writer every 30 s.
         if self.station.slots_on()
             && self

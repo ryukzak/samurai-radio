@@ -126,8 +126,8 @@ pub enum Target {
     /// [`crate::day_music::songs`]): a click puts the cursor on it, a
     /// double-click plays it.
     MusicSong(usize),
-    /// A STATION · LOG panel border button: what the panel shows.
-    LogView(crate::studio::LogView),
+    /// A LOG panel border button: whose lines it shows.
+    LogFilter(crate::log_story::Filter),
     /// The panel's [↓ newest]: the log back to its newest line.
     LogNewest,
 }

@@ -117,6 +117,9 @@ pub struct Jobs {
     running: Vec<Running>,
     tx: Sender<(JobKind, bool, String, bool)>,
     rx: Receiver<(JobKind, bool, String, bool)>,
+    /// The writer's `plan --json-progress` events, as they arrive.
+    progress_tx: Sender<serde_json::Value>,
+    progress_rx: Receiver<serde_json::Value>,
     /// Some(false) once the voice said it cannot render.
     pub render_available: Option<bool>,
     /// The binary per tool ("writer", "voice") when set (tests and demos
@@ -156,12 +159,15 @@ fn names(dir: &Path) -> HashSet<String> {
 impl Jobs {
     pub fn new(logs: PathBuf, scripts: PathBuf) -> Self {
         let (tx, rx) = channel();
+        let (progress_tx, progress_rx) = channel();
         Self {
             logs,
             scripts,
             running: vec![],
             tx,
             rx,
+            progress_tx,
+            progress_rx,
             render_available: None,
             bins: HashMap::new(),
             children: Arc::default(),
@@ -300,9 +306,17 @@ impl Jobs {
         let k = kind.clone();
         let out_dir = out_dir_of(&args).unwrap_or_else(|| self.scripts.clone());
         let children = Arc::clone(&self.children);
+        let progress = matches!(kind, JobKind::Plan(..)).then(|| self.progress_tx.clone());
         std::thread::spawn(move || {
-            let (ok, line, no_render) =
-                run_one(&bin, &args, &log_path, &k, probe_render, &children);
+            let (ok, line, no_render) = run_one(
+                &bin,
+                &args,
+                &log_path,
+                &k,
+                probe_render,
+                &children,
+                progress,
+            );
             let _ = tx.send((k, ok, line, no_render));
         });
         self.running.push(Running {
@@ -312,6 +326,12 @@ impl Jobs {
             started: Instant::now(),
         });
         Ok(())
+    }
+
+    /// The writer's progress events (`slot`, `error`, ...) since the last
+    /// look, in order. Each is also in `logs/writer.log`.
+    pub fn progress(&mut self) -> Vec<serde_json::Value> {
+        self.progress_rx.try_iter().collect()
     }
 
     /// Jobs that ended since the last look.
@@ -387,6 +407,8 @@ impl Drop for Jobs {
 }
 
 /// Runs one job to its end. Returns (succeeded, one line, render missing).
+/// With `progress`, its stdout is read line by line (still copied to the
+/// log) and every JSON object line is sent there.
 fn run_one(
     bin: &Path,
     args: &[String],
@@ -394,6 +416,7 @@ fn run_one(
     kind: &JobKind,
     probe_render: bool,
     children: &Mutex<Children>,
+    progress: Option<Sender<serde_json::Value>>,
 ) -> (bool, String, bool) {
     let open_log = || {
         std::fs::OpenOptions::new()
@@ -424,9 +447,13 @@ fn run_one(
             return (false, NO_RENDER.into(), true);
         }
     }
-    let stdout = open_log()
-        .map(Stdio::from)
-        .unwrap_or_else(|_| Stdio::null());
+    let stdout = if progress.is_some() {
+        Stdio::piped()
+    } else {
+        open_log()
+            .map(Stdio::from)
+            .unwrap_or_else(|_| Stdio::null())
+    };
     // Spawn under the lock, so shutdown either sees this child or stops
     // it from starting.
     let mut child = {
@@ -449,6 +476,22 @@ fn run_one(
             Err(e) => return (false, format!("cannot run {}: {e}", bin.display()), false),
         }
     };
+    let reader = match (child.stdout.take(), progress) {
+        (Some(out), Some(tx)) => {
+            let mut copy = open_log().ok();
+            Some(std::thread::spawn(move || {
+                for line in BufReader::new(out).lines().map_while(Result::ok) {
+                    if let Some(f) = copy.as_mut() {
+                        let _ = writeln!(f, "{line}");
+                    }
+                    if let Ok(v @ serde_json::Value::Object(_)) = serde_json::from_str(&line) {
+                        let _ = tx.send(v);
+                    }
+                }
+            }))
+        }
+        _ => None,
+    };
     let mut last = String::new();
     if let Some(err) = child.stderr.take() {
         for line in BufReader::new(err).lines().map_while(Result::ok) {
@@ -457,6 +500,9 @@ fn run_one(
                 last = line.trim().to_string();
             }
         }
+    }
+    if let Some(r) = reader {
+        let _ = r.join();
     }
     let waited = child.wait();
     children
@@ -577,6 +623,40 @@ mod tests {
         assert!(!alive(), "process group {pid} still alive");
         std::thread::sleep(Duration::from_secs(2));
         assert!(!out.exists(), "the child wrote after the player quit");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_plan_jobs_progress_events_arrive_and_are_logged() {
+        let dir = crate::settings::tests::temp_dir("jobs-progress");
+        let bin = dir.join("stub-writer");
+        std::fs::write(
+            &bin,
+            "#!/bin/sh\necho '{\"v\":1,\"event\":\"slot\",\"id\":\"a\",\"state\":\"writing\"}'\necho 'not json'\necho 'human' >&2\necho '{\"v\":1,\"event\":\"done\"}'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let mut jobs = Jobs::new(dir.join("logs"), dir.join("scripts"));
+        jobs.start_bin(JobKind::Plan("a".into(), false), bin, vec![])
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut done = vec![];
+        while done.is_empty() && Instant::now() < until {
+            done = jobs.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(done[0].ok, "{done:?}");
+        let events: Vec<String> = jobs
+            .progress()
+            .iter()
+            .map(|v| v["event"].as_str().unwrap_or("").to_string())
+            .collect();
+        assert_eq!(events, ["slot", "done"]);
+        let log = std::fs::read_to_string(dir.join("logs/writer.log")).unwrap();
+        for l in ["\"state\":\"writing\"", "not json", "human"] {
+            assert!(log.contains(l), "{l} not in\n{log}");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

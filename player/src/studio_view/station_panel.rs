@@ -1,8 +1,10 @@
-//! The STATION · LOG panel: one panel with three buttons on its top border
-//! (LOG · STATION · BOTH). STATION is four plain lines, what each part of
-//! the station does now; LOG is the station's notes of the last two days
-//! ([`crate::station_log`]), scrolled with the wheel (or PgUp/PgDn once
-//! clicked), with a [↓ newest] button while scrolled back.
+//! The LOG panel: one STATION line on top (what the writer, the voice and
+//! the player do now, a trouble in red), then ONE list of the last two
+//! days, in time order, from all three parts, each line tagged `player` /
+//! `writer` / `voice` in its own color ([`crate::log_story`]). The newest
+//! line is at the bottom; the wheel (or PgUp/PgDn once clicked) scrolls
+//! back, [↓ newest] returns. The border's buttons filter: all · player ·
+//! writer · voice.
 
 use std::time::Duration;
 
@@ -10,13 +12,11 @@ use chrono::NaiveDate;
 
 use super::*;
 use crate::jobs::JobKind;
+use crate::log_story::{Filter, rows_rev};
 use crate::slots::{Slot, SlotState};
-use crate::studio::LogView;
+use crate::station_log::Source;
 
-/// How many rows the station lines take.
-pub const STATION_LINES: u16 = 4;
-
-/// The panel: its pane, its buttons, then what the mode shows.
+/// The panel: its pane, its buttons, the STATION line, then the list.
 pub fn draw_station_log(
     frame: &mut Frame,
     station: &Station,
@@ -41,33 +41,26 @@ pub fn draw_station_log(
         .border_style(border);
     let inner = block.inner(area).inner(ratatui::layout::Margin::new(1, 0));
     frame.render_widget(block, area);
-    let mode = studio.log_view;
-    let lines = station.log_lines.len();
-    let back = studio.log_scroll.min(lines.saturating_sub(1));
-    draw_buttons(frame, mode, back, focused, area);
-    match mode {
-        LogView::Station => draw_lines(frame, station, studio, view, inner),
-        LogView::Log => draw_log(frame, station, view, back, inner),
-        LogView::Both => {
-            let [top, rule, rest] = Layout::vertical([
-                Constraint::Length(STATION_LINES),
-                Constraint::Length(1),
-                Constraint::Min(0),
-            ])
-            .areas(inner);
-            draw_lines(frame, station, studio, view, top);
-            frame.render_widget(
-                Paragraph::new(Span::styled("┄".repeat(rule.width as usize), dim())),
-                rule,
-            );
-            draw_log(frame, station, view, back, rest);
-        }
+    let filter = studio.log_filter;
+    let back = studio.log_scroll;
+    let [top, rest] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(inner);
+    draw_station_line(frame, station, studio, view, top);
+    let shown_back = draw_log(frame, station, view, filter, back, rest);
+    draw_buttons(frame, filter, shown_back, focused, area);
+}
+
+/// The color of a source's tag.
+pub fn source_color(s: Source) -> Color {
+    match s {
+        Source::Player => Color::Cyan,
+        Source::Writer => Color::Magenta,
+        Source::Voice => Color::Green,
     }
 }
 
-/// The border's buttons: ` LOG  STATION  BOTH ` (the shown one lit), "N
-/// newer below" while scrolled back, and [↓ newest] at the right.
-fn draw_buttons(frame: &mut Frame, mode: LogView, back: usize, focused: bool, area: Rect) {
+/// The border's buttons: ` all · player · writer · voice ` (the shown one
+/// lit), "N newer below" while scrolled back, and [↓ newest] at the right.
+fn draw_buttons(frame: &mut Frame, filter: Filter, back: usize, focused: bool, area: Rect) {
     if area.width < 30 || area.height < 2 {
         return;
     }
@@ -90,27 +83,37 @@ fn draw_buttons(frame: &mut Frame, mode: LogView, back: usize, focused: bool, ar
         }
         *x += w;
     };
-    for (i, v) in LogView::ALL.into_iter().enumerate() {
+    put(
+        frame,
+        &mut x,
+        " LOG ",
+        Style::default().add_modifier(BOLD),
+        None,
+    );
+    for (i, f) in Filter::ALL.into_iter().enumerate() {
         if i > 0 {
             put(frame, &mut x, "·", dim(), None);
         }
-        let style = if v == mode {
+        let style = if f == filter {
             Style::default()
                 .fg(Color::Black)
                 .bg(if focused { Color::Yellow } else { Color::Red })
                 .add_modifier(BOLD)
         } else {
-            Style::default().fg(Color::Gray)
+            match f {
+                Filter::Only(s) => Style::default().fg(source_color(s)),
+                Filter::All => Style::default().fg(Color::Gray),
+            }
         };
         put(
             frame,
             &mut x,
-            &format!(" {} ", v.label()),
+            &format!(" {} ", f.label()),
             style,
-            Some(Target::LogView(v)),
+            Some(Target::LogFilter(f)),
         );
     }
-    if back == 0 || mode == LogView::Station {
+    if back == 0 {
         return;
     }
     put(
@@ -134,51 +137,104 @@ fn draw_buttons(frame: &mut Frame, mode: LogView, back: usize, focused: bool, ar
     }
 }
 
-fn draw_lines(frame: &mut Frame, station: &Station, studio: &Studio, view: &View, area: Rect) {
-    let width = (area.width as usize).saturating_sub(9);
-    let lines: Vec<Line> = station_lines(station, studio, view)
+/// The STATION line: its parts joined by " · ", a trouble in red.
+fn draw_station_line(
+    frame: &mut Frame,
+    station: &Station,
+    studio: &Studio,
+    view: &View,
+    area: Rect,
+) {
+    let mut spans = vec![];
+    for (i, (text, ok)) in station_line_parts(station, studio, view)
         .into_iter()
-        .map(|(label, text, ok)| {
-            Line::from(vec![
-                Span::styled(fit(label, 9), Style::default().add_modifier(BOLD)),
-                Span::styled(fit(&text, width), if ok { Style::default() } else { red() }),
-            ])
-        })
-        .collect();
-    frame.render_widget(Paragraph::new(lines), area);
+        .enumerate()
+    {
+        if i > 0 {
+            spans.push(Span::styled(" · ", dim()));
+        }
+        let style = if ok {
+            Style::default()
+        } else {
+            red().add_modifier(BOLD)
+        };
+        spans.push(Span::styled(text, style));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
-/// The log, newest last, `back` lines scrolled back. A line from an
-/// earlier day shows its date.
-fn draw_log(frame: &mut Frame, station: &Station, view: &View, back: usize, area: Rect) {
+/// The STATION line's parts, (text, fine): "writer: writing 12:55
+/// BREAKING", "voice: idle · 3 jingles today", "player: music · next …",
+/// "build a2ba17e"; the station supervisor's trouble first, when it has one.
+pub fn station_line_parts(station: &Station, studio: &Studio, view: &View) -> Vec<(String, bool)> {
+    let mut parts = vec![];
+    if let Some(why) = &view.status.supervisor {
+        parts.push((format!("station: {why}"), false));
+    }
+    for (label, text, ok) in station_lines(station, studio, view).into_iter().skip(1) {
+        parts.push((format!("{label}: {text}"), ok));
+    }
+    if let Some(b) = &view.status.build {
+        parts.push((format!("build {b}"), true));
+    }
+    parts
+}
+
+/// The list, newest at the bottom, `back` lines scrolled back (at most to
+/// the oldest). A line from an earlier day shows its date. Returns how far
+/// back it is shown.
+fn draw_log(
+    frame: &mut Frame,
+    station: &Station,
+    view: &View,
+    filter: Filter,
+    back: usize,
+    area: Rect,
+) -> usize {
     let n = area.height as usize;
     if n == 0 {
-        return;
+        return 0;
     }
     let width = (area.width as usize).max(1);
     let today = view.local.date_naive();
     let slots = slots_of(station);
+    let total = if back > 0 {
+        crate::log_story::count(station, filter)
+    } else {
+        0
+    };
+    let back = back.min(total.saturating_sub(1));
     let mut used = 0;
     let mut lines: Vec<Line> = vec![];
-    for (at, text) in station.log_lines.iter().rev().skip(back) {
-        let stamp = if at.date_naive() >= today {
-            at.format("%H:%M:%S ").to_string()
+    for row in rows_rev(station, filter).skip(back) {
+        let stamp = if row.at.date_naive() >= today {
+            row.at.format("%H:%M:%S  ").to_string()
         } else {
-            at.format("%a %d %H:%M:%S ").to_string()
+            row.at.format("%a %d %H:%M:%S  ").to_string()
         };
-        let text = name_ids(text, slots, today);
-        let h = wrapped_height(&format!("{stamp}{text}"), width);
+        let tag = format!("{:<8}", row.source.as_str());
+        let text = name_ids(&row.text, slots, today);
+        let h = wrapped_height(&format!("{stamp}{tag}{text}"), width);
         if used + h > n && !lines.is_empty() {
             break;
         }
         used += h;
         lines.push(Line::from(vec![
             Span::styled(stamp, dim()),
+            Span::styled(tag, Style::default().fg(source_color(row.source))),
             Span::raw(text),
         ]));
     }
     lines.reverse();
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
+    // The newest line sits at the bottom.
+    let used = used.min(n) as u16;
+    let r = Rect {
+        y: area.y + area.height - used,
+        height: used,
+        ..area
+    };
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), r);
+    back
 }
 
 fn slots_of(station: &Station) -> &[Slot] {
@@ -190,8 +246,9 @@ pub fn slot_name(s: &Slot) -> String {
     format!("{} {}", timefmt::hm(s.at), crate::day_view::tag(s))
 }
 
-/// The four STATION lines: (label, text, fine). Plain words for what each
-/// part does now; slots by time and kind, never their ids.
+/// What each part does now, (label, text, fine): station, writer, voice,
+/// player. Plain words; slots by time and kind, never their ids. The
+/// panel shows them as one line ([`station_line_parts`]).
 pub fn station_lines(
     station: &Station,
     studio: &Studio,
