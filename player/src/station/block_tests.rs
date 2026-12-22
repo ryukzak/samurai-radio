@@ -525,7 +525,11 @@ fn start_switch_stop_and_auto_start() {
     let mut r = rig("programs", AirMode::Auto, t(14, 7), |_| {});
     let out = r.s.start_program("2h focus", t(14, 7));
     r.take(&out, t(14, 7));
-    assert_eq!(r.s.settings.air_mode, AirMode::Manual, "the preset's mode");
+    assert_eq!(
+        r.s.settings.air_mode,
+        AirMode::Auto,
+        "a preset's old mode is ignored"
+    );
     let d = r.on_disk();
     assert_eq!(d.program.as_ref().unwrap().name, "2h focus");
     assert!(d.get("20261218-1407-routine-sign_on").is_some());

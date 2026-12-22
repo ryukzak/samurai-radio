@@ -891,19 +891,19 @@ log:
    log {"event":"between_tracks","jingles":3}
 -- air_now seg:fx-001-breaking @50 [idle between]
    log {"event":"air_now","id":"fx-001-breaking","refused":"busy"}
--- run 100..2500 [airing fx-003-station-id between]
-   SegmentPlay { path: "<dir>/segments/library/fx-003-station-id.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
-   log {"between_tracks":true,"effect":"none","event":"on_air","id":"fx-003-station-id","kind":"station_id","music_volume":80.0,"priority":10,"scheduled":true,"static_volume":null}
--- segment Ended(Finished) @2600 [idle between]
-   log {"completed":true,"event":"aired","file":"<dir>/aired/fx-003-station-id.aired.json","id":"fx-003-station-id","played_seconds":2.95,"reason":"scheduled"}
--- run 2700..5000 [airing fx-001-breaking between]
-   log {"event":"held","jingle":"script:hand-20261218-120000","reason":"text only"}
+-- run 100..2500 [airing fx-001-breaking between]
    SegmentPlay { path: "<dir>/segments/fx-001-breaking.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
    log {"between_tracks":true,"effect":"none","event":"on_air","id":"fx-001-breaking","kind":"breaking","music_volume":80.0,"priority":90,"scheduled":true,"static_volume":null}
--- segment Position(1.0) @5100 [airing fx-001-breaking between]
--- segment Ended(Finished) @5200 [idle between]
+-- segment Ended(Finished) @2600 [idle between]
    log {"completed":true,"event":"aired","file":"<dir>/aired/fx-001-breaking.aired.json","id":"fx-001-breaking","played_seconds":10.7,"reason":"scheduled"}
+-- run 2700..5000 [airing fx-003-station-id between]
+   SegmentPlay { path: "<dir>/segments/library/fx-003-station-id.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":true,"effect":"none","event":"on_air","id":"fx-003-station-id","kind":"station_id","music_volume":80.0,"priority":10,"scheduled":true,"static_volume":null}
+-- segment Position(1.0) @5100 [airing fx-003-station-id between]
+-- segment Ended(Finished) @5200 [idle between]
+   log {"completed":true,"event":"aired","file":"<dir>/aired/fx-003-station-id.aired.json","id":"fx-003-station-id","played_seconds":2.95,"reason":"scheduled"}
 -- run 5300..8000 [idle]
+   log {"event":"held","jingle":"script:hand-20261218-120000","reason":"text only"}
    Music(Play { url: "https://example.invalid/2.mp3", start: 0.0 })
    log {"event":"music_resumes"}
 -- music Playing [idle]
@@ -922,8 +922,8 @@ log:
 -- run 11200..14000 [idle]
 history:
    {"from":0.0,"label":"Episode 03: Artist 3","number":3,"started":"-","to":3847.0,"type":"music"}
-   {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"fx-003-station-id","kind":"station_id","seconds":2.95,"title":"fx-003-station-id","type":"jingle"}
    {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"fx-001-breaking","kind":"breaking","seconds":10.7,"title":"fx-001-breaking","type":"jingle"}
+   {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"fx-003-station-id","kind":"station_id","seconds":2.95,"title":"fx-003-station-id","type":"jingle"}
    {"from":0.0,"label":"Episode 02: Artist 2","number":2,"started":"-","to":3000.0,"type":"music"}
    {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"hand-20261218-120000","kind":"station_id","seconds":2.95,"title":"written by hand","type":"jingle"}
 schedule:
@@ -935,11 +935,11 @@ aired:
 log:
    track ended: 3 jingle(s) before the next one
    busy: wait a moment
+   ON AIR: breaking fx-001-breaking
+   aired fx-001-breaking
    ON AIR: station_id fx-003-station-id
    aired fx-003-station-id
    written by hand is text only: it waits for the next track end
-   ON AIR: breaking fx-001-breaking
-   aired fx-001-breaking
    next track
    track ended: 2 jingle(s) before the next one
    ON AIR: station_id hand-20261218-120000
@@ -955,9 +955,9 @@ log:
    log {"event":"between_tracks","jingles":3}
 -- air_now seg:fx-001-breaking @50 [idle between]
    log {"event":"air_now","id":"fx-001-breaking","refused":"busy"}
--- run 100..2500 [airing fx-003-station-id between]
+-- run 100..2500 [airing fx-001-breaking between]
    StaticStart
-   log {"between_tracks":true,"event":"duck","from_volume":80.0,"id":"fx-003-station-id","level_percent":15.0,"overlap":0.0,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":null,"voice_in":1.2}
+   log {"between_tracks":true,"event":"duck","from_volume":80.0,"id":"fx-001-breaking","level_percent":15.0,"overlap":0.0,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":null,"voice_in":1.2}
    StaticVolume(0.0)
    StaticVolume(1.25)
    StaticVolume(4.7)
@@ -970,37 +970,37 @@ log:
    StaticVolume(53.57)
    StaticVolume(58.79)
    StaticVolume(62.25)
-   SegmentPlay { path: "<dir>/segments/library/fx-003-station-id.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
-   log {"between_tracks":true,"effect":"none","event":"on_air","id":"fx-003-station-id","kind":"station_id","music_volume":80.0,"priority":10,"scheduled":true,"static_volume":62.25}
+   SegmentPlay { path: "<dir>/segments/fx-001-breaking.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":true,"effect":"none","event":"on_air","id":"fx-001-breaking","kind":"breaking","music_volume":80.0,"priority":90,"scheduled":true,"static_volume":62.25}
    StaticVolume(63.5)
    StaticVolume(47.03)
    StaticVolume(16.46)
    StaticVolume(0.0)
 -- segment Ended(Finished) @2600 [restoring between]
-   log {"completed":true,"event":"aired","file":"<dir>/aired/fx-003-station-id.aired.json","id":"fx-003-station-id","played_seconds":2.95,"reason":"scheduled"}
+   log {"completed":true,"event":"aired","file":"<dir>/aired/fx-001-breaking.aired.json","id":"fx-001-breaking","played_seconds":10.7,"reason":"scheduled"}
    log {"between_tracks":true,"event":"unduck","music_return":0.0,"seconds":0.6,"static_out":0.6,"style":"break_out","tuning_sweep":false}
--- run 2700..5000 [airing fx-001-breaking between]
+-- run 2700..5000 [airing fx-003-station-id between]
    StaticVolume(47.03)
    StaticVolume(63.5)
    log {"event":"static_tail_done","static_volume":63.5}
-   log {"event":"held","jingle":"script:hand-20261218-120000","reason":"text only"}
-   log {"between_tracks":true,"event":"duck","from_volume":80.0,"id":"fx-001-breaking","level_percent":15.0,"overlap":0.0,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":null,"voice_in":1.2}
+   log {"between_tracks":true,"event":"duck","from_volume":80.0,"id":"fx-003-station-id","level_percent":15.0,"overlap":0.0,"static_in":1.2,"static_peak_volume":63.5,"style":"break_in","to_volume":null,"voice_in":1.2}
    StaticVolume(62.69)
    StaticVolume(62.99)
    StaticVolume(63.29)
-   SegmentPlay { path: "<dir>/segments/fx-001-breaking.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
-   log {"between_tracks":true,"effect":"none","event":"on_air","id":"fx-001-breaking","kind":"breaking","music_volume":80.0,"priority":90,"scheduled":true,"static_volume":63.29}
+   SegmentPlay { path: "<dir>/segments/library/fx-003-station-id.m4a", graph: Some("volume=6.0dB,alimiter=limit=0.95:attack=5:release=50:level=disabled"), volume: 80.0 }
+   log {"between_tracks":true,"effect":"none","event":"on_air","id":"fx-003-station-id","kind":"station_id","music_volume":80.0,"priority":10,"scheduled":true,"static_volume":63.29}
    StaticVolume(47.03)
    StaticVolume(16.46)
    StaticVolume(0.0)
--- segment Position(1.0) @5100 [airing fx-001-breaking between]
+-- segment Position(1.0) @5100 [airing fx-003-station-id between]
 -- segment Ended(Finished) @5200 [restoring between]
-   log {"completed":true,"event":"aired","file":"<dir>/aired/fx-001-breaking.aired.json","id":"fx-001-breaking","played_seconds":10.7,"reason":"scheduled"}
+   log {"completed":true,"event":"aired","file":"<dir>/aired/fx-003-station-id.aired.json","id":"fx-003-station-id","played_seconds":2.95,"reason":"scheduled"}
    log {"between_tracks":true,"event":"unduck","music_return":0.0,"seconds":0.6,"static_out":0.6,"style":"break_out","tuning_sweep":false}
 -- run 5300..8000 [idle]
    StaticVolume(47.03)
    StaticVolume(63.5)
    log {"event":"static_tail_done","static_volume":63.5}
+   log {"event":"held","jingle":"script:hand-20261218-120000","reason":"text only"}
    Music(Play { url: "https://example.invalid/2.mp3", start: 0.0 })
    log {"event":"music_resumes"}
    StaticVolume(62.69)
@@ -1074,8 +1074,8 @@ log:
    log {"event":"static","on":false}
 history:
    {"from":0.0,"label":"Episode 03: Artist 3","number":3,"started":"-","to":3847.0,"type":"music"}
-   {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"fx-003-station-id","kind":"station_id","seconds":2.95,"title":"fx-003-station-id","type":"jingle"}
    {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"fx-001-breaking","kind":"breaking","seconds":10.7,"title":"fx-001-breaking","type":"jingle"}
+   {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"fx-003-station-id","kind":"station_id","seconds":2.95,"title":"fx-003-station-id","type":"jingle"}
    {"from":0.0,"label":"Episode 02: Artist 2","number":2,"started":"-","to":3000.0,"type":"music"}
    {"at":"2026-12-18T13:00:00+01:00","completed":true,"how":"after track","id":"hand-20261218-120000","kind":"station_id","seconds":2.95,"title":"written by hand","type":"jingle"}
 schedule:
@@ -1087,17 +1087,17 @@ aired:
 log:
    track ended: 3 jingle(s) before the next one
    busy: wait a moment
+   break-in for fx-001-breaking
+   ON AIR: breaking fx-001-breaking
+   aired fx-001-breaking
+   static tail, music coming back
+   static tail done
    break-in for fx-003-station-id
    ON AIR: station_id fx-003-station-id
    aired fx-003-station-id
    static tail, music coming back
    static tail done
    written by hand is text only: it waits for the next track end
-   break-in for fx-001-breaking
-   ON AIR: breaking fx-001-breaking
-   aired fx-001-breaking
-   static tail, music coming back
-   static tail done
    next track
    track ended: 2 jingle(s) before the next one
    break-in for hand-20261218-120000

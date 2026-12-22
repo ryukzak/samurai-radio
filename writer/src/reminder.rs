@@ -274,6 +274,7 @@ mod tests {
             calendar: "me@health-samurai.io".into(),
             availability: Availability::Busy,
             declined: false,
+            reply: crate::calendar::Reply::Accepted,
             cancelled: false,
         };
         plan::plan(&[e], cfg, start - Duration::hours(1)).remove(0)

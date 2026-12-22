@@ -128,11 +128,6 @@ pub fn descriptor() -> Descriptor {
             true,
             "Slow pitch wobble (0.6 Hz). 0 turns it off if it sounds seasick.",
         ),
-        json!({
-            "key": "air_mode", "label": "Air mode", "group": ON_AIR, "type": "choice",
-            "default": "manual", "choices": ["manual", "auto"], "live": true,
-            "help": "manual: nothing airs unless you play it (enter) or schedule it (t). auto: ready segments in segments/ air on their own, within the min gap and the hourly cap.",
-        }),
         whole(number(
             "min_gap_minutes",
             "Min gap between jingles",
@@ -167,6 +162,26 @@ pub fn descriptor() -> Descriptor {
             Some("dB"),
             true,
             "Extra loudness for jingles over the music, with a limiter so peaks do not distort (0 = as rendered).",
+        ),
+        number(
+            "music_level",
+            "Mixer: music",
+            ON_AIR,
+            100.,
+            (0., 100., 5.),
+            Some("%"),
+            true,
+            "The music's share of the volume (the mixer's MUSIC slider in the header).",
+        ),
+        number(
+            "jingle_level",
+            "Mixer: jingles",
+            ON_AIR,
+            100.,
+            (0., 100., 5.),
+            Some("%"),
+            true,
+            "The jingles' share of the volume (the mixer's JINGLES slider in the header).",
         ),
         whole(number(
             "asap_delay_seconds",
@@ -312,6 +327,9 @@ pub struct PlayerSettings {
     pub duck_level: f64,
     /// Extra jingle loudness in dB (a limiter keeps the peaks clean).
     pub jingle_gain_db: f64,
+    /// The mixer: the music's and the jingles' share of the volume, 0–1.
+    pub music_level: f64,
+    pub jingle_level: f64,
     pub fade_seconds: f64,
     /// Merge news (air_asap) is scheduled this long after it is voiced.
     pub asap_delay_seconds: f64,
@@ -394,12 +412,12 @@ impl PlayerSettings {
                 .unwrap_or(true),
             duck_level: n("duck_level") / 100.,
             jingle_gain_db: n("jingle_gain_db"),
+            music_level: n("music_level") / 100.,
+            jingle_level: n("jingle_level") / 100.,
             fade_seconds: n("fade_seconds"),
             asap_delay_seconds: n("asap_delay_seconds"),
-            air_mode: match text("air_mode").as_str() {
-                "auto" => AirMode::Auto,
-                _ => AirMode::Manual,
-            },
+            // No MANUAL mode any more: the station airs ready jingles at their time.
+            air_mode: AirMode::Auto,
             news_repo: text("news_repo").trim().to_string(),
             mouse: flag("mouse", true),
             jingle_age_relative_hours: n("jingle_age_relative_hours"),
@@ -484,7 +502,11 @@ mod tests {
             s.asap_delay_seconds, 5.,
             "merge news 3 s after it is voiced"
         );
-        assert_eq!(s.air_mode, AirMode::Manual, "manual first");
+        assert_eq!(
+            s.air_mode,
+            AirMode::Auto,
+            "no manual mode: airs at the time"
+        );
         assert_eq!(s.news_repo, "");
         assert_eq!(
             (s.radio.hiss, s.radio.crackle),

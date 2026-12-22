@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 pub mod clock;
 pub mod migrate;
 pub mod program;
+pub mod rest;
 pub mod rules;
 pub mod store;
 

@@ -346,28 +346,23 @@ fn slot_keys_change_the_day_file() {
     r.key(KeyCode::Up);
     assert_eq!(r.ui.studio.slot_pick.as_deref(), Some("20261218-1415-news"));
     let id = "20261218-1415-news";
-    // L locks, L again unlocks.
-    r.key(KeyCode::Char('L'));
-    assert!(r.slot(id).locked, "locked on disk");
-    r.key(KeyCode::Char('L'));
-    assert!(!r.slot(id).locked);
-    // X skips (reason user), X again un-skips (ready again).
-    r.key(KeyCode::Char('X'));
+    // d drops (skipped, reason user), d again un-skips (ready again).
+    r.key(KeyCode::Char('d'));
     assert_eq!(
         (r.slot(id).state, r.slot(id).reason),
         (SlotState::Skipped, Some(Reason::User))
     );
-    r.key(KeyCode::Char('X'));
+    r.key(KeyCode::Char('d'));
     assert_eq!(r.slot(id).state, SlotState::Ready);
-    // m: ↓ +5, shift+↑ -1, enter: moved 4 min; the id stays.
-    r.key(KeyCode::Char('m'));
+    // t: ↓ +5, shift+↑ -1, enter: moved 4 min; the id stays.
+    r.key(KeyCode::Char('t'));
     assert!(r.screen(170, 60).contains("MOVE: ↑/↓ ±5 min"));
     r.key(KeyCode::Down);
     r.key_with(KeyCode::Up, KeyModifiers::SHIFT);
     r.key(KeyCode::Enter);
     assert_eq!(r.slot(id).at, t(14, 19));
     // m then esc: back where it was.
-    r.key(KeyCode::Char('m'));
+    r.key(KeyCode::Char('t'));
     r.key(KeyCode::Down);
     r.key(KeyCode::Down);
     r.key(KeyCode::Esc);
@@ -382,7 +377,7 @@ fn slot_keys_change_the_day_file() {
         (Origin::User, SlotState::Empty)
     );
     // X on a user slot deletes it.
-    r.key(KeyCode::Char('X'));
+    r.key(KeyCode::Char('d'));
     assert!(r.ui.station.slots.as_ref().unwrap().slot(&user).is_none());
     // h hides the past.
     let before = r.screen(170, 60);
@@ -400,20 +395,6 @@ fn slot_keys_change_the_day_file() {
 }
 
 #[test]
-fn a_toggles_manual_and_auto_and_saves_it() {
-    let mut r = rig("mode");
-    assert_eq!(r.ui.station.settings.air_mode, AirMode::Manual);
-    r.key(KeyCode::Char('A'));
-    assert_eq!(r.ui.station.settings.air_mode, AirMode::Auto);
-    let toml = std::fs::read_to_string(r.home.join("config.toml")).unwrap();
-    assert!(toml.contains("air_mode = \"auto\""), "{toml}");
-    // The header's [AUTO] is a button too.
-    r.click(&Target::AirMode, false);
-    assert_eq!(r.ui.station.settings.air_mode, AirMode::Manual);
-    std::fs::remove_dir_all(r.home).unwrap();
-}
-
-#[test]
 fn f_runs_the_writer_plan_for_the_slot() {
     let mut r = rig("fill");
     let bin = r.home.join("fake-writer.sh");
@@ -426,7 +407,7 @@ fn f_runs_the_writer_plan_for_the_slot() {
     std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     r.ui.studio.jobs.bins.insert("writer", bin);
     r.ui.studio.slot_pick = Some("20261218-1500-routine-time_check".into());
-    r.key(KeyCode::Char('F'));
+    r.key(KeyCode::Char('r'));
     let done = (0..200).any(|_| {
         std::thread::sleep(Duration::from_millis(20));
         r.ui.studio.tick(&mut r.ui.station, Instant::now());
@@ -439,8 +420,9 @@ fn f_runs_the_writer_plan_for_the_slot() {
         said.trim(),
         "plan --slot 20261218-1500-routine-time_check --json-progress"
     );
-    // R: --regenerate.
-    r.key(KeyCode::Char('R'));
+    // r on a written slot: --regenerate (the stub writer leaves it empty, so
+    // its written-again path is pressed directly).
+    let _ = r.ui.schedule_key(KeyCode::Char('R'), KeyModifiers::NONE);
     let done = (0..200).any(|_| {
         std::thread::sleep(Duration::from_millis(20));
         r.ui.studio.tick(&mut r.ui.station, Instant::now());
@@ -465,9 +447,6 @@ fn clicks_pick_a_slot_and_a_double_click_airs_it() {
         r.ui.station.slots.as_ref().unwrap().air_soon.contains(&id),
         "double-click airs it"
     );
-    // The key buttons press the keys: L.
-    r.click(&Target::ScheduleKey(KeyCode::Char('L')), false);
-    assert!(!r.slot(&id).locked, "it was locked: now unlocked");
     // The wheel scrolls the panel.
     r.screen(170, 60);
     let rect = r.ui.hits.find(&Target::SlotRow(id.clone())).unwrap();
@@ -481,5 +460,3 @@ fn clicks_pick_a_slot_and_a_double_click_airs_it() {
     assert_eq!(r.ui.studio.timeline_scroll, 2);
     std::fs::remove_dir_all(r.home).unwrap();
 }
-
-use crate::player_settings::AirMode;

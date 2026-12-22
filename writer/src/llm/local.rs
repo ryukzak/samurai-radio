@@ -416,6 +416,7 @@ mod child {
         // Twice: a child can exit (idle) between the check above and the write.
         for attempt in 0..2 {
             if slot.is_none() {
+                log_idle_choice(cfg.idle_unload_secs);
                 let t = Instant::now();
                 *slot = Some(spawn(bin, cfg.idle_unload_secs, cfg.unload_below_free_pct)?);
                 spawn_secs = Some(t.elapsed().as_secs_f64());
@@ -549,6 +550,60 @@ pub fn serve(idle: Duration, low_free_pct: u32) -> Result<()> {
         out.flush()?;
         last = std::time::Instant::now();
     }
+}
+
+/// The machine's RAM in GB (`sysctl hw.memsize`); `None` when it cannot be read.
+pub fn ram_gb() -> Option<f64> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut v: u64 = 0;
+        let mut len = std::mem::size_of::<u64>();
+        // SAFETY: sysctlbyname writes at most `len` bytes into `v`; the name is NUL-terminated.
+        let r = unsafe {
+            libc::sysctlbyname(
+                c"hw.memsize".as_ptr(),
+                (&mut v as *mut u64).cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        (r == 0 && v > 0).then(|| v as f64 / (1024.0 * 1024.0 * 1024.0))
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
+/// `idle_unload_secs` when the config does not set it, by the machine's RAM: 16 GB or less = 0
+/// (the model leaves right after each reply: with the voice model it would not fit), more =
+/// 300 s.
+pub fn auto_idle_unload_secs(ram_gb: f64) -> u64 {
+    if ram_gb <= 16.5 { 0 } else { 300 }
+}
+
+/// [`auto_idle_unload_secs`] for this machine (16 GB, the cautious one, when unknown).
+pub fn default_idle_unload_secs() -> u64 {
+    auto_idle_unload_secs(ram_gb().unwrap_or(16.0))
+}
+
+/// Say once per process how long the local model stays after a reply, and why.
+#[cfg_attr(not(all(feature = "local-llm", target_os = "macos")), allow(dead_code))]
+fn log_idle_choice(idle: u64) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let ram = ram_gb().unwrap_or(16.0);
+        let auto = auto_idle_unload_secs(ram);
+        let what = match idle {
+            0 => "unloads right after each reply".to_string(),
+            s => format!("unloads after {s} s idle"),
+        };
+        let why = if idle == auto {
+            format!("auto for a {ram:.0} GB machine")
+        } else {
+            format!("[writer.llm] idle_unload_secs; auto for this {ram:.0} GB machine is {auto} s")
+        };
+        eprintln!("local-llm: the model {what} ({why})");
+    });
 }
 
 /// The system's free memory, percent (macOS `kern.memorystatus_level`, what `memory_pressure`

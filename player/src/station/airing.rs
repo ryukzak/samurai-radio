@@ -110,7 +110,7 @@ impl Station {
                 sound.as_ref().map(RadioSound::graph),
                 self.settings.jingle_gain_db,
             ),
-            volume: f64::from(self.app.volume),
+            volume: self.jingle_volume(),
         });
         let row = item
             .entry

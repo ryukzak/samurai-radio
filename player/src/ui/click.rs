@@ -22,6 +22,19 @@ impl Ui {
                 else {
                     return vec![];
                 };
+                if let Target::MixBar(mix) = target {
+                    let (x0, width) = (rect.x + 1, rect.width.saturating_sub(2));
+                    self.last_click = None;
+                    self.drag = Some(Drag::Mix { mix, x: x0, width });
+                    self.drag_column = Some(x);
+                    return self.set_mix(mix, mouse::volume_at(x, x0, width));
+                }
+                if let Target::DayBar { x: x0, width } = target {
+                    self.last_click = None;
+                    self.drag = Some(Drag::Day { x: x0, width });
+                    self.drag_column = Some(x);
+                    return self.replay_at_column(x, x0, width);
+                }
                 if target == Target::VolumeBar {
                     // The cells sit between the two edges.
                     let (x0, width) = (rect.x + 1, rect.width.saturating_sub(2));
@@ -66,6 +79,14 @@ impl Ui {
                     let out = self.form.set_fraction(fraction(x, x0, width));
                     self.form_out(out)
                 }
+                Some(Drag::Day { x: x0, width }) => {
+                    self.drag_column = Some(x);
+                    self.replay_at_column(x, x0, width)
+                }
+                Some(Drag::Mix { mix, x: x0, width }) => {
+                    self.drag_column = Some(x);
+                    self.set_mix(mix, mouse::volume_at(x, x0, width))
+                }
                 Some(Drag::Volume { x: x0, width }) => {
                     self.drag_column = Some(x);
                     let v = mouse::volume_at(x, x0, width);
@@ -90,6 +111,18 @@ impl Ui {
             }
             _ => vec![],
         }
+    }
+
+    /// The day scrubber pressed or dragged at `column`.
+    fn replay_at_column(&mut self, column: u16, x: u16, width: u16) -> Vec<Out> {
+        let utc = self.clock_utc();
+        let col = column.saturating_sub(x) as usize;
+        let at = crate::day_bar::time_at(&self.station, utc, col, width as usize);
+        // The last column is live.
+        if col + 1 >= width as usize {
+            return self.go_live();
+        }
+        self.replay_to(at)
     }
 
     fn seek_at(&mut self, column: u16, x: u16, width: u16, time_pos: Option<f64>) -> Vec<Out> {
@@ -219,11 +252,65 @@ impl Ui {
                 self.key(code, none, time_pos)
             }
             Target::SlotRow(id) => self.click_slot_row(id, double),
+            // The wheel moves it; a click on the cells is handled on press.
+            Target::MixLabel(_) | Target::MixBar(_) => vec![],
+            // Pressed (and dragged) in `mouse`.
+            Target::DayBar { .. } => vec![],
+            Target::Live => self.go_live(),
+            Target::MusicBar { x: x0, width } => {
+                if self.station.replay.is_some() {
+                    self.station.say("live only (l)");
+                    return vec![];
+                }
+                let Some(d) = self.station.app.duration.filter(|d| *d > 0.) else {
+                    return vec![];
+                };
+                let target = fraction(x, x0, width) * d;
+                self.station.seek_to(target, time_pos, Instant::now())
+            }
+            Target::MusicSong(i) => {
+                self.focus(Focus::Timeline);
+                self.studio.music_cursor = Some(i);
+                if double {
+                    return self.play_song(i);
+                }
+                vec![]
+            }
+            Target::RundownRow(k) => {
+                self.studio.detail_scroll = 0;
+                self.studio.row_pick = Some(k.clone());
+                if k != crate::program_form::ROW {
+                    self.leave_program_row();
+                }
+                match k.strip_prefix("slot:") {
+                    Some(id) => self.click_slot_row(id.to_string(), double),
+                    None => {
+                        self.studio.slot_pick = None;
+                        self.studio.focus = crate::studio::Focus::Timeline;
+                        vec![]
+                    }
+                }
+            }
             Target::ScheduleKey(code) => {
                 self.focus(Focus::Timeline);
                 self.key(code, none, time_pos)
             }
+            Target::ProgramForm(h) => {
+                self.focus(Focus::Timeline);
+                self.form_hit(h)
+            }
             Target::AirMode => self.toggle_air_mode(),
+            Target::LogFilter(f) => {
+                self.focus(Focus::Log);
+                self.studio.log_filter = f;
+                self.studio.log_scroll = 0;
+                vec![]
+            }
+            Target::LogNewest => {
+                self.focus(Focus::Log);
+                self.studio.log_scroll = 0;
+                vec![]
+            }
             Target::AddAt(index) => {
                 self.focus(Focus::Timeline);
                 self.add_here(Some(index));
@@ -247,6 +334,7 @@ impl Ui {
         match pane {
             Pane::Timeline => self.focus(Focus::Timeline),
             Pane::Studio => self.focus(Focus::Studio),
+            Pane::Detail => {}
             Pane::Log => self.focus(Focus::Log),
             _ => {}
         }
@@ -462,6 +550,10 @@ impl Ui {
     fn wheel(&mut self, x: u16, y: u16, up: bool, time_pos: Option<f64>) -> Vec<Out> {
         let by = if up { 1 } else { -1 };
         match self.hits.wheel_at(x, y) {
+            Some(Wheel::Mix(mix)) => {
+                let v = self.mix_level(mix) as i64 + 5 * by as i64;
+                return self.set_mix(mix, v.clamp(0, 100) as u32);
+            }
             Some(Wheel::Volume) => {
                 let key = if up { Key::VolumeUp } else { Key::VolumeDown };
                 return self.station.key(key, time_pos, self.page, Instant::now());
@@ -471,7 +563,15 @@ impl Ui {
                 self.studio.timeline_scroll += 2 * by
             }
             Some(Wheel::Pane(Pane::Studio)) => self.studio.step(&self.station, -by),
-            Some(Wheel::Pane(Pane::Log)) => self.studio.scroll_log(2 * by),
+            Some(Wheel::Pane(Pane::Detail)) => {
+                self.studio.detail_scroll = (i32::from(self.studio.detail_scroll) - 3 * by)
+                    .clamp(0, i32::from(u16::MAX))
+                    as u16;
+            }
+            Some(Wheel::Pane(Pane::Log)) => self.studio.scroll_log(
+                2 * by,
+                crate::log_story::count(&self.station, self.studio.log_filter),
+            ),
             Some(Wheel::Pane(Pane::Playlist)) => {
                 let key = if up { Key::Up } else { Key::Down };
                 return self.station.key(key, time_pos, self.page, Instant::now());

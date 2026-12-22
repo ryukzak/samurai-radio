@@ -52,6 +52,28 @@ pub struct CalEvent {
     pub declined: bool,
     /// The organiser cancelled it (EventKit status `canceled`).
     pub cancelled: bool,
+    /// Your answer to the invitation (your own events: accepted).
+    pub reply: Reply,
+}
+
+/// Your answer to a meeting invitation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Reply {
+    /// Accepted, or your own event (no invitation).
+    #[default]
+    Accepted,
+    /// "Maybe" (tentative).
+    Maybe,
+    /// Not answered yet.
+    NoReply,
+}
+
+impl CalEvent {
+    /// Not agreed: answered "maybe", not answered, or shown as tentative.
+    pub fn maybe(&self) -> bool {
+        self.reply != Reply::Accepted || self.availability == Availability::Tentative
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, Default)]
@@ -180,7 +202,8 @@ impl std::fmt::Display for NoCalendar {
 
 impl std::error::Error for NoCalendar {}
 
-/// The calendars whose title contains one of `matches` (case-insensitive). Only these are read.
+/// The calendars whose title contains one of `matches` (case-insensitive); `*` = every
+/// calendar. Only these are read.
 pub fn matched(all: &[CalInfo], matches: &[String]) -> Vec<CalInfo> {
     all.iter()
         .filter(|c| {
@@ -188,7 +211,7 @@ pub fn matched(all: &[CalInfo], matches: &[String]) -> Vec<CalInfo> {
             matches
                 .iter()
                 .map(|m| m.trim().to_lowercase())
-                .any(|m| !m.is_empty() && t.contains(&m))
+                .any(|m| m == "*" || (!m.is_empty() && t.contains(&m)))
         })
         .cloned()
         .collect()
@@ -208,9 +231,19 @@ pub fn read_events(
         return Err(NoCalendar(matches.to_vec()).into());
     }
     let ids: Vec<String> = cals.iter().map(|c| c.id.clone()).collect();
-    let mut ev = src.events(&ids, from, to)?;
+    let ev = src.events(&ids, from, to)?;
+    Ok((cals, dedupe(ev)))
+}
+
+/// One event per meeting: the same title at the same time in two calendars (your own and a
+/// shared team calendar) is one meeting; the copy you accepted wins. Sorted by start.
+pub fn dedupe(mut ev: Vec<CalEvent>) -> Vec<CalEvent> {
+    let key = |e: &CalEvent| (e.starts_at, e.ends_at, e.title.trim().to_lowercase());
+    // Agreed first, so the copy kept is the accepted one.
+    ev.sort_by(|a, b| key(a).cmp(&key(b)).then(a.maybe().cmp(&b.maybe())));
+    ev.dedup_by(|b, a| key(a) == key(b));
     ev.sort_by(|a, b| a.starts_at.cmp(&b.starts_at).then(a.uid.cmp(&b.uid)));
-    Ok((cals, ev))
+    ev
 }
 
 /// The terminal (or app) macOS attributes the calendar permission to, for the hint line.
@@ -256,5 +289,37 @@ pub fn ensure_access(src: &dyn CalendarSource) -> Access {
             }
         }
         a => a,
+    }
+}
+
+#[cfg(test)]
+mod dedupe_tests {
+    use super::*;
+
+    #[test]
+    fn the_same_meeting_in_two_calendars_is_one_and_the_accepted_copy_wins() {
+        let t = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let e = |uid: &str, title: &str, reply: Reply| CalEvent {
+            uid: uid.into(),
+            title: title.into(),
+            starts_at: t,
+            ends_at: t + chrono::Duration::hours(1),
+            all_day: false,
+            location: None,
+            url: None,
+            calendar: "c".into(),
+            availability: Availability::Busy,
+            declined: false,
+            cancelled: false,
+            reply,
+        };
+        let v = dedupe(vec![
+            e("team", "WG, SDK", Reply::NoReply),
+            e("mine", "WG, SDK ", Reply::Accepted),
+            e("other", "Standup", Reply::Maybe),
+        ]);
+        assert_eq!(v.len(), 2);
+        let sdk = v.iter().find(|x| x.title.starts_with("WG")).unwrap();
+        assert_eq!((sdk.uid.as_str(), sdk.reply), ("mine", Reply::Accepted));
     }
 }

@@ -103,6 +103,8 @@ pub struct Studio {
     pub timeline_pick: Option<Pick>,
     /// The log's scroll (lines back from the newest).
     pub log_scroll: usize,
+    /// Whose lines the LOG shows (its border buttons).
+    pub log_filter: crate::log_story::Filter,
     /// The repo `g` reads (None: no git top level and no setting).
     pub repo: Option<PathBuf>,
     next_refresh: Instant,
@@ -146,6 +148,19 @@ pub struct Studio {
     auto_voice: HashSet<String>,
     /// The RUNDOWN panel's picked slot (its id).
     pub slot_pick: Option<String>,
+    /// The day view's picked row (`day_view::Row::key`): a slot, a mix, a
+    /// meeting. None: the picked slot, else the mix on now.
+    pub row_pick: Option<String>,
+    /// The DETAIL pane's scroll (lines).
+    pub detail_scroll: u16,
+    /// The music DETAIL's song list is in use (⏎ on the music row): the
+    /// cursor's place in it (the playlist first, then every episode).
+    pub music_cursor: Option<usize>,
+    /// The PROGRAM row's form (its cursor and pending values).
+    pub program_form: crate::program_form::ProgramForm,
+    /// Where breaking news comes from now ("samurai-radio (auto)"), for the
+    /// RUNDOWN's chip; refreshed by the UI now and then.
+    pub breaking_chip: Option<String>,
     /// `h` in the RUNDOWN: past slots and mixes are hidden.
     pub slot_hide_past: bool,
     /// `m`: the slot being moved, and where it was (esc puts it back).
@@ -173,6 +188,7 @@ impl Studio {
             timeline_scroll: 0,
             timeline_pick: None,
             log_scroll: 0,
+            log_filter: crate::log_story::Filter::All,
             repo,
             next_refresh: Instant::now(),
             confirm: None,
@@ -195,6 +211,11 @@ impl Studio {
             timeline_follow: false,
             auto_voice: HashSet::new(),
             slot_pick: None,
+            row_pick: None,
+            detail_scroll: 0,
+            music_cursor: None,
+            program_form: Default::default(),
+            breaking_chip: None,
             slot_hide_past: false,
             slot_move: None,
         };
@@ -487,6 +508,12 @@ impl Studio {
     pub fn tick(&mut self, station: &mut Station, now: Instant) -> Vec<serde_json::Value> {
         let mut logs = vec![];
         let done = self.jobs.poll(now);
+        // After the poll: every event of a job that ended is in by now.
+        for v in self.jobs.progress() {
+            if let Some(text) = crate::log_story::writer_story(&v) {
+                station.note_from(crate::station_log::Source::Writer, Local::now(), text);
+            }
+        }
         if !done.is_empty() || now >= self.next_refresh {
             self.refresh();
         }
@@ -524,9 +551,11 @@ impl Studio {
         logs
     }
 
-    /// Scrolls the log `by` lines back (negative: toward the newest).
-    pub fn scroll_log(&mut self, by: i32) {
-        self.log_scroll = (self.log_scroll as i64 + i64::from(by)).clamp(0, 500) as usize;
+    /// Scrolls the log `by` lines back (negative: toward the newest), at
+    /// most to its oldest of `lines`.
+    pub fn scroll_log(&mut self, by: i32, lines: usize) {
+        let most = lines.saturating_sub(1) as i64;
+        self.log_scroll = (self.log_scroll as i64 + i64::from(by)).clamp(0, most) as usize;
     }
 
     /// A message waiting to be said (the TUI passes it to the station).

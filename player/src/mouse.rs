@@ -24,6 +24,8 @@ pub enum Pane {
     Studio,
     Station,
     Log,
+    /// The day view's DETAIL pane (the wheel scrolls it).
+    Detail,
     /// The episode list (the playlist dialog or the compact screen's list).
     Playlist,
     Settings,
@@ -97,10 +99,56 @@ pub enum Target {
     AddAt(usize),
     /// A RUNDOWN row: the slot (its id).
     SlotRow(String),
+    /// A day-view RUNDOWN row (its `day_view::Row::key`).
+    RundownRow(String),
     /// A RUNDOWN key or button: focuses the RUNDOWN, then presses it.
     ScheduleKey(KeyCode),
     /// The header's [MANUAL|auto]: toggles the air mode.
     AirMode,
+    /// The scrubber's LIVE: back to live (time-shift).
+    Live,
+    /// The header's day scrubber (its columns start at `x`).
+    DayBar {
+        x: u16,
+        width: u16,
+    },
+    /// A mixer slider's label and number (the wheel moves it).
+    MixLabel(Mix),
+    /// A mixer slider's cells (click and drag).
+    MixBar(Mix),
+    /// The music DETAIL's bar for the song on now (its columns start at
+    /// `x`): a click seeks the music there.
+    MusicBar {
+        x: u16,
+        width: u16,
+    },
+    /// A song in the music DETAIL's list (its place, see
+    /// [`crate::day_music::songs`]): a click puts the cursor on it, a
+    /// double-click plays it.
+    MusicSong(usize),
+    /// A LOG panel border button: whose lines it shows.
+    LogFilter(crate::log_story::Filter),
+    /// The panel's [↓ newest]: the log back to its newest line.
+    LogNewest,
+    /// The PROGRAM row's form: a field, ◀ ▶, a button.
+    ProgramForm(crate::program_form::Hit),
+}
+
+/// The mixer's own channels (the listener's volume is "ALL").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mix {
+    Music,
+    Jingle,
+}
+
+impl Mix {
+    /// Its key in config.toml [player].
+    pub fn key(self) -> &'static str {
+        match self {
+            Mix::Music => "music_level",
+            Mix::Jingle => "jingle_level",
+        }
+    }
 }
 
 /// The clickable rectangles of one drawn screen, bottom first.
@@ -112,6 +160,7 @@ pub struct Hits(pub Vec<(Rect, Target)>);
 pub enum Wheel {
     Pane(Pane),
     Volume,
+    Mix(Mix),
 }
 
 impl Hits {
@@ -134,10 +183,12 @@ impl Hits {
             return Some(match t {
                 Target::Cancel => return None,
                 Target::Volume | Target::VolumeBar => Wheel::Volume,
+                Target::MixLabel(m) | Target::MixBar(m) => Wheel::Mix(*m),
                 Target::Pane(p) => Wheel::Pane(*p),
-                Target::TimelineRow { .. } | Target::AddAt(_) | Target::SlotRow(_) => {
-                    Wheel::Pane(Pane::Timeline)
-                }
+                Target::TimelineRow { .. }
+                | Target::AddAt(_)
+                | Target::SlotRow(_)
+                | Target::RundownRow(_) => Wheel::Pane(Pane::Timeline),
                 Target::StudioRow(_) => Wheel::Pane(Pane::Studio),
                 Target::PlaylistRow(_) => Wheel::Pane(Pane::Playlist),
                 Target::SettingRow(_) | Target::Slider { .. } | Target::SettingToggle(_) => {
@@ -196,6 +247,33 @@ pub fn volume_parts(volume: u32, style: Style) -> Vec<(Span<'static>, Option<Tar
         (
             Span::styled(format!(" {volume:<3}"), style),
             Some(Target::Volume),
+        ),
+    ]
+}
+
+/// A mixer row: `LABEL  ▕███████░░░▏ 70 `; the label and number take the
+/// wheel, the cells take clicks and drags.
+pub fn mixer_parts(
+    label: &str,
+    value: u32,
+    style: Style,
+    label_target: Target,
+    bar_target: Target,
+) -> Vec<(Span<'static>, Option<Target>)> {
+    // A thin line with a knob (solid blocks run together over three rows).
+    let cells = VOLUME_CELLS as usize;
+    let filled = (((value.min(100) + 5) / 10) as usize).min(cells);
+    let knob = filled.saturating_sub(1).min(cells - 1);
+    let bar = format!(" {}●{} ", "━".repeat(knob), "─".repeat(cells - 1 - knob));
+    vec![
+        (
+            Span::styled(format!("{label:<8}"), style),
+            Some(label_target.clone()),
+        ),
+        (Span::styled(bar, style), Some(bar_target)),
+        (
+            Span::styled(format!(" {value:<3}"), style),
+            Some(label_target),
         ),
     ]
 }

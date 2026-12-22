@@ -1,7 +1,7 @@
 # Samurai Radio, track 1: the player.
 CARGO ?= cargo
 
-.PHONY: demo-cast-player demo-programs-player demo-programs-tui demo-placeholder demo-slots-player demo-slots-tui build test demo-r6 demo-r7 demo-r8 demo-r9 demo-roll demo-pfx demo-pfx-headless demo-p2-headless demo-p3-headless demo-p3b-headless demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
+.PHONY: screenshots demo-cast-player demo-programs-player demo-programs-tui demo-placeholder demo-slots-player demo-slots-tui build test demo-r6 demo-r7 demo-r8 demo-r9 demo-roll demo-pfx demo-pfx-headless demo-p2-headless demo-p3-headless demo-p3b-headless demo-p3c-headless demo-p3d demo-p3d-headless demo-pt demo-hotfix demo-small demo-small-headless
 
 build:
 	$(CARGO) build --release
@@ -395,3 +395,13 @@ demo-placeholder:
 	@$(CARGO) test --lib -- --test-threads=1 --nocapture ui::placeholder_tests 2>&1 | grep -E '^  |^test |test result' | sed 's/^test ui::placeholder_tests::/== /; s/ \.\.\. /\n/'
 	@echo "=== the real TUI in tmux (silent)"
 	@sh demo/placeholder-tmux.sh
+
+# The day view's preview (fast, no station): draws the fixture day at 170x60 into $(PREVIEW_OUT).
+PREVIEW_OUT ?= /tmp/tui-preview.txt
+tui-preview:
+	@PREVIEW_OUT=$(PREVIEW_OUT) cargo test -q --lib tui_preview -- --ignored >/dev/null && echo "$(PREVIEW_OUT)"
+
+# The README's screenshots: the day view drawn from an invented Friday, written as
+# SVG into ../docs/screenshots/ (a dev tool; the normal test run writes nothing).
+screenshots:
+	@SCREENSHOTS=1 cargo test -q --release --lib screenshots -- --ignored --nocapture 2>/dev/null | grep '\.svg'

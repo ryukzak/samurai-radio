@@ -361,7 +361,9 @@ fn run(mut args: Args) -> Result<ExitCode> {
     )
     .with_schedule(Schedule::load(&schedule::default_path()))
     .with_history(radio_player::station::history_path())
-    .with_asap(radio_player::asap::default_path());
+    .with_asap(radio_player::asap::default_path())
+    .with_log(radio_player::station_log::default_path())
+    .with_playlist(radio_player::station::music::playlist_path());
     let mut station = if radio_player::slots::enabled_by_env() {
         station.with_slots(
             radio_player::slots::Desk::default_desk(),
@@ -371,6 +373,10 @@ fn run(mut args: Args) -> Result<ExitCode> {
     } else {
         station
     };
+    // A new build: the station tells what changed, at once (breaking news).
+    if let Some(m) = &marker {
+        station.after_update = Some(m.commit.clone());
+    }
     match &marker {
         Some(m) if m.paused => {
             station.back_after_update_paused(m.banner(), std::time::Instant::now());
@@ -380,6 +386,7 @@ fn run(mut args: Args) -> Result<ExitCode> {
         }
         None => {}
     }
+    radio_player::music_cache::enable();
     let result = event_loop::run(
         &deck,
         &events,

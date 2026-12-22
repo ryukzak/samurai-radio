@@ -10,8 +10,7 @@
 //! day ribbon sits on top (─ music, ░ quiet, █ meeting, ▲ now), a rule
 //! line starts each daypart, a quiet block is one `░ QUIET` row, and a
 //! meeting is a bracket (`┌ 14:00–14:45 MEETING …`) around the rows it
-//! holds, closed by its welcome back (`└`). The Programs picker
-//! ([`draw_programs`]) is drawn here too.
+//! holds, closed by its welcome back (`└`).
 //!
 //! Draws from state only (the station's cached day file).
 
@@ -56,7 +55,7 @@ pub struct SLine {
 }
 
 /// A kind's colour (as the studio's badges).
-fn kind_color(s: &Slot) -> Color {
+pub(crate) fn kind_color(s: &Slot) -> Color {
     match s.kind.as_str() {
         "routine" if s.routine.as_deref() == Some("reminder") => Color::Green,
         "routine" => Color::Blue,
@@ -76,7 +75,7 @@ pub const MEETING_KEYS: [(&str, char, &str); 4] = [
     ("P", 'P', "programs"),
 ];
 
-fn glyph_style(state: SlotState) -> Style {
+pub(crate) fn glyph_style(state: SlotState) -> Style {
     match state {
         SlotState::Aired => Style::default().fg(Color::Green),
         SlotState::Ready => Style::default().fg(Color::Green).add_modifier(BOLD),
@@ -162,8 +161,8 @@ pub fn how_it_airs(s: &Slot, station: &Station, studio: &Studio, utc: DateTime<U
     all.join(" · ")
 }
 
-/// The picked row's cast notes: "Kaede Yūgure (chosen by you)", "with
-/// Kenta", "hand-off to 10:00 (Kaede)", "takes it from 09:45 (Kenta)".
+/// The picked row's cast notes: "Gogo Yubari (chosen by you)", "with
+/// Hanzō", "hand-off to 10:00 (Gogo)", "takes it from 09:45 (Hanzō)".
 fn speaker_notes(s: &Slot, station: &Station) -> Vec<String> {
     let cast = station.cast();
     let Some(id) = s.speaker.as_deref() else {
@@ -270,7 +269,7 @@ pub fn live(s: &Slot, studio: &Studio, utc: DateTime<Utc>) -> Option<Live> {
                     text: format!("voicing… queued #{n}"),
                     style: Style::default().fg(Color::Yellow),
                 },
-                Some(Label::Failed(why)) => failed(&format!("voice: {why}"), "R writes it again"),
+                Some(Label::Failed(why)) => failed(&format!("voice: {why}"), "r writes it again"),
                 _ => Live {
                     glyph: SlotState::Voicing.glyph(),
                     text: format!("voicing…{}", ticking(s.updated_at, utc)),
@@ -303,7 +302,7 @@ pub fn speaker_final(s: &Slot, taken: bool) -> bool {
         )
 }
 
-/// The RUNDOWN row's speaker (section 9.1): "Kenta", a duet "Ken+Kae",
+/// The RUNDOWN row's speaker (section 9.1): "Hanzō", a duet "Han+Gog",
 /// "•" when pinned, "→" before a hand-off target (`taken`) and after a
 /// hand-off source. None: the slot names no speaker.
 pub fn speaker_chip(s: &Slot, cast: &Cast, taken: bool) -> Option<(String, Style)> {
@@ -485,7 +484,11 @@ fn daypart_text(station: &Station, d: &program::DayPart, utc: DateTime<Utc>) -> 
     }
     if let Some(p) = station.slots.as_ref().and_then(|desk| desk.running(utc)) {
         let part = p.part(Some(&d.name));
-        t.push_str(&format!(" · news {}", part.news_text()));
+        let news = match station.slots.as_ref().and_then(|x| x.news_override(utc)) {
+            Some(n) if d.to > utc => crate::slots::rest::news_text(n),
+            _ => part.news_text(),
+        };
+        t.push_str(&format!(" · news {news}"));
         if let Some(w) = part.weather_at.as_ref().filter(|w| !w.is_empty()) {
             t.push_str(&format!(" · weather {}", w.join(" ")));
         }
@@ -1116,18 +1119,23 @@ pub fn draw(frame: &mut Frame, station: &Station, studio: &Studio, utc: DateTime
 /// may still air, its state and how.
 pub fn next_line(station: &Station, utc: DateTime<Utc>) -> Option<Line<'static>> {
     let s = crate::slots::next_up(station.slots.as_ref()?, utc)?;
-    let mode = station.settings.air_mode;
     let how = match s.state {
-        SlotState::Ready if !airs_by_itself(s, mode) => {
-            "ready · waits for you (MANUAL), Enter airs it".to_string()
-        }
-        SlotState::Ready => "ready".to_string(),
+        SlotState::Empty => "being prepared soon".to_string(),
         st => st.word().to_string(),
     };
+    // Past its time but still in its window: late, said so.
+    let late = (s.at < utc).then(|| (utc - s.at).num_minutes().max(1));
+    let red = Style::default().fg(Color::Red).add_modifier(BOLD);
     Some(Line::from(vec![
-        Span::raw("next slot "),
+        match late {
+            Some(_) => Span::styled("late ", red),
+            None => Span::raw("next "),
+        },
         Span::styled(hm(s.at), Style::default().add_modifier(BOLD)),
-        Span::raw(" "),
+        match late {
+            Some(m) => Span::styled(format!(" ({m} min ago) "), red),
+            None => Span::raw(" "),
+        },
         Span::styled(
             format!(" {} ", s.badge()),
             Style::default()
@@ -1165,10 +1173,10 @@ pub fn header_counts(station: &Station) -> Option<String> {
     })
 }
 
-/// The header's program part: "ON AIR: Workday · Afternoon (Kaede) · until
+/// The header's program part: "ON AIR: Workday · Afternoon (Gogo) · until
 /// 17:00" (the hosts when the day file names them),
 /// during a meeting "■ MEETING Sprint review · silent until 14:45", and
-/// "talk 0:28 / 4:00 this hour" (a click on the program opens the picker).
+/// "talk 0:28 / 4:00 this hour" (a click on the program picks the PROGRAM row).
 pub fn header_parts(station: &Station, utc: DateTime<Utc>) -> Vec<(Span<'static>, Option<Target>)> {
     let mut out = vec![];
     let Some(desk) = station.slots.as_ref() else {
@@ -1181,13 +1189,16 @@ pub fn header_parts(station: &Station, utc: DateTime<Utc>) -> Vec<(Span<'static>
         Some(d) => (format!(" · {}", d.name), d.to),
         None => (String::new(), p.ends_at),
     };
-    if let Some((hosts, host)) = p.hosts_at(utc) {
-        part.push_str(&format!(" ({})", desk.cast.on_air_text(hosts, host)));
+    if let Some((hosts, host)) = desk.hosts_at(utc) {
+        part.push_str(&format!(
+            " ({})",
+            desk.cast.on_air_text(&hosts, host.as_deref())
+        ));
     }
     out.push((Span::raw("  "), None));
     out.push((
         Span::styled(
-            format!(" ON AIR: {}{part} · until {} ", p.name, hm(until)),
+            format!(" PROGRAM: {}{part} · until {} ", p.name, hm(until)),
             Style::default()
                 .fg(Color::Black)
                 .bg(Color::Magenta)
@@ -1274,375 +1285,6 @@ pub fn silence_lines(
             Style::default().fg(Color::Yellow),
         )),
     ])
-}
-
-/// The Programs picker's state (`P`, docs/rundown-design.md P8.2).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ProgramPicker {
-    /// The row picked: presets first, then the user's programs.
-    pub pick: usize,
-    /// Enter was pressed once on this program while another is on air:
-    /// the next Enter switches.
-    pub confirm: Option<String>,
-    /// What the last key did (S, a refusal).
-    pub said: Option<String>,
-}
-
-/// "every 2h", "15:00", "+0:05 +2:05", "–": the program's weather.
-fn weather_text(p: &program::Program) -> String {
-    let mut parts: Vec<String> = vec![];
-    let base = p.base();
-    if let Some(w) = &base.weather_at {
-        parts.extend(w.iter().cloned());
-    } else if let Some(n) = base.weather_every.filter(|n| *n > 0) {
-        parts.push(format!("every {n}h"));
-    }
-    for d in p.dayparts() {
-        if let Some(w) = &d.part.weather_at {
-            parts.extend(w.iter().cloned());
-        }
-    }
-    parts.dedup();
-    if parts.is_empty() {
-        "–".into()
-    } else {
-        parts.join(" ")
-    }
-}
-
-/// ":15 :45 / :30": the program's news minutes (its dayparts' too).
-fn news_text(p: &program::Program) -> String {
-    let mut parts = vec![p.base().news_text()];
-    for d in p.dayparts().iter().filter(|d| d.quiet != Some(true)) {
-        let t = p.part(Some(&d.name)).news_text();
-        if !parts.contains(&t) {
-            parts.push(t);
-        }
-    }
-    parts.join(" / ")
-}
-
-/// The picker's hosts column: "Kenta", "turns", "by part".
-fn hosts_cell(p: &program::Program, cast: &Cast) -> String {
-    match p.hosts() {
-        "alternate" => "turns".into(),
-        "by_daypart" => "by part".into(),
-        _ => cast
-            .call(p.cfg.part.host.as_deref().or(cast.lead()).unwrap_or(""))
-            .to_string(),
-    }
-}
-
-fn picker_row(p: &program::Program, cast: &Cast, picked: bool, width: usize) -> Line<'static> {
-    let name = match (&p.preset, p.builtin) {
-        (Some(id), false) => format!("{} ({id})", p.name()),
-        _ => p.name().to_string(),
-    };
-    let auto = if p.auto() { " · auto" } else { "" };
-    let text = format!(
-        "{} {:<24}{:<13}{:<16}{:<14}{:<10}{:<9}{}{auto}",
-        if picked { "▸" } else { " " },
-        fit(&name, 23),
-        fit(&p.span_text(), 12),
-        fit(&news_text(p), 15),
-        fit(&weather_text(p), 13),
-        format!("{} min/h", p.base().talk_cap_seconds() / 60.),
-        p.meetings(),
-        fit(&hosts_cell(p, cast), 8)
-    );
-    let style = if picked {
-        Style::default().add_modifier(Modifier::REVERSED)
-    } else {
-        Style::default()
-    };
-    Line::from(Span::styled(fit(&format!("  {text}"), width), style))
-}
-
-/// The picked program's plan for today: its dayparts, quiet blocks,
-/// today's meetings (from the day file), the retro and the sign-off.
-fn picker_plan(
-    station: &Station,
-    p: &program::Program,
-    utc: DateTime<Utc>,
-    width: usize,
-) -> Vec<Line<'static>> {
-    let mut out = vec![];
-    let days = p
-        .cfg
-        .days
-        .as_ref()
-        .map(|d| d.join(" "))
-        .unwrap_or_else(|| "every day".into());
-    out.push(Line::from(Span::styled(
-        fit(
-            &format!("  {} · {days} · {}", p.name(), p.span_text()),
-            width,
-        ),
-        Style::default().add_modifier(BOLD),
-    )));
-    let cast = station.cast();
-    out.push(Line::from(Span::raw(fit(
-        &format!(
-            "    hosts: {} · H changes it",
-            cast.hosts_text(p.hosts(), p.cfg.part.host.as_deref())
-        ),
-        width,
-    ))));
-    let e = p.expand(utc, program::StartedBy::User);
-    let mut rows: Vec<(DateTime<Utc>, String)> = vec![];
-    if let Some(s) = e
-        .slots
-        .iter()
-        .find(|s| s.routine.as_deref() == Some("sign_on"))
-    {
-        rows.push((s.at, "sign-on (today's meetings)".into()));
-    }
-    for d in &e.program.dayparts {
-        let what = if d.quiet == Some(true) {
-            format!("{} {}–{} · quiet, music only", d.name, hm(d.from), hm(d.to))
-        } else {
-            let part = p.part(Some(&d.name));
-            let who = if p.hosts() == "by_daypart" && d.host.is_some() {
-                format!(
-                    " · {}",
-                    cast.hosts_text(d.hosts.as_deref().unwrap_or("one"), d.host.as_deref())
-                )
-            } else {
-                String::new()
-            };
-            format!(
-                "{} {}–{} · news {}{who}",
-                d.name,
-                hm(d.from),
-                hm(d.to),
-                part.news_text()
-            )
-        };
-        rows.push((d.from, what));
-    }
-    for b in e.blocks.iter().filter(|b| b.daypart.is_none()) {
-        rows.push((
-            b.starts_at,
-            format!("QUIET {} {}–{}", b.name(), hm(b.starts_at), hm(b.ends_at)),
-        ));
-    }
-    let blocks = station
-        .slots
-        .as_ref()
-        .and_then(|d| d.day.as_ref())
-        .map(|d| d.blocks.clone())
-        .unwrap_or_default();
-    let before = i64::from(p.meeting_before_minutes());
-    for b in blocks
-        .iter()
-        .filter(|b| b.kind == BlockKind::Meeting && b.live() && b.ends_at > utc)
-    {
-        let what = match p.meetings() {
-            "silence" => format!(
-                "MEETING {} {}–{} · silence · reminder {} · welcome back {}",
-                b.name(),
-                hm(b.starts_at),
-                hm(b.ends_at),
-                hm(b.starts_at - TimeDelta::minutes(before)),
-                hm(b.ends_at)
-            ),
-            "remind" => format!("MEETING {} {} · reminder only", b.name(), hm(b.starts_at)),
-            _ => format!("MEETING {} {} · ignored", b.name(), hm(b.starts_at)),
-        };
-        rows.push((b.starts_at, what));
-    }
-    for s in e
-        .slots
-        .iter()
-        .filter(|s| s.kind == "retro" || s.routine.as_deref() == Some("sign_off"))
-    {
-        let what = if s.kind == "retro" {
-            format!("retro ({})", s.label.as_deref().unwrap_or("end of day"))
-        } else {
-            format!("sign-off, then {}", p.after_end())
-        };
-        rows.push((s.at, what));
-    }
-    rows.sort_by_key(|r| r.0);
-    for (at, what) in rows {
-        out.push(Line::from(Span::raw(fit(
-            &format!("    {} {what}", hm(at)),
-            width,
-        ))));
-    }
-    out
-}
-
-/// The Programs picker over `area` (the right column on the wide screen).
-pub fn draw_programs(
-    frame: &mut Frame,
-    station: &Station,
-    picker: &ProgramPicker,
-    utc: DateTime<Utc>,
-    area: Rect,
-) {
-    use ratatui::widgets::Clear;
-    frame.render_widget(Clear, area);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Thick)
-        .border_style(Style::default().fg(Color::Yellow))
-        .title(Span::styled(
-            " PROGRAMS ",
-            Style::default().fg(Color::Yellow).add_modifier(BOLD),
-        ));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    mouse::add(area, Target::Pane(crate::mouse::Pane::Studio));
-    let width = inner.width as usize;
-    let Some(desk) = station.slots.as_ref() else {
-        frame.render_widget(
-            Paragraph::new("the program clock is off (RADIO_SLOTS=0)"),
-            inner,
-        );
-        return;
-    };
-    let all = desk.programs.all();
-    let mut lines = vec![Line::from("")];
-    let on_air = desk.program_on_air(utc);
-    lines.push(Line::from(Span::styled(
-        fit(
-            &match on_air {
-                Some(p) => {
-                    let now = p
-                        .daypart_at(utc)
-                        .map(|d| format!(" · now: {} until {}", d.name, hm(d.to)))
-                        .unwrap_or_default();
-                    let by = match p.started_by {
-                        program::StartedBy::Auto => "auto start",
-                        program::StartedBy::User => "picked here",
-                    };
-                    format!(
-                        "  ON AIR  {} · started {} ({by}) · ends {}{now}",
-                        p.name,
-                        hm(p.started_at),
-                        hm(p.ends_at)
-                    )
-                }
-                None => "  ON AIR  no program · the [schedule] clock".into(),
-            },
-            width,
-        ),
-        Style::default().fg(Color::Magenta).add_modifier(BOLD),
-    )));
-    lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
-        fit(
-            &format!(
-                "  PRESETS {:<18}{:<13}{:<16}{:<14}{:<10}{:<9}hosts",
-                "", "length", "news", "weather", "talk cap", "meetings"
-            ),
-            width,
-        ),
-        dim(),
-    )));
-    let n_presets = desk.programs.presets.len();
-    for (i, p) in all.iter().enumerate() {
-        if i == n_presets {
-            lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled(
-                fit("  YOURS (config.toml [[program]])", width),
-                dim(),
-            )));
-        }
-        lines.push(picker_row(p, &desk.cast, i == picker.pick, width));
-    }
-    if desk.programs.user.is_empty() {
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-            fit(
-                "  YOURS: none yet · S on Workday copies it into config.toml with auto = true",
-                width,
-            ),
-            dim(),
-        )));
-    }
-    if let Some(e) = &desk.programs.error {
-        lines.push(Line::from(Span::styled(
-            fit(&format!("  {e}"), width),
-            crate::style::red(),
-        )));
-    }
-    lines.push(Line::from(""));
-    let picked = all.get(picker.pick).copied();
-    if let Some(p) = picked {
-        lines.extend(picker_plan(station, p, utc, width));
-    }
-    lines.push(Line::from(""));
-    if let Some(c) = &picker.confirm {
-        let on = on_air.map(|p| p.name.as_str()).unwrap_or("it");
-        lines.push(Line::from(Span::styled(
-            fit(&format!("  Enter again: stop {on} and start {c}"), width),
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Yellow)
-                .add_modifier(BOLD),
-        )));
-    } else if let Some(s) = &picker.said {
-        lines.push(Line::from(Span::styled(
-            fit(&format!("  {s}"), width),
-            Style::default().fg(Color::Yellow),
-        )));
-    }
-    let h = inner.height as usize;
-    if lines.len() > h.saturating_sub(1) {
-        lines.truncate(h.saturating_sub(1));
-    }
-    frame.render_widget(Paragraph::new(lines), inner);
-    // The keys, on the last row.
-    let keys = Rect {
-        y: inner.y + inner.height.saturating_sub(1),
-        height: 1,
-        ..inner
-    };
-    let key_style = Style::default().fg(Color::Black).bg(Color::Gray);
-    let ends = picked
-        .map(|p| hm(p.ends(program::floor_minute(utc))))
-        .unwrap_or_default();
-    let start = picked.map(|p| p.start().to_string()).unwrap_or_default();
-    let parts = vec![
-        (Span::raw("  "), None),
-        (
-            Span::styled("Enter", key_style),
-            Some(Target::Key(KeyCode::Enter)),
-        ),
-        (
-            Span::raw(format!(" start now (ends {ends})  ")),
-            Some(Target::Key(KeyCode::Enter)),
-        ),
-        (
-            Span::styled("S", key_style),
-            Some(Target::Key(KeyCode::Char('S'))),
-        ),
-        (
-            Span::raw(format!(" start at {start} (auto)  ")),
-            Some(Target::Key(KeyCode::Char('S'))),
-        ),
-        (
-            Span::styled("H", key_style),
-            Some(Target::Key(KeyCode::Char('H'))),
-        ),
-        (Span::raw(" hosts  "), Some(Target::Key(KeyCode::Char('H')))),
-        (
-            Span::styled("x", key_style),
-            Some(Target::Key(KeyCode::Char('x'))),
-        ),
-        (
-            Span::raw(" stop the program  "),
-            Some(Target::Key(KeyCode::Char('x'))),
-        ),
-        (
-            Span::styled("Esc", key_style),
-            Some(Target::Key(KeyCode::Esc)),
-        ),
-        (Span::raw(" close"), Some(Target::Key(KeyCode::Esc))),
-    ];
-    frame.render_widget(Paragraph::new(hot_line(keys, parts)), keys);
 }
 
 /// The compact header's program: "Workday · Afternoon", during a meeting

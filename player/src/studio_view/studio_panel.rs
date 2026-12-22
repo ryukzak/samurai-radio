@@ -499,7 +499,7 @@ fn jingle_line(p: &Panel, j: &Jingle, on: bool) -> Line<'static> {
     if j.origin == Origin::Library {
         title.push_str(" (library)");
     }
-    // Who reads it (cast): "Kaede · title", a duet "Ken+Kae · title".
+    // Who reads it (cast): "Gogo · title", a duet "Han+Gog · title".
     let cast = p.station.cast();
     let who = match j.speakers.as_slice() {
         [] => None,

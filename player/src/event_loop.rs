@@ -143,10 +143,13 @@ pub fn run(
             }
             ui.studio.tick(&mut ui.station, Instant::now());
             ui.retake_dangling();
+            ui.breaking_after_update();
+            ui.prepare_due();
             if let Some(note) = ui.studio.take_note() {
                 ui.station.say(note);
             }
             run_all(ui.station.tick(Instant::now(), Utc::now()), &mut logs)?;
+            run_all(ui.replay_tick(), &mut logs)?;
             // The deck's verdicts on filter changes: shown as a note.
             for log in logs.drain(..) {
                 if log["mpv"].as_str().is_some_and(|v| v != "success") {
@@ -168,8 +171,8 @@ pub fn run(
             }
             let wait = if ui.station.busy(now) || ui.studio.jobs.any_running() {
                 RAMP_TICK
-            } else if ui.station.jingle_now().is_some() {
-                // The headline scrolls smoothly.
+            } else if ui.station.jingle_now().is_some() || ui.station.slots_on() {
+                // The headline (the day view: its rolling line) scrolls smoothly.
                 MARQUEE_TICK
             } else {
                 IDLE_TICK

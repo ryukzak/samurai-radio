@@ -1,6 +1,6 @@
 //! The wide screen (from 120 columns; drawn for 170 × 60): a full-width
-//! header (no position bar: that is NOW's, [`crate::nowline`]), NOW and the TIMELINE on the left, the JINGLE STUDIO, STATION
-//! and LOG on the right, a key bar at the bottom. Settings, write,
+//! header (no position bar: that is NOW's, [`crate::nowline`]), NOW and the TIMELINE on the left, the JINGLE STUDIO and
+//! the LOG panel on the right, a key bar at the bottom. Settings, write,
 //! schedule and the playlist open as centered dialogs. Below 120 columns
 //! the compact screen ([`crate::compact_view::draw`]) is used, with the studio as
 //! an overlay on `j`.
@@ -35,9 +35,11 @@ use crate::timeline::{self, Plan, Tone};
 
 /// From this many columns the wide screen is drawn.
 mod dialogs;
+mod station_panel;
 mod studio_panel;
 
 pub use dialogs::draw_dialogs;
+pub use station_panel::{name_ids, slot_name, station_line_parts, station_lines};
 pub use studio_panel::draw_studio;
 
 pub const WIDE_FROM: u16 = 120;
@@ -154,8 +156,10 @@ pub fn plan_at(
 /// The wide screen. Returns the playlist dialog's visible rows (0 when it
 /// is closed), for paging.
 pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view: &View) -> usize {
+    // The day view folds NOW into the header: two more lines.
+    let day = station.slots_on();
     let [header, body, keys] = Layout::vertical([
-        Constraint::Length(3),
+        Constraint::Length(if day { 5 } else { 3 }),
         Constraint::Min(0),
         Constraint::Length(1),
     ])
@@ -163,14 +167,16 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
     mouse::add(header, Target::Pane(Pane::Header));
     let badge = studio.voice_queue(view.now).badge();
     draw_header(frame, station, view, badge, header);
+    if day {
+        return draw_day(frame, station, studio, view, header, body, keys);
+    }
     let [left, right] =
         Layout::horizontal([Constraint::Length(LEFT_COLUMNS), Constraint::Min(0)]).areas(body);
-    // Left: NOW, TIMELINE, then STATION and LOG; right: the JINGLE STUDIO.
-    let [now_area, timeline_area, station_area, log_area] = Layout::vertical([
+    // Left: NOW, TIMELINE, then the LOG; right: the JINGLE STUDIO.
+    let [now_area, timeline_area, log_area] = Layout::vertical([
         Constraint::Length(8),
         Constraint::Min(10),
-        Constraint::Length(5 + u16::from(view.status.update.is_some())),
-        Constraint::Length(10),
+        Constraint::Length(15),
     ])
     .areas(left);
     let studio_area = right;
@@ -191,8 +197,6 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
         draw_timeline(frame, &plan, studio, timeline_area);
     }
     mouse::add(studio_area, Target::Pane(Pane::Studio));
-    mouse::add(station_area, Target::Pane(Pane::Station));
-    mouse::add(log_area, Target::Pane(Pane::Log));
     draw_studio(
         frame,
         station,
@@ -201,9 +205,53 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
         studio_area,
         studio.focus == Focus::Studio,
     );
-    draw_station(frame, station, studio, view, station_area);
-    draw_log(frame, station, studio, log_area);
+    station_panel::draw_station_log(frame, station, studio, view, log_area);
     draw_keys(frame, keys, station.slots_on());
+    draw_dialogs(frame, station, studio, view)
+}
+
+/// The day view (program clock on): left the NOW panel and a plain
+/// RUNDOWN, one line per item; right the picked row's DETAIL (the JINGLE
+/// STUDIO instead while it has the focus), then the LOG (one panel, a STATION line on top).
+fn draw_day(
+    frame: &mut Frame,
+    station: &mut Station,
+    studio: &Studio,
+    view: &View,
+    header: Rect,
+    body: Rect,
+    keys: Rect,
+) -> usize {
+    let [left, right] =
+        Layout::horizontal([Constraint::Length(LEFT_COLUMNS), Constraint::Min(0)]).areas(body);
+    let rundown_area = left;
+    // NOW: the header's second and third lines, left of the mixer.
+    let inner_w = header.width.saturating_sub(4);
+    let mixer_x = header.x + 2 + inner_w.saturating_sub(MIXER_RIGHT);
+    let now_area = Rect {
+        x: header.x + 2,
+        y: header.y + 2,
+        // Up to the mixer, with a gap.
+        width: mixer_x.saturating_sub(header.x + 2 + 4),
+        height: header.height.saturating_sub(3),
+    };
+    draw_mixer(frame, station, mixer_x, header.y + 2);
+    let [detail_area, log_area] =
+        Layout::vertical([Constraint::Min(10), Constraint::Length(14)]).areas(right);
+    let utc = view.local.with_timezone(&Utc);
+    mouse::add(now_area, Target::Pane(Pane::Now));
+    mouse::add(rundown_area, Target::Pane(Pane::Timeline));
+    draw_now_small(frame, station, view, now_area);
+    crate::day_view::draw_rundown(frame, station, studio, utc, rundown_area);
+    if studio.focus == Focus::Studio {
+        mouse::add(detail_area, Target::Pane(Pane::Studio));
+        draw_studio(frame, station, studio, view, detail_area, true);
+    } else {
+        mouse::add(detail_area, Target::Pane(Pane::Detail));
+        crate::day_view::draw_detail(frame, station, studio, utc, detail_area);
+    }
+    station_panel::draw_station_log(frame, station, studio, view, log_area);
+    draw_keys(frame, keys, true);
     draw_dialogs(frame, station, studio, view)
 }
 
@@ -244,7 +292,6 @@ fn draw_header(
     } else {
         Span::styled(" off air ", dim())
     };
-    let mode = station.settings.air_mode.label();
     let clock_text = view.local.format("%H:%M:%S").to_string();
     // ▶ while playing, ⏸ while paused: a click toggles (with the fade).
     let play = if app.paused { "⏸ " } else { "▶ " };
@@ -254,89 +301,177 @@ fn draw_header(
             None,
         ),
         (Span::raw("   "), None),
-        (
+    ];
+    // The day view: the clock right after the name (the mixer has the right edge).
+    let day = area.height >= 5;
+    if day {
+        left.push((
+            Span::styled(clock_text.clone(), Style::default().add_modifier(BOLD)),
+            None,
+        ));
+        left.push((Span::raw("   "), None));
+        let utc_now = view.local.with_timezone(&Utc);
+        let replay = station.replay.as_ref().map(|r| {
+            let b = r
+                .behind(std::time::Instant::now(), utc_now)
+                .num_seconds()
+                .max(0);
+            format!(" ⏪ {}:{:02} BEHIND ", b / 60, b % 60)
+        });
+        let (badge, style): (String, Style) = if let Some(b) = replay {
+            (
+                b,
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Cyan)
+                    .add_modifier(BOLD),
+            )
+        } else if app.paused {
+            (
+                " ⏸ PAUSED ".into(),
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Gray)
+                    .add_modifier(BOLD),
+            )
+        } else {
+            (
+                " ● ON AIR ".into(),
+                Style::default()
+                    .fg(Color::White)
+                    .bg(Color::Red)
+                    .add_modifier(BOLD),
+            )
+        };
+        left.push((
+            Span::styled(badge, style),
+            station.replay.is_some().then_some(Target::Live),
+        ));
+        left.push((Span::raw("   "), None));
+    }
+    if !day {
+        left.push((
             Span::styled(play, red().add_modifier(BOLD)),
             Some(Target::PlayPause),
-        ),
-    ];
+        ));
+    }
     // With a program on air its line takes the room of the episode's
     // title (NOW has it) and of the "off air" lamp.
     let program = station
         .slots
         .as_ref()
         .is_some_and(|d| d.program_on_air(view.local.with_timezone(&Utc)).is_some());
-    if !program {
+    // The day view has the title on the progress line under it.
+    if !program && !day {
         left.push((
             Span::styled(app.now_playing(), Style::default().add_modifier(BOLD)),
             None,
         ));
         left.push((Span::raw("   "), None));
     }
-    if !program || station.on_air().is_some() {
+    if !day && (!program || station.on_air().is_some()) {
         left.push((lamp, None));
         left.push((Span::raw("   "), None));
     }
-    left.extend([(
-        Span::styled(
-            mode,
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
-                .add_modifier(BOLD),
-        ),
-        Some(Target::AirMode),
-    )]);
-    left.extend(crate::schedule_view::header_parts(
-        station,
-        view.local.with_timezone(&Utc),
-    ));
-    if let Some(counts) = crate::schedule_view::header_counts(station) {
-        left.push((Span::raw("   "), None));
-        left.push((
-            Span::styled(counts, Style::default().fg(Color::Green)),
-            Some(Target::Pane(Pane::Timeline)),
+    // The day view: a rolling line of the day's headlines instead (below).
+    if !day {
+        left.extend(crate::schedule_view::header_parts(
+            station,
+            view.local.with_timezone(&Utc),
+        ));
+        if let Some(counts) = crate::schedule_view::header_counts(station) {
+            left.push((Span::raw("   "), None));
+            left.push((
+                Span::styled(counts, Style::default().fg(Color::Green)),
+                Some(Target::Pane(Pane::Timeline)),
+            ));
+        }
+        if let Some(banner) = station.banner(view.now) {
+            left.push((Span::raw("   "), None));
+            left.push((
+                Span::styled(
+                    format!(" {banner} "),
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(Color::Green)
+                        .add_modifier(BOLD),
+                ),
+                None,
+            ));
+        }
+        // "🎙 voicing 1 · 2 waiting" while the voice works.
+        if let Some(badge) = voice_badge {
+            left.push((Span::raw("   "), None));
+            left.push((
+                Span::styled(
+                    format!(" {badge} "),
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(Color::Yellow)
+                        .add_modifier(BOLD),
+                ),
+                Some(Target::Pane(Pane::Studio)),
+            ));
+        }
+        // The day view says the next slot on its own line (under the day bar).
+        if let Some(next) = next_text(station, view.local.with_timezone(&Utc)).filter(|_| !day) {
+            left.push((Span::raw("   "), None));
+            left.push((Span::styled(next, Style::default().fg(Color::Yellow)), None));
+        }
+    }
+    // The volume slider and the clock on the right (the day view: the
+    // mixer's first row, ALL; MUSIC and JINGLES sit under it).
+    let mut right = if area.height >= 5 {
+        // ALL: the volume and the mute (the station stays on air).
+        let mut parts = mixer_row(
+            "ALL",
+            app.volume,
+            station.muted,
+            Target::Volume,
+            Target::VolumeBar,
+        );
+        parts.push((
+            if station.muted {
+                Span::styled(
+                    " MUTE ",
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(Color::Yellow)
+                        .add_modifier(BOLD),
+                )
+            } else {
+                Span::styled(" mute ", dim())
+            },
+            Some(Target::ScheduleKey(KeyCode::Char('m'))),
+        ));
+        parts
+    } else {
+        mouse::volume_parts(app.volume, Style::default().fg(Color::Cyan))
+    };
+    if !day {
+        right.push((Span::raw("  "), None));
+        right.push((
+            Span::styled(clock_text, Style::default().add_modifier(BOLD)),
+            None,
         ));
     }
-    if let Some(banner) = station.banner(view.now) {
-        left.push((Span::raw("   "), None));
+    let right_w = right.iter().map(|(s, _)| s.content.width()).sum::<usize>() as u16;
+    let room = top.width.saturating_sub(right_w + 3);
+    if day {
+        let used: usize = left.iter().map(|(s, _)| s.content.width()).sum();
+        let width = (room as usize).saturating_sub(used + 1);
+        let text = crate::day_view::ticker(station, view.local.with_timezone(&Utc), view.now);
+        let elapsed = std::time::Duration::from_millis(
+            view.local.timestamp_millis().rem_euclid(1 << 40) as u64,
+        );
         left.push((
             Span::styled(
-                format!(" {banner} "),
-                Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Green)
-                    .add_modifier(BOLD),
+                crate::nowline::marquee(&text, width, elapsed),
+                Style::default().fg(Color::Yellow),
             ),
             None,
         ));
     }
-    // "🎙 voicing 1 · 2 waiting" while the voice works.
-    if let Some(badge) = voice_badge {
-        left.push((Span::raw("   "), None));
-        left.push((
-            Span::styled(
-                format!(" {badge} "),
-                Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Yellow)
-                    .add_modifier(BOLD),
-            ),
-            Some(Target::Pane(Pane::Studio)),
-        ));
-    }
-    if let Some(next) = next_text(station, view.local.with_timezone(&Utc)) {
-        left.push((Span::raw("   "), None));
-        left.push((Span::styled(next, Style::default().fg(Color::Yellow)), None));
-    }
-    // The volume slider and the clock on the right.
-    let mut right = mouse::volume_parts(app.volume, Style::default().fg(Color::Cyan));
-    right.push((Span::raw("  "), None));
-    right.push((
-        Span::styled(clock_text, Style::default().add_modifier(BOLD)),
-        None,
-    ));
-    let right_w = right.iter().map(|(s, _)| s.content.width()).sum::<usize>() as u16;
-    let room = top.width.saturating_sub(right_w + 1);
     let left_area = Rect { width: room, ..top };
     frame.render_widget(Paragraph::new(hot_line(left_area, left)), left_area);
     let right_area = Rect {
@@ -346,6 +481,151 @@ fn draw_header(
     };
     let right = hot_line(right_area, right);
     frame.render_widget(Paragraph::new(right), right_area);
+}
+
+/// The mixer's column, from its left edge to the header's right edge: a
+/// slider row.
+const MIXER_RIGHT: u16 = 30;
+
+/// The mixer's MUSIC and JINGLES rows (ALL is the header's first line).
+/// A mixer row; muted: dimmed and not clickable (only the mute button is).
+fn mixer_row(
+    label: &str,
+    value: u32,
+    muted: bool,
+    label_target: Target,
+    bar_target: Target,
+) -> Vec<(Span<'static>, Option<Target>)> {
+    if !muted {
+        return mouse::mixer_parts(
+            label,
+            value,
+            Style::default().fg(Color::Cyan),
+            label_target,
+            bar_target,
+        );
+    }
+    mouse::mixer_parts(label, value, dim(), label_target, bar_target)
+        .into_iter()
+        .map(|(s, _)| (s, None))
+        .collect()
+}
+
+fn draw_mixer(frame: &mut Frame, station: &Station, x: u16, y: u16) {
+    let rows = [
+        (
+            "MUSIC",
+            station.settings.music_level,
+            crate::mouse::Mix::Music,
+        ),
+        (
+            "JINGLES",
+            station.settings.jingle_level,
+            crate::mouse::Mix::Jingle,
+        ),
+    ];
+    for (i, (label, level, mix)) in rows.into_iter().enumerate() {
+        let area = Rect {
+            x,
+            y: y + i as u16,
+            width: MIXER_RIGHT,
+            height: 1,
+        };
+        let mut parts = mixer_row(
+            label,
+            (level * 100.).round() as u32,
+            station.muted,
+            Target::MixLabel(mix),
+            Target::MixBar(mix),
+        );
+        // Under ALL's mute toggle.
+        parts.push((Span::raw("      "), None));
+        frame.render_widget(Paragraph::new(hot_line(area, parts)), area);
+    }
+}
+
+/// The day view's NOW, inside the header: two lines. The track and its progress, then the
+/// meeting silence or the next jingle (the RUNDOWN and DETAIL say the rest).
+fn draw_now_small(frame: &mut Frame, station: &Station, view: &View, area: Rect) {
+    let [position, next] =
+        Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
+    let utc = view.local.with_timezone(&Utc);
+    // The day scrubber: today from its first sound to now; the playhead is
+    // where the listener is (live: the right end).
+    // With a program on air: the program, start to end (the part to come dim).
+    let (start, end) = crate::day_bar::range(station, utc);
+    let left = format!("{} ", start.with_timezone(&chrono::Local).format("%H:%M"));
+    let end_label = crate::day_bar::program_span(station, utc)
+        .map(|_| format!(" {}", end.with_timezone(&chrono::Local).format("%H:%M")))
+        .unwrap_or_default();
+    let at = station
+        .replay
+        .as_ref()
+        .map(|r| r.position(std::time::Instant::now()));
+    let right = match at {
+        Some(_) => format!(" {} ⏭ LIVE ", view.local.format("%H:%M")),
+        None => format!(" {} LIVE", view.local.format("%H:%M")),
+    };
+    let width =
+        (position.width as usize).saturating_sub(left.width() + end_label.width() + right.width());
+    let mut spans = vec![Span::styled(left.clone(), dim())];
+    spans.extend(crate::day_bar::bar(station, utc, width, at));
+    spans.push(Span::styled(end_label.clone(), dim()));
+    let live_style = match at {
+        Some(_) => Style::default()
+            .fg(Color::Black)
+            .bg(Color::Yellow)
+            .add_modifier(BOLD),
+        None => Style::default().fg(Color::Yellow).add_modifier(BOLD),
+    };
+    spans.push(Span::styled(right.clone(), live_style));
+    frame.render_widget(Paragraph::new(Line::from(spans)), position);
+    let bar_x = position.x + left.width() as u16;
+    crate::mouse::add(
+        Rect {
+            x: bar_x,
+            width: width as u16,
+            ..position
+        },
+        Target::DayBar {
+            x: bar_x,
+            width: width as u16,
+        },
+    );
+    crate::mouse::add(
+        Rect {
+            x: bar_x + (width + end_label.width()) as u16,
+            width: right.width() as u16,
+            ..position
+        },
+        Target::Live,
+    );
+    // Time-shifted: what the listener hears, instead of what is next.
+    if let (Some(at), Some(r)) = (at, station.replay.as_ref()) {
+        let what = match r.spot_now() {
+            Some(s) => format!("jingle {}", s.title),
+            None => "music".to_string(),
+        };
+        let line = Line::from(vec![
+            Span::styled(
+                format!(
+                    "⏪ replaying {} ",
+                    at.with_timezone(&chrono::Local).format("%H:%M:%S")
+                ),
+                Style::default().fg(Color::Cyan).add_modifier(BOLD),
+            ),
+            Span::raw(what),
+            Span::styled("  · ←/→ ±1 min · l live · click the bar", dim()),
+        ]);
+        frame.render_widget(Paragraph::new(line), next);
+        return;
+    }
+    let line = match crate::schedule_view::silence_lines(station, utc, next.width as usize) {
+        Some([a, _]) => a,
+        None => crate::schedule_view::next_line(station, utc)
+            .unwrap_or_else(|| Line::from(Span::styled("no jingle ahead today", dim()))),
+    };
+    frame.render_widget(Paragraph::new(line), next);
 }
 
 fn draw_now(frame: &mut Frame, station: &Station, plan: &Plan, view: &View, area: Rect) {
@@ -620,112 +900,27 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
     }
 }
 
-fn draw_station(frame: &mut Frame, station: &Station, studio: &Studio, view: &View, area: Rect) {
-    let block = panel("STATION", false);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let width = inner.width.saturating_sub(12) as usize;
-    let mut lines = vec![];
-    if let Some((text, ok)) = view.status.update.clone() {
-        lines.push(Line::from(vec![
-            Span::styled(fit("update", 8), Style::default().add_modifier(BOLD)),
-            Span::styled(fit(&text, width), if ok { Style::default() } else { red() }),
-        ]));
-    }
-    for track in ["writer", "voice"] {
-        let (mut text, ok) = view.status.worker(track).clone();
-        let running: Vec<String> = studio
-            .jobs
-            .summary(view.now)
-            .into_iter()
-            .filter(|s| {
-                let writer = !s.starts_with("render ");
-                (track == "writer") == writer
-            })
-            .collect();
-        if !running.is_empty() {
-            text = format!("working: {}", running.join(", "));
-        }
-        lines.push(Line::from(vec![
-            Span::styled(fit(track, 8), Style::default().add_modifier(BOLD)),
-            Span::styled(fit(&text, width), if ok { Style::default() } else { red() }),
-        ]));
-    }
-    let player = format!(
-        "{} · {} · {} scheduled{}",
-        station.app.state.label().to_lowercase(),
-        station.settings.air_mode.label().to_lowercase(),
-        station.schedule.entries.len(),
-        station
-            .hold
-            .as_ref()
-            .map(|h| format!(" · {h}"))
-            .unwrap_or_default()
-    );
-    lines.push(Line::from(vec![
-        Span::styled(fit("player", 8), Style::default().add_modifier(BOLD)),
-        Span::raw(fit(&player, width)),
-    ]));
-    frame.render_widget(
-        Paragraph::new(lines)
-            .block(Block::default())
-            .wrap(Wrap { trim: true }),
-        inner.inner(ratatui::layout::Margin::new(1, 0)),
-    );
-}
-
 /// How long the studio shows the latest result line.
 const RESULT_FOR_SECS: i64 = 20;
-
-fn draw_log(frame: &mut Frame, station: &Station, studio: &Studio, area: Rect) {
-    let back = studio
-        .log_scroll
-        .min(station.log_lines.len().saturating_sub(1));
-    let title = if back > 0 {
-        format!("LOG · {back} newer below")
-    } else {
-        "LOG".to_string()
-    };
-    let block = panel(&title, studio.focus == Focus::Log);
-    let inner = block.inner(area).inner(ratatui::layout::Margin::new(1, 0));
-    frame.render_widget(block, area);
-    let n = inner.height as usize;
-    let width = (inner.width as usize).max(1);
-    // Newest last; long lines wrap, so take as many as fit wrapped.
-    let mut used = 0;
-    let mut lines: Vec<Line> = vec![];
-    for (at, text) in station.log_lines.iter().rev().skip(back) {
-        let line = format!("{} {text}", at.format("%H:%M:%S"));
-        let h = wrapped_height(&line, width);
-        if used + h > n && !lines.is_empty() {
-            break;
-        }
-        used += h;
-        lines.push(Line::from(vec![
-            Span::styled(format!("{} ", at.format("%H:%M:%S")), dim()),
-            Span::raw(text.clone()),
-        ]));
-    }
-    lines.reverse();
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
-}
 
 fn draw_keys(frame: &mut Frame, area: Rect, slots: bool) {
     let style = Style::default().fg(Color::Black).bg(Color::Gray);
     let mut spans = vec![];
+    // The day view: listening and station keys (the row keys are DETAIL's buttons).
     let clock_keys = [
-        ("space", "play/pause"),
-        ("←/→", "seek (jingle ±5s)"),
-        ("k", "skip jingle"),
-        ("n/b", "next/prev"),
+        ("space", "pause"),
+        ("←/→", "time-shift"),
+        ("l", "live"),
+        ("[/]", "±1 min"),
+        ("n", "next song"),
+        ("m", "mute"),
         ("+/-", "vol"),
-        ("p", "playlist"),
-        ("j", "studio"),
-        ("tab", "focus"),
-        ("↑/↓", "pick slot"),
-        ("A", "auto"),
-        ("P", "programs"),
+        ("↑/↓", "pick"),
+        ("b", "breaking"),
+        ("B", "source"),
+        ("p", "program"),
         ("s", "settings"),
+        ("?", "keys"),
         ("q", "quit"),
     ];
     let keys: &[(&'static str, &str)] = if slots { &clock_keys } else { &FREE_KEYS };

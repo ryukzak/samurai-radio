@@ -9,6 +9,11 @@
 use chrono::{DateTime, TimeDelta};
 
 use super::*;
+
+/// How far ahead the station prepares a jingle (collect, write, voice).
+pub const PREPARE_MINUTES: i64 = 10;
+/// How often it looks for one.
+const PREPARE_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 use crate::jobs::JobKind;
 use crate::settings::SettingValue;
 use crate::slots::{Hardness, SlotState};
@@ -42,6 +47,15 @@ impl Ui {
 
     /// The picked slot; none picked: the next one.
     pub(super) fn picked_slot(&mut self) -> Option<String> {
+        // The day view: a mix or a meeting picked is no slot.
+        if self
+            .studio
+            .row_pick
+            .as_ref()
+            .is_some_and(|k| !k.starts_with("slot:"))
+        {
+            return None;
+        }
         let ids = self.slot_ids();
         if let Some(p) = &self.studio.slot_pick
             && ids.contains(p)
@@ -76,6 +90,29 @@ impl Ui {
             | KeyCode::PageDown
             | KeyCode::Home
             | KeyCode::End => {
+                // The day view: every row (mixes, slots, meetings).
+                let (rows, _) = crate::day_view::rows(&self.station, &self.studio, utc);
+                let keys: Vec<String> = rows.iter().filter_map(|r| r.key.clone()).collect();
+                if !keys.is_empty() {
+                    let at = crate::day_view::picked(&rows, &self.studio)
+                        .and_then(|p| keys.iter().position(|k| *k == p))
+                        .unwrap_or(0) as i64;
+                    let to = match code {
+                        KeyCode::Up => at - 1,
+                        KeyCode::Down => at + 1,
+                        KeyCode::PageUp => at - 10,
+                        KeyCode::PageDown => at + 10,
+                        KeyCode::Home => 0,
+                        _ => keys.len() as i64 - 1,
+                    };
+                    let k = keys[to.clamp(0, keys.len() as i64 - 1) as usize].clone();
+                    self.studio.slot_pick = k.strip_prefix("slot:").map(str::to_string);
+                    self.studio.row_pick = Some(k);
+                    self.studio.detail_scroll = 0;
+                    self.studio.timeline_follow = true;
+                    self.studio.timeline_scroll = 0;
+                    return Some(vec![]);
+                }
                 let ids = self.slot_ids();
                 if ids.is_empty() {
                     return Some(vec![]);
@@ -117,6 +154,18 @@ impl Ui {
             KeyCode::Char('e') => {
                 let id = self.picked_slot()?;
                 Some(self.edit_slot(&id))
+            }
+            // o: listen to it yourself (not aired).
+            KeyCode::Char('o') => {
+                let id = self.picked_slot()?;
+                Some(match self.slot_jingle(&id).filter(|j| j.voiced()) {
+                    Some(j) => self.act(crate::studio::Action::Preview { key: j.key }),
+                    None => {
+                        self.station
+                            .say(format!("{id}: not voiced yet, nothing to listen to"));
+                        vec![]
+                    }
+                })
             }
             // On a meeting (the picked row's, else the next one).
             KeyCode::Char(c @ ('E' | '>' | 'C')) => Some(self.meeting_key(c)),
@@ -352,15 +401,16 @@ impl Ui {
             return vec![];
         };
         if s.state == SlotState::Aired {
-            let j = self.slot_jingle(id);
-            self.studio.aired_view = Some((
-                format!("{} · {}", s.badge(), s.summary()),
-                j.map(|j| j.text).unwrap_or_default(),
-            ));
-            if let Some(j) = self.slot_jingle(id) {
-                self.studio.select(Sel::Jingle(j.key));
-            }
-            return vec![];
+            // Aired: Enter plays its recording again from the history, for the listener
+            // only: nothing new airs, the RUNDOWN and the log stay as they are.
+            return match self.slot_jingle(id).filter(|j| j.voiced()) {
+                Some(j) => self.act(crate::studio::Action::Preview { key: j.key }),
+                None => {
+                    self.station
+                        .say(format!("{id}: its audio is gone, nothing to replay"));
+                    vec![]
+                }
+            };
         }
         let needs_fill = matches!(
             s.state,
@@ -384,6 +434,77 @@ impl Ui {
     /// F / R: `radio-writer plan --slot ID [--regenerate]`. F on a slot
     /// whose studio write failed (a jingle added at a place) writes it
     /// again in its row.
+    /// The station prepares its jingles by itself: an empty slot due within
+    /// [`PREPARE_MINUTES`] (or late but still inside its window) is collected,
+    /// written and voiced; it then airs at its time. One writer run at a
+    /// time; each slot is started once (a skip or a failure stays as the
+    /// writer left it). Looked at every few seconds.
+    /// After a restart for a new build: breaking news about what changed
+    /// since the last build (the commits' subjects), a minute from now.
+    pub fn breaking_after_update(&mut self) {
+        if !self.station.slots_on() || self.station.slots.is_none() {
+            return;
+        }
+        let Some(commit) = self.station.after_update.take() else {
+            return;
+        };
+        let changes = crate::build_news::changes(self.studio.repo.as_deref(), &commit);
+        let Some(brief) = crate::build_news::brief(&commit, &changes) else {
+            return;
+        };
+        let utc = self.clock.utc();
+        let at = utc + TimeDelta::minutes(1);
+        let made = self.station.slots.as_mut().and_then(|desk| {
+            desk.add_user(
+                at,
+                "breaking",
+                None,
+                Hardness::Hard,
+                Some(&brief),
+                None,
+                utc,
+            )
+        });
+        if let Some(id) = made {
+            self.station.say(format!(
+                "{id}: breaking news about the new build at {}: {} change(s)",
+                hm_local(at),
+                changes.len()
+            ));
+            self.station.slots_soon();
+            self.prepared.insert(id.clone());
+            self.fill_slot(&id, false);
+        }
+    }
+
+    pub fn prepare_due(&mut self) {
+        let now = Instant::now();
+        if self
+            .prepare_seen
+            .is_some_and(|t| now.saturating_duration_since(t) < PREPARE_EVERY)
+        {
+            return;
+        }
+        self.prepare_seen = Some(now);
+        if self.studio.jobs.any_running() || !self.station.slots_on() {
+            return;
+        }
+        let utc = self.clock.utc();
+        let due = self.station.slots.as_ref().and_then(|d| {
+            d.slots()
+                .iter()
+                .filter(|s| s.state == SlotState::Empty && !s.locked)
+                .filter(|s| s.at <= utc + TimeDelta::minutes(PREPARE_MINUTES) && s.deadline() > utc)
+                .filter(|s| !self.prepared.contains(&s.id))
+                .min_by_key(|s| s.at)
+                .map(|s| s.id.clone())
+        });
+        if let Some(id) = due {
+            self.prepared.insert(id.clone());
+            self.fill_slot(&id, false);
+        }
+    }
+
     pub(super) fn fill_slot(&mut self, id: &str, regenerate: bool) {
         let utc = self.clock.utc();
         if !regenerate
@@ -405,12 +526,12 @@ impl Ui {
         };
         if s.state == SlotState::Aired && !regenerate {
             self.station
-                .say(format!("{id} already aired: R writes it again"));
+                .say(format!("{id} already aired: r gets it again"));
             return;
         }
         if s.locked && !regenerate && s.state != SlotState::Empty {
             self.station
-                .say(format!("{id} is locked: R regenerates it, L unlocks it"));
+                .say(format!("{id} is locked: r writes it again"));
             return;
         }
         if let Some(desk) = self.station.slots.as_mut() {
@@ -419,7 +540,11 @@ impl Ui {
         // Its row says "writing…" from this frame on (the RUNDOWN and the
         // studio list), whatever the writer has put in the day file yet.
         let kind = JobKind::Plan(id.to_string(), regenerate);
+        let aired = s.state == SlotState::Aired;
         let text = match self.studio.fill_slot(&s, regenerate) {
+            Ok(()) if aired => format!(
+                "{id}: getting it again: a new version to listen to (⏎ play again); it does not air again"
+            ),
             Ok(()) => format!("{}: the writer is on it", kind.name()),
             Err(e) => format!("{}: {e}", kind.name()),
         };
@@ -501,6 +626,41 @@ impl Ui {
         vec![]
     }
 
+    /// B: collect breaking news now. A hard BREAKING slot a few minutes
+    /// ahead (time to collect, write and voice it); the writer fills it at
+    /// once and it airs by itself at its time (the user asked for it).
+    pub(super) fn breaking_now(&mut self) -> Vec<Out> {
+        let utc = self.clock.utc();
+        let at = utc + TimeDelta::minutes(BREAKING_LEAD_MINUTES);
+        let Some(desk) = self.station.slots.as_mut() else {
+            return vec![];
+        };
+        let made = desk.add_user(
+            at,
+            "breaking",
+            None,
+            Hardness::Hard,
+            // No brief: the writer collects the focus repo's newest items.
+            None,
+            None,
+            utc,
+        );
+        if let Some(id) = made {
+            self.station.say(format!(
+                "{id}: breaking news at {}: collecting, writing and voicing it now (Enter: air it as soon as it is ready)",
+                hm_local(at)
+            ));
+            self.studio.row_pick = Some(format!("slot:{id}"));
+            self.studio.slot_pick = Some(id.clone());
+            self.studio.detail_scroll = 0;
+            self.studio.timeline_follow = true;
+            self.focus(Focus::Timeline);
+            self.station.slots_soon();
+            self.fill_slot(&id, false);
+        }
+        vec![]
+    }
+
     /// A click on a RUNDOWN row picks it; a double-click airs it.
     pub(super) fn click_slot_row(&mut self, id: String, double: bool) -> Vec<Out> {
         self.focus(Focus::Timeline);
@@ -548,6 +708,9 @@ impl Ui {
 }
 
 /// "10:00", local.
+/// B: how far ahead the breaking slot goes (collect, write, voice).
+const BREAKING_LEAD_MINUTES: i64 = 2;
+
 fn hm_local(t: DateTime<chrono::Utc>) -> String {
     crate::timefmt::hm(t.with_timezone(&chrono::Local))
 }

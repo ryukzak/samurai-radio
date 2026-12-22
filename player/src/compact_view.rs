@@ -31,19 +31,14 @@ pub fn next_text(station: &Station, now: DateTime<Utc>) -> Option<String> {
     if let Some(desk) = &station.slots {
         // The program clock: the next slot that may still air.
         let s = crate::slots::next_up(desk, now)?;
-        let how = match s.state {
-            crate::slots::SlotState::Ready
-                if !crate::schedule_view::airs_by_itself(s, station.settings.air_mode) =>
-            {
-                "ready, waits for you".to_string()
-            }
-            st => st.word().to_string(),
-        };
-        return Some(format!(
-            "next: {} {} {how}",
-            crate::timefmt::hm(s.at.with_timezone(&chrono::Local)),
-            s.badge()
-        ));
+        let how = s.state.word();
+        let at = crate::timefmt::hm(s.at.with_timezone(&chrono::Local));
+        // Past its time (still inside its window): late, not next.
+        if s.at < now {
+            let m = (now - s.at).num_minutes().max(1);
+            return Some(format!("late: {at} {} {how} ({m} min late)", s.badge()));
+        }
+        return Some(format!("next: {at} {} {how}", s.badge()));
     }
     let app = &station.app;
     let left = app.duration.unwrap_or(app.position).max(app.position) - app.position;
@@ -100,17 +95,7 @@ pub fn draw_at(
     .horizontal_margin(2)
     .areas(area);
 
-    let mut title = vec![
-        Span::styled("SAMURAI RADIO", red().add_modifier(BOLD)),
-        Span::raw("  "),
-        Span::styled(
-            station.settings.air_mode.label(),
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
-                .add_modifier(BOLD),
-        ),
-    ];
+    let mut title = vec![Span::styled("SAMURAI RADIO", red().add_modifier(BOLD))];
     let program = crate::schedule_view::compact_title(station, utc);
     if let Some(p) = &program {
         title.push(Span::styled(
@@ -477,7 +462,6 @@ pub(crate) mod tests {
                 "←/→ -30s/+30s",
                 "n/b next/prev",
                 "j studio",
-                "MANUAL",
                 "+/- volume",
                 "enter play it",
                 "l/p list",

@@ -1,7 +1,7 @@
 RUNDOWN (local times):
-  09:45  news              Kenta Ikazuchi  ready    "codegen 0.9 released; sansara build green"  <- previous talk
-> 10:00  station id + time Kaede Yugure    (you)    soft, airs 10:00-10:10
-  10:15  news              Kenta Ikazuchi  empty    <- next talk, in 15 min
-HAND-OFF IN: Kenta Ikazuchi passed the microphone to you. You may open by thanking him in a few words ("Thank you, Kenta!").
+  09:45  news              Hattori Hanzo   ready    "codegen 0.9 released; sansara build green"  <- previous talk
+> 10:00  station id + time Gogo Yubari     (you)    soft, airs 10:00-10:10
+  10:15  news              Hattori Hanzo   empty    <- next talk, in 15 min
+HAND-OFF IN: Hattori Hanzo passed the microphone to you. You may open by thanking him in a few words ("Thank you, Hanzo!").
 HAND-OFF OUT: none (the next talk may not air). Do not pass the microphone.
-NAMING: say your name once ("This is Kaede Yugure").
+NAMING: say your name once ("This is Gogo Yubari").

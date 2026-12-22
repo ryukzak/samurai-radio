@@ -277,6 +277,11 @@ fn date_of_id(id: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(id.get(..8)?, "%Y%m%d").ok()
 }
 
+/// A breaking slot refreshes an inbox older than this.
+const BREAKING_FRESH_MINUTES: i64 = 1;
+/// The most items one breaking story covers.
+const BREAKING_ITEMS: usize = 3;
+
 const TAKEN: [&str; 5] = [
     day::PLANNED,
     day::WRITING,
@@ -755,6 +760,11 @@ impl Planner<'_> {
             }
             _ => {}
         }
+        // Breaking news: the newest items of the repo the user works in now (the focus); with
+        // a brief (the station's own "updated" news), the brief is the story.
+        if s.kind == "breaking" && s.source_ids.is_empty() && s.brief.is_none() {
+            return Ok(self.decide_breaking(d));
+        }
         let policy = s.policy();
         let late_kind = s.kind == "retro" || policy == "if_due";
         if late_kind && !asked && now < at - Duration::minutes(LATE_DECIDE_MINUTES) {
@@ -985,6 +995,77 @@ impl Planner<'_> {
     /// The pool for a news slot of day `d`: items not in any slot of the day that is
     /// planned..aired. Also the times of the skipped / missed slots whose items it takes (the
     /// fold).
+    /// A breaking slot: an inbox at most a minute old, then the newest items of the focus repo
+    /// (ones no other slot took first, else any of the last hours). Nothing there: skipped, so
+    /// no filler airs as "breaking".
+    fn decide_breaking(&mut self, d: &DayFile) -> Decision {
+        let now = self.now();
+        let cfg = read_cfg(&self.home);
+        let focus =
+            crate::focus::resolve_cfg(&self.home, &cfg, self.opts.cwd_repo.as_deref(), None, now);
+        let Some(name) = focus.name.clone() else {
+            return Decision::Skip(
+                "nothing_new",
+                Some(format!("no breaking news: {}", focus.why())),
+            );
+        };
+        let fresh = crate::sources::read_cache(&self.home)
+            .is_some_and(|c| now - c.fetched_at <= Duration::minutes(BREAKING_FRESH_MINUTES));
+        if !fresh && self.opts.refresh && !self.opts.dry_run {
+            // Forget the loaded pool: it is read again from the refreshed inbox.
+            self.pool = None;
+            if let Err(e) = self.refresh_inbox() {
+                eprintln!("plan: inbox refresh failed ({e:#}); using the cached inbox");
+            }
+        }
+        let pool = self.pool().clone();
+        let taken: BTreeSet<&str> = d
+            .slots
+            .iter()
+            .filter(|x| TAKEN.contains(&x.state.as_str()))
+            .flat_map(|x| x.source_ids.iter().map(String::as_str))
+            .collect();
+        let mut mine: Vec<Item> = pool
+            .into_iter()
+            .filter(|i| i.repo.as_deref().is_some_and(|r| focus.allows_label(r)))
+            .collect();
+        mine.sort_by_key(|i| std::cmp::Reverse(i.at));
+        let untaken: Vec<Item> = mine
+            .iter()
+            .filter(|i| !taken.contains(i.id.as_str()))
+            .take(BREAKING_ITEMS)
+            .cloned()
+            .collect();
+        let items = if untaken.is_empty() {
+            mine.into_iter().take(BREAKING_ITEMS).collect()
+        } else {
+            untaken
+        };
+        if items.is_empty() {
+            return Decision::Skip(
+                "nothing_new",
+                Some(format!("nothing new in {name} in the last {POOL_HOURS} h")),
+            );
+        }
+        let headline = crate::util::truncate(
+            &items
+                .iter()
+                .map(|i| i.title.as_str())
+                .collect::<Vec<_>>()
+                .join("; "),
+            160,
+        );
+        Decision::Fill {
+            items,
+            headline,
+            note: Some(format!(
+                "breaking news from {name} ({})",
+                focus.how.as_str()
+            )),
+            weather_fp: None,
+        }
+    }
+
     fn pool_for(&mut self, d: &DayFile, max: usize) -> (Vec<Item>, Vec<String>) {
         let pool = self.pool().clone();
         let taken: BTreeSet<&str> = d
@@ -1304,7 +1385,11 @@ impl Planner<'_> {
                 s.headline = Some(crate::util::truncate(&title, 160));
                 s.source_ids = srcs.clone();
                 s.reason = None;
-                if s.state != day::READY {
+                if s.state == day::AIRED {
+                    // Got again after it aired: a new version to listen to; the slot stays
+                    // aired (it never airs a second time by itself).
+                    s.note = Some("written again after it aired".into());
+                } else if s.state != day::READY {
                     s.state = day::VOICING.into();
                     s.aired_at = None;
                 }
@@ -1406,7 +1491,11 @@ impl Planner<'_> {
         v["id"] = json!(id);
         v["created_at"] = json!(day::ts(real_now));
         // Never expire before the slot's window is over (the player never airs an expired one).
-        let min_exp = at + slot.window() + Duration::minutes(15);
+        let mut min_exp = at + slot.window() + Duration::minutes(15);
+        if self.opts.regenerate && slot.state == day::AIRED {
+            // Got again after it aired: voiced and kept to listen to.
+            min_exp = min_exp.max(real_now + Duration::hours(12));
+        }
         let exp = crate::util::parse_ts(Some(&v["expires_at"])).unwrap_or(min_exp);
         v["expires_at"] = json!(day::ts(exp.max(min_exp)));
         v["air_hint"] = json!({"mode": "at", "at": day::ts(at)});
@@ -1701,6 +1790,8 @@ impl Planner<'_> {
         let block = slot.block_id.as_deref().and_then(|b| d.block(b)).cloned();
         let mut event = None;
         let mut source = ("station", program.clone());
+        // What the writer could not read (shown as a problem in the studio's INPUT).
+        let mut problems: Vec<(&str, String)> = vec![];
         let (prompt, template, required, target, title): (
             String,
             String,
@@ -1713,27 +1804,111 @@ impl Planner<'_> {
                     .as_ref()
                     .map(|r| r.end())
                     .unwrap_or(at + Duration::hours(12));
-                let meetings: Vec<pw::Meeting> = d
+                // The whole day from the sign-on to midnight, read from the calendar itself
+                // (not only the program's meeting silences); the blocks when it cannot be read.
+                let midnight = (local(at).date() + Duration::days(1))
+                    .and_hms_opt(0, 0, 0)
+                    .and_then(|t| t.and_local_timezone(Local).earliest())
+                    .map(|t| t.with_timezone(&Utc))
+                    .unwrap_or(at + Duration::hours(24));
+                let cfg = read_cfg(&self.home).calendar;
+                let from = at - Duration::minutes(1);
+                // Off is not "no meetings": it is said as a problem below.
+                let read = cfg
+                    .enabled
+                    .then(|| rundown::read_meetings(&cfg, from, midnight))
+                    .flatten();
+                let blocks: Vec<pw::Meeting> = d
                     .blocks
                     .iter()
                     .filter(|b| b.kind == "meeting" && b.live())
-                    .filter(|b| {
-                        b.start()
-                            .is_some_and(|s| s >= at - Duration::minutes(1) && s < end)
-                    })
+                    .filter(|b| b.start().is_some_and(|s| s >= from))
                     .map(|b| pw::Meeting {
                         title: b.title.clone(),
                         starts: local(b.start().unwrap_or(at)),
+                        maybe: false,
                     })
                     .collect();
-                if !meetings.is_empty() {
-                    source = ("calendar", format!("{program}: today's meetings"));
+                let meetings: Option<Vec<pw::Meeting>> = match read {
+                    Some(evs) => {
+                        let mut ms: Vec<pw::Meeting> = evs
+                            .iter()
+                            .filter(|e| e.starts_at >= from && e.starts_at < midnight)
+                            .map(|e| pw::Meeting {
+                                title: e.title_on_air.clone(),
+                                starts: local(e.starts_at),
+                                maybe: e.maybe,
+                            })
+                            .collect();
+                        ms.sort_by_key(|m| m.starts);
+                        Some(ms)
+                    }
+                    None if cfg.enabled && !blocks.is_empty() => Some(blocks),
+                    None => {
+                        let why = if cfg.enabled {
+                            format!(
+                                "the calendar cannot be read from {} (no macOS calendar \
+                                 access): meetings left out",
+                                crate::calendar::host_app()
+                            )
+                        } else {
+                            "the calendar is off ([writer.calendar] enabled = false): \
+                             meetings left out"
+                                .to_string()
+                        };
+                        eprintln!("  sign-on: {why}");
+                        problems.push(("calendar", why));
+                        None
+                    }
+                };
+                match meetings.as_deref() {
+                    Some([]) => {
+                        source = ("calendar", "no meetings for the rest of today".into());
+                    }
+                    Some(m) => {
+                        source = (
+                            "calendar",
+                            format!(
+                                "today's meetings: {}",
+                                m.iter()
+                                    .map(|x| format!(
+                                        "{} {}{}",
+                                        x.starts.format("%H:%M"),
+                                        x.title.as_deref().unwrap_or("a meeting"),
+                                        if x.maybe { " (maybe)" } else { "" }
+                                    ))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ),
+                        );
+                    }
+                    None => {}
                 }
+                // What else the day holds after the sign-on (the rundown, in short).
+                let later = pw::later_overview(
+                    d.slots
+                        .iter()
+                        .filter(|x| x.id != slot.id)
+                        .filter(|x| !matches!(x.state.as_str(), "skipped" | "missed"))
+                        .filter_map(|x| {
+                            let t = x.at_utc()?;
+                            (t > at).then(|| {
+                                (
+                                    local(t),
+                                    x.kind.clone(),
+                                    x.routine.clone().unwrap_or_default(),
+                                )
+                            })
+                        }),
+                    local(end),
+                );
                 let w = pw::SignOn {
                     id: &slot.id,
                     program: &program,
                     at: local(at),
                     meetings,
+                    ends: local(end),
+                    later,
                 };
                 (
                     w.prompt(),
@@ -1878,6 +2053,11 @@ impl Planner<'_> {
             "sources": [{"type": source.0, "title": source.1}],
             "title": title,
         });
+        for (kind, why) in problems {
+            if let Some(a) = v["sources"].as_array_mut() {
+                a.push(json!({"type": kind, "id": format!("problem:{kind}"), "title": why}));
+            }
+        }
         if let Some(mut e) = event {
             if let Some(o) = e.as_object_mut() {
                 o.retain(|_, x| !x.is_null());
@@ -1953,7 +2133,7 @@ pub fn with_handoff(
         let c: Vec<char> = body.chars().collect();
         c[c.len().saturating_sub(160)..].iter().collect()
     };
-    let body = if !template && tail.contains(&to.call) {
+    let body = if !template && tail.contains(&to.spoken_call()) {
         body
     } else {
         let line = cast::handoff_en(to, what, seed);

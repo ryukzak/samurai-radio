@@ -131,9 +131,9 @@ fn the_wide_screen_at_170_by_60() {
         "(just now)",
         "text only - press v",
         "Добрый вечер, дамы и господа.",
-        "STATION",
-        "ready (on demand)",
-        "LOG",
+        " STATION ",
+        "on air since",
+        " LOG ",
         "ready",
         "p playlist",
     ] {
@@ -391,7 +391,7 @@ fn compact_screen_with_the_studio_overlay_and_the_write_dialog() {
     use crate::studio::{Dialog, Editor};
     let (home, mut station, mut studio) = rig("compact");
     let s = render(&mut station, &studio, &home, 100, 34);
-    assert!(s.contains("MANUAL") && s.contains("j studio"), "{s}");
+    assert!(!s.contains("MANUAL") && s.contains("j studio"), "{s}");
     assert!(!s.contains("JINGLE STUDIO"), "{s}");
     studio.dialog = Some(Dialog::Overlay);
     let s = render(&mut station, &studio, &home, 100, 34);

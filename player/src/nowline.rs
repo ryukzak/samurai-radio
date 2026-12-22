@@ -2,10 +2,10 @@
 //! the jingle's rolling headline under it.
 //!
 //! Music: "▶ #80 Title  ████████░░░░  23:10 / 1:04:07". While a jingle
-//! airs: "JINGLE · NEWS · Kaede Yūgure · 0:07 / 0:18  ██████░░░░" (the
+//! airs: "JINGLE · NEWS · Gogo Yubari · 0:07 / 0:18  ██████░░░░" (the
 //! speaker when the segment names one; a duet follows its line times),
 //! and the line under it scrolls the jingle's headline right to left
-//! ([`marquee`]), opening with who reads it ("KAEDE · ..."). A click or
+//! ([`marquee`]), opening with who reads it ("GOGO · ..."). A click or
 //! drag on the bar seeks the music, or the jingle while one airs.
 
 use std::time::{Duration, Instant};
@@ -82,17 +82,6 @@ pub fn marquee(text: &str, width: usize, elapsed: Duration) -> String {
     out
 }
 
-/// "Kenta Ikazuchi, with Kaede" -> "Kenta, with Kaede": the speaker by
-/// the first word of the name.
-fn short_who(s: &str) -> String {
-    let (name, rest) = s.split_once(", ").map_or((s, None), |(a, b)| (a, Some(b)));
-    let first = name.split_whitespace().next().unwrap_or(name);
-    match rest {
-        Some(r) => format!("{first}, {r}"),
-        None => first.to_string(),
-    }
-}
-
 fn bar(ratio: f64, width: usize) -> (String, String) {
     let filled = ((ratio.clamp(0., 1.) * width as f64).round() as usize).min(width);
     ("█".repeat(filled), "░".repeat(width - filled))
@@ -101,6 +90,12 @@ fn bar(ratio: f64, width: usize) -> (String, String) {
 /// Draws the position line in `area` (one row) and registers the bar as
 /// the seek target.
 pub fn draw_position(frame: &mut Frame, station: &Station, area: Rect) {
+    draw_position_with(frame, station, area, false);
+}
+
+/// The same line; `thin`: a slim `━━━●────` bar (the day view's header,
+/// where a solid block would touch the volume bar above).
+pub fn draw_position_with(frame: &mut Frame, station: &Station, area: Rect, thin: bool) {
     let width = area.width as usize;
     let red = style::red();
     let empty = style::dim();
@@ -115,10 +110,12 @@ pub fn draw_position(frame: &mut Frame, station: &Station, area: Rect) {
                 clock(j.duration)
             )
         };
-        // The time stays whole: a long name gives way first ("Kenta
-        // Ikazuchi, with Kaede" -> "Kenta, with Kaede"), then the key hints.
+        // The time stays whole: a long name gives way first to the call
+        // name ("Hattori Hanzō, with Gogo" -> "Hanzō, with Gogo"), then the
+        // key hints.
         let whos = j.speaker.as_deref().map_or(vec![String::new()], |s| {
-            vec![format!("{s} · "), format!("{} · ", short_who(s))]
+            let short = j.speaker_short.as_deref().unwrap_or(s);
+            vec![format!("{s} · "), format!("{short} · ")]
         });
         let full = label_with(whos[0].clone());
         let label = whos
@@ -163,7 +160,16 @@ pub fn draw_position(frame: &mut Frame, station: &Station, area: Rect) {
         (used, time, app.ratio())
     };
     let bar_w = width.saturating_sub(prefix_w + time.width());
-    let (done, left) = bar(ratio, bar_w);
+    let (done, left) = if thin {
+        let n =
+            ((ratio.clamp(0., 1.) * bar_w as f64).round() as usize).min(bar_w.saturating_sub(1));
+        (
+            format!("{}●", "━".repeat(n)),
+            "─".repeat(bar_w.saturating_sub(n + 1)),
+        )
+    } else {
+        bar(ratio, bar_w)
+    };
     let target = Target::Progress {
         x: area.x + prefix_w as u16,
         width: bar_w as u16,
@@ -213,13 +219,6 @@ mod tests {
 
     fn at(ms: u64) -> Duration {
         Duration::from_millis(ms)
-    }
-
-    #[test]
-    fn a_long_name_shortens_to_its_first_word() {
-        assert_eq!(short_who("Kenta Ikazuchi, with Kaede"), "Kenta, with Kaede");
-        assert_eq!(short_who("Kaede Yūgure"), "Kaede");
-        assert_eq!(short_who("kenta"), "kenta");
     }
 
     #[test]

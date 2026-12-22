@@ -38,7 +38,7 @@ const ABBREVIATIONS: &[&str] = &[
     "no.", "mt.", "ft.", "approx.", "dept.", "inc.", "ltd.", "co.",
 ];
 
-/// Latin macron vowels (romanized Japanese: "Yūgure") as plain ones: the writer already
+/// Latin macron vowels (romanized Japanese: "Hanzō") as plain ones: the writer already
 /// spells the cast's names plain in spoken text; this catches a model that did not.
 pub fn fold_macrons(text: &str) -> String {
     text.chars()
@@ -373,11 +373,11 @@ mod tests {
     #[test]
     fn macron_vowels_read_plain() {
         assert_eq!(
-            normalize("Over to you, Kaede Yūgure! Ōsaka, Tōkyō."),
-            "Over to you, Kaede Yugure! Osaka, Tokyo."
+            normalize("Over to you, Hattori Hanzō! Ōsaka, Tōkyō."),
+            "Over to you, Hattori Hanzo! Osaka, Tokyo."
         );
         // Spanish and Russian letters stay.
-        assert_eq!(normalize("¡Señora! Каэдэ Югурэ"), "¡Señora! Каэдэ Югурэ");
+        assert_eq!(normalize("¡Señora! Гого Юбари"), "¡Señora! Гого Юбари");
     }
 
     #[test]

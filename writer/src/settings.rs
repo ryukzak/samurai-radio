@@ -161,7 +161,7 @@ fn flat_descriptor() -> Value {
             { "key": "retro_weekly_day", "label": "Weekly retro on", "group": "Retro", "type": "choice", "default": d.retro_weekly_day,
               "choices": WEEKDAYS, "live": false, "help": "Day of the look back at the week (at the daily retro time). Not automatic yet: run `radio-writer retro --period week`." },
             { "key": "cast_emit", "label": "Cast: named speakers", "group": "Words", "type": "bool", "default": d.cast_emit,
-              "live": false, "help": "The two hosts of [station] (default Kenta Ikazuchi and Kaede Yūgure) take turns, pass the microphone and share duets; scripts carry speaker, voice and lines. Needs a voice and a player that read them." }
+              "live": false, "help": "The two hosts of [station] (default Hattori Hanzō and Gogo Yubari) take turns, pass the microphone and share duets; scripts carry speaker, voice and lines. Needs a voice and a player that read them." }
         ]
     })
 }

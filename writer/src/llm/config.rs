@@ -60,7 +60,8 @@ pub struct LlmCfg {
     pub max_tokens: u32,
     /// Local model: sampling temperature.
     pub temperature: f64,
-    /// Local model: freed from memory after this many idle seconds.
+    /// Local model: freed from memory after this many idle seconds. Default by the machine's
+    /// RAM ([`super::local::auto_idle_unload_secs`]: 0 on 16 GB, else 300).
     pub idle_unload_secs: u64,
     /// L3: local model: freed at once, when idle, while the Mac has less than this percent of
     /// memory free (the voice rendering); 0 = never.
@@ -76,7 +77,7 @@ impl Default for LlmCfg {
             timeout_secs: super::TIMEOUT.as_secs(),
             max_tokens: 400,
             temperature: 0.7,
-            idle_unload_secs: 300,
+            idle_unload_secs: super::local::default_idle_unload_secs(),
             unload_below_free_pct: 30,
         }
     }
@@ -268,7 +269,7 @@ pub fn descriptor_entries() -> Vec<Value> {
         json!({ "key": "llm.temperature", "label": "Local temperature", "group": g, "type": "number", "default": d.temperature,
             "min": 0, "max": 1.5, "step": 0.05, "live": false, "help": "Local backend: higher = more varied words, lower = steadier. Claude ignores it." }),
         json!({ "key": "llm.idle_unload_secs", "label": "Unload local model after", "group": g, "type": "number", "default": d.idle_unload_secs,
-            "min": 0, "max": 3600, "step": 30, "unit": "s", "live": false, "help": "Local backend: the model leaves memory after this many idle seconds (0 = right after each reply). Claude ignores it." }),
+            "min": 0, "max": 3600, "step": 30, "unit": "s", "live": false, "help": "Local backend: the model leaves memory after this many idle seconds (0 = right after each reply). Not set: by this Mac's RAM (16 GB or less: 0, more: 300 s). Claude ignores it." }),
         json!({ "key": "llm.unload_below_free_pct", "label": "Unload local model when memory free under", "group": g, "type": "number", "default": d.unload_below_free_pct,
             "min": 0, "max": 90, "step": 5, "unit": "%", "live": false, "help": "Local backend: an idle model leaves memory at once when the Mac has less than this percent of memory free (the voice rendering), and loads again (a few seconds) for the next reply. 0 = only the idle timer. Claude ignores it." }),
     ]
@@ -325,6 +326,25 @@ mod tests {
         let (c, w) = parse("");
         assert_eq!(c.unwrap(), LlmCfg::default());
         assert!(w.is_empty());
+        // Idle unload by RAM, unless the file sets it (0 is kept as 0, 600 as 600).
+        use super::super::local::{auto_idle_unload_secs, default_idle_unload_secs, ram_gb};
+        assert_eq!(auto_idle_unload_secs(8.0), 0);
+        assert_eq!(auto_idle_unload_secs(16.0), 0);
+        assert_eq!(auto_idle_unload_secs(32.0), 300);
+        assert_eq!(auto_idle_unload_secs(64.0), 300);
+        assert_eq!(
+            LlmCfg::default().idle_unload_secs,
+            auto_idle_unload_secs(ram_gb().unwrap_or(16.0))
+        );
+        assert_eq!(
+            LlmCfg::default().idle_unload_secs,
+            default_idle_unload_secs()
+        );
+        assert_eq!(
+            parse("idle_unload_secs = 600").0.unwrap().idle_unload_secs,
+            600
+        );
+        assert_eq!(parse("idle_unload_secs = 0").0.unwrap().idle_unload_secs, 0);
         let (c, w) = parse(
             "backend = \"local\"\nfallback = \"claude, template\"\nmodel = \"qwen3-4b\"\ntimeout_secs = 30\nmax_tokens = 300\ntemperature = 0.5\nidle_unload_secs = 60\nfoo = 1",
         );

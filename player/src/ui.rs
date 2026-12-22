@@ -32,7 +32,9 @@ use crate::studio_view::{View as WideView, WIDE_FROM, draw_dialogs, draw_wide, p
 use crate::timeline::Plan;
 
 mod click;
+mod day_keys;
 mod keys;
+mod music;
 mod programs;
 mod slots;
 
@@ -42,6 +44,11 @@ pub const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// What a held left button drags.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Drag {
+    /// The day scrubber (time-shift).
+    Day {
+        x: u16,
+        width: u16,
+    },
     Progress {
         x: u16,
         width: u16,
@@ -52,6 +59,12 @@ enum Drag {
     },
     /// The volume slider's cells.
     Volume {
+        x: u16,
+        width: u16,
+    },
+    /// A mixer slider's cells.
+    Mix {
+        mix: crate::mouse::Mix,
         x: u16,
         width: u16,
     },
@@ -89,14 +102,21 @@ pub struct Ui {
     reschedule: Option<u64>,
     /// The wall clock (pinned in tests, see [`Ui::with_clock`]).
     clock: Arc<dyn Clock>,
-    /// The Programs picker, while it is open (`P`).
-    pub programs: Option<crate::schedule_view::ProgramPicker>,
     /// `H` on a locked slot waits for a second `H` (its text is the
     /// user's): the slot id.
     pub speaker_confirm: Option<String>,
     /// Hand-off targets already rewritten because their source did not
     /// air (docs/cast-design.md 6.3), so each is asked for once.
     pub retaken: std::collections::HashSet<String>,
+    /// The breaking-news source panel (`W`), while it is open.
+    pub breaking_src: Option<crate::breaking_src::Picker>,
+    /// The `?` list of keys is up.
+    pub help: bool,
+    /// Slots the station started preparing by itself (each once), and when it last looked.
+    prepared: std::collections::HashSet<String>,
+    prepare_seen: Option<Instant>,
+    /// When the breaking chip was last read from the writer.
+    chip_read: Option<Instant>,
 }
 
 impl Ui {
@@ -122,9 +142,13 @@ impl Ui {
             drag_column: None,
             reschedule: None,
             clock: Arc::new(SystemClock),
-            programs: None,
             speaker_confirm: None,
             retaken: std::collections::HashSet::new(),
+            breaking_src: None,
+            help: false,
+            prepared: Default::default(),
+            prepare_seen: None,
+            chip_read: None,
         }
     }
 
@@ -142,6 +166,151 @@ impl Ui {
     /// [`Ui::draw`]). The voice worker is read by [`Studio::tick`].
     pub fn sense(&mut self, home: &Path) {
         self.status = Status::read(home, self.clock.utc());
+        self.station.read_voice_log();
+        // Where breaking news comes from: asked of the writer every 30 s.
+        if self.station.slots_on()
+            && self
+                .chip_read
+                .is_none_or(|t| t.elapsed() > Duration::from_secs(30))
+        {
+            self.chip_read = Some(Instant::now());
+            self.studio.breaking_chip = crate::breaking_src::focus_json(home)
+                .ok()
+                .map(|v| crate::breaking_src::chip(&v));
+        }
+    }
+
+    /// The spool root (config, state).
+    /// Time-shift: hear the day again from `at` (now or later: live).
+    pub fn replay_to(&mut self, at: chrono::DateTime<chrono::Utc>) -> Vec<Out> {
+        let utc = self.clock.utc();
+        let now = Instant::now();
+        if at >= utc - chrono::TimeDelta::seconds(crate::replay::LIVE_SECONDS) {
+            return self.go_live();
+        }
+        let at = at.max(crate::day_bar::bar_start(&self.station, utc));
+        let mut outs = vec![];
+        match &mut self.station.replay {
+            Some(r) => {
+                let by = at - r.position(now);
+                r.shift(by, now);
+            }
+            None => {
+                self.station.replay = Some(crate::replay::Replay::new(&self.station, at, now, utc));
+                outs.extend(self.station.volumes_out(now));
+            }
+        }
+        let behind = crate::timefmt::minutes_text((utc - at).num_seconds() as f64);
+        self.station.say(format!(
+            "time-shift: from {} ({behind} behind live) · ←/→ a minute back / on · l live",
+            at.with_timezone(&chrono::Local).format("%H:%M:%S")
+        ));
+        outs.extend(self.replay_tick());
+        outs
+    }
+
+    /// Back to live: the replay stops, the station is heard again.
+    pub fn go_live(&mut self) -> Vec<Out> {
+        if self.station.replay.take().is_none() {
+            return vec![];
+        }
+        self.station.say("live again");
+        let mut outs = vec![
+            Out::Replay(crate::replay::ROut::MusicStop),
+            Out::Replay(crate::replay::ROut::JingleStop),
+        ];
+        outs.extend(self.station.volumes_out(Instant::now()));
+        outs
+    }
+
+    pub fn clock_utc(&self) -> chrono::DateTime<chrono::Utc> {
+        self.clock.utc()
+    }
+
+    /// The listener's place in the day (live: now).
+    pub fn listening_at(&self) -> chrono::DateTime<chrono::Utc> {
+        match &self.station.replay {
+            Some(r) => r.position(Instant::now()),
+            None => self.clock.utc(),
+        }
+    }
+
+    /// Runs the replay on (every loop turn).
+    pub fn replay_tick(&mut self) -> Vec<Out> {
+        let now = Instant::now();
+        let utc = self.clock.utc();
+        if self
+            .station
+            .replay
+            .as_ref()
+            .is_some_and(|r| r.caught_up(now, utc))
+        {
+            return self.go_live();
+        }
+        let (music, jingle, duck) = self.station.replay_levels();
+        let graph = crate::station::jingle_graph(
+            Some(self.station.settings.radio.graph()),
+            self.station.settings.jingle_gain_db,
+        );
+        let Some(r) = &mut self.station.replay else {
+            return vec![];
+        };
+        let outs = r.tick(now, music, duck, jingle, &graph);
+        if let Some(note) = r.note.take() {
+            self.station.say(note);
+        }
+        outs.into_iter().map(Out::Replay).collect()
+    }
+
+    fn home(&self) -> std::path::PathBuf {
+        self.station
+            .dirs
+            .state
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(crate::home::radio_home)
+    }
+
+    /// W: opens (or closes) the breaking-news source panel.
+    pub fn toggle_breaking_src(&mut self) -> Vec<Out> {
+        if self.breaking_src.take().is_some() {
+            return vec![];
+        }
+        let repos = self
+            .form
+            .config("writer")
+            .map(|c| crate::config::Repo::list(&c.table))
+            .unwrap_or_default();
+        self.breaking_src = Some(crate::breaking_src::Picker::open(&repos, &self.home()));
+        vec![]
+    }
+
+    /// The panel's keys.
+    pub fn breaking_src_key(&mut self, code: KeyCode) -> Vec<Out> {
+        let home = self.home();
+        let Some(p) = self.breaking_src.as_mut() else {
+            return vec![];
+        };
+        match code {
+            KeyCode::Up => p.up(),
+            KeyCode::Down => p.down(),
+            KeyCode::Left => p.longer(-1),
+            KeyCode::Right => p.longer(1),
+            KeyCode::Enter => match p.apply(&home) {
+                Ok(line) => {
+                    self.studio.breaking_chip = p.info.as_ref().map(crate::breaking_src::chip);
+                    self.station.say(line);
+                    self.breaking_src = None;
+                }
+                Err(e) => {
+                    p.error = Some(e.clone());
+                    self.station.say(format!("breaking news source: {e}"));
+                }
+            },
+            KeyCode::Esc | KeyCode::Char('W') | KeyCode::Char('q') => self.breaking_src = None,
+            _ => {}
+        }
+        vec![]
     }
 
     /// Draws the screen for the frame's size and keeps its clickable
@@ -173,20 +342,29 @@ impl Ui {
                 shown
             }
         };
-        if let Some(p) = &self.programs {
-            // Over the right column (the studio's place), else centered.
+        if let Some(p) = &self.breaking_src {
             let r = if wide {
                 let x = crate::studio_view::LEFT_COLUMNS;
                 ratatui::layout::Rect {
                     x,
-                    y: 3,
+                    y: 5,
                     width: area.width.saturating_sub(x),
-                    height: area.height.saturating_sub(4),
+                    height: area.height.saturating_sub(6),
                 }
             } else {
                 crate::studio_view::centered(area, area.width, area.height)
             };
-            crate::schedule_view::draw_programs(f, &self.station, p, self.clock.utc(), r);
+            crate::breaking_src::draw(f, p, r);
+        }
+        if self.help && wide {
+            let x = crate::studio_view::LEFT_COLUMNS;
+            let r = ratatui::layout::Rect {
+                x,
+                y: 5,
+                width: area.width.saturating_sub(x),
+                height: area.height.saturating_sub(6),
+            };
+            day_keys::draw_help(f, r);
         }
         if shown > 0 {
             self.page = shown.saturating_sub(1).max(1);
@@ -234,6 +412,26 @@ impl Ui {
 
     /// The outs of a settings form answer (a changed player setting is
     /// applied at once).
+    /// Sets a mixer level (0–100) and saves it in config.toml [player].
+    pub fn set_mix(&mut self, mix: crate::mouse::Mix, value: u32) -> Vec<Out> {
+        let v = f64::from(value.min(100));
+        let out = self.form.set_setting(
+            "player",
+            mix.key(),
+            crate::settings::SettingValue::Number(v),
+        );
+        self.form_out(out)
+    }
+
+    /// A mixer level now, 0–100.
+    pub fn mix_level(&self, mix: crate::mouse::Mix) -> u32 {
+        let l = match mix {
+            crate::mouse::Mix::Music => self.station.settings.music_level,
+            crate::mouse::Mix::Jingle => self.station.settings.jingle_level,
+        };
+        (l * 100.).round() as u32
+    }
+
     fn form_out(&mut self, out: FormOut) -> Vec<Out> {
         match out {
             FormOut::Nothing => vec![],
@@ -475,10 +673,16 @@ impl Ui {
 #[cfg(test)]
 mod cast_tests;
 #[cfg(test)]
+mod music_tests;
+#[cfg(test)]
 mod placeholder_tests;
 #[cfg(test)]
 mod program_tests;
 #[cfg(test)]
+mod screenshots;
+#[cfg(test)]
 mod slot_tests;
+#[cfg(test)]
+mod station_panel_tests;
 #[cfg(test)]
 mod tests;

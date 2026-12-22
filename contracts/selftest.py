@@ -25,6 +25,9 @@ cases = {
  "program without hash": lambda d: d["program"].pop("hash"),
  "unknown program key": lambda d: d["program"].__setitem__("color", "red"),
  "dayparts overlap": lambda d: d["program"]["dayparts"][1].__setitem__("from", "2027-01-08T11:00:00Z"),
+ "program news_every 20": lambda d: d["program"].__setitem__("news_every", 20),
+ "program news_every as text": lambda d: d["program"].__setitem__("news_every", "15"),
+ "program host_override not an id": lambda d: d["program"].__setitem__("host_override", "Gogo Yubari"),
 }
 pcases = {
  "length and end": lambda p: p["program"][3].__setitem__("length", "9h"),
@@ -96,6 +99,13 @@ for name, f in list(cases.items()) + list(pcases.items()):
     ok = r.returncode == 1
     bad += not ok
     print("fails as expected" if ok else "NOT CAUGHT     ", "|", name, "|", r.stdout.splitlines()[0][:150])
+# The running program's overrides (v1 additive) must pass.
+d = out/"program_overrides_valid"; (d/"state").mkdir(parents=True); x = copy.deepcopy(day)
+x["program"].update(news_every=15, host_override="kaede")
+(d/"state/slots-2027-01-08.json").write_text(json.dumps(x))
+r = subprocess.run([sys.executable, str(root/"contracts/validate.py"), str(d)], capture_output=True, text=True)
+bad += r.returncode != 0
+print("passes as expected" if r.returncode == 0 else "REJECTED       ", "|", "program overrides valid", "|", r.stdout.splitlines()[0][:150] if r.stdout else "")
 shutil.rmtree(out)
 print("uncaught:", bad)
 sys.exit(1 if bad else 0)

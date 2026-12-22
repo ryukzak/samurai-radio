@@ -541,7 +541,7 @@ fn settings_schema_is_a_writer_descriptor() {
     assert!(keys.contains(&"cast_emit"));
     assert_eq!(
         keys.iter().filter(|k| k.starts_with("calendar.")).count(),
-        10
+        12
     );
     assert!(
         !keys.contains(&"repos"),

@@ -7,7 +7,7 @@ use std::path::Path;
 /// Shipped voices, used when the reference folder cannot be read (so the descriptor stays valid).
 pub const FALLBACK: &[&str] = &["C", "B", "D", "G"];
 
-/// The default station voice: Kenta's (the VM1 pick). B stays a choice.
+/// The default station voice: Hanzō's (the VM1 pick). B stays a choice.
 pub const DEFAULT: &str = "C";
 
 /// A usable voice name: 1-32 chars of `A-Z a-z 0-9 _ -` (it becomes part of a file name and a

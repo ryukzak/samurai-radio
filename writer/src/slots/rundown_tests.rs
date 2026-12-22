@@ -29,6 +29,7 @@ fn ev(uid: &str, title: &str, s: &str, e: &str) -> MeetingEv {
         title_on_air: (!title.is_empty()).then(|| title.to_string()),
         title_hidden: title.is_empty().then_some("deny_word"),
         place: Place::None,
+        maybe: false,
     }
 }
 
@@ -436,9 +437,9 @@ fn meeting_at_the_start_moves_the_sign_on_and_over_the_end_folds_the_sign_off() 
         state(&d, "20261214-1607-routine-sign_off"),
         ("skipped".into(), Some("meeting".into()))
     );
-    // The late block is clipped to the program's end.
+    // The late block keeps the meeting's real end (past the program's end).
     let b = d.block(&format!("20261214-1550-meeting-{kl}")).unwrap();
-    assert_eq!(b.ends_at, "2026-12-14T15:07:00Z");
+    assert_eq!(b.ends_at, "2026-12-14T15:30:00Z");
 }
 
 #[test]
@@ -795,4 +796,144 @@ fn the_fixture_day_at_14_12_keeps_the_active_meeting_and_the_past() {
         state(&d, "20270108-1630-news"),
         ("skipped".into(), Some("meeting".into()))
     );
+}
+
+/// The player's picker set news every 15 min for the rest of the run (`news_every` in the day
+/// file's `program`) and added the new grid's slots: a plan pass keeps them, adds the ones it
+/// lacks and keeps the override; the past stays. Without the override the pass drops them.
+#[test]
+fn the_users_news_grid_sticks_across_a_plan_pass() {
+    let ps = presets();
+    let sched = Schedule::default();
+    let pass = |d: &mut DayFile, now: &str| {
+        let ctx = Ctx {
+            sched: &sched,
+            programs: &ps,
+            tz: &cet(),
+            now: at(now),
+            events: Some(&[]),
+        };
+        refresh(d, &ctx);
+    };
+    let (base, _) = started(
+        &ps,
+        "Workday",
+        "2026-12-14",
+        "2026-12-14T08:00:00Z",
+        Some(&[]),
+    );
+    let added = |d: &mut DayFile| {
+        let mut s = Slot::new(
+            "20261214-1130-news".into(),
+            at("2026-12-14T10:30:00Z"),
+            "news",
+            "clock",
+        );
+        s.program = Some("Workday".into());
+        s.daypart = Some("Morning show".into());
+        d.slots.push(s);
+        d.sort();
+    };
+    // Before: a slot off the program's grid goes on the next pass.
+    let mut plain = base.clone();
+    added(&mut plain);
+    pass(&mut plain, "2026-12-14T10:12:00Z");
+    assert!(plain.slot("20261214-1130-news").is_none());
+    // With the override it stays, and the rest of the grid joins.
+    let mut d = base.clone();
+    d.program.as_mut().unwrap().news_every = Some(15);
+    added(&mut d);
+    for now in ["2026-12-14T10:12:00Z", "2026-12-14T10:20:00Z"] {
+        pass(&mut d, now);
+        assert_eq!(d.program.as_ref().unwrap().news_every, Some(15), "kept");
+        for id in [
+            "1130-news",
+            "1415-news",
+            "1430-news",
+            "1445-news",
+            "1615-news",
+        ] {
+            assert_eq!(state(&d, &format!("20261214-{id}")).0, "empty", "{id}");
+        }
+    }
+    assert!(d.slot("20261214-0915-news").is_some(), "the past stays");
+    let json = d.to_json();
+    assert!(json.contains("\"news_every\": 15"), "{json}");
+    // None at all: no news slot to air after now (held ones stay held).
+    d.program.as_mut().unwrap().news_every = Some(0);
+    pass(&mut d, "2026-12-14T10:20:00Z");
+    let future_news: Vec<&str> = d
+        .slots
+        .iter()
+        .filter(|s| s.kind == "news" && s.state != day::SKIPPED)
+        .filter(|s| s.at_utc().is_some_and(|a| a > at("2026-12-14T10:20:00Z")))
+        .map(|s| s.id.as_str())
+        .collect();
+    assert!(future_news.is_empty(), "{future_news:?}");
+    assert!(d.slot("20261214-0915-news").is_some(), "the past stays");
+}
+
+/// The player's picker gave the rest of the run to Gogo (`host_override`): the cast pass
+/// resolves hosts = one with her and gives her every slot not final yet; a plan pass keeps the
+/// override; a written slot keeps its reader.
+#[test]
+fn the_users_host_sticks_across_a_plan_pass() {
+    use crate::slots::speakers;
+    let st = crate::cast::Station::default();
+    let ps = presets();
+    let (mut d, r) = started(
+        &ps,
+        "Workday",
+        "2026-12-14",
+        "2026-12-14T08:00:00Z",
+        Some(&[]),
+    );
+    speakers::resolve_program(&mut d, &r);
+    speakers::assign(&mut d, &st, &|_| false);
+    assert_eq!(
+        d.slot("20261214-1530-news").unwrap().speaker.as_deref(),
+        Some("kenta")
+    );
+    {
+        let s = d.slot_mut("20261214-1430-news").unwrap();
+        s.state = day::READY.into();
+        s.script_id = Some("news-1430".into());
+    }
+    d.program.as_mut().unwrap().host_override = Some("kaede".into());
+    for _ in 0..2 {
+        let sched = Schedule::default();
+        let ctx = Ctx {
+            sched: &sched,
+            programs: &ps,
+            tz: &cet(),
+            now: at("2026-12-14T10:12:00Z"),
+            events: Some(&[]),
+        };
+        refresh(&mut d, &ctx);
+        let r = running_of(&d, &ps, &cet()).unwrap();
+        speakers::resolve_program(&mut d, &r);
+        speakers::assign(&mut d, &st, &|_| false);
+        let p = d.program.as_ref().unwrap();
+        assert_eq!(
+            (
+                p.host_override.as_deref(),
+                p.hosts.as_deref(),
+                p.host.as_deref()
+            ),
+            (Some("kaede"), Some("one"), Some("kaede"))
+        );
+        for id in [
+            "1530-news",
+            "1700-routine-time_check",
+            "1800-routine-sign_off",
+        ] {
+            let s = d.slot(&format!("20261214-{id}")).unwrap();
+            assert_eq!(s.speaker.as_deref(), Some("kaede"), "{id}");
+        }
+        assert_eq!(
+            d.slot("20261214-1430-news").unwrap().speaker.as_deref(),
+            Some("kenta"),
+            "written: keeps its reader"
+        );
+    }
 }

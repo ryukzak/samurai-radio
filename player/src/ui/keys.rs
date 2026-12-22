@@ -112,9 +112,9 @@ impl Ui {
     fn key_inner(&mut self, code: KeyCode, mods: KeyModifiers, time_pos: Option<f64>) -> Vec<Out> {
         let wide = self.wide();
         let ctrl_c = code == KeyCode::Char('c') && mods.contains(KeyModifiers::CONTROL);
-        // The Programs picker reads its keys first.
-        if self.programs.is_some() && !ctrl_c {
-            return self.programs_key(code);
+        // So does the breaking-news source panel.
+        if self.breaking_src.is_some() && !ctrl_c {
+            return self.breaking_src_key(code);
         }
         // Each dialog reads its keys first; ctrl+c always goes through.
         let step = match self.studio.dialog.clone() {
@@ -189,13 +189,43 @@ impl Ui {
     /// No dialog (or the studio overlay): the screen keys, then the
     /// timeline's (focused, wide), then the studio's.
     fn screen_key(&mut self, code: KeyCode, mods: KeyModifiers, wide: bool) -> Step {
+        // The day view: its own map (ui/day_keys.rs).
+        if self.day_mode() && self.studio.dialog.is_none() {
+            return match self.day_key(code, mods) {
+                Some(outs) => Step::Done(outs),
+                None => Step::Next,
+            };
+        }
         // A: MANUAL / AUTO (no dialog open).
         if code == KeyCode::Char('A') && self.studio.dialog.is_none() {
             return Step::Done(self.toggle_air_mode());
         }
-        // P: the Programs picker (no dialog open, on the program clock).
+        // P: the program is the PROGRAM row of the day view (wide screen).
         if code == KeyCode::Char('P') && self.studio.dialog.is_none() && self.station.slots_on() {
-            return Step::Done(self.toggle_programs());
+            self.station
+                .say("the program: its PROGRAM row on the wide screen's day view (p)");
+            return Step::Done(vec![]);
+        }
+        // M: mute (the station stays on air).
+        if code == KeyCode::Char('M') && self.studio.dialog.is_none() {
+            return Step::Done(self.station.toggle_mute(Instant::now()));
+        }
+        // , / .: time-shift a minute back / on (on past now: live).
+        if let KeyCode::Char(c @ (',' | '.')) = code
+            && self.studio.dialog.is_none()
+            && self.station.slots_on()
+        {
+            let by = chrono::TimeDelta::minutes(if c == ',' { -1 } else { 1 });
+            let at = self.listening_at() + by;
+            return Step::Done(self.replay_to(at));
+        }
+        // W: where breaking news comes from.
+        if code == KeyCode::Char('W') && self.studio.dialog.is_none() && self.station.slots_on() {
+            return Step::Done(self.toggle_breaking_src());
+        }
+        // B: breaking news now, from anywhere on the program clock.
+        if code == KeyCode::Char('B') && self.studio.dialog.is_none() && self.station.slots_on() {
+            return Step::Done(self.breaking_now());
         }
         // E / > / C during a meeting's silence act from anywhere.
         if let KeyCode::Char(c @ ('E' | '>' | 'C')) = code

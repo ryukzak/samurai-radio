@@ -73,6 +73,18 @@ struct Rig {
     args: std::path::PathBuf,
 }
 
+/// The fixture's cast as the default cast now stands: the same ids, voices
+/// and styles, the default names (Hattori Hanzō, Gogo Yubari).
+fn default_names(cast: &str) -> String {
+    cast.replace("Kenta Ikazuchi", "Hattori Hanzō")
+        .replace("call = \"Kenta\"", "call = \"Hanzō\"")
+        .replace("Кента Икадзути", "Хаттори Хандзо")
+        .replace("teases Kenta", "teases Hanzō")
+        .replace("Kaede Yūgure", "Gogo Yubari")
+        .replace("call = \"Kaede\"", "call = \"Gogo\"")
+        .replace("Каэдэ Югурэ", "Гого Юбари")
+}
+
 fn rig(name: &str, at: DateTime<Utc>, edit: impl FnOnce(&mut DayFile)) -> Rig {
     let (home, dirs) = crate::jingles::tests::seed(&format!("ui-cast-{name}"));
     let path = crate::slots::store::path(&dirs.state, monday());
@@ -80,12 +92,13 @@ fn rig(name: &str, at: DateTime<Utc>, edit: impl FnOnce(&mut DayFile)) -> Rig {
     edit(&mut made);
     crate::slots::store::update(&path, || made, |_| false).unwrap();
     let config = home.join("config.toml");
-    std::fs::copy(
+    // The fixture's cast (contracts v1) with today's default names.
+    let fixture = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../contracts/fixtures/config/cast.toml"),
-        &config,
     )
     .unwrap();
+    std::fs::write(&config, default_names(&fixture)).unwrap();
     let clock = FixedClock(at);
     let mut station = crate::compact_view::tests::station_of(crate::compact_view::tests::app());
     station.dirs = dirs.clone();
@@ -151,7 +164,9 @@ impl Rig {
 
     fn h_on(&mut self, id: &str) {
         self.ui.studio.slot_pick = Some(id.into());
-        self.key(KeyCode::Char('H'));
+        // The pick of the rundown, as a click on the row makes it.
+        self.ui.studio.row_pick = Some(format!("slot:{id}"));
+        self.key(KeyCode::Char('h'));
     }
 
     fn slot(&self, id: &str) -> Slot {
@@ -303,30 +318,30 @@ fn the_rundown_shows_speakers_hand_offs_pins_and_duets() {
     }
     // The header: the program, the daypart, its hosts (alternate).
     assert!(
-        s.contains("ON AIR: Workday · Morning show (Kenta & Kaede) · until 12:30"),
+        s.contains("ON AIR: Workday · Morning show (Hanzō & Gogo) · until 12:30"),
         "{s}"
     );
     // 09:45 hands off to 10:00, 10:00 takes it.
-    assert!(row(&s, "09:45").contains("Kenta →"), "{s}");
-    assert!(row(&s, "10:00").contains("→ Kaede"), "{s}");
+    assert!(row(&s, "09:45").contains("Hanzō →"), "{s}");
+    assert!(row(&s, "10:00").contains("→ Gogo"), "{s}");
     // Tentative, pinned, duet.
-    assert!(row(&s, "10:15").contains(" Kenta "), "{s}");
-    assert!(row(&s, "10:45").contains("•Kenta"), "{s}");
-    assert!(row(&s, "09:00").contains("Ken+Kae"), "{s}");
+    assert!(row(&s, "10:15").contains(" Hanzō "), "{s}");
+    assert!(row(&s, "10:45").contains("•Hanzō"), "{s}");
+    assert!(row(&s, "09:00").contains("Han+Gog"), "{s}");
     // The daypart rules name their hosts (by_daypart).
     assert!(s.contains("Afternoon 13:30–17:00"), "{s}");
-    assert!(s.contains("· Kaede"), "{s}");
+    assert!(s.contains("· Gogo"), "{s}");
     // The picked row's second line: who and the hand-off.
     r.ui.studio.slot_pick = Some(NEWS_0945.into());
     let s = r.screen(170, 60);
     assert!(
-        s.contains("Kenta Ikazuchi · hand-off to 10:00 (Kaede)"),
+        s.contains("Hattori Hanzō · hand-off to 10:00 (Gogo)"),
         "{s}"
     );
     r.ui.studio.slot_pick = Some(NEWS_1045.into());
-    assert!(r.screen(170, 60).contains("Kenta Ikazuchi (chosen by you)"));
+    assert!(r.screen(170, 60).contains("Hattori Hanzō (chosen by you)"));
     r.ui.studio.slot_pick = Some(NEWS_1015.into());
-    assert!(r.screen(170, 60).contains("Kenta Ikazuchi (tentative)"));
+    assert!(r.screen(170, 60).contains("Hattori Hanzō (tentative)"));
     r.done();
 }
 
@@ -359,10 +374,10 @@ fn h_on_an_empty_slot_pins_the_other_speaker_and_writes_nothing() {
     assert_eq!(s.speaker.as_deref(), Some("kaede"));
     assert_eq!(s.speaker_pinned, Some(true));
     assert_eq!(s.state, SlotState::Empty);
-    assert_eq!(r.said(), "Kaede will read 10:15 (chosen by you)");
-    assert!(row(&r.screen(170, 60), "10:15").contains("•Kaede"));
+    assert_eq!(r.said(), "Gogo will read 10:15 (chosen by you)");
+    assert!(row(&r.screen(170, 60), "10:15").contains("•Gogo"));
     assert_eq!(r.plans(0), Vec::<String>::new());
-    // Again: back to Kenta, still pinned.
+    // Again: back to Hanzō, still pinned.
     r.h_on(NEWS_1015);
     assert_eq!(r.slot(NEWS_1015).speaker.as_deref(), Some("kenta"));
     r.valid();
@@ -378,12 +393,12 @@ fn h_on_a_written_slot_rewrites_it_and_its_hand_off_source() {
     assert_eq!(s.speaker_pinned, Some(true));
     assert_eq!(
         r.said(),
-        "Kenta will read 10:00; rewriting 10:00 and 09:45; no hand-off from 09:45 now (same speaker)"
+        "Hanzō will read 10:00; rewriting 10:00 and 09:45; no hand-off from 09:45 now (same speaker)"
     );
-    // 09:45 (Kenta) handed off to 10:00: both Kenta now, the link goes.
+    // 09:45 (Hanzō) handed off to 10:00: both Hanzō now, the link goes.
     assert_eq!(r.slot(NEWS_0945).handoff_to, None);
     r.valid();
-    println!("H on 10:00 (voicing, Kaede; 09:45 hands off to it):");
+    println!("H on 10:00 (voicing, Gogo; 09:45 hands off to it):");
     println!("  LOG: {}", r.said());
     println!("  day file: 10:00 speaker = kenta, speaker_pinned = true; 09:45 handoff_to dropped");
     println!("  contracts/validate.py on the day file: ok");
@@ -412,8 +427,8 @@ fn h_on_a_written_slot_rewrites_it_and_its_hand_off_source() {
 
 #[test]
 fn h_on_a_hand_off_source_drops_the_link_when_both_ends_share_a_speaker() {
-    // 09:45 (Kenta) hands off to 10:00 (Kaede): H on 09:45 makes it
-    // Kaede too, so the hand-off goes; the file still passes the contract
+    // 09:45 (Hanzō) hands off to 10:00 (Gogo): H on 09:45 makes it
+    // Gogo too, so the hand-off goes; the file still passes the contract
     // and the rows no longer draw the arrows.
     let mut r = rig("h-source", t(9, 40), |_| {});
     r.valid();
@@ -440,7 +455,7 @@ fn h_on_a_hand_off_source_drops_the_link_when_both_ends_share_a_speaker() {
         "{}",
         row(&screen, "10:00")
     );
-    // H again: Kenta -> Kaede, different speakers, but the link stays
+    // H again: Hanzō -> Gogo, different speakers, but the link stays
     // gone (the writer plans hand-offs; the player only drops them).
     r.h_on(NEWS_0945);
     assert_eq!(r.slot(NEWS_0945).speaker.as_deref(), Some("kenta"));
@@ -458,15 +473,15 @@ fn h_on_a_duet_swaps_lead_and_cohost() {
     assert_eq!(s.cohost.as_deref(), Some("kenta"));
     assert_eq!(
         r.said(),
-        "Kaede (with Kenta) will read 17:30 (chosen by you)"
+        "Gogo (with Hanzō) will read 17:30 (chosen by you)"
     );
-    assert!(row(&r.screen(170, 60), "17:30").contains("•Kae+Ken"));
+    assert!(row(&r.screen(170, 60), "17:30").contains("•Gog+Han"));
     r.valid();
     r.done();
 }
 
 /// A day file from before the rename (buster / viola): the rows name
-/// Kenta and Kaede, and H writes only the new ids.
+/// Hanzō and Gogo, and H writes only the new ids.
 #[test]
 fn old_ids_in_the_day_file_show_and_swap_as_the_new_cast() {
     let old = |x: &mut Option<String>| {
@@ -486,8 +501,8 @@ fn old_ids_in_the_day_file_show_and_swap_as_the_new_cast() {
     });
     assert_eq!(r.slot(RETRO).speaker.as_deref(), Some("buster"));
     let screen = r.screen(170, 60);
-    assert!(row(&screen, "17:30").contains("Ken+Kae"), "{screen}");
-    assert!(row(&screen, "09:45").contains("NEWS Kenta →"), "{screen}");
+    assert!(row(&screen, "17:30").contains("Han+Gog"), "{screen}");
+    assert!(row(&screen, "09:45").contains("NEWS Hanzō →"), "{screen}");
     assert!(
         !screen.contains("buster") && !screen.contains("viola"),
         "{screen}"
@@ -518,7 +533,7 @@ fn h_on_a_locked_slot_asks_first() {
         "not yet"
     );
     assert!(
-        r.said().contains("H again rewrites it as Kenta"),
+        r.said().contains("H again rewrites it as Hanzō"),
         "{}",
         r.said()
     );
@@ -527,7 +542,7 @@ fn h_on_a_locked_slot_asks_first() {
     r.h_on(TIME_1000);
     assert_eq!(r.slot(TIME_1000).speaker.as_deref(), Some("kaede"));
     // H, H: swapped and rewritten.
-    r.key(KeyCode::Char('H'));
+    r.key(KeyCode::Char('h'));
     assert_eq!(r.slot(TIME_1000).speaker.as_deref(), Some("kenta"));
     assert_eq!(r.plans(2).len(), 2);
     r.valid();
@@ -605,32 +620,26 @@ fn now_names_the_speaker_and_follows_a_duets_line_times() {
         r.ui.station.jingle_now().unwrap()
     };
     let j = at(1.0);
-    assert_eq!(j.speaker.as_deref(), Some("Kenta Ikazuchi, with Kaede"));
-    assert!(j.headline.starts_with("KENTA & KAEDE · "), "{}", j.headline);
-    assert_eq!(at(9.0).speaker.as_deref(), Some("Kaede Yūgure, with Kenta"));
+    assert_eq!(j.speaker.as_deref(), Some("Hattori Hanzō, with Gogo"));
+    assert!(j.headline.starts_with("HANZŌ & GOGO · "), "{}", j.headline);
+    assert_eq!(at(9.0).speaker.as_deref(), Some("Gogo Yubari, with Hanzō"));
     // In the gap after a line: still the one who just spoke.
-    assert_eq!(
-        at(16.1).speaker.as_deref(),
-        Some("Kaede Yūgure, with Kenta")
-    );
-    assert_eq!(
-        at(21.0).speaker.as_deref(),
-        Some("Kaede Yūgure, with Kenta")
-    );
+    assert_eq!(at(16.1).speaker.as_deref(), Some("Gogo Yubari, with Hanzō"));
+    assert_eq!(at(21.0).speaker.as_deref(), Some("Gogo Yubari, with Hanzō"));
     assert_eq!(
         at(17.0).speaker.as_deref(),
-        Some("Kenta Ikazuchi, with Kaede")
+        Some("Hattori Hanzō, with Gogo")
     );
     let s = r.screen(170, 60);
     assert!(
-        // A long name gives way to its first word; the time stays whole.
-        s.contains("JINGLE · RETRO · Kenta, with Kaede · 0:17 / 0:25"),
+        // A long name gives way to its call name; the time stays whole.
+        s.contains("JINGLE · RETRO · Hanzō, with Gogo · 0:17 / 0:25"),
         "{s}"
     );
     println!("NOW during the fx-014 duet at 0:17:");
     for l in s
         .lines()
-        .filter(|l| l.contains("JINGLE ·") || l.contains("KENTA &"))
+        .filter(|l| l.contains("JINGLE ·") || l.contains("HANZŌ &"))
     {
         println!("  {}", l.split('│').nth(1).unwrap_or(l).trim_end());
     }
@@ -644,8 +653,8 @@ fn now_names_the_speaker_and_follows_a_duets_line_times() {
         item.ready.as_mut().unwrap().segment = one;
     }
     let j = r.ui.station.jingle_now().unwrap();
-    assert_eq!(j.speaker.as_deref(), Some("Kenta Ikazuchi"));
-    assert!(j.headline.starts_with("KENTA · "), "{}", j.headline);
+    assert_eq!(j.speaker.as_deref(), Some("Hattori Hanzō"));
+    assert!(j.headline.starts_with("HANZŌ · "), "{}", j.headline);
     r.done();
 }
 
@@ -668,27 +677,34 @@ fn the_studio_list_shows_who_reads_each_jingle() {
             .unwrap_or_else(|| panic!("no {needle} in\n{s}"))
             .to_string()
     };
-    assert!(line("RETRO").contains("Ken+Kae "), "{s}");
-    assert!(s.contains("Kenta "), "{s}");
+    assert!(line("RETRO").contains("Han+Gog "), "{s}");
+    assert!(s.contains("Hanzō "), "{s}");
     // The duet's text: one line per speaker.
     r.ui.studio.select(crate::studio::Sel::Jingle(
         "script:fx-014-retro-duet".into(),
     ));
     let s = r.screen(170, 60);
-    assert!(s.contains("read by Kenta Ikazuchi & Kaede Yūgure"), "{s}");
-    assert!(s.contains("KENTA: Well, Kaede, that's the week!"), "{s}");
-    assert!(s.contains("KAEDE: Not one, Kenta-san?"), "{s}");
+    assert!(s.contains("read by Hattori Hanzō & Gogo Yubari"), "{s}");
+    assert!(s.contains("HANZŌ: Well, Kaede, that's the week!"), "{s}");
+    assert!(s.contains("GOGO: Not one, Kenta-san?"), "{s}");
     r.done();
 }
 
 #[test]
-fn h_in_the_programs_picker_moves_the_hosts_mode_on() {
+fn h_in_the_program_form_moves_the_hosts_mode_on() {
     let mut r = rig("picker", t(10, 5), |_| {});
-    r.key(KeyCode::Char('P'));
-    // Pick the preset focus-2h (first row, hosts one).
-    r.ui.programs.as_mut().unwrap().pick = 0;
+    r.key(KeyCode::Char('p'));
+    // Pick the preset focus-2h (the first program, hosts one).
+    r.ui.studio.program_form.cursor = Some(crate::program_form::Field::Program(0));
+    r.ui.studio.program_form.pick = 0;
     let s = r.screen(170, 60);
-    assert!(s.contains("hosts: Kenta · H changes it"), "{s}");
+    let row = |s: &str| {
+        s.lines()
+            .find(|l| l.contains("▸ 2h focus"))
+            .unwrap()
+            .to_string()
+    };
+    assert!(row(&s).contains("Hanzō"), "{s}");
     r.key(KeyCode::Char('H'));
     let toml = std::fs::read_to_string(r.home.join("config.toml")).unwrap();
     assert!(toml.contains("hosts = \"alternate\""), "{toml}");
@@ -696,9 +712,6 @@ fn h_in_the_programs_picker_moves_the_hosts_mode_on() {
     assert!(toml.contains("name = \"Cast workday\""), "{toml}");
     assert!(toml.contains("[[station.speakers]]"), "{toml}");
     let s = r.screen(170, 60);
-    assert!(
-        s.contains("hosts: Kenta & Kaede take turns, Kenta first · H changes it"),
-        "{s}"
-    );
+    assert!(row(&s).contains("turns"), "{s}");
     r.done();
 }

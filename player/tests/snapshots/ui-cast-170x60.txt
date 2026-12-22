@@ -1,5 +1,5 @@
 ╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
-║ SAMURAI RADIO   ▶ MANUAL   ON AIR: Workday · Morning show (Kenta & Kaede) · until 12:30   talk 0:00/4:00 this hour   slots: 1 ready, 1  vol ▕███████░░░▏ 70   10:05:00 ║
+║ SAMURAI RADIO   ▶ MANUAL   ON AIR: Workday · Morning show (Hanzō & Gogo) · until 12:30    talk 0:00/4:00 this hour   slots: 1 ready, 1  vol ▕███████░░░▏ 70   10:05:00 ║
 ╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
 ╭ NOW ─────────────────────────────────────────────────────────────────╮╭ JINGLE STUDIO ─────────────────────────────────────────────────────────────────────────────────╮
 │ PLAYING   vol 70   #78 · 3rd newest of 80                            ││ RUNDOWN (0)                                                                                    │
@@ -12,24 +12,24 @@
 ┏ RUNDOWN · Mon 11 Jan · Workday 09:00–18:00 · talk cap 4 min/h ━━━━━━━┓│                                                                                                │
 ┃ 09 ───────▲────────────────────────────────────────────────────── 18 ┃│                                                                                                │
 ┃    Morning show 09:00–12:30 · ░ Lunch 12:30–13:30 · Afternoon 13:30–…┃│                                                                                                │
-┃ ── Morning show 09:00–12:30 · Kenta & Kaede · news :15 :45 ──────────┃│                                                                                                │
-┃ 09:00 ✓ ROUTINE·sign_on Ken+Kae aired · Good morning, Mo… aired 09:01┃│                                                                                                │
-┃ 09:15 ✓ NEWS Kaede aired · sansara: two merged PRs        aired 09:16┃│                                                                                                │
-┃ 09:45 ● NEWS Kenta → ready · codegen 0.9 released; sansara build gr… ┃│                                                                                                │
-┃▸10:00 ◐ ROUTINE·time_check → Kaede voicing… ⠋ 900 s · Thanks, Kenta… ┃│                                                                                                │
-┃       Kaede Yūgure · takes it from 09:45 (Kenta) · soft until 10:10 …┃│                                                                                                │
+┃ ── Morning show 09:00–12:30 · Hanzō & Gogo · news :15 :45 ───────────┃│                                                                                                │
+┃ 09:00 ✓ ROUTINE·sign_on Han+Gog aired · Good morning, Mo… aired 09:01┃│                                                                                                │
+┃ 09:15 ✓ NEWS Gogo aired · sansara: two merged PRs        aired 09:16 ┃│                                                                                                │
+┃ 09:45 ● NEWS Hanzō → ready · codegen 0.9 released; sansara build gr… ┃│                                                                                                │
+┃▸10:00 ◐ ROUTINE·time_check → Gogo voicing… ⠋ 900 s · Thanks, Kenta…  ┃│                                                                                                │
+┃       Gogo Yubari · takes it from 09:45 (Hanzō) · soft until 10:10 … ┃│                                                                                                │
 ┃ ── now 10:05 ────────────────────────────────────────────────────────┃│                                                                                                │
 ┃       ♪ #78 Artist 78 · mix on now, ends ~10:45                      ┃│                                                                                                │
-┃ 10:15 · NEWS Kenta empty                                             ┃│                                                                                                │
-┃ 10:45 ○ NEWS •Kenta planned · user: Kenta reads this one             ┃│                                                                                                │
+┃ 10:15 · NEWS Hanzō empty                                             ┃│                                                                                                │
+┃ 10:45 ○ NEWS •Hanzō planned · user: Kenta reads this one             ┃│                                                                                                │
 ┃       ♪ #77 Artist 77 · mix ~10:45–11:47                             ┃│                                                                                                │
 ┃       ♪ #76 Artist 76 · mix ~11:47–12:48                             ┃│                                                                                                │
 ┃ ── Lunch 12:30–13:30 · quiet, music only ────────────────────────────┃│                                                                                                │
-┃ ── Afternoon 13:30–17:00 · Kaede · news :30 · weather 15:00 ─────────┃│                                                                                                │
-┃ 13:30 · NEWS Kaede empty                                             ┃│                                                                                                │
-┃ ── Wrap-up 17:00–18:00 · Kenta & Kaede · news :15 :45 ───────────────┃│                                                                                                │
-┃ 17:30 · RETRO Ken+Kae empty · day retro                              ┃│                                                                                                │
-┃ 18:00 · ROUTINE·sign_off Ken+Kae empty                               ┃│                                                                                                │
+┃ ── Afternoon 13:30–17:00 · Gogo · news :30 · weather 15:00 ──────────┃│                                                                                                │
+┃ 13:30 · NEWS Gogo empty                                              ┃│                                                                                                │
+┃ ── Wrap-up 17:00–18:00 · Hanzō & Gogo · news :15 :45 ────────────────┃│                                                                                                │
+┃ 17:30 · RETRO Han+Gog empty · day retro                              ┃│                                                                                                │
+┃ 18:00 · ROUTINE·sign_off Han+Gog empty                               ┃│                                                                                                │
 ┃                                                                      ┃│                                                                                                │
 ┃                                                                      ┃│                                                                                                │
 ┃                                                                      ┃│                                                                                                │

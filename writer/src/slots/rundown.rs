@@ -21,7 +21,7 @@ use super::clock::Schedule;
 use super::day::{self, Block, DayFile, Slot};
 use super::program::{Program, Programs, Running, trunc_minute};
 use crate::calendar::CalendarCfg;
-use crate::calendar::plan::{Place, on_air_title, title_hidden};
+use crate::calendar::plan::Place;
 use chrono::{DateTime, Duration, NaiveDate, TimeZone, Timelike, Utc};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -36,6 +36,8 @@ pub struct MeetingEv {
     pub title_on_air: Option<String>,
     pub title_hidden: Option<&'static str>,
     pub place: Place,
+    /// Not accepted (with `maybe = "mention"`): named as "maybe", no silence.
+    pub maybe: bool,
 }
 
 /// The events of the matched calendars overlapping `from..to` that are meetings (not
@@ -65,15 +67,17 @@ pub fn meetings_of(ev: &[crate::calendar::CalEvent], cfg: &CalendarCfg) -> Vec<M
                 && !(cfg.skip_all_day && e.all_day)
                 && !(cfg.skip_free && e.availability == Availability::Free)
                 && !(cfg.skip_declined && e.declined)
+                && !(cfg.maybe == "skip" && e.maybe())
                 && e.ends_at > e.starts_at
         })
         .map(|e| MeetingEv {
             uid: e.uid.clone(),
             starts_at: e.starts_at,
             ends_at: e.ends_at,
-            title_on_air: on_air_title(&e.title, cfg),
-            title_hidden: title_hidden(&e.title, cfg),
+            title_on_air: crate::calendar::plan::event_title(e, cfg),
+            title_hidden: crate::calendar::plan::event_title_hidden(e, cfg),
             place: Place::of(e.location.as_deref(), e.url.as_deref()),
+            maybe: cfg.maybe == "mention" && e.maybe(),
         })
         .collect()
 }
@@ -449,9 +453,12 @@ fn meeting_blocks<Tz: TimeZone>(day: &mut DayFile, r: &Running, ctx: &Ctx<Tz>, d
         return;
     }
     let mut want: BTreeMap<String, Block> = BTreeMap::new();
-    for e in events {
-        let (s, en) = (e.starts_at.max(r.started_at), e.ends_at.min(end));
-        if en <= s || ldate(tz, s) != date {
+    // Only agreed meetings get a silence ("maybe" ones are only mentioned).
+    for e in events.iter().filter(|e| !e.maybe) {
+        // A meeting that starts in the program keeps its real end (one running past the
+        // program's end is still a meeting: its silence and the rundown say until when).
+        let (s, en) = (e.starts_at.max(r.started_at), e.ends_at);
+        if en <= s || s >= end || ldate(tz, s) != date {
             continue;
         }
         let id = format!("{}-meeting-{}", lid(tz, s), key8(&e.uid, e.starts_at));

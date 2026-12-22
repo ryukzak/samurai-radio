@@ -117,6 +117,9 @@ pub struct Jobs {
     running: Vec<Running>,
     tx: Sender<(JobKind, bool, String, bool)>,
     rx: Receiver<(JobKind, bool, String, bool)>,
+    /// The writer's `plan --json-progress` events, as they arrive.
+    progress_tx: Sender<serde_json::Value>,
+    progress_rx: Receiver<serde_json::Value>,
     /// Some(false) once the voice said it cannot render.
     pub render_available: Option<bool>,
     /// The binary per tool ("writer", "voice") when set (tests and demos
@@ -131,6 +134,31 @@ pub struct Jobs {
 struct Children {
     pids: HashMap<JobKind, u32>,
     stopping: bool,
+    /// Writer jobs holding until the voice is done recording.
+    waiting: std::collections::HashSet<JobKind>,
+}
+
+/// How long a writer job holds for the voice at most (then it runs anyway).
+pub const VOICE_WAIT_MAX: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// The voice is recording now: `status/voice.status.json` (next to `logs/`)
+/// says `working` and is fresh. The writer's model and the voice's are not
+/// loaded together (16 GB machines freeze), so writer jobs wait for this.
+pub fn voice_busy(logs: &Path) -> bool {
+    let Some(home) = logs.parent() else {
+        return false;
+    };
+    let Ok(b) = std::fs::read(home.join("status").join("voice.status.json")) else {
+        return false;
+    };
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&b) else {
+        return false;
+    };
+    let fresh = v["updated_at"]
+        .as_str()
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+        .is_some_and(|t| (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_seconds() < 90);
+    fresh && v["state"].as_str() == Some("working")
 }
 
 fn signal_groups(pids: &[u32], sig: libc::c_int) {
@@ -156,12 +184,15 @@ fn names(dir: &Path) -> HashSet<String> {
 impl Jobs {
     pub fn new(logs: PathBuf, scripts: PathBuf) -> Self {
         let (tx, rx) = channel();
+        let (progress_tx, progress_rx) = channel();
         Self {
             logs,
             scripts,
             running: vec![],
             tx,
             rx,
+            progress_tx,
+            progress_rx,
             render_available: None,
             bins: HashMap::new(),
             children: Arc::default(),
@@ -234,17 +265,45 @@ impl Jobs {
     }
 
     /// What runs now, for the panel: "git-news 4 s".
+    /// The running jobs with how long each has run.
+    pub fn running_for(&self, now: Instant) -> Vec<(JobKind, std::time::Duration)> {
+        self.running
+            .iter()
+            .map(|r| (r.kind.clone(), now.saturating_duration_since(r.started)))
+            .collect()
+    }
+
     pub fn summary(&self, now: Instant) -> Vec<String> {
+        let waiting = self
+            .children
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .waiting
+            .clone();
         self.running
             .iter()
             .map(|r| {
+                let held = if waiting.contains(&r.kind) {
+                    " (waits for the voice)"
+                } else {
+                    ""
+                };
                 format!(
-                    "{} {} s",
+                    "{} {} s{held}",
                     r.kind.name(),
                     now.saturating_duration_since(r.started).as_secs()
                 )
             })
             .collect()
+    }
+
+    /// This job is holding for the voice to finish recording.
+    pub fn waits_for_voice(&self, kind: &JobKind) -> bool {
+        self.children
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .waiting
+            .contains(kind)
     }
 
     /// Starts `radio-<tool> args...` for `kind`. Err: a one-line reason
@@ -292,9 +351,37 @@ impl Jobs {
         let k = kind.clone();
         let out_dir = out_dir_of(&args).unwrap_or_else(|| self.scripts.clone());
         let children = Arc::clone(&self.children);
+        let progress = matches!(kind, JobKind::Plan(..)).then(|| self.progress_tx.clone());
+        let hold = (kind.tool() == "writer").then(|| self.logs.clone());
         std::thread::spawn(move || {
-            let (ok, line, no_render) =
-                run_one(&bin, &args, &log_path, &k, probe_render, &children);
+            // A writer job waits while the voice records (never both models at once).
+            if let Some(logs) = hold {
+                let since = Instant::now();
+                while voice_busy(&logs) && since.elapsed() < VOICE_WAIT_MAX {
+                    {
+                        let mut c = children.lock().unwrap_or_else(|e| e.into_inner());
+                        if c.stopping {
+                            break;
+                        }
+                        c.waiting.insert(k.clone());
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                children
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .waiting
+                    .remove(&k);
+            }
+            let (ok, line, no_render) = run_one(
+                &bin,
+                &args,
+                &log_path,
+                &k,
+                probe_render,
+                &children,
+                progress,
+            );
             let _ = tx.send((k, ok, line, no_render));
         });
         self.running.push(Running {
@@ -304,6 +391,12 @@ impl Jobs {
             started: Instant::now(),
         });
         Ok(())
+    }
+
+    /// The writer's progress events (`slot`, `error`, ...) since the last
+    /// look, in order. Each is also in `logs/writer.log`.
+    pub fn progress(&mut self) -> Vec<serde_json::Value> {
+        self.progress_rx.try_iter().collect()
     }
 
     /// Jobs that ended since the last look.
@@ -379,6 +472,8 @@ impl Drop for Jobs {
 }
 
 /// Runs one job to its end. Returns (succeeded, one line, render missing).
+/// With `progress`, its stdout is read line by line (still copied to the
+/// log) and every JSON object line is sent there.
 fn run_one(
     bin: &Path,
     args: &[String],
@@ -386,6 +481,7 @@ fn run_one(
     kind: &JobKind,
     probe_render: bool,
     children: &Mutex<Children>,
+    progress: Option<Sender<serde_json::Value>>,
 ) -> (bool, String, bool) {
     let open_log = || {
         std::fs::OpenOptions::new()
@@ -416,9 +512,13 @@ fn run_one(
             return (false, NO_RENDER.into(), true);
         }
     }
-    let stdout = open_log()
-        .map(Stdio::from)
-        .unwrap_or_else(|_| Stdio::null());
+    let stdout = if progress.is_some() {
+        Stdio::piped()
+    } else {
+        open_log()
+            .map(Stdio::from)
+            .unwrap_or_else(|_| Stdio::null())
+    };
     // Spawn under the lock, so shutdown either sees this child or stops
     // it from starting.
     let mut child = {
@@ -441,6 +541,22 @@ fn run_one(
             Err(e) => return (false, format!("cannot run {}: {e}", bin.display()), false),
         }
     };
+    let reader = match (child.stdout.take(), progress) {
+        (Some(out), Some(tx)) => {
+            let mut copy = open_log().ok();
+            Some(std::thread::spawn(move || {
+                for line in BufReader::new(out).lines().map_while(Result::ok) {
+                    if let Some(f) = copy.as_mut() {
+                        let _ = writeln!(f, "{line}");
+                    }
+                    if let Ok(v @ serde_json::Value::Object(_)) = serde_json::from_str(&line) {
+                        let _ = tx.send(v);
+                    }
+                }
+            }))
+        }
+        _ => None,
+    };
     let mut last = String::new();
     if let Some(err) = child.stderr.take() {
         for line in BufReader::new(err).lines().map_while(Result::ok) {
@@ -449,6 +565,9 @@ fn run_one(
                 last = line.trim().to_string();
             }
         }
+    }
+    if let Some(r) = reader {
+        let _ = r.join();
     }
     let waited = child.wait();
     children
@@ -573,6 +692,40 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_jobs_progress_events_arrive_and_are_logged() {
+        let dir = crate::settings::tests::temp_dir("jobs-progress");
+        let bin = dir.join("stub-writer");
+        std::fs::write(
+            &bin,
+            "#!/bin/sh\necho '{\"v\":1,\"event\":\"slot\",\"id\":\"a\",\"state\":\"writing\"}'\necho 'not json'\necho 'human' >&2\necho '{\"v\":1,\"event\":\"done\"}'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let mut jobs = Jobs::new(dir.join("logs"), dir.join("scripts"));
+        jobs.start_bin(JobKind::Plan("a".into(), false), bin, vec![])
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut done = vec![];
+        while done.is_empty() && Instant::now() < until {
+            done = jobs.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(done[0].ok, "{done:?}");
+        let events: Vec<String> = jobs
+            .progress()
+            .iter()
+            .map(|v| v["event"].as_str().unwrap_or("").to_string())
+            .collect();
+        assert_eq!(events, ["slot", "done"]);
+        let log = std::fs::read_to_string(dir.join("logs/writer.log")).unwrap();
+        for l in ["\"state\":\"writing\"", "not json", "human"] {
+            assert!(log.contains(l), "{l} not in\n{log}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_job_that_ends_on_its_own_is_reported() {
         let dir = crate::settings::tests::temp_dir("jobs-ok");
         let mut jobs = Jobs::new(dir.join("logs"), dir.join("scripts"));
@@ -592,5 +745,36 @@ mod tests {
         assert!(done[0].ok, "{done:?}");
         assert!(jobs.children.lock().unwrap().pids.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod voice_wait_tests {
+    use super::*;
+
+    #[test]
+    fn the_voice_is_busy_only_when_its_fresh_status_says_working() {
+        let home = std::env::temp_dir().join(format!("voice-busy-{}", std::process::id()));
+        let logs = home.join("logs");
+        std::fs::create_dir_all(home.join("status")).unwrap();
+        let put = |state: &str, at: chrono::DateTime<chrono::Utc>| {
+            std::fs::write(
+                home.join("status/voice.status.json"),
+                format!(
+                    r#"{{"v":1,"track":"voice","state":"{state}","updated_at":"{}"}}"#,
+                    at.to_rfc3339()
+                ),
+            )
+            .unwrap();
+        };
+        assert!(!voice_busy(&logs), "no status: not busy");
+        let now = chrono::Utc::now();
+        put("working", now);
+        assert!(voice_busy(&logs));
+        put("idle", now);
+        assert!(!voice_busy(&logs));
+        put("working", now - chrono::TimeDelta::minutes(5));
+        assert!(!voice_busy(&logs), "stale: not busy");
+        std::fs::remove_dir_all(home).unwrap();
     }
 }

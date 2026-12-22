@@ -373,6 +373,12 @@ meeting_before keeps the calendar reminder's slot id. Reasons gain `meeting`, `q
 extend / cancel (`locked`). Program start / stop: the Programs picker (player); auto start: whoever is first
 (same expansion).
 
+**The rest of the running program** (v1 additive): the picker changes today's run only, never config.toml:
+`ends_at` (+ / -), `news_every` (0 | 15 | 30 | 60, overriding the news grid of every part) and `host_override`
+(a speaker id: hosts = one with that host). The player writes them into the day file's `program`; the writer
+plans the clock slots and speakers by them and keeps them when it rewrites `program`. A new run starts without
+them.
+
 **Rollout**: today's player rejects unknown day-file fields and reasons, and today's writer drops unknown
 fields when it rewrites the file, so the writer and player milestones must accept and keep `program`,
 `blocks` and the new slot fields before anything writes them. Nothing writes them until a program is started.

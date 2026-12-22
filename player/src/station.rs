@@ -28,6 +28,7 @@ use crate::transition::{Curve, factor};
 mod air;
 mod airing;
 pub mod blocks;
+pub mod music;
 mod slotting;
 pub use air::{Air, Break, How, OnAir};
 
@@ -71,6 +72,8 @@ pub enum Out {
     StaticStop,
     /// A JSON line for headless mode (the TUI shows its text).
     Log(Value),
+    /// The time-shift's own mpvs.
+    Replay(crate::replay::ROut),
 }
 
 /// The jingle on air, as the NOW line shows it.
@@ -86,10 +89,13 @@ pub struct JingleNow {
     pub duration: f64,
     /// When it went on air.
     pub started: Instant,
-    /// Who reads it (cast): "Kaede Yūgure"; a duet "Kaede Yūgure, with
-    /// Kenta", the one speaking now first. None: the segment names no
+    /// Who reads it (cast): "Gogo Yubari"; a duet "Hattori Hanzō, with
+    /// Gogo", the one speaking now first. None: the segment names no
     /// speaker.
     pub speaker: Option<String>,
+    /// The same by call names, for a narrow line: "Gogo"; a duet "Hanzō,
+    /// with Gogo".
+    pub speaker_short: Option<String>,
 }
 
 /// The headline of a jingle on air: the segment's `title`, else the
@@ -176,7 +182,7 @@ pub enum Past {
 }
 
 /// How many log lines the station keeps.
-pub const LOG_LINES: usize = 200;
+pub const LOG_LINES: usize = 5000;
 
 /// The spool folders.
 #[derive(Clone, Debug)]
@@ -241,9 +247,28 @@ pub struct Station {
     /// What happened (oldest first), for the timeline; earlier runs too
     /// when `history_path` is set.
     pub history: Vec<Past>,
+    /// ON AIR · MUTED: the station runs live (jingles air, the day goes on),
+    /// the listener hears nothing (`M`).
+    pub muted: bool,
+    /// When this player started (the day scrubber: before it, the station
+    /// was off unless the log says otherwise).
+    pub booted: DateTime<Utc>,
+    /// Time-shift: the listener hears the day again from a past moment
+    /// (the station runs on, silent for them).
+    pub replay: Option<crate::replay::Replay>,
+    /// Started again for a new build (the commit): breaking news about it is due.
+    pub after_update: Option<String>,
     history_path: Option<PathBuf>,
+    /// Where every log line is appended ([`crate::station_log`]); None in
+    /// tests and headless runs.
+    log_path: Option<PathBuf>,
     /// Recent notes with their time, newest last.
     pub log_lines: VecDeque<(DateTime<Local>, String)>,
+    /// The writer's and the voice's story lines ([`crate::log_story`]),
+    /// oldest first.
+    pub track_lines: VecDeque<(DateTime<Local>, crate::station_log::Source, String)>,
+    /// `logs/voice-watch.log`, read for the voice's lines (with the log file).
+    voice_tail: Option<crate::voice_tail::VoiceTail>,
     /// Merge news that airs by itself (G3).
     pub asap: crate::asap::Asap,
     next_asap: Instant,
@@ -255,6 +280,8 @@ pub struct Station {
     pub slots: Option<crate::slots::Desk>,
     /// A meeting's planned silence, while it lasts (P7.1).
     silence: Option<blocks::Silence>,
+    /// Where the playlist is kept (None: not kept, tests).
+    playlist_path: Option<PathBuf>,
 }
 
 /// A played stretch shorter than this, closed by a seek, is not kept.
@@ -318,14 +345,22 @@ impl Station {
             music_since: None,
             paused_since: None,
             history: vec![],
+            muted: false,
+            booted: Utc::now(),
+            replay: None,
+            after_update: None,
             history_path: None,
+            log_path: None,
             log_lines: VecDeque::new(),
+            track_lines: VecDeque::new(),
+            voice_tail: None,
             asap: crate::asap::Asap::default(),
             next_asap: now,
             banner: None,
             start_paused: false,
             slots: None,
             silence: None,
+            playlist_path: None,
         }
     }
 
@@ -455,6 +490,74 @@ impl Station {
         self
     }
 
+    /// The same station, its LOG kept in `path`: the last 48 hours are
+    /// read back (older lines dropped from the file), and every new line is
+    /// appended there.
+    pub fn with_log(mut self, path: PathBuf) -> Self {
+        use crate::station_log::Source;
+        let mut lines = VecDeque::new();
+        let mut tracks = VecDeque::new();
+        for (at, source, text) in crate::station_log::load_all(&path, Utc::now()) {
+            match source {
+                Source::Player => lines.push_back((at, text)),
+                _ => tracks.push_back((at, source, text)),
+            }
+        }
+        while lines.len() > LOG_LINES {
+            lines.pop_front();
+        }
+        while tracks.len() > LOG_LINES {
+            tracks.pop_front();
+        }
+        // Lines said before this (the schedule's errors) stay last.
+        lines.extend(self.log_lines.drain(..));
+        self.log_lines = lines;
+        let voice = path.with_file_name("voice-watch.log");
+        self.voice_tail = Some(crate::voice_tail::VoiceTail::new(
+            voice,
+            tracks
+                .iter()
+                .filter(|l| l.1 == Source::Voice)
+                .map(|(at, _, t)| (*at, t.clone())),
+        ));
+        self.track_lines = tracks;
+        self.log_path = Some(path);
+        self
+    }
+
+    /// A story line from the writer or the voice (for the LOG and its file).
+    pub fn note_from(
+        &mut self,
+        source: crate::station_log::Source,
+        at: DateTime<Local>,
+        text: impl Into<String>,
+    ) {
+        let text = text.into();
+        if let Some(path) = &self.log_path {
+            crate::station_log::append_from(path, at, source, &text);
+        }
+        // Kept in time order (a backfilled line may be older).
+        let i = self.track_lines.partition_point(|l| l.0 <= at);
+        self.track_lines.insert(i, (at, source, text));
+        while self.track_lines.len() > LOG_LINES {
+            self.track_lines.pop_front();
+        }
+    }
+
+    /// The voice's new lines in `logs/voice-watch.log` (with a log file
+    /// only; once per tick).
+    pub fn read_voice_log(&mut self) {
+        let Some(mut tail) = self.voice_tail.take() else {
+            return;
+        };
+        let now = Local::now();
+        let since = now - crate::station_log::KEEP;
+        for (at, text) in tail.poll(now, since, self.cast()) {
+            self.note_from(crate::station_log::Source::Voice, at, text);
+        }
+        self.voice_tail = Some(tail);
+    }
+
     /// Notes something for the timeline (and its file).
     fn remember(&mut self, p: Past) {
         self.history.push(p);
@@ -485,7 +588,11 @@ impl Station {
     pub fn say(&mut self, text: impl Into<String>) {
         let text = text.into();
         self.note = Some((text.clone(), Instant::now()));
-        self.log_lines.push_back((Local::now(), text));
+        let at = Local::now();
+        if let Some(path) = &self.log_path {
+            crate::station_log::append(path, at, &text);
+        }
+        self.log_lines.push_back((at, text));
         while self.log_lines.len() > LOG_LINES {
             self.log_lines.pop_front();
         }
@@ -522,7 +629,68 @@ impl Station {
 
     /// The music's mpv volume now: the listener's volume, ducked and faded.
     pub fn music_volume(&self, now: Instant) -> f64 {
-        f64::from(self.app.volume) * self.duck.at(now) * self.fade.at(now)
+        f64::from(self.app.volume)
+            * if self.silent() { 0. } else { 1. }
+            * self.settings.music_level
+            * self.duck.at(now)
+            * self.fade.at(now)
+    }
+
+    /// The jingles' mpv volume: the listener's volume times the mixer's
+    /// jingle level.
+    pub fn jingle_volume(&self) -> f64 {
+        if self.silent() {
+            return 0.;
+        }
+        f64::from(self.app.volume) * self.settings.jingle_level
+    }
+
+    /// The listener hears nothing of the live station: muted, or replaying.
+    pub fn silent(&self) -> bool {
+        self.muted || self.replay.is_some()
+    }
+
+    /// The listener's own levels, unmuted: (music, jingles, duck).
+    pub fn replay_levels(&self) -> (f64, f64, f64) {
+        let v = f64::from(self.app.volume);
+        let m = if self.muted { 0. } else { 1. };
+        (
+            v * m * self.settings.music_level,
+            v * m * self.settings.jingle_level,
+            self.settings.duck_level,
+        )
+    }
+
+    /// The episode on now: since when (UTC), from which offset.
+    pub fn music_now(&self) -> Option<(DateTime<Utc>, f64)> {
+        self.music_since
+            .map(|(t, from)| (t.with_timezone(&Utc), from))
+    }
+
+    /// Re-sends the live volumes (after the replay starts or ends).
+    pub fn volumes_out(&mut self, now: Instant) -> Vec<Out> {
+        let mut out = vec![];
+        self.volume_out(now, true, &mut out);
+        out.push(Out::SegmentVolume(self.jingle_volume()));
+        out
+    }
+
+    pub fn started_at(&self) -> Option<DateTime<Utc>> {
+        Some(self.booted)
+    }
+
+    /// M: mute or unmute the listener; the station runs live either way.
+    pub fn toggle_mute(&mut self, now: Instant) -> Vec<Out> {
+        self.muted = !self.muted;
+        let mut out = vec![];
+        self.volume_out(now, true, &mut out);
+        out.push(Out::SegmentVolume(self.jingle_volume()));
+        self.say(if self.muted {
+            "muted: the station stays on air, you hear nothing (m unmutes)"
+        } else {
+            "unmuted: live"
+        });
+        out
     }
 
     /// True while a ramp or a pending pause needs ticks often (every few
@@ -579,27 +747,33 @@ impl Station {
             .max(*position);
         let mut headline = headline(item);
         let mut speaker = None;
+        let mut speaker_short = None;
         if let Some(seg) = item.ready.as_ref().map(|r| &r.segment) {
             let cast = self.cast();
             let all = seg.speakers();
             if !all.is_empty() {
-                // The rolling line opens with who reads it: "KAEDE · ...".
+                // The rolling line opens with who reads it: "GOGO · ...".
                 let calls: Vec<String> =
                     all.iter().map(|id| cast.call(id).to_uppercase()).collect();
                 headline = format!("{} · {headline}", calls.join(" & "));
-                let names: Vec<&str> = all.iter().map(|id| cast.name(id)).collect();
                 // A duet: the one speaking now, with the others.
-                speaker = Some(match seg.speaker_at(*position) {
+                let who = |show: &dyn Fn(&str) -> String| match seg.speaker_at(*position) {
                     Some(now) if all.len() > 1 => {
                         let others: Vec<&str> = all
                             .iter()
                             .filter(|id| **id != now)
                             .map(|id| cast.call(id))
                             .collect();
-                        format!("{}, with {}", cast.name(now), others.join(" & "))
+                        format!("{}, with {}", show(now), others.join(" & "))
                     }
-                    _ => names.join(" & "),
-                });
+                    _ => all
+                        .iter()
+                        .map(|id| show(id))
+                        .collect::<Vec<_>>()
+                        .join(" & "),
+                };
+                speaker = Some(who(&|id| cast.name(id).to_string()));
+                speaker_short = Some(who(&|id| cast.call(id).to_string()));
             }
         }
         Some(JingleNow {
@@ -609,6 +783,7 @@ impl Station {
             duration,
             started: *started,
             speaker,
+            speaker_short,
         })
     }
 
@@ -724,7 +899,11 @@ impl Station {
         let before_duration = self.app.duration;
         let finished_url = self.app.episode().url.clone();
         let was_loaded = self.app.loaded();
+        let queued = self.app.up_next.len();
         let command = self.app.apply(event);
+        if self.app.up_next.len() != queued {
+            self.save_playlist();
+        }
         if matches!(event, Event::Playing) && !was_loaded && self.music_since.is_none() {
             self.music_since = Some((Local::now(), self.app.position));
         }
@@ -783,7 +962,11 @@ impl Station {
             return self.play_pause(now);
         }
         let before = self.before();
+        let queued = self.app.up_next.len();
         let command = self.app.key(key, time_pos, page);
+        if self.app.up_next.len() != queued {
+            self.save_playlist();
+        }
         self.command_out(command, before, time_pos, now)
     }
 
@@ -889,7 +1072,8 @@ impl Station {
             Some(Command::SetVolume(v)) => {
                 self.volume_out(now, true, &mut out);
                 self.static_out(now, true, &mut out);
-                out.push(Out::SegmentVolume(f64::from(v)));
+                let _ = v;
+                out.push(Out::SegmentVolume(self.jingle_volume()));
             }
             Some(c) => {
                 if matches!(c, Command::Play { .. }) {
@@ -999,6 +1183,13 @@ impl Station {
             Air::Ducking { item, .. } => !item.between() && !old.transition.on,
             _ => false,
         };
+        // The mixer.
+        if old.music_level != self.settings.music_level {
+            self.volume_out(now, true, &mut out);
+        }
+        if old.jingle_level != self.settings.jingle_level {
+            out.push(Out::SegmentVolume(self.jingle_volume()));
+        }
         if ducked && old.duck_level != self.settings.duck_level {
             let to = duck_factor(self.settings.duck_level);
             self.duck = Ramp::new(self.duck.at(now), to, now, MIN_DUCK).into();

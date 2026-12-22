@@ -1018,15 +1018,16 @@ impl Running {
         }
     }
 
-    /// From the day file's `program` (None when it does not parse).
+    /// From the day file's `program` (None when it does not parse), with the user's news grid
+    /// for this run (`news_every`) in every part.
     pub fn from_day<Tz: TimeZone>(prog: &Program, dp: &DayProgram, tz: &Tz) -> Option<Running> {
-        Some(Running::new(
-            prog,
-            dp.started()?,
-            dp.ends()?,
-            dp.stopped(),
-            tz,
-        ))
+        let mut r = Running::new(prog, dp.started()?, dp.ends()?, dp.stopped(), tz);
+        if let Some(n) = dp.news_every {
+            for p in r.parts.iter_mut() {
+                p.s.news_minutes = news_minutes(n);
+            }
+        }
+        Some(r)
     }
 
     /// Where jingles stop: `stopped_at`, else `ends_at`.
@@ -1277,6 +1278,8 @@ impl Running {
                 .collect(),
             hosts: None,
             host: None,
+            news_every: None,
+            host_override: None,
             extra: Default::default(),
         }
     }

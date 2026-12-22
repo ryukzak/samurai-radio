@@ -870,15 +870,15 @@ mod words_tests {
         for origin in [Origin::Claude, Origin::Local] {
             let fake = Arc::new(Fake::always(REPLY).named("m", origin));
             let mut g = gen_with(vec![fake.clone()]);
-            g.preamble = Some("You are writing for KAEDE YUGURE, a female announcer.".into());
+            g.preamble = Some("You are writing for GOGO YUBARI, a female announcer.".into());
             let w = g.text("Write it.", 20.0, "Template.".into(), None, &[]);
             assert_eq!(w.origin, origin);
             let p = &fake.prompts()[0].prompt;
-            assert!(p.starts_with("You are writing for KAEDE YUGURE"), "{p}");
+            assert!(p.starts_with("You are writing for GOGO YUBARI"), "{p}");
             assert!(p.contains("Write it."), "{p}");
-            // A duet: the lines JSON, Kaede first.
-            let lines = r#"{"lines": [{"speaker": "kaede", "text": "Twelve merges this week, Kenta."},
-                {"speaker": "kenta", "text": "And not one red build, Kaede!"}], "title": "A fine week"}"#;
+            // A duet: the lines JSON, Gogo first.
+            let lines = r#"{"lines": [{"speaker": "kaede", "text": "Twelve merges this week, Hanzo."},
+                {"speaker": "kenta", "text": "And not one red build, Gogo!"}], "title": "A fine week"}"#;
             let fake = Arc::new(Fake::always(lines).named("m", origin));
             let mut g = gen_with(vec![fake.clone()]);
             g.duet = Some(duet.clone());
@@ -892,7 +892,7 @@ mod words_tests {
             assert_eq!(w.origin, origin);
             assert_eq!(
                 w.text,
-                "Twelve merges this week, Kenta.\n\nAnd not one red build, Kaede!"
+                "Twelve merges this week, Hanzo.\n\nAnd not one red build, Gogo!"
             );
             let kept = g.lines_out.lock().unwrap().clone().unwrap();
             assert_eq!(kept[0].speaker, "kaede");
