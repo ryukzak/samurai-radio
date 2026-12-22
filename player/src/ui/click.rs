@@ -257,6 +257,25 @@ impl Ui {
             // Pressed (and dragged) in `mouse`.
             Target::DayBar { .. } => vec![],
             Target::Live => self.go_live(),
+            Target::MusicBar { x: x0, width } => {
+                if self.station.replay.is_some() {
+                    self.station.say("live only (l)");
+                    return vec![];
+                }
+                let Some(d) = self.station.app.duration.filter(|d| *d > 0.) else {
+                    return vec![];
+                };
+                let target = fraction(x, x0, width) * d;
+                self.station.seek_to(target, time_pos, Instant::now())
+            }
+            Target::MusicSong(i) => {
+                self.focus(Focus::Timeline);
+                self.studio.music_cursor = Some(i);
+                if double {
+                    return self.play_song(i);
+                }
+                vec![]
+            }
             Target::RundownRow(k) => {
                 self.studio.detail_scroll = 0;
                 self.studio.row_pick = Some(k.clone());

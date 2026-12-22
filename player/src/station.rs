@@ -28,6 +28,7 @@ use crate::transition::{Curve, factor};
 mod air;
 mod airing;
 pub mod blocks;
+pub mod music;
 mod slotting;
 pub use air::{Air, Break, How, OnAir};
 
@@ -268,6 +269,8 @@ pub struct Station {
     pub slots: Option<crate::slots::Desk>,
     /// A meeting's planned silence, while it lasts (P7.1).
     silence: Option<blocks::Silence>,
+    /// Where the playlist is kept (None: not kept, tests).
+    playlist_path: Option<PathBuf>,
 }
 
 /// A played stretch shorter than this, closed by a seek, is not kept.
@@ -343,6 +346,7 @@ impl Station {
             start_paused: false,
             slots: None,
             silence: None,
+            playlist_path: None,
         }
     }
 
@@ -802,7 +806,11 @@ impl Station {
         let before_duration = self.app.duration;
         let finished_url = self.app.episode().url.clone();
         let was_loaded = self.app.loaded();
+        let queued = self.app.up_next.len();
         let command = self.app.apply(event);
+        if self.app.up_next.len() != queued {
+            self.save_playlist();
+        }
         if matches!(event, Event::Playing) && !was_loaded && self.music_since.is_none() {
             self.music_since = Some((Local::now(), self.app.position));
         }
@@ -861,7 +869,11 @@ impl Station {
             return self.play_pause(now);
         }
         let before = self.before();
+        let queued = self.app.up_next.len();
         let command = self.app.key(key, time_pos, page);
+        if self.app.up_next.len() != queued {
+            self.save_playlist();
+        }
         self.command_out(command, before, time_pos, now)
     }
 

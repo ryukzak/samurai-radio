@@ -1001,6 +1001,8 @@ fn draw_keys(frame: &mut Frame, area: Rect, slots: bool) {
         ("space", "pause"),
         ("←/→", "time-shift"),
         ("l", "live"),
+        ("[/]", "±1 min"),
+        ("n", "next song"),
         ("m", "mute"),
         ("+/-", "vol"),
         ("↑/↓", "pick"),

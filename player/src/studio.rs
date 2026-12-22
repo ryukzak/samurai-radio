@@ -151,6 +151,9 @@ pub struct Studio {
     pub row_pick: Option<String>,
     /// The DETAIL pane's scroll (lines).
     pub detail_scroll: u16,
+    /// The music DETAIL's song list is in use (⏎ on the music row): the
+    /// cursor's place in it (the playlist first, then every episode).
+    pub music_cursor: Option<usize>,
     /// Where breaking news comes from now ("samurai-radio (auto)"), for the
     /// RUNDOWN's chip; refreshed by the UI now and then.
     pub breaking_chip: Option<String>,
@@ -205,6 +208,7 @@ impl Studio {
             slot_pick: None,
             row_pick: None,
             detail_scroll: 0,
+            music_cursor: None,
             breaking_chip: None,
             slot_hide_past: false,
             slot_move: None,

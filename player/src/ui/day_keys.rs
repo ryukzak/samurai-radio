@@ -20,6 +20,11 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("space", "pause / resume"),
             ("← / →", "time-shift 1 min back / on (shift: 10 min)"),
             ("l", "back to live"),
+            ("[ / ]", "the song: 1 min back / on (live only)"),
+            (
+                "n",
+                "next song (the playlist's first, else the feed's next)",
+            ),
             ("m", "mute"),
             ("+ / -", "volume"),
         ],
@@ -37,6 +42,16 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("h", "the other host reads it"),
             ("a", "add a jingle after it"),
             ("k", "skip the jingle on air"),
+        ],
+    ),
+    (
+        "THE MUSIC ROW (▶ music)",
+        &[
+            ("⏎", "choose a song: the playlist, then every episode"),
+            ("↑ ↓ PgUp PgDn Home End", "move in the songs"),
+            ("⏎ (in the songs)", "play it now"),
+            ("a / d", "add to / take off the playlist"),
+            ("esc", "back to the rows"),
         ],
     ),
     (
@@ -79,6 +94,10 @@ impl Ui {
         // Moving a row (t): its own keys (↑/↓, shift, enter, esc).
         if self.studio.slot_move.is_some() {
             return Some(self.schedule_key(code, mods).unwrap_or_default());
+        }
+        // The music: [ ] n, and the music row's song list.
+        if let Some(outs) = self.music_key(code) {
+            return Some(outs);
         }
         let row =
             |me: &mut Self, c: char| me.schedule_key(KeyCode::Char(c), mods).unwrap_or_default();

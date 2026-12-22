@@ -291,7 +291,8 @@ pub fn run_until(
     let mut station = Station::new(app, settings, Spool::default_dirs(), Instant::now())
         .with_schedule(Schedule::load(&crate::schedule::default_path()))
         .with_history(crate::station::history_path())
-        .with_asap(crate::asap::default_path());
+        .with_asap(crate::asap::default_path())
+        .with_playlist(crate::station::music::playlist_path());
     // The air and studio tests keep the free schedule their goldens were
     // recorded on; every other run is on the program clock.
     if crate::slots::enabled_by_env() && !plan.air_test && !plan.studio_test {

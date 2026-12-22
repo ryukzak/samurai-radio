@@ -120,6 +120,9 @@ pub struct App {
     pending_seek: Option<(f64, Instant)>,
     /// Episodes that failed to load one after the other.
     pub failures_in_row: u32,
+    /// The playlist: episode URLs to play next, in order (the first is
+    /// taken off as it starts). Empty: the feed's next older episode.
+    pub up_next: Vec<String>,
 }
 
 impl App {
@@ -147,7 +150,42 @@ impl App {
             start_at: 0.,
             pending_seek: None,
             failures_in_row: 0,
+            up_next: vec![],
         }
+    }
+
+    /// The episode to play after the current one: the playlist's first
+    /// entry (taken off it; entries no longer in the feed are dropped),
+    /// else the feed's next older episode.
+    pub fn take_next(&mut self) -> usize {
+        while !self.up_next.is_empty() {
+            let url = self.up_next.remove(0);
+            if let Some(i) = self.index_of(&url) {
+                return i;
+            }
+        }
+        playlist::next_index(self.current, self.episodes.len())
+    }
+
+    /// The episode with this URL, if the feed has it.
+    pub fn index_of(&self, url: &str) -> Option<usize> {
+        self.episodes.iter().position(|e| e.url == url)
+    }
+
+    /// The next `n` episodes as they will play (the playlist, then the feed).
+    pub fn upcoming(&self, n: usize) -> Vec<usize> {
+        let mut out: Vec<usize> = self
+            .up_next
+            .iter()
+            .filter_map(|u| self.index_of(u))
+            .take(n)
+            .collect();
+        let mut at = out.last().copied().unwrap_or(self.current);
+        while out.len() < n && !self.episodes.is_empty() {
+            at = playlist::next_index(at, self.episodes.len());
+            out.push(at);
+        }
+        out
     }
 
     /// Just one URL or file.
@@ -275,7 +313,7 @@ impl App {
                 self.loaded = false;
                 self.state = State::Ended;
                 if !self.single_url {
-                    let next = playlist::next_index(self.current, self.episodes.len());
+                    let next = self.take_next();
                     let command = self.play_index(next, 0.);
                     self.note(format!("next: {}", self.now_playing()));
                     return Some(command);
@@ -299,7 +337,7 @@ impl App {
                     self.state = State::Error(why);
                 } else {
                     let failed = self.episode().number;
-                    let next = playlist::next_index(self.current, self.episodes.len());
+                    let next = self.take_next();
                     let command = self.play_index(next, 0.);
                     self.note(format!("#{failed} failed ({why}), skipped"));
                     return Some(command);
@@ -338,7 +376,7 @@ impl App {
             Key::Back => self.seek(-SEEK_STEP, now),
             Key::Next | Key::Previous if self.single_url => None,
             Key::Next => {
-                let next = playlist::next_index(self.current, self.episodes.len());
+                let next = self.take_next();
                 Some(self.play_index(next, 0.))
             }
             Key::Previous => match playlist::previous_index(self.current) {

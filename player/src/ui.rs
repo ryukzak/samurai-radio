@@ -34,6 +34,7 @@ use crate::timeline::Plan;
 mod click;
 mod day_keys;
 mod keys;
+mod music;
 mod programs;
 mod slots;
 
@@ -688,6 +689,8 @@ impl Ui {
 
 #[cfg(test)]
 mod cast_tests;
+#[cfg(test)]
+mod music_tests;
 #[cfg(test)]
 mod placeholder_tests;
 #[cfg(test)]

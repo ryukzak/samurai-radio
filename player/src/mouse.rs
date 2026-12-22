@@ -116,6 +116,16 @@ pub enum Target {
     MixLabel(Mix),
     /// A mixer slider's cells (click and drag).
     MixBar(Mix),
+    /// The music DETAIL's bar for the song on now (its columns start at
+    /// `x`): a click seeks the music there.
+    MusicBar {
+        x: u16,
+        width: u16,
+    },
+    /// A song in the music DETAIL's list (its place, see
+    /// [`crate::day_music::songs`]): a click puts the cursor on it, a
+    /// double-click plays it.
+    MusicSong(usize),
 }
 
 /// The mixer's own channels (the listener's volume is "ALL").

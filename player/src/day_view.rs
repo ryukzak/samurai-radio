@@ -205,9 +205,7 @@ pub fn rows(station: &Station, studio: &Studio, utc: DateTime<Utc>) -> (Vec<Row>
         items.push((utc, 4, What::OnNow));
         let left = app.duration.unwrap_or(app.position).max(app.position) - app.position;
         let mut end = utc + TimeDelta::milliseconds((left.max(0.) * 1000.) as i64);
-        let mut index = app.current;
-        for _ in 0..3 {
-            index = crate::playlist::next_index(index, app.episodes.len());
+        for index in app.upcoming(3) {
             let start = end;
             let ends = app.episodes[index]
                 .duration_seconds
@@ -1184,6 +1182,39 @@ fn music_detail(
     out
 }
 
+/// Buttons on `area`'s top border, right-aligned: each presses its key.
+pub fn border_buttons(
+    frame: &mut Frame,
+    area: Rect,
+    buttons: &[(&str, ratatui::crossterm::event::KeyCode, Color)],
+) {
+    let mut x = area.x + area.width.saturating_sub(2);
+    for (label, code, color) in buttons.iter().rev() {
+        let w = label.width() as u16;
+        x = x.saturating_sub(w + 1);
+        if x <= area.x + 10 {
+            break;
+        }
+        let rect = Rect {
+            x,
+            y: area.y,
+            width: w,
+            height: 1,
+        };
+        frame.render_widget(
+            Paragraph::new(Span::styled(
+                *label,
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(*color)
+                    .add_modifier(BOLD),
+            )),
+            rect,
+        );
+        mouse::add(rect, Target::ScheduleKey(*code));
+    }
+}
+
 /// The DETAIL pane: everything about the picked row.
 pub fn draw_detail(
     frame: &mut Frame,
@@ -1209,28 +1240,16 @@ pub fn draw_detail(
         .as_ref()
         .and_then(|k| rows.iter().find(|r| r.key.as_ref() == Some(k)));
     let app = &station.app;
+    // The music on now: the song list (day_music.rs).
+    if matches!(row.map(|r| &r.what), Some(What::OnNow)) && !app.episodes.is_empty() {
+        crate::day_music::draw(frame, station, studio, area, inner);
+        return;
+    }
     let lines = match row.map(|r| &r.what) {
         Some(What::Slot(id)) => match station.slots.as_ref().and_then(|d| d.slot(id)) {
             Some(s) => slot_detail(station, studio, s, utc),
             None => vec![],
         },
-        Some(What::OnNow) if !app.episodes.is_empty() => {
-            let e = app.episode();
-            let when = format!(
-                "{} / {}",
-                clock(app.position),
-                app.duration.map(clock).unwrap_or_else(|| "?".into())
-            );
-            music_detail(
-                station,
-                &e.title,
-                e.number,
-                Some(&e.url),
-                app.duration.or(e.duration_seconds.map(|d| d as f64)),
-                when,
-                "on air now",
-            )
-        }
         Some(What::Next { index, ends }) => {
             let e = &app.episodes[*index];
             let at = row.map(|r| r.at).unwrap_or(utc);
@@ -1337,31 +1356,7 @@ pub fn draw_detail(
             ]);
             b
         };
-        let mut x = area.x + area.width.saturating_sub(2);
-        for (label, code, color) in buttons.iter().rev() {
-            let w = label.width() as u16;
-            x = x.saturating_sub(w + 1);
-            if x <= area.x + 10 {
-                break;
-            }
-            let rect = Rect {
-                x,
-                y: area.y,
-                width: w,
-                height: 1,
-            };
-            frame.render_widget(
-                Paragraph::new(Span::styled(
-                    *label,
-                    Style::default()
-                        .fg(Color::Black)
-                        .bg(*color)
-                        .add_modifier(BOLD),
-                )),
-                rect,
-            );
-            mouse::add(rect, Target::ScheduleKey(*code));
-        }
+        border_buttons(frame, area, &buttons);
     }
     // The wheel scrolls it; never past its end. "▼ more" when it goes on.
     let max = lines.len().saturating_sub(inner.height as usize) as u16;

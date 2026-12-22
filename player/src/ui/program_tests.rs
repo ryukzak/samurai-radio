@@ -24,7 +24,7 @@ fn friday() -> NaiveDate {
     NaiveDate::from_ymd_opt(2027, 1, 8).unwrap()
 }
 
-fn t(h: u32, m: u32) -> DateTime<Utc> {
+pub(super) fn t(h: u32, m: u32) -> DateTime<Utc> {
     local_at(friday(), h, m)
 }
 
@@ -55,12 +55,12 @@ fn fixture_day() -> DayFile {
     serde_json::from_value(v).unwrap()
 }
 
-struct Rig {
-    ui: Ui,
-    home: std::path::PathBuf,
+pub(super) struct Rig {
+    pub(super) ui: Ui,
+    pub(super) home: std::path::PathBuf,
 }
 
-fn rig(name: &str, at: DateTime<Utc>, edit: impl FnOnce(&mut DayFile)) -> Rig {
+pub(super) fn rig(name: &str, at: DateTime<Utc>, edit: impl FnOnce(&mut DayFile)) -> Rig {
     let (home, dirs) = crate::jingles::tests::seed(&format!("ui-program-{name}"));
     let path = crate::slots::store::path(&dirs.state, friday());
     let mut made = fixture_day();
@@ -100,7 +100,7 @@ fn in_the_meeting(r: &mut Rig) {
 }
 
 impl Rig {
-    fn screen(&mut self, w: u16, h: u16) -> String {
+    pub(super) fn screen(&mut self, w: u16, h: u16) -> String {
         self.ui.size = (w, h);
         let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
         terminal.draw(|f| self.ui.draw(f)).unwrap();
@@ -124,7 +124,7 @@ impl Rig {
         screen
     }
 
-    fn key(&mut self, code: KeyCode) -> Vec<Out> {
+    pub(super) fn key(&mut self, code: KeyCode) -> Vec<Out> {
         let outs = self.ui.key(code, KeyModifiers::NONE, None);
         self.screen(170, 60);
         outs
@@ -439,9 +439,10 @@ fn day_view_keys_help_and_old_keys_are_dead() {
     assert!(r.ui.help);
     r.key(KeyCode::Char('x'));
     assert!(!r.ui.help);
-    // n (next episode) and j (studio) belong to older screens: nothing.
+    // n: the next song (the playlist's first, else the feed's next).
     r.key(KeyCode::Char('n'));
-    assert_eq!(r.ui.station.app.episode().number, episode);
+    assert_eq!(r.ui.station.app.episode().number, episode - 1);
+    // j (studio) belongs to older screens: nothing.
     r.key(KeyCode::Char('j'));
     assert_ne!(r.ui.studio.focus, crate::studio::Focus::Studio);
     // m mutes, m again unmutes.
