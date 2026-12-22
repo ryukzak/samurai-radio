@@ -128,11 +128,6 @@ pub fn descriptor() -> Descriptor {
             true,
             "Slow pitch wobble (0.6 Hz). 0 turns it off if it sounds seasick.",
         ),
-        json!({
-            "key": "air_mode", "label": "Air mode", "group": ON_AIR, "type": "choice",
-            "default": "manual", "choices": ["manual", "auto"], "live": true,
-            "help": "manual: nothing airs unless you play it (enter) or schedule it (t). auto: ready segments in segments/ air on their own, within the min gap and the hourly cap.",
-        }),
         whole(number(
             "min_gap_minutes",
             "Min gap between jingles",
@@ -421,10 +416,8 @@ impl PlayerSettings {
             jingle_level: n("jingle_level") / 100.,
             fade_seconds: n("fade_seconds"),
             asap_delay_seconds: n("asap_delay_seconds"),
-            air_mode: match text("air_mode").as_str() {
-                "auto" => AirMode::Auto,
-                _ => AirMode::Manual,
-            },
+            // No MANUAL mode any more: the station airs ready jingles at their time.
+            air_mode: AirMode::Auto,
             news_repo: text("news_repo").trim().to_string(),
             mouse: flag("mouse", true),
             jingle_age_relative_hours: n("jingle_age_relative_hours"),
@@ -509,7 +502,11 @@ mod tests {
             s.asap_delay_seconds, 5.,
             "merge news 3 s after it is voiced"
         );
-        assert_eq!(s.air_mode, AirMode::Manual, "manual first");
+        assert_eq!(
+            s.air_mode,
+            AirMode::Auto,
+            "no manual mode: airs at the time"
+        );
         assert_eq!(s.news_repo, "");
         assert_eq!(
             (s.radio.hiss, s.radio.crackle),

@@ -45,7 +45,6 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("b", "breaking news now"),
             ("B", "where breaking news comes from"),
             ("p", "program"),
-            ("A", "MANUAL / AUTO"),
             ("s", "settings"),
             ("?", "this list"),
             ("q", "quit"),
@@ -81,7 +80,8 @@ impl Ui {
         if self.studio.slot_move.is_some() {
             return Some(self.schedule_key(code, mods).unwrap_or_default());
         }
-        let row = |me: &mut Self, c: char| me.schedule_key(KeyCode::Char(c), mods).unwrap_or_default();
+        let row =
+            |me: &mut Self, c: char| me.schedule_key(KeyCode::Char(c), mods).unwrap_or_default();
         Some(match code {
             // Listening.
             KeyCode::Char(' ' | '+' | '=' | '-' | '_' | 'q' | 'Q') => return None,
@@ -134,7 +134,6 @@ impl Ui {
             KeyCode::Char('b') => self.breaking_now(),
             KeyCode::Char('B') => self.toggle_breaking_src(),
             KeyCode::Char('p') => self.toggle_programs(),
-            KeyCode::Char('A') => self.toggle_air_mode(),
             KeyCode::Char('s') => {
                 self.form.rediscover_missing();
                 self.studio.dialog = Some(Dialog::Settings);

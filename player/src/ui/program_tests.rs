@@ -451,3 +451,24 @@ fn day_view_keys_help_and_old_keys_are_dead() {
     assert!(!r.ui.station.muted);
     std::fs::remove_dir_all(r.home).unwrap();
 }
+
+#[test]
+fn the_station_prepares_the_next_empty_slot_by_itself_once() {
+    let mut r = rig("prepare", t(14, 12), |_| {});
+    let utc = t(14, 12);
+    let due: Vec<String> = r
+        .day()
+        .slots
+        .iter()
+        .filter(|s| s.state == crate::slots::SlotState::Empty && !s.locked)
+        .filter(|s| s.at <= utc + chrono::TimeDelta::minutes(10) && s.deadline() > utc)
+        .map(|s| s.id.clone())
+        .collect();
+    r.ui.prepare_due();
+    let started = r.ui.studio.jobs.any_running();
+    assert_eq!(started, !due.is_empty(), "due: {due:?}");
+    if let Some(id) = due.first() {
+        assert!(r.ui.prepared.contains(id), "started once, never again");
+    }
+    std::fs::remove_dir_all(r.home).unwrap();
+}

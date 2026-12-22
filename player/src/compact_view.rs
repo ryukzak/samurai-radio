@@ -100,17 +100,7 @@ pub fn draw_at(
     .horizontal_margin(2)
     .areas(area);
 
-    let mut title = vec![
-        Span::styled("SAMURAI RADIO", red().add_modifier(BOLD)),
-        Span::raw("  "),
-        Span::styled(
-            station.settings.air_mode.label(),
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
-                .add_modifier(BOLD),
-        ),
-    ];
+    let mut title = vec![Span::styled("SAMURAI RADIO", red().add_modifier(BOLD))];
     let program = crate::schedule_view::compact_title(station, utc);
     if let Some(p) = &program {
         title.push(Span::styled(
@@ -477,7 +467,6 @@ pub(crate) mod tests {
                 "←/→ -30s/+30s",
                 "n/b next/prev",
                 "j studio",
-                "MANUAL",
                 "+/- volume",
                 "enter play it",
                 "l/p list",

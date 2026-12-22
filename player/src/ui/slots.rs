@@ -9,6 +9,11 @@
 use chrono::{DateTime, TimeDelta};
 
 use super::*;
+
+/// How far ahead the station prepares a jingle (collect, write, voice).
+pub const PREPARE_MINUTES: i64 = 10;
+/// How often it looks for one.
+const PREPARE_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 use crate::jobs::JobKind;
 use crate::settings::SettingValue;
 use crate::slots::{Hardness, SlotState};
@@ -429,6 +434,39 @@ impl Ui {
     /// F / R: `radio-writer plan --slot ID [--regenerate]`. F on a slot
     /// whose studio write failed (a jingle added at a place) writes it
     /// again in its row.
+    /// The station prepares its jingles by itself: an empty slot due within
+    /// [`PREPARE_MINUTES`] (or late but still inside its window) is collected,
+    /// written and voiced; it then airs at its time. One writer run at a
+    /// time; each slot is started once (a skip or a failure stays as the
+    /// writer left it). Looked at every few seconds.
+    pub fn prepare_due(&mut self) {
+        let now = Instant::now();
+        if self
+            .prepare_seen
+            .is_some_and(|t| now.saturating_duration_since(t) < PREPARE_EVERY)
+        {
+            return;
+        }
+        self.prepare_seen = Some(now);
+        if self.studio.jobs.any_running() || !self.station.slots_on() {
+            return;
+        }
+        let utc = self.clock.utc();
+        let due = self.station.slots.as_ref().and_then(|d| {
+            d.slots()
+                .iter()
+                .filter(|s| s.state == SlotState::Empty && !s.locked)
+                .filter(|s| s.at <= utc + TimeDelta::minutes(PREPARE_MINUTES) && s.deadline() > utc)
+                .filter(|s| !self.prepared.contains(&s.id))
+                .min_by_key(|s| s.at)
+                .map(|s| s.id.clone())
+        });
+        if let Some(id) = due {
+            self.prepared.insert(id.clone());
+            self.fill_slot(&id, false);
+        }
+    }
+
     pub(super) fn fill_slot(&mut self, id: &str, regenerate: bool) {
         let utc = self.clock.utc();
         if !regenerate

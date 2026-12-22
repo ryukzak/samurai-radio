@@ -420,7 +420,13 @@ fn line(
                 .map_or((s.state.glyph(), glyph_style(s.state)), |l| {
                     (l.glyph, l.style)
                 });
-            let rest = title(s);
+            // An open slot past its time: late, and how late.
+            let late = (!s.state.closed() && s.at < utc && lv.is_none())
+                .then(|| (utc - s.at).num_minutes().max(1));
+            let rest = match late {
+                Some(m) => format!("late {m} min · {}", title(s)),
+                None => title(s),
+            };
             let who = s
                 .speaker
                 .as_deref()

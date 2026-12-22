@@ -143,6 +143,7 @@ pub fn run(
             }
             ui.studio.tick(&mut ui.station, Instant::now());
             ui.retake_dangling();
+            ui.prepare_due();
             if let Some(note) = ui.studio.take_note() {
                 ui.station.say(note);
             }

@@ -395,20 +395,6 @@ fn slot_keys_change_the_day_file() {
 }
 
 #[test]
-fn a_toggles_manual_and_auto_and_saves_it() {
-    let mut r = rig("mode");
-    assert_eq!(r.ui.station.settings.air_mode, AirMode::Manual);
-    r.key(KeyCode::Char('A'));
-    assert_eq!(r.ui.station.settings.air_mode, AirMode::Auto);
-    let toml = std::fs::read_to_string(r.home.join("config.toml")).unwrap();
-    assert!(toml.contains("air_mode = \"auto\""), "{toml}");
-    // The header's [AUTO] is a button too.
-    r.click(&Target::AirMode, false);
-    assert_eq!(r.ui.station.settings.air_mode, AirMode::Manual);
-    std::fs::remove_dir_all(r.home).unwrap();
-}
-
-#[test]
 fn f_runs_the_writer_plan_for_the_slot() {
     let mut r = rig("fill");
     let bin = r.home.join("fake-writer.sh");
@@ -475,4 +461,3 @@ fn clicks_pick_a_slot_and_a_double_click_airs_it() {
     std::fs::remove_dir_all(r.home).unwrap();
 }
 
-use crate::player_settings::AirMode;

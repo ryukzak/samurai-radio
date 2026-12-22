@@ -301,7 +301,6 @@ fn draw_header(
     } else {
         Span::styled(" off air ", dim())
     };
-    let mode = station.settings.air_mode.label();
     let clock_text = view.local.format("%H:%M:%S").to_string();
     // ▶ while playing, ⏸ while paused: a click toggles (with the fade).
     let play = if app.paused { "⏸ " } else { "▶ " };
@@ -322,7 +321,10 @@ fn draw_header(
         left.push((Span::raw("   "), None));
         let utc_now = view.local.with_timezone(&Utc);
         let replay = station.replay.as_ref().map(|r| {
-            let b = r.behind(std::time::Instant::now(), utc_now).num_seconds().max(0);
+            let b = r
+                .behind(std::time::Instant::now(), utc_now)
+                .num_seconds()
+                .max(0);
             format!(" ⏪ {}:{:02} BEHIND ", b / 60, b % 60)
         });
         let (badge, style): (String, Style) = if let Some(b) = replay {
@@ -331,14 +333,6 @@ fn draw_header(
                 Style::default()
                     .fg(Color::Black)
                     .bg(Color::Cyan)
-                    .add_modifier(BOLD),
-            )
-        } else if station.muted {
-            (
-                " ◐ MUTED ".into(),
-                Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Yellow)
                     .add_modifier(BOLD),
             )
         } else if app.paused {
@@ -360,11 +354,7 @@ fn draw_header(
         };
         left.push((
             Span::styled(badge, style),
-            Some(if station.replay.is_some() {
-                Target::Live
-            } else {
-                Target::ScheduleKey(KeyCode::Char('m'))
-            }),
+            station.replay.is_some().then_some(Target::Live),
         ));
         left.push((Span::raw("   "), None));
     }
@@ -392,16 +382,7 @@ fn draw_header(
         left.push((lamp, None));
         left.push((Span::raw("   "), None));
     }
-    left.extend([(
-        Span::styled(
-            mode,
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
-                .add_modifier(BOLD),
-        ),
-        Some(Target::AirMode),
-    )]);
+
     left.extend(crate::schedule_view::header_parts(
         station,
         view.local.with_timezone(&Utc),
@@ -447,13 +428,29 @@ fn draw_header(
     // The volume slider and the clock on the right (the day view: the
     // mixer's first row, ALL; MUSIC and JINGLES sit under it).
     let mut right = if area.height >= 5 {
-        mouse::mixer_parts(
-            "ALL",
-            app.volume,
-            Style::default().fg(Color::Cyan),
-            Target::Volume,
-            Target::VolumeBar,
-        )
+        // ALL: the volume and the mute (the station stays on air).
+        let style = if station.muted {
+            Style::default().fg(Color::Cyan).add_modifier(Modifier::DIM)
+        } else {
+            Style::default().fg(Color::Cyan)
+        };
+        let mut parts =
+            mouse::mixer_parts("ALL", app.volume, style, Target::Volume, Target::VolumeBar);
+        parts.push((
+            if station.muted {
+                Span::styled(
+                    " MUTE ",
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(Color::Yellow)
+                        .add_modifier(BOLD),
+                )
+            } else {
+                Span::styled(" mute ", dim())
+            },
+            Some(Target::ScheduleKey(KeyCode::Char('m'))),
+        ));
+        parts
     } else {
         mouse::volume_parts(app.volume, Style::default().fg(Color::Cyan))
     };
@@ -479,7 +476,7 @@ fn draw_header(
 
 /// The mixer's column, from its left edge to the header's right edge: a
 /// slider row.
-const MIXER_RIGHT: u16 = 24;
+const MIXER_RIGHT: u16 = 30;
 
 /// The mixer's MUSIC and JINGLES rows (ALL is the header's first line).
 fn draw_mixer(frame: &mut Frame, station: &Station, x: u16, y: u16) {
@@ -499,16 +496,18 @@ fn draw_mixer(frame: &mut Frame, station: &Station, x: u16, y: u16) {
         let area = Rect {
             x,
             y: y + i as u16,
-            width: 24,
+            width: MIXER_RIGHT,
             height: 1,
         };
-        let parts = mouse::mixer_parts(
+        let mut parts = mouse::mixer_parts(
             label,
             (level * 100.).round() as u32,
             Style::default().fg(Color::Cyan),
             Target::MixLabel(mix),
             Target::MixBar(mix),
         );
+        // Under ALL's mute toggle.
+        parts.push((Span::raw("      "), None));
         frame.render_widget(Paragraph::new(hot_line(area, parts)), area);
     }
 }
@@ -571,7 +570,10 @@ fn draw_now_small(frame: &mut Frame, station: &Station, view: &View, area: Rect)
         };
         let line = Line::from(vec![
             Span::styled(
-                format!("⏪ replaying {} ", at.with_timezone(&chrono::Local).format("%H:%M:%S")),
+                format!(
+                    "⏪ replaying {} ",
+                    at.with_timezone(&chrono::Local).format("%H:%M:%S")
+                ),
                 Style::default().fg(Color::Cyan).add_modifier(BOLD),
             ),
             Span::raw(what),
@@ -964,7 +966,6 @@ fn draw_keys(frame: &mut Frame, area: Rect, slots: bool) {
         ("b", "breaking"),
         ("B", "source"),
         ("p", "program"),
-        ("A", "auto"),
         ("s", "settings"),
         ("?", "keys"),
         ("q", "quit"),

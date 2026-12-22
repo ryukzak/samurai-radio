@@ -113,6 +113,9 @@ pub struct Ui {
     pub breaking_src: Option<crate::breaking_src::Picker>,
     /// The `?` list of keys is up.
     pub help: bool,
+    /// Slots the station started preparing by itself (each once), and when it last looked.
+    prepared: std::collections::HashSet<String>,
+    prepare_seen: Option<Instant>,
     /// When the breaking chip was last read from the writer.
     chip_read: Option<Instant>,
 }
@@ -145,6 +148,8 @@ impl Ui {
             retaken: std::collections::HashSet::new(),
             breaking_src: None,
             help: false,
+            prepared: Default::default(),
+            prepare_seen: None,
             chip_read: None,
         }
     }

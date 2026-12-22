@@ -34,7 +34,10 @@ pub struct Spot {
 /// What the replay mpvs do (the deck carries them out).
 #[derive(Clone, Debug, PartialEq)]
 pub enum ROut {
-    Music { url: String, start: f64 },
+    Music {
+        url: String,
+        start: f64,
+    },
     MusicVolume(f64),
     MusicStop,
     Jingle {
@@ -238,10 +241,7 @@ impl Replay {
             }
         }
         // The jingle.
-        let spot = self
-            .spots
-            .iter()
-            .position(|s| s.at <= pos && pos < s.to);
+        let spot = self.spots.iter().position(|s| s.at <= pos && pos < s.to);
         if spot != self.spot {
             match spot {
                 Some(i) if self.played != Some(i) => {

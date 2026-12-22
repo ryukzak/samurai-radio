@@ -1116,18 +1116,23 @@ pub fn draw(frame: &mut Frame, station: &Station, studio: &Studio, utc: DateTime
 /// may still air, its state and how.
 pub fn next_line(station: &Station, utc: DateTime<Utc>) -> Option<Line<'static>> {
     let s = crate::slots::next_up(station.slots.as_ref()?, utc)?;
-    let mode = station.settings.air_mode;
     let how = match s.state {
-        SlotState::Ready if !airs_by_itself(s, mode) => {
-            "ready · waits for you (MANUAL), Enter airs it".to_string()
-        }
-        SlotState::Ready => "ready".to_string(),
+        SlotState::Empty => "being prepared soon".to_string(),
         st => st.word().to_string(),
     };
+    // Past its time but still in its window: late, said so.
+    let late = (s.at < utc).then(|| (utc - s.at).num_minutes().max(1));
+    let red = Style::default().fg(Color::Red).add_modifier(BOLD);
     Some(Line::from(vec![
-        Span::raw("next slot "),
+        match late {
+            Some(_) => Span::styled("late ", red),
+            None => Span::raw("next "),
+        },
         Span::styled(hm(s.at), Style::default().add_modifier(BOLD)),
-        Span::raw(" "),
+        match late {
+            Some(m) => Span::styled(format!(" ({m} min ago) "), red),
+            None => Span::raw(" "),
+        },
         Span::styled(
             format!(" {} ", s.badge()),
             Style::default()

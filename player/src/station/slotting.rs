@@ -24,7 +24,7 @@ use chrono::TimeDelta;
 use super::*;
 use crate::schedule::When;
 use crate::slots::migrate::{self, jingle_for, segment_ref, slot_for_jingle};
-use crate::slots::program::{self, ModeName};
+use crate::slots::program;
 use crate::slots::rules::{self, News};
 use crate::slots::{AnchorKind, Desk, Hardness, Origin, Reason, Slot, SlotState};
 
@@ -659,12 +659,8 @@ impl Station {
     /// A program started (the picker, or its auto start): its air mode,
     /// the LOG.
     pub fn program_started(&mut self, p: &program::DayProgram, out: &mut Vec<Out>) {
-        if let Some(m) = p.mode {
-            self.settings.air_mode = match m {
-                ModeName::Manual => AirMode::Manual,
-                ModeName::Auto => AirMode::Auto,
-            };
-        }
+        // A program's old `mode` is ignored: the station always airs at the time.
+        let _ = p.mode;
         let text = format!(
             "program {} on air until {} ({})",
             p.name,

@@ -570,7 +570,8 @@ impl Station {
 
     /// The episode on now: since when (UTC), from which offset.
     pub fn music_now(&self) -> Option<(DateTime<Utc>, f64)> {
-        self.music_since.map(|(t, from)| (t.with_timezone(&Utc), from))
+        self.music_since
+            .map(|(t, from)| (t.with_timezone(&Utc), from))
     }
 
     /// Re-sends the live volumes (after the replay starts or ends).
