@@ -277,6 +277,7 @@ mod tests {
             calendar: String::new(),
             availability: Availability::Busy,
             declined: false,
+            reply: crate::calendar::Reply::Accepted,
             cancelled: false,
         }
     }

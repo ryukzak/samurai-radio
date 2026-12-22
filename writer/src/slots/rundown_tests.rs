@@ -29,6 +29,7 @@ fn ev(uid: &str, title: &str, s: &str, e: &str) -> MeetingEv {
         title_on_air: (!title.is_empty()).then(|| title.to_string()),
         title_hidden: title.is_empty().then_some("deny_word"),
         place: Place::None,
+        maybe: false,
     }
 }
 

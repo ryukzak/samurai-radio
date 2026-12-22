@@ -36,6 +36,8 @@ pub struct MeetingEv {
     pub title_on_air: Option<String>,
     pub title_hidden: Option<&'static str>,
     pub place: Place,
+    /// Not accepted (with `maybe = "mention"`): named as "maybe", no silence.
+    pub maybe: bool,
 }
 
 /// The events of the matched calendars overlapping `from..to` that are meetings (not
@@ -65,6 +67,7 @@ pub fn meetings_of(ev: &[crate::calendar::CalEvent], cfg: &CalendarCfg) -> Vec<M
                 && !(cfg.skip_all_day && e.all_day)
                 && !(cfg.skip_free && e.availability == Availability::Free)
                 && !(cfg.skip_declined && e.declined)
+                && !(cfg.maybe == "skip" && e.maybe())
                 && e.ends_at > e.starts_at
         })
         .map(|e| MeetingEv {
@@ -74,6 +77,7 @@ pub fn meetings_of(ev: &[crate::calendar::CalEvent], cfg: &CalendarCfg) -> Vec<M
             title_on_air: on_air_title(&e.title, cfg),
             title_hidden: title_hidden(&e.title, cfg),
             place: Place::of(e.location.as_deref(), e.url.as_deref()),
+            maybe: cfg.maybe == "mention" && e.maybe(),
         })
         .collect()
 }
@@ -449,7 +453,8 @@ fn meeting_blocks<Tz: TimeZone>(day: &mut DayFile, r: &Running, ctx: &Ctx<Tz>, d
         return;
     }
     let mut want: BTreeMap<String, Block> = BTreeMap::new();
-    for e in events {
+    // Only agreed meetings get a silence ("maybe" ones are only mentioned).
+    for e in events.iter().filter(|e| !e.maybe) {
         let (s, en) = (e.starts_at.max(r.started_at), e.ends_at.min(end));
         if en <= s || ldate(tz, s) != date {
             continue;

@@ -44,6 +44,8 @@ struct FileEvent {
     declined: bool,
     #[serde(default)]
     cancelled: bool,
+    #[serde(default)]
+    reply: crate::calendar::Reply,
     location: Option<String>,
     url: Option<String>,
 }
@@ -164,6 +166,7 @@ impl FakeSource {
                     calendar: String::new(),
                     availability: e.availability,
                     declined: e.declined,
+                    reply: e.reply,
                     cancelled: e.cancelled,
                 },
             ));

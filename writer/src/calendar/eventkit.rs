@@ -96,6 +96,26 @@ fn declined(e: &EKEvent) -> bool {
     }
 }
 
+/// Your answer to the invitation: accepted when you are not among the attendees (your own
+/// event).
+fn reply(e: &EKEvent) -> crate::calendar::Reply {
+    use crate::calendar::Reply;
+    // SAFETY: read-only property getters.
+    unsafe {
+        let me = e
+            .attendees()
+            .and_then(|a| a.iter().find(|p| p.isCurrentUser()).map(|p| p.participantStatus()));
+        match me {
+            None => Reply::Accepted,
+            Some(s) if s == EKParticipantStatus::Accepted || s == EKParticipantStatus::Declined => {
+                Reply::Accepted
+            }
+            Some(s) if s == EKParticipantStatus::Tentative => Reply::Maybe,
+            Some(_) => Reply::NoReply,
+        }
+    }
+}
+
 fn event(e: &EKEvent) -> CalEvent {
     // SAFETY: read-only property getters.
     unsafe {
@@ -125,6 +145,7 @@ fn event(e: &EKEvent) -> CalEvent {
             availability: availability(e.availability()),
             declined: declined(e),
             cancelled: e.status() == EKEventStatus::Canceled,
+            reply: reply(e),
         }
     }
 }

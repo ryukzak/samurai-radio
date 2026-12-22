@@ -64,16 +64,21 @@ pub struct Meeting {
     /// `None` = hidden: "a meeting" / "one more meeting".
     pub title: Option<String>,
     pub starts: NaiveDateTime,
+    /// Not accepted (answered "maybe" or not at all): said as "maybe".
+    pub maybe: bool,
 }
 
 /// "the Sprint review at two o'clock" / "one more at half past four".
 fn meeting_phrases(ms: &[Meeting]) -> Vec<String> {
     ms.iter()
         .enumerate()
-        .map(|(i, m)| match &m.title {
-            Some(t) => format!("{t} at {}", clock(m.starts)),
-            None if i == 0 => format!("a meeting at {}", clock(m.starts)),
-            None => format!("one more at {}", clock(m.starts)),
+        .map(|(i, m)| {
+            let p = match &m.title {
+                Some(t) => format!("{t} at {}", clock(m.starts)),
+                None if i == 0 => format!("a meeting at {}", clock(m.starts)),
+                None => format!("one more at {}", clock(m.starts)),
+            };
+            if m.maybe { format!("maybe {p}") } else { p }
         })
         .collect()
 }
@@ -219,8 +224,13 @@ impl SignOn<'_> {
             Some(m) => format!(
                 "Name today's meetings, exactly as listed, with their times said exactly as \
                  written: {}. A meeting listed without a name is simply \"a meeting\" or \"one \
-                 more\": do not invent a name or a topic for it.",
-                self.meeting_list(m)
+                 more\": do not invent a name or a topic for it.{}",
+                self.meeting_list(m),
+                if m.iter().any(|x| x.maybe) {
+                    " A meeting listed with \"maybe\" is not confirmed: keep the \"maybe\"."
+                } else {
+                    ""
+                }
             ),
         };
         let ms = if self.later.is_empty() {
@@ -535,10 +545,12 @@ mod tests {
                 Meeting {
                     title: Some("Sprint review".into()),
                     starts: t(14, 0),
+                    maybe: false,
                 },
                 Meeting {
                     title: None,
                     starts: t(16, 30),
+                    maybe: true,
                 },
             ]),
             ends: t(15, 0),
@@ -556,11 +568,12 @@ mod tests {
         };
         let w = s.template();
         assert!(w.starts_with("Good morning"), "{w}");
-        assert!(w.contains("Two meetings on the books: Sprint review at two o'clock, and one more at half past four."), "{w}");
+        assert!(w.contains("Two meetings on the books: Sprint review at two o'clock, and maybe one more at half past four."), "{w}");
         assert!(w.contains("Later today: the news two times"), "{w}");
         let p = s.prompt();
         assert!(p.contains("Sprint review at two o'clock"), "{p}");
-        assert!(p.contains("one more at half past four (after the program)"), "{p}");
+        assert!(p.contains("maybe one more at half past four (after the program)"), "{p}");
+        assert!(p.contains("not confirmed"), "{p}");
         assert!(p.contains("the weather at five past ten"), "{p}");
         assert!(p.contains("the sign-off at three o'clock"), "{p}");
         assert!(!p.contains("ten o'clock"), "time checks are left out: {p}");

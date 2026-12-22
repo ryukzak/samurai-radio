@@ -1825,6 +1825,7 @@ impl Planner<'_> {
                     .map(|b| pw::Meeting {
                         title: b.title.clone(),
                         starts: local(b.start().unwrap_or(at)),
+                        maybe: false,
                     })
                     .collect();
                 let meetings: Option<Vec<pw::Meeting>> = match read {
@@ -1835,6 +1836,7 @@ impl Planner<'_> {
                             .map(|e| pw::Meeting {
                                 title: e.title_on_air.clone(),
                                 starts: local(e.starts_at),
+                                maybe: e.maybe,
                             })
                             .collect();
                         ms.sort_by_key(|m| m.starts);
@@ -1869,9 +1871,10 @@ impl Planner<'_> {
                                 "today's meetings: {}",
                                 m.iter()
                                     .map(|x| format!(
-                                        "{} {}",
+                                        "{} {}{}",
                                         x.starts.format("%H:%M"),
-                                        x.title.as_deref().unwrap_or("a meeting")
+                                        x.title.as_deref().unwrap_or("a meeting"),
+                                        if x.maybe { " (maybe)" } else { "" }
                                     ))
                                     .collect::<Vec<_>>()
                                     .join(", ")

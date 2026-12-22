@@ -27,7 +27,13 @@ pub struct CalendarCfg {
     pub deny_title_words: Vec<String>,
     /// How often the watch worker reads the calendar.
     pub poll_seconds: u64,
+    /// Meetings you did not accept (answered "maybe", not answered, tentative):
+    /// "mention" = said as "maybe", no silence and no reminder; "meeting" = like accepted
+    /// ones; "skip" = left out.
+    pub maybe: String,
 }
+
+pub const MAYBE: [&str; 3] = ["mention", "meeting", "skip"];
 
 impl Default for CalendarCfg {
     fn default() -> Self {
@@ -42,6 +48,7 @@ impl Default for CalendarCfg {
             read_titles: true,
             deny_title_words: DEFAULT_DENY.iter().map(|s| s.to_string()).collect(),
             poll_seconds: 60,
+            maybe: "mention".into(),
         }
     }
 }
@@ -51,6 +58,7 @@ enum Kind {
     Bool,
     Num(f64, f64),
     List,
+    Choice(&'static [&'static str]),
 }
 
 /// Every key with its hard range (wider than the form's: tests poll every second).
@@ -65,6 +73,7 @@ const KEYS: &[(&str, Kind)] = &[
     ("read_titles", Kind::Bool),
     ("deny_title_words", Kind::List),
     ("poll_seconds", Kind::Num(1.0, 3600.0)),
+    ("maybe", Kind::Choice(&MAYBE)),
 ];
 
 /// A list key: a TOML list of strings, or one comma separated string (what the TUI form writes).
@@ -137,6 +146,12 @@ pub fn from_value(v: &toml::Value, warnings: &mut Vec<String>) -> Result<Calenda
                     _ => c.poll_seconds = n as u64,
                 }
             }
+            Kind::Choice(ok) => {
+                match v.as_str().filter(|x| ok.contains(x)) {
+                    Some(x) => c.maybe = x.to_string(),
+                    None => return bad(&format!("one of {}", ok.join(", "))),
+                }
+            }
             Kind::List => {
                 let ok = v.is_str()
                     || v.as_array()
@@ -167,7 +182,7 @@ pub fn descriptor_entries() -> Vec<Value> {
         json!({ "key": "calendar.enabled", "label": "Calendar reminders", "group": g, "type": "bool", "default": d.enabled,
             "live": false, "help": "Read the work calendar (macOS Calendar, read-only) and write a reminder jingle a few minutes before each meeting. The first run asks macOS for permission once." }),
         json!({ "key": "calendar.match", "label": "Calendars to read", "group": g, "type": "text", "default": d.matches.join(", "),
-            "live": false, "help": "Comma separated parts of calendar titles (case-insensitive); ONLY these calendars are read. List them with `radio-writer calendar --calendars`." }),
+            "live": false, "help": "Comma separated parts of calendar titles (case-insensitive); ONLY these calendars are read; * reads every calendar. List them with `radio-writer calendar --calendars`." }),
         json!({ "key": "calendar.lead_minutes", "label": "Remind before", "group": g, "type": "number", "default": d.lead_minutes,
             "min": 1, "max": 60, "step": 1, "unit": "min", "live": false, "help": "The reminder airs at the first break this many minutes before the meeting starts; it expires when the meeting starts." }),
         json!({ "key": "calendar.lookahead_hours", "label": "Look ahead", "group": g, "type": "number", "default": d.lookahead_hours,
@@ -184,6 +199,8 @@ pub fn descriptor_entries() -> Vec<Value> {
             "live": false, "help": "Comma separated words; a title containing one is never read or sent anywhere: the announcer says \"a meeting\"." }),
         json!({ "key": "calendar.poll_seconds", "label": "Check the calendar every", "group": g, "type": "number", "default": d.poll_seconds,
             "min": 10, "max": 600, "step": 10, "unit": "s", "live": false, "help": "How often the watch worker reads the calendar." }),
+        json!({ "key": "calendar.maybe", "label": "Meetings not accepted", "group": g, "type": "choice", "default": d.maybe,
+            "choices": MAYBE, "live": false, "help": "Meetings you answered \"maybe\" or did not answer yet: mention = said as \"maybe\" (no silence, no reminder); meeting = like accepted ones; skip = left out." }),
     ]
 }
 

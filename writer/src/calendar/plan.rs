@@ -33,6 +33,8 @@ pub enum Skip {
     Free,
     Declined,
     Cancelled,
+    /// Not accepted ("maybe" or no answer) with `maybe` not "meeting".
+    Maybe,
     /// It already started.
     Started,
 }
@@ -44,6 +46,7 @@ impl Skip {
             Skip::Free => "free",
             Skip::Declined => "declined",
             Skip::Cancelled => "cancelled",
+            Skip::Maybe => "not accepted (maybe)",
             Skip::Started => "started",
         }
     }
@@ -249,6 +252,8 @@ pub fn plan(events: &[CalEvent], cfg: &CalendarCfg, now: DateTime<Utc>) -> Vec<U
                 Some(Skip::Free)
             } else if cfg.skip_declined && e.declined {
                 Some(Skip::Declined)
+            } else if cfg.maybe != "meeting" && e.maybe() {
+                Some(Skip::Maybe)
             } else if e.starts_at <= now {
                 Some(Skip::Started)
             } else {
@@ -304,6 +309,7 @@ mod tests {
             calendar: "me@health-samurai.io".into(),
             availability: Availability::Busy,
             declined: false,
+            reply: crate::calendar::Reply::Accepted,
             cancelled: false,
         }
     }
