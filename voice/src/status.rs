@@ -41,6 +41,10 @@ pub struct Status {
     pub last_render_s: Option<f64>,
     /// `config.toml: reloaded 14:32:05` or what is wrong with it.
     pub config_note: Option<String>,
+    /// Whether the TTS model is in memory now.
+    pub model_loaded: bool,
+    /// The process footprint in bytes, as last read.
+    pub footprint: Option<u64>,
     day: NaiveDate,
 }
 
@@ -48,13 +52,15 @@ impl Status {
     pub fn new(rendered_today: u32) -> Status {
         Status {
             state: State::Starting,
-            note: "loading the voice model".into(),
+            note: "starting the voice worker".into(),
             current: None,
             queue: 0,
             rendered_today,
             failed_today: 0,
             last_render_s: None,
             config_note: None,
+            model_loaded: false,
+            footprint: None,
             day: Local::now().date_naive(),
         }
     }
@@ -70,7 +76,29 @@ impl Status {
     }
 
     pub fn message(&self) -> String {
-        let m = self.state_message();
+        let mut m = self.state_message();
+        let gb = self.footprint.map(crate::memory::gb);
+        match self.state {
+            State::Working => {
+                if let Some(g) = gb {
+                    m = format!("{m} · {g}");
+                }
+            }
+            State::Idle => {
+                m = format!(
+                    "{m} · model {}",
+                    if self.model_loaded {
+                        "loaded"
+                    } else {
+                        "unloaded"
+                    }
+                );
+                if let Some(g) = gb {
+                    m = format!("{m} · {g}");
+                }
+            }
+            _ => {}
+        }
         match &self.config_note {
             Some(n) => format!("{m}; {n}"),
             None => m,
@@ -97,6 +125,11 @@ impl Status {
         counters.insert("queue".into(), json!(self.queue));
         counters.insert("rendered_today".into(), json!(self.rendered_today));
         counters.insert("failed_today".into(), json!(self.failed_today));
+        counters.insert("model_loaded".into(), json!(u8::from(self.model_loaded)));
+        if let Some(f) = self.footprint {
+            let gb = f as f64 / crate::memory::GB;
+            counters.insert("footprint_gb".into(), json!((gb * 10.0).round() / 10.0));
+        }
         if let Some(s) = self.last_render_s {
             counters.insert("last_render_s".into(), json!((s * 10.0).round() / 10.0));
         }
@@ -143,11 +176,6 @@ impl Shared {
         self.write_locked(&s);
     }
 
-    pub fn write(&self) {
-        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        self.write_locked(&s);
-    }
-
     fn write_locked(&self, s: &Status) {
         if let Some(dir) = self.path.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -176,18 +204,39 @@ mod tests {
         let j = s.to_json();
         assert_eq!(j["current"], "fx-001-breaking");
         assert_eq!(j["message"], "rendering fx-001-breaking (0 s), 3 queued");
+        s.footprint = Some(3_435_973_837);
+        s.model_loaded = true;
+        let j = s.to_json();
+        assert_eq!(
+            j["message"],
+            "rendering fx-001-breaking (0 s), 3 queued · 3.2 GB"
+        );
+        assert_eq!(j["counters"]["footprint_gb"], 3.2);
+        assert_eq!(j["counters"]["model_loaded"], 1);
+        s.footprint = None;
+        s.model_loaded = false;
         s.state = State::Idle;
         s.last_render_s = Some(12.345);
         let j = s.to_json();
         assert!(j.get("current").is_none());
         assert_eq!(j["counters"]["last_render_s"], 12.3);
-        assert_eq!(j["message"], "watching scripts/, 2 rendered today");
+        assert_eq!(
+            j["message"],
+            "watching scripts/, 2 rendered today · model unloaded"
+        );
+        s.footprint = Some(107_374_182);
+        assert_eq!(
+            s.to_json()["message"],
+            "watching scripts/, 2 rendered today · model unloaded · 0.1 GB"
+        );
+        assert_eq!(s.to_json()["counters"]["model_loaded"], 0);
+        s.footprint = None;
         assert!(j["updated_at"].as_str().unwrap().ends_with('Z'));
         s.config_note =
             Some("config.toml: line 3: expected `=`; keeping the last good values".into());
         assert_eq!(
             s.to_json()["message"],
-            "watching scripts/, 2 rendered today; config.toml: line 3: expected `=`; keeping the last good values"
+            "watching scripts/, 2 rendered today · model unloaded; config.toml: line 3: expected `=`; keeping the last good values"
         );
     }
 }

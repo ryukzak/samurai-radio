@@ -28,6 +28,12 @@ pub struct Config {
     pub bake_effect: bool,
     /// The `[station]` cast (speaker id -> reference and speed); the default cast when absent.
     pub cast: Vec<crate::cast::Speaker>,
+    /// When the watch worker lets the model go: `auto` / `idle` / `guard` / `never`.
+    pub model_release: String,
+    /// Seconds without a script before the model is dropped; None = by the machine (`auto`).
+    pub idle_unload_secs: Option<f64>,
+    /// Footprint (GB) above which the model is dropped after a render; None = by the machine.
+    pub max_memory_gb: Option<f64>,
 }
 
 impl Default for Config {
@@ -49,9 +55,34 @@ impl Default for Config {
             loudness_lufs: -16.0,
             bake_effect: true,
             cast: crate::cast::default_cast(),
+            model_release: "auto".into(),
+            idle_unload_secs: None,
+            max_memory_gb: None,
         }
     }
 }
+
+/// The memory settings: key, label, min, max, step, unit, help.
+const MEMORY_NUMBERS: &[(&str, &str, f64, f64, f64, &str, &str)] = &[
+    (
+        "idle_unload_secs",
+        "Unload voice model after",
+        0.0,
+        3600.0,
+        10.0,
+        "s",
+        "The voice worker drops the TTS model after this many seconds with no script waiting, and loads it again (about 2 s) for the next one. 0: right after each render. Not set: by this Mac's RAM (16 GB or less: 60 s; up to 32 GB: 300 s; more: never). Set, it also turns the idle unload on in auto.",
+    ),
+    (
+        "max_memory_gb",
+        "Voice memory limit",
+        1.0,
+        128.0,
+        0.5,
+        "GB",
+        "After a render, the voice worker drops the TTS model at once when it uses more memory than this (the next script reloads it). Not set: by this Mac's RAM (16 GB or less: 4 GB; up to 32 GB: 8 GB; more: 12 GB).",
+    ),
+];
 
 /// What a read of the settings found besides the values.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -196,6 +227,17 @@ impl Config {
         }
     }
 
+    /// The model-release policy on a machine with `ram_gb` of RAM.
+    pub fn memory_policy(&self, ram_gb: f64) -> crate::memory::Policy {
+        crate::memory::resolve(
+            crate::memory::Release::parse(&self.model_release)
+                .unwrap_or(crate::memory::Release::Auto),
+            ram_gb,
+            self.idle_unload_secs,
+            self.max_memory_gb,
+        )
+    }
+
     pub fn language_mode(&self) -> crate::lang::Mode {
         crate::lang::Mode::parse(&self.language).unwrap_or(crate::lang::Mode::Auto)
     }
@@ -241,8 +283,16 @@ impl Config {
         let mut c = Config::default();
         let mut r = Report::default();
         let known = |k: &str| {
-            ["voice", "language", "stings", "bake_effect"].contains(&k)
+            [
+                "voice",
+                "language",
+                "stings",
+                "bake_effect",
+                "model_release",
+            ]
+            .contains(&k)
                 || NUMBERS.iter().any(|n| n.key == k)
+                || MEMORY_NUMBERS.iter().any(|n| n.0 == k)
                 || STINGS.iter().any(|(s, _, _)| *s == k)
         };
         for k in table.keys().filter(|k| !known(k)) {
@@ -299,6 +349,52 @@ impl Config {
                         "[voice] {} = {v} is not a number; keeping {keep}",
                         n.key
                     ))
+                }
+            }
+        }
+        if let Some(v) = table.get("model_release") {
+            match v
+                .as_str()
+                .filter(|s| crate::memory::Release::parse(s).is_some())
+            {
+                Some(s) => c.model_release = s.trim().to_lowercase(),
+                None => {
+                    c.model_release = last.model_release.clone();
+                    r.errors.push(format!(
+                        "[voice] model_release = {v} is not one of {:?}; keeping {}",
+                        crate::memory::Release::CHOICES,
+                        c.model_release
+                    ))
+                }
+            }
+        }
+        for (key, _, min, max, _, _, _) in MEMORY_NUMBERS {
+            let Some(v) = table.get(*key) else { continue };
+            let x = match v {
+                toml::Value::Float(f) if f.is_finite() => Some(*f),
+                toml::Value::Integer(i) => Some(*i as f64),
+                _ => None,
+            };
+            let slot = match *key {
+                "idle_unload_secs" => &mut c.idle_unload_secs,
+                _ => &mut c.max_memory_gb,
+            };
+            let keep = match *key {
+                "idle_unload_secs" => last.idle_unload_secs,
+                _ => last.max_memory_gb,
+            };
+            match x {
+                Some(x) if (*min..=*max).contains(&x) => *slot = Some(x),
+                _ => {
+                    *slot = keep;
+                    let keeping =
+                        keep.map_or("the machine's default".to_string(), |k| k.to_string());
+                    r.errors.push(match x {
+                        Some(x) => format!(
+                            "[voice] {key} = {x} is out of range {min}..{max}; keeping {keeping}"
+                        ),
+                        None => format!("[voice] {key} = {v} is not a number; keeping {keeping}"),
+                    })
                 }
             }
         }
@@ -395,6 +491,31 @@ impl Config {
             "default": d.bake_effect, "live": false,
             "help": "Off: dry speech, the player adds the 1930s radio sound live. On: the voice applies its fixed am_1930s chain."
         }));
+        // The memory defaults are what auto picks on this machine.
+        let auto = d.memory_policy(crate::memory::ram_gb_or_default());
+        settings.push(json!({
+            "key": "model_release", "label": "Release voice model", "group": "Memory", "type": "choice",
+            "default": d.model_release, "choices": crate::memory::Release::CHOICES, "live": false,
+            "help": "When the voice worker lets the TTS model go, so memory does not run out (it reloads in about 2 s for the next script). auto: by this Mac's RAM (16 GB or less: after 60 s idle and above 4 GB; up to 32 GB: after 300 s idle and above 8 GB; more: above 12 GB only). idle: only after the idle time. guard: only above the memory limit. never: keep it loaded."
+        }));
+        for (key, label, min, max, step, unit, help) in MEMORY_NUMBERS {
+            let default = match *key {
+                "idle_unload_secs" => json!(
+                    auto.idle
+                        .map_or(crate::memory::IDLE_FALLBACK_SECS, |d| d.as_secs())
+                ),
+                _ => json!(
+                    auto.limit_bytes
+                        .map_or(crate::memory::LIMIT_FALLBACK_GB, |b| b as f64
+                            / crate::memory::GB)
+                ),
+            };
+            settings.push(json!({
+                "key": key, "label": label, "group": "Memory", "type": "number",
+                "default": default, "min": min, "max": max, "step": step, "unit": unit,
+                "live": false, "help": help
+            }));
+        }
         json!({
             "v": 1, "track": "voice", "title": "Voice",
             "preview": ["radio-voice", "preview"],
@@ -527,11 +648,26 @@ mod tests {
                 "sting_news",
                 "sting_breaking",
                 "sting_retro",
-                "bake_effect"
+                "bake_effect",
+                "model_release",
+                "idle_unload_secs",
+                "max_memory_gb"
             ]
         );
         for s in d["settings"].as_array().unwrap() {
             assert_eq!(s["live"], false);
+            if ["idle_unload_secs", "max_memory_gb"].contains(&s["key"].as_str().unwrap()) {
+                // Written, the machine default becomes a set value with the same effect.
+                let toml_line = format!("{} = {}", s["key"].as_str().unwrap(), s["default"]);
+                let c = parse(&toml_line).0;
+                let ram = crate::memory::ram_gb_or_default();
+                assert_eq!(
+                    c.memory_policy(ram),
+                    Config::default().memory_policy(ram),
+                    "{toml_line}"
+                );
+                continue;
+            }
             // A file with only the defaults parses back to the default config.
             let toml_line = format!("{} = {}", s["key"].as_str().unwrap(), s["default"]);
             assert_eq!(parse(&toml_line).0, Config::default(), "{toml_line}");
@@ -569,6 +705,63 @@ mod tests {
         assert_eq!(c.sting_for(Kind::Unknown), Choice::Flash);
         assert_eq!(c.sting_for(Kind::Breaking), Choice::Chime);
         assert_eq!(c.sting_for(Kind::Retro), Choice::Chime);
+    }
+
+    #[test]
+    fn memory_settings_are_read_and_bad_ones_keep_the_last_good() {
+        use crate::memory::GB;
+        use std::time::Duration;
+        let (c, w) = parse("");
+        assert_eq!(
+            (
+                c.model_release.as_str(),
+                c.idle_unload_secs,
+                c.max_memory_gb
+            ),
+            ("auto", None, None)
+        );
+        assert!(w.is_empty());
+        let p = c.memory_policy(16.0);
+        assert_eq!(
+            (p.idle, p.limit_bytes),
+            (Some(Duration::from_secs(60)), Some((4.0 * GB) as u64))
+        );
+        let (c, w) =
+            parse("model_release = \"Guard\"\nidle_unload_secs = 0\nmax_memory_gb = 6.5\n");
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(
+            (
+                c.model_release.as_str(),
+                c.idle_unload_secs,
+                c.max_memory_gb
+            ),
+            ("guard", Some(0.0), Some(6.5))
+        );
+        let p = c.memory_policy(16.0);
+        assert_eq!((p.idle, p.limit_bytes), (None, Some((6.5 * GB) as u64)));
+        let (c, w) = parse("model_release = \"never\"");
+        assert!(w.is_empty());
+        assert_eq!(c.memory_policy(16.0).limit_bytes, None);
+        let last = Config {
+            model_release: "idle".into(),
+            idle_unload_secs: Some(30.0),
+            ..Config::default()
+        };
+        let t: toml::Table = toml::from_str(
+            "model_release = \"later\"\nidle_unload_secs = -1\nmax_memory_gb = \"lots\"",
+        )
+        .unwrap();
+        let (c, r) = Config::from_table(&t, &last);
+        assert_eq!(
+            (
+                c.model_release.as_str(),
+                c.idle_unload_secs,
+                c.max_memory_gb
+            ),
+            ("idle", Some(30.0), None)
+        );
+        assert_eq!(r.errors.len(), 3, "{r:?}");
+        assert!(r.warnings.is_empty());
     }
 
     #[test]

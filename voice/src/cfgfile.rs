@@ -734,7 +734,18 @@ mod tests {
             .join("\n");
         let (c, r) = Config::from_config_toml(&all, &Config::default()).unwrap();
         assert_eq!(c.speed, 1.2);
-        assert_eq!(Config { speed: 1.05, ..c }, Config::default());
+        // The memory defaults are this machine's auto values: written, they act the same.
+        let ram = crate::memory::ram_gb_or_default();
+        assert_eq!(c.memory_policy(ram), Config::default().memory_policy(ram));
+        assert_eq!(
+            Config {
+                speed: 1.05,
+                idle_unload_secs: None,
+                max_memory_gb: None,
+                ..c
+            },
+            Config::default()
+        );
         assert!(r.errors.is_empty());
     }
 
