@@ -21,7 +21,7 @@ use super::clock::Schedule;
 use super::day::{self, Block, DayFile, Slot};
 use super::program::{Program, Programs, Running, trunc_minute};
 use crate::calendar::CalendarCfg;
-use crate::calendar::plan::{Place, on_air_title, title_hidden};
+use crate::calendar::plan::Place;
 use chrono::{DateTime, Duration, NaiveDate, TimeZone, Timelike, Utc};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -74,8 +74,8 @@ pub fn meetings_of(ev: &[crate::calendar::CalEvent], cfg: &CalendarCfg) -> Vec<M
             uid: e.uid.clone(),
             starts_at: e.starts_at,
             ends_at: e.ends_at,
-            title_on_air: on_air_title(&e.title, cfg),
-            title_hidden: title_hidden(&e.title, cfg),
+            title_on_air: crate::calendar::plan::event_title(e, cfg),
+            title_hidden: crate::calendar::plan::event_title_hidden(e, cfg),
             place: Place::of(e.location.as_deref(), e.url.as_deref()),
             maybe: cfg.maybe == "mention" && e.maybe(),
         })

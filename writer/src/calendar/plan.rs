@@ -193,6 +193,31 @@ pub fn has_deny_word(text: &str, cfg: &CalendarCfg) -> bool {
 }
 
 /// Why a title is not read on air (`None` = it is read).
+/// Is `calendar` one whose titles may be read (`title_calendars`: parts of calendar
+/// titles, case-insensitive; `*` = every calendar)?
+pub fn titles_from(calendar: &str, cfg: &CalendarCfg) -> bool {
+    let c = calendar.to_lowercase();
+    cfg.title_calendars.iter().any(|m| {
+        let m = m.trim().to_lowercase();
+        m == "*" || (!m.is_empty() && c.contains(&m))
+    })
+}
+
+/// An event's title as it may be said: None for a calendar not in `title_calendars`.
+pub fn event_title(e: &CalEvent, cfg: &CalendarCfg) -> Option<String> {
+    titles_from(&e.calendar, cfg)
+        .then(|| on_air_title(&e.title, cfg))
+        .flatten()
+}
+
+/// Why an event's title is not said (None: it is).
+pub fn event_title_hidden(e: &CalEvent, cfg: &CalendarCfg) -> Option<&'static str> {
+    if cfg.read_titles && !titles_from(&e.calendar, cfg) {
+        return Some("calendar_not_listed");
+    }
+    title_hidden(&e.title, cfg)
+}
+
 pub fn title_hidden(title: &str, cfg: &CalendarCfg) -> Option<&'static str> {
     if on_air_title(title, cfg).is_some() {
         None
@@ -259,7 +284,7 @@ pub fn plan(events: &[CalEvent], cfg: &CalendarCfg, now: DateTime<Utc>) -> Vec<U
             } else {
                 None
             };
-            let title_on_air = on_air_title(&e.title, cfg);
+            let title_on_air = event_title(e, cfg);
             let mut ev = e.clone();
             let mut place = Place::of(e.location.as_deref(), e.url.as_deref());
             let loc_denied = [e.location.as_deref(), e.url.as_deref()]
@@ -281,7 +306,7 @@ pub fn plan(events: &[CalEvent], cfg: &CalendarCfg, now: DateTime<Utc>) -> Vec<U
                 remind_at,
                 write_at: remind_at - Duration::minutes(VOICE_MARGIN_MINUTES),
                 skip,
-                title_hidden: title_hidden(&e.title, cfg),
+                title_hidden: event_title_hidden(e, cfg),
                 title_on_air,
                 place,
                 event: ev,
@@ -375,6 +400,19 @@ mod tests {
             ..CalendarCfg::default()
         };
         assert_eq!(on_air_title("Daily stand-up", &off), None);
+        // Titles from listed calendars only (default: every calendar).
+        let mut e = ev("t", at("2026-12-18T10:00:00Z"));
+        e.title = "Sprint review".into();
+        e.calendar = "Personal".into();
+        assert_eq!(event_title(&e, &cfg).as_deref(), Some("Sprint review"));
+        let work = CalendarCfg {
+            title_calendars: vec!["health-samurai.io".into()],
+            ..CalendarCfg::default()
+        };
+        assert_eq!(event_title(&e, &work), None);
+        assert_eq!(event_title_hidden(&e, &work), Some("calendar_not_listed"));
+        e.calendar = "me@HEALTH-SAMURAI.io".into();
+        assert_eq!(event_title(&e, &work).as_deref(), Some("Sprint review"));
         // A hidden title hides the room too, but not the video line.
         let now = at("2026-12-18T09:00:00Z");
         let mut e = ev("p", at("2026-12-18T10:00:00Z"));
