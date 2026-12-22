@@ -92,8 +92,63 @@ pub struct SignOn<'a> {
     pub id: &'a str,
     pub program: &'a str,
     pub at: NaiveDateTime,
-    /// Today's meetings from the sign-on to the program's end.
-    pub meetings: Vec<Meeting>,
+    /// Today's meetings from the sign-on to midnight (the whole day, not only the program);
+    /// `None`: the calendar could not be read (meetings are not mentioned at all).
+    pub meetings: Option<Vec<Meeting>>,
+    /// When the program ends (meetings after it are said to be after the program).
+    pub ends: NaiveDateTime,
+    /// The rest of the day in short ([`later_overview`]).
+    pub later: Vec<String>,
+}
+
+/// The day after the sign-on in a few phrases, from its slots (local time, kind, routine):
+/// the news, the weather, the look ahead, the retro, the sign-off. Time checks, station ids
+/// and reminders are left out (the meetings are said on their own).
+pub fn later_overview(
+    slots: impl Iterator<Item = (NaiveDateTime, String, String)>,
+    ends: NaiveDateTime,
+) -> Vec<String> {
+    let mut news = vec![];
+    let mut weather = vec![];
+    let mut out = vec![];
+    let mut tease = None;
+    let mut retro = None;
+    let mut sign_off = None;
+    for (t, kind, routine) in slots {
+        match (kind.as_str(), routine.as_str()) {
+            ("news", _) => news.push(t),
+            ("routine", "weather") => weather.push(t),
+            ("routine", "tease") => tease = tease.or(Some(t)),
+            ("retro", _) | ("routine", "day_retro") => retro = retro.or(Some(t)),
+            ("routine", "sign_off") => sign_off = sign_off.or(Some(t)),
+            _ => {}
+        }
+    }
+    if let Some(first) = news.first() {
+        out.push(match news.len() {
+            1 => format!("the news at {}", clock(*first)),
+            n => format!(
+                "the news {} times, the first at {}",
+                cardinal(n as u64),
+                clock(*first)
+            ),
+        });
+    }
+    if !weather.is_empty() {
+        let w: Vec<String> = weather.iter().map(|t| clock(*t)).collect();
+        out.push(format!("the weather at {}", list(&w)));
+    }
+    if let Some(t) = tease {
+        out.push(format!("a look at what is on later, at {}", clock(t)));
+    }
+    if let Some(t) = retro {
+        out.push(format!("the day's retro at {}", clock(t)));
+    }
+    out.push(format!(
+        "the sign-off at {}",
+        clock(sign_off.unwrap_or(ends))
+    ));
+    out
 }
 
 const SIGN_ON_OPEN: [&str; 3] = [
@@ -120,24 +175,61 @@ impl SignOn<'_> {
         let open = pick(self.id, &SIGN_ON_OPEN)
             .replace("{greet}", greeting(self.at))
             .replace("{program}", self.program);
-        format!("{open} {}", meetings_line(&self.meetings))
+        let ms = match &self.meetings {
+            Some(m) => format!(" {}", meetings_line(m)),
+            None => String::new(),
+        };
+        let later = if self.later.is_empty() {
+            String::new()
+        } else {
+            format!(" Later today: {}.", list(&self.later))
+        };
+        format!("{open}{ms}{later}")
     }
 
     pub fn required(&self) -> Vec<String> {
-        let mut r: Vec<String> = self.meetings.iter().map(|m| clock(m.starts)).collect();
-        r.extend(self.meetings.iter().filter_map(|m| m.title.clone()));
+        let ms = self.meetings.as_deref().unwrap_or_default();
+        let mut r: Vec<String> = ms.iter().map(|m| clock(m.starts)).collect();
+        r.extend(ms.iter().filter_map(|m| m.title.clone()));
         r
     }
 
+    /// The meetings as listed for the prompt: after the program's end, said so.
+    fn meeting_list(&self, ms: &[Meeting]) -> String {
+        meeting_phrases(ms)
+            .into_iter()
+            .zip(ms)
+            .map(|(p, m)| {
+                if m.starts >= self.ends {
+                    format!("{p} (after the program)")
+                } else {
+                    p
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
     pub fn prompt(&self) -> String {
-        let ms = if self.meetings.is_empty() {
-            "There are no meetings today; say so in passing.".to_string()
-        } else {
-            format!(
+        let ms = match &self.meetings {
+            None => "Do not mention meetings or the calendar.".to_string(),
+            Some(m) if m.is_empty() => {
+                "There are no meetings for the rest of today; say so in passing.".to_string()
+            }
+            Some(m) => format!(
                 "Name today's meetings, exactly as listed, with their times said exactly as \
                  written: {}. A meeting listed without a name is simply \"a meeting\" or \"one \
                  more\": do not invent a name or a topic for it.",
-                meeting_phrases(&self.meetings).join("; ")
+                self.meeting_list(m)
+            ),
+        };
+        let ms = if self.later.is_empty() {
+            ms
+        } else {
+            format!(
+                "{ms} Then, in one short sentence, give a quick overview of the rest of the day: \
+                 {}. Use only these facts; invent nothing else.",
+                list(&self.later)
             )
         };
         format!(
@@ -439,7 +531,7 @@ mod tests {
             id: "x",
             program: "Workday",
             at: t(9, 0),
-            meetings: vec![
+            meetings: Some(vec![
                 Meeting {
                     title: Some("Sprint review".into()),
                     starts: t(14, 0),
@@ -448,12 +540,34 @@ mod tests {
                     title: None,
                     starts: t(16, 30),
                 },
-            ],
+            ]),
+            ends: t(15, 0),
+            later: later_overview(
+                [
+                    (t(9, 15), "news".to_string(), String::new()),
+                    (t(9, 45), "news".to_string(), String::new()),
+                    (t(10, 5), "routine".to_string(), "weather".to_string()),
+                    (t(10, 0), "routine".to_string(), "time_check".to_string()),
+                    (t(14, 45), "retro".to_string(), String::new()),
+                ]
+                .into_iter(),
+                t(15, 0),
+            ),
         };
         let w = s.template();
         assert!(w.starts_with("Good morning"), "{w}");
         assert!(w.contains("Two meetings on the books: Sprint review at two o'clock, and one more at half past four."), "{w}");
-        assert!(s.prompt().contains("Sprint review at two o'clock"));
+        assert!(w.contains("Later today: the news two times"), "{w}");
+        let p = s.prompt();
+        assert!(p.contains("Sprint review at two o'clock"), "{p}");
+        assert!(p.contains("one more at half past four (after the program)"), "{p}");
+        assert!(p.contains("the weather at five past ten"), "{p}");
+        assert!(p.contains("the sign-off at three o'clock"), "{p}");
+        assert!(!p.contains("ten o'clock"), "time checks are left out: {p}");
+        // The calendar unreadable: meetings are not mentioned (never "no meetings").
+        let blind = SignOn { meetings: None, ..s };
+        assert!(blind.prompt().contains("Do not mention meetings"));
+        assert!(!blind.template().contains("meeting"));
     }
 
     #[test]

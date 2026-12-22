@@ -1793,27 +1793,77 @@ impl Planner<'_> {
                     .as_ref()
                     .map(|r| r.end())
                     .unwrap_or(at + Duration::hours(12));
-                let meetings: Vec<pw::Meeting> = d
+                // The whole day from the sign-on to midnight, read from the calendar itself
+                // (not only the program's meeting silences); the blocks when it cannot be read.
+                let midnight = (local(at).date() + Duration::days(1))
+                    .and_hms_opt(0, 0, 0)
+                    .and_then(|t| t.and_local_timezone(Local).earliest())
+                    .map(|t| t.with_timezone(&Utc))
+                    .unwrap_or(at + Duration::hours(24));
+                let cfg = read_cfg(&self.home).calendar;
+                let from = at - Duration::minutes(1);
+                let read = rundown::read_meetings(&cfg, from, midnight);
+                let blocks: Vec<pw::Meeting> = d
                     .blocks
                     .iter()
                     .filter(|b| b.kind == "meeting" && b.live())
-                    .filter(|b| {
-                        b.start()
-                            .is_some_and(|s| s >= at - Duration::minutes(1) && s < end)
-                    })
+                    .filter(|b| b.start().is_some_and(|s| s >= from))
                     .map(|b| pw::Meeting {
                         title: b.title.clone(),
                         starts: local(b.start().unwrap_or(at)),
                     })
                     .collect();
-                if !meetings.is_empty() {
+                let meetings: Option<Vec<pw::Meeting>> = match read {
+                    Some(evs) => {
+                        let mut ms: Vec<pw::Meeting> = evs
+                            .iter()
+                            .filter(|e| e.starts_at >= from && e.starts_at < midnight)
+                            .map(|e| pw::Meeting {
+                                title: e.title_on_air.clone(),
+                                starts: local(e.starts_at),
+                            })
+                            .collect();
+                        ms.sort_by_key(|m| m.starts);
+                        Some(ms)
+                    }
+                    None if !blocks.is_empty() => Some(blocks),
+                    None => {
+                        eprintln!(
+                            "  sign-on: the calendar cannot be read from {} (no access): \
+                             meetings are left out",
+                            crate::calendar::host_app()
+                        );
+                        None
+                    }
+                };
+                if meetings.as_ref().is_some_and(|m| !m.is_empty()) {
                     source = ("calendar", format!("{program}: today's meetings"));
                 }
+                // What else the day holds after the sign-on (the rundown, in short).
+                let later = pw::later_overview(
+                    d.slots
+                        .iter()
+                        .filter(|x| x.id != slot.id)
+                        .filter(|x| !matches!(x.state.as_str(), "skipped" | "missed"))
+                        .filter_map(|x| {
+                            let t = x.at_utc()?;
+                            (t > at).then(|| {
+                                (
+                                    local(t),
+                                    x.kind.clone(),
+                                    x.routine.clone().unwrap_or_default(),
+                                )
+                            })
+                        }),
+                    local(end),
+                );
                 let w = pw::SignOn {
                     id: &slot.id,
                     program: &program,
                     at: local(at),
                     meetings,
+                    ends: local(end),
+                    later,
                 };
                 (
                     w.prompt(),
