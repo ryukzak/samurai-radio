@@ -32,6 +32,7 @@ use crate::studio_view::{View as WideView, WIDE_FROM, draw_dialogs, draw_wide, p
 use crate::timeline::Plan;
 
 mod click;
+mod day_keys;
 mod keys;
 mod programs;
 mod slots;
@@ -110,6 +111,8 @@ pub struct Ui {
     pub retaken: std::collections::HashSet<String>,
     /// The breaking-news source panel (`W`), while it is open.
     pub breaking_src: Option<crate::breaking_src::Picker>,
+    /// The `?` list of keys is up.
+    pub help: bool,
     /// When the breaking chip was last read from the writer.
     chip_read: Option<Instant>,
 }
@@ -141,6 +144,7 @@ impl Ui {
             speaker_confirm: None,
             retaken: std::collections::HashSet::new(),
             breaking_src: None,
+            help: false,
             chip_read: None,
         }
     }
@@ -194,7 +198,7 @@ impl Ui {
         }
         let behind = crate::timefmt::minutes_text((utc - at).num_seconds() as f64);
         self.station.say(format!(
-            "time-shift: from {} ({behind} behind live) · , / . a minute back / on · click LIVE to return",
+            "time-shift: from {} ({behind} behind live) · ←/→ a minute back / on · l live",
             at.with_timezone(&chrono::Local).format("%H:%M:%S")
         ));
         outs.extend(self.replay_tick());
@@ -362,6 +366,16 @@ impl Ui {
                 crate::studio_view::centered(area, area.width, area.height)
             };
             crate::breaking_src::draw(f, p, r);
+        }
+        if self.help && wide {
+            let x = crate::studio_view::LEFT_COLUMNS;
+            let r = ratatui::layout::Rect {
+                x,
+                y: 5,
+                width: area.width.saturating_sub(x).min(72),
+                height: area.height.saturating_sub(6).min(36),
+            };
+            day_keys::draw_help(f, r);
         }
         if shown > 0 {
             self.page = shown.saturating_sub(1).max(1);

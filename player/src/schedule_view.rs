@@ -270,7 +270,7 @@ pub fn live(s: &Slot, studio: &Studio, utc: DateTime<Utc>) -> Option<Live> {
                     text: format!("voicing… queued #{n}"),
                     style: Style::default().fg(Color::Yellow),
                 },
-                Some(Label::Failed(why)) => failed(&format!("voice: {why}"), "R writes it again"),
+                Some(Label::Failed(why)) => failed(&format!("voice: {why}"), "r writes it again"),
                 _ => Live {
                     glyph: SlotState::Voicing.glyph(),
                     text: format!("voicing…{}", ticking(s.updated_at, utc)),

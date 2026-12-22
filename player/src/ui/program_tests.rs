@@ -201,7 +201,7 @@ fn the_rundown_shows_the_program_its_dayparts_blocks_and_held_rows() {
 #[test]
 fn the_picker_starts_switches_schedules_and_stops() {
     let mut r = rig("picker", t(14, 12), |_| {});
-    r.key(KeyCode::Char('P'));
+    r.key(KeyCode::Char('p'));
     let s = r.screen(170, 60);
     println!("{s}");
     for part in [
@@ -240,7 +240,7 @@ fn the_picker_starts_switches_schedules_and_stops() {
         "the old program's future meetings went with it"
     );
     // S on Workday: a [[program]] with auto = true in config.toml.
-    r.key(KeyCode::Char('P'));
+    r.key(KeyCode::Char('p'));
     r.key(KeyCode::Down);
     r.key(KeyCode::Char('S'));
     let text = std::fs::read_to_string(r.home.join("config.toml")).unwrap();
@@ -270,7 +270,9 @@ fn meeting_keys_on_the_rundown() {
     let mut r = rig("meeting-keys", t(14, 12), |_| {});
     in_the_meeting(&mut r);
     r.ui.studio.focus = crate::studio::Focus::Timeline;
-    r.key(KeyCode::Char('>'));
+    // On the meeting's row: t = 5 more minutes, ⏎ = it ends now, d = no silence.
+    r.ui.studio.row_pick = Some("block:20270108-1400-meeting-5e1f0a2b".into());
+    r.key(KeyCode::Char('t'));
     let d = r.day();
     let b = d.block("20270108-1400-meeting-5e1f0a2b").unwrap();
     assert_eq!(b.ends_at, t(14, 50));
@@ -279,7 +281,7 @@ fn meeting_keys_on_the_rundown() {
         d.get("20270108-1445-reminder-5e1f0a2b-after").unwrap().at,
         t(14, 50)
     );
-    r.key(KeyCode::Char('E'));
+    r.key(KeyCode::Enter);
     let d = r.day();
     assert_eq!(
         d.block("20270108-1400-meeting-5e1f0a2b").unwrap().ends_at,
@@ -299,8 +301,8 @@ fn meeting_keys_on_the_rundown() {
     });
     let mut r2 = rig("meeting-keys-c", t(14, 50), |_| {});
     r2.ui.studio.focus = crate::studio::Focus::Timeline;
-    r2.ui.studio.slot_pick = Some("20270108-1625-reminder-9c3d7e10".into());
-    r2.key(KeyCode::Char('C'));
+    r2.ui.studio.row_pick = Some("block:20270108-1630-meeting-9c3d7e10".into());
+    r2.key(KeyCode::Char('d'));
     let d = r2.day();
     let b = d.block("20270108-1630-meeting-9c3d7e10").unwrap();
     assert_eq!((b.state, b.locked), (BlockState::Cancelled, true));
@@ -315,7 +317,7 @@ fn x_on_a_held_row_unskips_it() {
     let mut r = rig("unskip", t(12, 40), |_| {});
     r.ui.studio.focus = crate::studio::Focus::Timeline;
     r.ui.studio.slot_pick = Some("20270108-1300-routine-time_check".into());
-    r.key(KeyCode::Char('X'));
+    r.key(KeyCode::Char('d'));
     let s = r
         .day()
         .get("20270108-1300-routine-time_check")
@@ -416,7 +418,7 @@ fn tui_preview() {
 fn b_adds_a_hard_breaking_slot_three_minutes_ahead_and_writes_it() {
     let mut r = rig("breaking-b", t(14, 50), |_| {});
     r.ui.studio.focus = crate::studio::Focus::Timeline;
-    r.key(KeyCode::Char('B'));
+    r.key(KeyCode::Char('b'));
     let day = r.day();
     let s = day
         .slots
@@ -426,4 +428,26 @@ fn b_adds_a_hard_breaking_slot_three_minutes_ahead_and_writes_it() {
     assert_eq!(s.at, t(14, 52));
     assert_eq!(s.hardness, crate::slots::Hardness::Hard);
     assert_eq!(r.ui.studio.slot_pick.as_deref(), Some(s.id.as_str()));
+}
+
+#[test]
+fn day_view_keys_help_and_old_keys_are_dead() {
+    let mut r = rig("day-keys", t(14, 12), |_| {});
+    let episode = r.ui.station.app.episode().number;
+    // ? shows the list; any key closes it.
+    r.key(KeyCode::Char('?'));
+    assert!(r.ui.help);
+    r.key(KeyCode::Char('x'));
+    assert!(!r.ui.help);
+    // n (next episode) and j (studio) belong to older screens: nothing.
+    r.key(KeyCode::Char('n'));
+    assert_eq!(r.ui.station.app.episode().number, episode);
+    r.key(KeyCode::Char('j'));
+    assert_ne!(r.ui.studio.focus, crate::studio::Focus::Studio);
+    // m mutes, m again unmutes.
+    r.key(KeyCode::Char('m'));
+    assert!(r.ui.station.muted);
+    r.key(KeyCode::Char('m'));
+    assert!(!r.ui.station.muted);
+    std::fs::remove_dir_all(r.home).unwrap();
 }

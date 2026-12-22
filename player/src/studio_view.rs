@@ -363,7 +363,7 @@ fn draw_header(
             Some(if station.replay.is_some() {
                 Target::Live
             } else {
-                Target::ScheduleKey(KeyCode::Char('M'))
+                Target::ScheduleKey(KeyCode::Char('m'))
             }),
         ));
         left.push((Span::raw("   "), None));
@@ -575,7 +575,7 @@ fn draw_now_small(frame: &mut Frame, station: &Station, view: &View, area: Rect)
                 Style::default().fg(Color::Cyan).add_modifier(BOLD),
             ),
             Span::raw(what),
-            Span::styled("  · , / . ±1 min · click the bar · ⏭ LIVE", dim()),
+            Span::styled("  · ←/→ ±1 min · l live · click the bar", dim()),
         ]);
         frame.render_widget(Paragraph::new(line), next);
         return;
@@ -953,21 +953,20 @@ fn draw_log(frame: &mut Frame, station: &Station, studio: &Studio, area: Rect) {
 fn draw_keys(frame: &mut Frame, area: Rect, slots: bool) {
     let style = Style::default().fg(Color::Black).bg(Color::Gray);
     let mut spans = vec![];
+    // The day view: listening and station keys (the row keys are DETAIL's buttons).
     let clock_keys = [
-        ("space", "play/pause"),
-        ("←/→", "seek (jingle ±5s)"),
-        ("k", "skip jingle"),
-        ("n/b", "next/prev"),
+        ("space", "pause"),
+        ("←/→", "time-shift"),
+        ("l", "live"),
+        ("m", "mute"),
         ("+/-", "vol"),
-        ("p", "playlist"),
-        ("j", "studio"),
-        ("tab", "focus"),
         ("↑/↓", "pick"),
-        ("B", "breaking news"),
-        ("W", "breaking source"),
+        ("b", "breaking"),
+        ("B", "source"),
+        ("p", "program"),
         ("A", "auto"),
-        ("P", "programs"),
         ("s", "settings"),
+        ("?", "keys"),
         ("q", "quit"),
     ];
     let keys: &[(&'static str, &str)] = if slots { &clock_keys } else { &FREE_KEYS };

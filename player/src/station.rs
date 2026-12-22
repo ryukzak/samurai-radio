@@ -592,7 +592,7 @@ impl Station {
         self.volume_out(now, true, &mut out);
         out.push(Out::SegmentVolume(self.jingle_volume()));
         self.say(if self.muted {
-            "muted: the station stays on air, you hear nothing (M unmutes)"
+            "muted: the station stays on air, you hear nothing (m unmutes)"
         } else {
             "unmuted: live"
         });

@@ -496,7 +496,7 @@ pub fn draw_rundown(
         return;
     }
     // The button on the bottom border: B, breaking news now.
-    let label = " B breaking news now ";
+    let label = " b breaking news now ";
     let button = Rect {
         x: area.x + 2,
         y: area.y + area.height - 1,
@@ -515,10 +515,10 @@ pub fn draw_rundown(
     );
     mouse::add(
         button,
-        Target::ScheduleKey(ratatui::crossterm::event::KeyCode::Char('B')),
+        Target::ScheduleKey(ratatui::crossterm::event::KeyCode::Char('b')),
     );
     // P: the Programs panel (pick, start, set up the day's program).
-    let label = " P program ";
+    let label = " p program ";
     let prog = Rect {
         x: button.x + button.width + 1,
         y: button.y,
@@ -537,11 +537,11 @@ pub fn draw_rundown(
     );
     mouse::add(
         prog,
-        Target::ScheduleKey(ratatui::crossterm::event::KeyCode::Char('P')),
+        Target::ScheduleKey(ratatui::crossterm::event::KeyCode::Char('p')),
     );
     // W: where breaking news comes from, with the source now.
     let label = format!(
-        " W breaking from: {} ",
+        " B breaking from: {} ",
         studio.breaking_chip.as_deref().unwrap_or("…")
     );
     let used = prog.x + prog.width + 1;
@@ -563,7 +563,7 @@ pub fn draw_rundown(
     );
     mouse::add(
         src,
-        Target::ScheduleKey(ratatui::crossterm::event::KeyCode::Char('W')),
+        Target::ScheduleKey(ratatui::crossterm::event::KeyCode::Char('B')),
     );
     // One column for the scrollbar.
     let width = inner.width.saturating_sub(1) as usize;
@@ -1302,7 +1302,7 @@ pub fn draw_detail(
         let buttons: Vec<(&str, KeyCode, Color)> = if s.state == SlotState::Aired {
             vec![
                 (" ⏎ play again ", KeyCode::Enter, Color::Red),
-                (" R get again ", KeyCode::Char('R'), Color::Gray),
+                (" r get again ", KeyCode::Char('r'), Color::Gray),
             ]
         } else {
             let air = if s.state == SlotState::Ready {
@@ -1315,9 +1315,10 @@ pub fn draw_detail(
                 b.push((" o listen ", KeyCode::Char('o'), Color::Gray));
             }
             b.extend([
-                (" R rewrite ", KeyCode::Char('R'), Color::Gray),
+                (" r write again ", KeyCode::Char('r'), Color::Gray),
                 (" e edit ", KeyCode::Char('e'), Color::Gray),
-                (" X skip ", KeyCode::Char('X'), Color::Gray),
+                (" t time ", KeyCode::Char('t'), Color::Gray),
+                (" d drop ", KeyCode::Char('d'), Color::Gray),
             ]);
             b
         };

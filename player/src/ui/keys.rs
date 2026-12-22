@@ -193,6 +193,13 @@ impl Ui {
     /// No dialog (or the studio overlay): the screen keys, then the
     /// timeline's (focused, wide), then the studio's.
     fn screen_key(&mut self, code: KeyCode, mods: KeyModifiers, wide: bool) -> Step {
+        // The day view: its own map (ui/day_keys.rs).
+        if self.day_mode() && self.studio.dialog.is_none() {
+            return match self.day_key(code, mods) {
+                Some(outs) => Step::Done(outs),
+                None => Step::Next,
+            };
+        }
         // A: MANUAL / AUTO (no dialog open).
         if code == KeyCode::Char('A') && self.studio.dialog.is_none() {
             return Step::Done(self.toggle_air_mode());

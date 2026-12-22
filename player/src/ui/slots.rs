@@ -450,12 +450,12 @@ impl Ui {
         };
         if s.state == SlotState::Aired && !regenerate {
             self.station
-                .say(format!("{id} already aired: R writes it again"));
+                .say(format!("{id} already aired: r gets it again"));
             return;
         }
         if s.locked && !regenerate && s.state != SlotState::Empty {
             self.station
-                .say(format!("{id} is locked: R regenerates it, L unlocks it"));
+                .say(format!("{id} is locked: r writes it again"));
             return;
         }
         if let Some(desk) = self.station.slots.as_mut() {

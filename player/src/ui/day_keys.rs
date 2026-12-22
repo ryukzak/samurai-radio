@@ -1,0 +1,186 @@
+//! The day view's keys (the program clock on the wide screen): one map for
+//! the whole screen. Listening keys always work; the row keys act on the
+//! picked RUNDOWN row (DETAIL shows them as buttons); the station keys open
+//! its panels. Keys of the older screens (episode list, studio column, free
+//! schedule) do nothing here.
+
+use std::time::Instant;
+
+use chrono::TimeDelta;
+use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+
+use super::*;
+use crate::slots::SlotState;
+
+/// The `?` list: (key, what it does), by group.
+pub const HELP: &[(&str, &[(&str, &str)])] = &[
+    (
+        "LISTENING",
+        &[
+            ("space", "pause / resume"),
+            ("← / →", "time-shift 1 min back / on (shift: 10 min)"),
+            ("l", "back to live"),
+            ("m", "mute"),
+            ("+ / -", "volume"),
+        ],
+    ),
+    (
+        "THE PICKED ROW",
+        &[
+            ("↑ ↓ PgUp PgDn Home End", "pick a row"),
+            ("⏎", "air now · play again · end a meeting's silence"),
+            ("o", "listen (not aired)"),
+            ("r", "write it · write again · get again"),
+            ("e", "edit the text"),
+            ("t", "change its time · a meeting: 5 more minutes"),
+            ("d", "drop it · a meeting: no silence"),
+            ("h", "the other host reads it"),
+            ("a", "add a jingle after it"),
+            ("k", "skip the jingle on air"),
+        ],
+    ),
+    (
+        "STATION",
+        &[
+            ("b", "breaking news now"),
+            ("B", "where breaking news comes from"),
+            ("p", "program"),
+            ("A", "MANUAL / AUTO"),
+            ("s", "settings"),
+            ("?", "this list"),
+            ("q", "quit"),
+        ],
+    ),
+];
+
+impl Ui {
+    /// The day view is on screen (wide, the program clock).
+    pub(super) fn day_mode(&self) -> bool {
+        self.wide() && self.station.slots_on()
+    }
+
+    /// The picked row is a meeting.
+    fn meeting_picked(&self) -> bool {
+        self.studio
+            .row_pick
+            .as_deref()
+            .is_some_and(|k| k.starts_with("block:"))
+    }
+
+    /// A key on the day view (no dialog open). `None`: the player's own
+    /// keys take it (space, volume, quit).
+    pub(super) fn day_key(&mut self, code: KeyCode, mods: KeyModifiers) -> Option<Vec<Out>> {
+        let shift = mods.contains(KeyModifiers::SHIFT);
+        if self.help && !matches!(code, KeyCode::Char('q')) {
+            // The list is up: any key closes it.
+            self.help = false;
+            return Some(vec![]);
+        }
+        self.studio.focus = Focus::Timeline;
+        // Moving a row (t): its own keys (↑/↓, shift, enter, esc).
+        if self.studio.slot_move.is_some() {
+            return Some(self.schedule_key(code, mods).unwrap_or_default());
+        }
+        let row = |me: &mut Self, c: char| me.schedule_key(KeyCode::Char(c), mods).unwrap_or_default();
+        Some(match code {
+            // Listening.
+            KeyCode::Char(' ' | '+' | '=' | '-' | '_' | 'q' | 'Q') => return None,
+            KeyCode::Left | KeyCode::Right => {
+                let m = if shift { 10 } else { 1 };
+                let by = TimeDelta::minutes(if code == KeyCode::Left { -m } else { m });
+                let at = self.listening_at() + by;
+                self.replay_to(at)
+            }
+            KeyCode::Char('l') => {
+                let outs = self.go_live();
+                if self.station.replay.is_none() && outs.is_empty() {
+                    self.station.say("live already");
+                }
+                outs
+            }
+            KeyCode::Char('m') => self.station.toggle_mute(Instant::now()),
+            // The picked row.
+            KeyCode::Up
+            | KeyCode::Down
+            | KeyCode::PageUp
+            | KeyCode::PageDown
+            | KeyCode::Home
+            | KeyCode::End => self.schedule_key(code, mods).unwrap_or_default(),
+            KeyCode::Enter if self.meeting_picked() => self.meeting_key('E'),
+            KeyCode::Enter => self.schedule_key(code, mods).unwrap_or_default(),
+            KeyCode::Char('o') => row(self, 'o'),
+            KeyCode::Char('r') => {
+                // Empty, skipped or missed: write it; else write it again.
+                let again = self
+                    .picked_slot()
+                    .and_then(|id| self.station.slots.as_ref()?.slot(&id).cloned())
+                    .is_some_and(|s| {
+                        !matches!(
+                            s.state,
+                            SlotState::Empty | SlotState::Skipped | SlotState::Missed
+                        )
+                    });
+                row(self, if again { 'R' } else { 'F' })
+            }
+            KeyCode::Char('e') => row(self, 'e'),
+            KeyCode::Char('t') if self.meeting_picked() => self.meeting_key('>'),
+            KeyCode::Char('t') => row(self, 'm'),
+            KeyCode::Char('d') if self.meeting_picked() => self.meeting_key('C'),
+            KeyCode::Char('d') => row(self, 'X'),
+            KeyCode::Char('h') => row(self, 'H'),
+            KeyCode::Char('a') => row(self, 'a'),
+            KeyCode::Char('k') => self.station.skip_jingle(Instant::now()),
+            // The station.
+            KeyCode::Char('b') => self.breaking_now(),
+            KeyCode::Char('B') => self.toggle_breaking_src(),
+            KeyCode::Char('p') => self.toggle_programs(),
+            KeyCode::Char('A') => self.toggle_air_mode(),
+            KeyCode::Char('s') => {
+                self.form.rediscover_missing();
+                self.studio.dialog = Some(Dialog::Settings);
+                vec![]
+            }
+            KeyCode::Char('?') => {
+                self.help = true;
+                vec![]
+            }
+            // Anything else (the older screens' keys): nothing.
+            _ => vec![],
+        })
+    }
+}
+
+/// The `?` panel.
+pub fn draw_help(frame: &mut Frame, area: ratatui::layout::Rect) {
+    use ratatui::style::{Color, Modifier, Style};
+    use ratatui::text::{Line, Span};
+    use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+    let mut lines = vec![];
+    for (group, keys) in HELP {
+        lines.push(Line::from(Span::styled(
+            *group,
+            Style::default().add_modifier(Modifier::BOLD),
+        )));
+        for (k, what) in *keys {
+            lines.push(Line::from(vec![
+                Span::styled(format!("  {k:<24}"), Style::default().fg(Color::Yellow)),
+                Span::raw(*what),
+            ]));
+        }
+        lines.push(Line::from(""));
+    }
+    lines.push(Line::from(Span::styled(
+        "any key closes this",
+        Style::default().add_modifier(Modifier::DIM),
+    )));
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(lines).block(
+            Block::default()
+                .title(" KEYS ")
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded),
+        ),
+        area,
+    );
+}

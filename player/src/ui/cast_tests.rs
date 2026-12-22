@@ -151,7 +151,7 @@ impl Rig {
 
     fn h_on(&mut self, id: &str) {
         self.ui.studio.slot_pick = Some(id.into());
-        self.key(KeyCode::Char('H'));
+        self.key(KeyCode::Char('h'));
     }
 
     fn slot(&self, id: &str) -> Slot {
@@ -527,7 +527,7 @@ fn h_on_a_locked_slot_asks_first() {
     r.h_on(TIME_1000);
     assert_eq!(r.slot(TIME_1000).speaker.as_deref(), Some("kaede"));
     // H, H: swapped and rewritten.
-    r.key(KeyCode::Char('H'));
+    r.key(KeyCode::Char('h'));
     assert_eq!(r.slot(TIME_1000).speaker.as_deref(), Some("kenta"));
     assert_eq!(r.plans(2).len(), 2);
     r.valid();
@@ -684,7 +684,7 @@ fn the_studio_list_shows_who_reads_each_jingle() {
 #[test]
 fn h_in_the_programs_picker_moves_the_hosts_mode_on() {
     let mut r = rig("picker", t(10, 5), |_| {});
-    r.key(KeyCode::Char('P'));
+    r.key(KeyCode::Char('p'));
     // Pick the preset focus-2h (first row, hosts one).
     r.ui.programs.as_mut().unwrap().pick = 0;
     let s = r.screen(170, 60);
