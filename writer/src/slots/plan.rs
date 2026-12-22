@@ -1781,6 +1781,8 @@ impl Planner<'_> {
         let block = slot.block_id.as_deref().and_then(|b| d.block(b)).cloned();
         let mut event = None;
         let mut source = ("station", program.clone());
+        // What the writer could not read (shown as a problem in the studio's INPUT).
+        let mut problems: Vec<(&str, String)> = vec![];
         let (prompt, template, required, target, title): (
             String,
             String,
@@ -1802,7 +1804,11 @@ impl Planner<'_> {
                     .unwrap_or(at + Duration::hours(24));
                 let cfg = read_cfg(&self.home).calendar;
                 let from = at - Duration::minutes(1);
-                let read = rundown::read_meetings(&cfg, from, midnight);
+                // Off is not "no meetings": it is said as a problem below.
+                let read = cfg
+                    .enabled
+                    .then(|| rundown::read_meetings(&cfg, from, midnight))
+                    .flatten();
                 let blocks: Vec<pw::Meeting> = d
                     .blocks
                     .iter()
@@ -1826,18 +1832,45 @@ impl Planner<'_> {
                         ms.sort_by_key(|m| m.starts);
                         Some(ms)
                     }
-                    None if !blocks.is_empty() => Some(blocks),
+                    None if cfg.enabled && !blocks.is_empty() => Some(blocks),
                     None => {
-                        eprintln!(
-                            "  sign-on: the calendar cannot be read from {} (no access): \
-                             meetings are left out",
-                            crate::calendar::host_app()
-                        );
+                        let why = if cfg.enabled {
+                            format!(
+                                "the calendar cannot be read from {} (no macOS calendar \
+                                 access): meetings left out",
+                                crate::calendar::host_app()
+                            )
+                        } else {
+                            "the calendar is off ([writer.calendar] enabled = false): \
+                             meetings left out"
+                                .to_string()
+                        };
+                        eprintln!("  sign-on: {why}");
+                        problems.push(("calendar", why));
                         None
                     }
                 };
-                if meetings.as_ref().is_some_and(|m| !m.is_empty()) {
-                    source = ("calendar", format!("{program}: today's meetings"));
+                match meetings.as_deref() {
+                    Some([]) => {
+                        source = ("calendar", "no meetings for the rest of today".into());
+                    }
+                    Some(m) => {
+                        source = (
+                            "calendar",
+                            format!(
+                                "today's meetings: {}",
+                                m.iter()
+                                    .map(|x| format!(
+                                        "{} {}",
+                                        x.starts.format("%H:%M"),
+                                        x.title.as_deref().unwrap_or("a meeting")
+                                    ))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ),
+                        );
+                    }
+                    None => {}
                 }
                 // What else the day holds after the sign-on (the rundown, in short).
                 let later = pw::later_overview(
@@ -2008,6 +2041,11 @@ impl Planner<'_> {
             "sources": [{"type": source.0, "title": source.1}],
             "title": title,
         });
+        for (kind, why) in problems {
+            if let Some(a) = v["sources"].as_array_mut() {
+                a.push(json!({"type": kind, "id": format!("problem:{kind}"), "title": why}));
+            }
+        }
         if let Some(mut e) = event {
             if let Some(o) = e.as_object_mut() {
                 o.retain(|_, x| !x.is_null());

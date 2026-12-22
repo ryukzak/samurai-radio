@@ -696,7 +696,15 @@ fn source_line(v: &Value) -> String {
         .as_str()
         .map(|u| format!(" {u}"))
         .unwrap_or_default();
+    if is_problem(v) {
+        return format!("⚠ PROBLEM · {kind}: {title}");
+    }
     format!("• {kind} · {title}{repo}{url}")
+}
+
+/// A source the writer could not read (`id` "problem:…"): shown in red.
+fn is_problem(v: &Value) -> bool {
+    v["id"].as_str().is_some_and(|i| i.starts_with("problem:"))
 }
 
 thread_local! {
@@ -882,16 +890,30 @@ fn slot_detail(
         })
         .unwrap_or_default();
     let collected = at_of(script.as_ref(), "collected_at");
-    let head = match (sources.len(), s.source_ids.len()) {
+    let problems = sources.iter().filter(|v| is_problem(v)).count();
+    let sources: Vec<&Value> = {
+        // Problems first.
+        let (mut a, b): (Vec<&Value>, Vec<&Value>) =
+            sources.into_iter().partition(|v| is_problem(v));
+        a.extend(b);
+        a
+    };
+    let head = match (sources.len() - problems, s.source_ids.len()) {
         (0, 0) => match s.routine.as_deref() {
             Some("station_id" | "time_check") => "the clock: station name + the time".to_string(),
             Some("weather") => "CI runs, pull requests and commits in the watched repos".into(),
             Some("meeting_before" | "meeting_after") => "the calendar meeting".into(),
+            Some("sign_on") => "the program, the calendar and the rundown".into(),
             _ if j.is_some_and(|j| j.hand) => "written by hand in the studio".into(),
             _ => "nothing collected yet".into(),
         },
         (0, n) => format!("{n} item(s): {}", s.source_ids.join(", ")),
         (n, _) => format!("{n} item(s) collected"),
+    };
+    let head = match problems {
+        0 => head,
+        1 => format!("{head} · 1 problem"),
+        n => format!("{head} · {n} problems"),
     };
     step(&mut out, collected, "INPUT", Color::Blue, head, false);
     for v in &sources {
@@ -901,7 +923,11 @@ fn slot_detail(
         body(
             &mut out,
             format!("{when}{}", source_line(v)),
-            Style::default(),
+            if is_problem(v) {
+                Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+            },
         );
     }
     for i in &inputs {
