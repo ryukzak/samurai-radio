@@ -439,6 +439,44 @@ impl Ui {
     /// written and voiced; it then airs at its time. One writer run at a
     /// time; each slot is started once (a skip or a failure stays as the
     /// writer left it). Looked at every few seconds.
+    /// After a restart for a new build: breaking news about what changed
+    /// since the last build (the commits' subjects), a minute from now.
+    pub fn breaking_after_update(&mut self) {
+        if !self.station.slots_on() || self.station.slots.is_none() {
+            return;
+        }
+        let Some(commit) = self.station.after_update.take() else {
+            return;
+        };
+        let changes = crate::build_news::changes(self.studio.repo.as_deref(), &commit);
+        let Some(brief) = crate::build_news::brief(&commit, &changes) else {
+            return;
+        };
+        let utc = self.clock.utc();
+        let at = utc + TimeDelta::minutes(1);
+        let made = self.station.slots.as_mut().and_then(|desk| {
+            desk.add_user(
+                at,
+                "breaking",
+                None,
+                Hardness::Hard,
+                Some(&brief),
+                None,
+                utc,
+            )
+        });
+        if let Some(id) = made {
+            self.station.say(format!(
+                "{id}: breaking news about the new build at {}: {} change(s)",
+                hm_local(at),
+                changes.len()
+            ));
+            self.station.slots_soon();
+            self.prepared.insert(id.clone());
+            self.fill_slot(&id, false);
+        }
+    }
+
     pub fn prepare_due(&mut self) {
         let now = Instant::now();
         if self
@@ -602,7 +640,8 @@ impl Ui {
             "breaking",
             None,
             Hardness::Hard,
-            Some("breaking news: the latest in the repo you are working in"),
+            // No brief: the writer collects the focus repo's newest items.
+            None,
             None,
             utc,
         );

@@ -1377,3 +1377,39 @@ pub fn draw_detail(
     }
     let _ = Instant::now();
 }
+
+/// The header's rolling line: the jingle on air, a banner ("back on air after
+/// update"), then the day's headlines, newest first (aired, then ready).
+pub fn ticker(station: &Station, utc: DateTime<Utc>, now: std::time::Instant) -> String {
+    let mut parts: Vec<String> = vec![];
+    if let Some(j) = station.jingle_now() {
+        parts.push(format!("ON AIR · {}", j.headline));
+    }
+    if let Some(b) = station.banner(now) {
+        parts.push(b.to_string());
+    }
+    if let Some(d) = station.slots.as_ref() {
+        let mut heads: Vec<&Slot> = d
+            .slots()
+            .iter()
+            .filter(|s| s.at <= utc + TimeDelta::hours(1))
+            .filter(|s| matches!(s.state, SlotState::Aired | SlotState::Ready))
+            .filter(|s| s.headline.as_deref().is_some_and(|h| !h.trim().is_empty()))
+            .collect();
+        // Aired first (newest first), then what is ready next.
+        heads.sort_by_key(|s| (s.state != SlotState::Aired, std::cmp::Reverse(s.at)));
+        for s in heads.into_iter().take(8) {
+            let h = s.headline.clone().unwrap_or_default();
+            let when = if s.state == SlotState::Aired {
+                hm(s.aired_at.unwrap_or(s.at))
+            } else {
+                format!("next {}", hm(s.at))
+            };
+            parts.push(format!("{when} {} {h}", tag(s)));
+        }
+    }
+    if parts.is_empty() {
+        parts.push("Samurai Radio · music for programming".into());
+    }
+    parts.join("   ·   ")
+}

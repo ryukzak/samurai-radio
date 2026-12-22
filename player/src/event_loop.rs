@@ -143,6 +143,7 @@ pub fn run(
             }
             ui.studio.tick(&mut ui.station, Instant::now());
             ui.retake_dangling();
+            ui.breaking_after_update();
             ui.prepare_due();
             if let Some(note) = ui.studio.take_note() {
                 ui.station.say(note);
@@ -170,8 +171,8 @@ pub fn run(
             }
             let wait = if ui.station.busy(now) || ui.studio.jobs.any_running() {
                 RAMP_TICK
-            } else if ui.station.jingle_now().is_some() {
-                // The headline scrolls smoothly.
+            } else if ui.station.jingle_now().is_some() || ui.station.slots_on() {
+                // The headline (the day view: its rolling line) scrolls smoothly.
                 MARQUEE_TICK
             } else {
                 IDLE_TICK

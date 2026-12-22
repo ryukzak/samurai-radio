@@ -480,9 +480,14 @@ fn muted_the_mixer_is_off() {
     assert!(r.ui.hits.find(&Target::VolumeBar).is_some());
     r.key(KeyCode::Char('m'));
     r.screen(170, 60);
-    assert!(r.ui.hits.find(&Target::VolumeBar).is_none(), "no slider while muted");
     assert!(
-        r.ui.hits.find(&Target::MixBar(crate::mouse::Mix::Music)).is_none(),
+        r.ui.hits.find(&Target::VolumeBar).is_none(),
+        "no slider while muted"
+    );
+    assert!(
+        r.ui.hits
+            .find(&Target::MixBar(crate::mouse::Mix::Music))
+            .is_none(),
         "nor the music slider"
     );
     let v = r.ui.station.app.volume;

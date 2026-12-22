@@ -3,6 +3,7 @@
 pub mod app;
 pub mod asap;
 pub mod breaking_src;
+pub mod build_news;
 pub mod cast;
 pub mod clock;
 pub mod compact_view;

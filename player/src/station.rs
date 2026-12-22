@@ -252,6 +252,8 @@ pub struct Station {
     /// Time-shift: the listener hears the day again from a past moment
     /// (the station runs on, silent for them).
     pub replay: Option<crate::replay::Replay>,
+    /// Started again for a new build (the commit): breaking news about it is due.
+    pub after_update: Option<String>,
     history_path: Option<PathBuf>,
     /// Recent notes with their time, newest last.
     pub log_lines: VecDeque<(DateTime<Local>, String)>,
@@ -332,6 +334,7 @@ impl Station {
             muted: false,
             booted: Utc::now(),
             replay: None,
+            after_update: None,
             history_path: None,
             log_lines: VecDeque::new(),
             asap: crate::asap::Asap::default(),

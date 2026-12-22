@@ -378,53 +378,55 @@ fn draw_header(
         ));
         left.push((Span::raw("   "), None));
     }
-    if !program || station.on_air().is_some() {
+    if !day && (!program || station.on_air().is_some()) {
         left.push((lamp, None));
         left.push((Span::raw("   "), None));
     }
-
-    left.extend(crate::schedule_view::header_parts(
-        station,
-        view.local.with_timezone(&Utc),
-    ));
-    if let Some(counts) = crate::schedule_view::header_counts(station) {
-        left.push((Span::raw("   "), None));
-        left.push((
-            Span::styled(counts, Style::default().fg(Color::Green)),
-            Some(Target::Pane(Pane::Timeline)),
+    // The day view: a rolling line of the day's headlines instead (below).
+    if !day {
+        left.extend(crate::schedule_view::header_parts(
+            station,
+            view.local.with_timezone(&Utc),
         ));
-    }
-    if let Some(banner) = station.banner(view.now) {
-        left.push((Span::raw("   "), None));
-        left.push((
-            Span::styled(
-                format!(" {banner} "),
-                Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Green)
-                    .add_modifier(BOLD),
-            ),
-            None,
-        ));
-    }
-    // "🎙 voicing 1 · 2 waiting" while the voice works.
-    if let Some(badge) = voice_badge {
-        left.push((Span::raw("   "), None));
-        left.push((
-            Span::styled(
-                format!(" {badge} "),
-                Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Yellow)
-                    .add_modifier(BOLD),
-            ),
-            Some(Target::Pane(Pane::Studio)),
-        ));
-    }
-    // The day view says the next slot on its own line (under the day bar).
-    if let Some(next) = next_text(station, view.local.with_timezone(&Utc)).filter(|_| !day) {
-        left.push((Span::raw("   "), None));
-        left.push((Span::styled(next, Style::default().fg(Color::Yellow)), None));
+        if let Some(counts) = crate::schedule_view::header_counts(station) {
+            left.push((Span::raw("   "), None));
+            left.push((
+                Span::styled(counts, Style::default().fg(Color::Green)),
+                Some(Target::Pane(Pane::Timeline)),
+            ));
+        }
+        if let Some(banner) = station.banner(view.now) {
+            left.push((Span::raw("   "), None));
+            left.push((
+                Span::styled(
+                    format!(" {banner} "),
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(Color::Green)
+                        .add_modifier(BOLD),
+                ),
+                None,
+            ));
+        }
+        // "🎙 voicing 1 · 2 waiting" while the voice works.
+        if let Some(badge) = voice_badge {
+            left.push((Span::raw("   "), None));
+            left.push((
+                Span::styled(
+                    format!(" {badge} "),
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(Color::Yellow)
+                        .add_modifier(BOLD),
+                ),
+                Some(Target::Pane(Pane::Studio)),
+            ));
+        }
+        // The day view says the next slot on its own line (under the day bar).
+        if let Some(next) = next_text(station, view.local.with_timezone(&Utc)).filter(|_| !day) {
+            left.push((Span::raw("   "), None));
+            left.push((Span::styled(next, Style::default().fg(Color::Yellow)), None));
+        }
     }
     // The volume slider and the clock on the right (the day view: the
     // mixer's first row, ALL; MUSIC and JINGLES sit under it).
@@ -464,6 +466,21 @@ fn draw_header(
     }
     let right_w = right.iter().map(|(s, _)| s.content.width()).sum::<usize>() as u16;
     let room = top.width.saturating_sub(right_w + 3);
+    if day {
+        let used: usize = left.iter().map(|(s, _)| s.content.width()).sum();
+        let width = (room as usize).saturating_sub(used + 1);
+        let text = crate::day_view::ticker(station, view.local.with_timezone(&Utc), view.now);
+        let elapsed = std::time::Duration::from_millis(
+            view.local.timestamp_millis().rem_euclid(1 << 40) as u64,
+        );
+        left.push((
+            Span::styled(
+                crate::nowline::marquee(&text, width, elapsed),
+                Style::default().fg(Color::Yellow),
+            ),
+            None,
+        ));
+    }
     let left_area = Rect { width: room, ..top };
     frame.render_widget(Paragraph::new(hot_line(left_area, left)), left_area);
     let right_area = Rect {

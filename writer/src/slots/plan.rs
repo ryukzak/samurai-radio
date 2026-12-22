@@ -760,8 +760,9 @@ impl Planner<'_> {
             }
             _ => {}
         }
-        // Breaking news: the newest items of the repo the user works in now (the focus).
-        if s.kind == "breaking" && s.source_ids.is_empty() {
+        // Breaking news: the newest items of the repo the user works in now (the focus); with
+        // a brief (the station's own "updated" news), the brief is the story.
+        if s.kind == "breaking" && s.source_ids.is_empty() && s.brief.is_none() {
             return Ok(self.decide_breaking(d));
         }
         let policy = s.policy();

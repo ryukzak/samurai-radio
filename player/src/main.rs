@@ -371,6 +371,10 @@ fn run(mut args: Args) -> Result<ExitCode> {
     } else {
         station
     };
+    // A new build: the station tells what changed, at once (breaking news).
+    if let Some(m) = &marker {
+        station.after_update = Some(m.commit.clone());
+    }
     match &marker {
         Some(m) if m.paused => {
             station.back_after_update_paused(m.banner(), std::time::Instant::now());
