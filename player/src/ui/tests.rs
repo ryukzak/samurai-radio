@@ -948,7 +948,12 @@ fn the_wheel_scrolls_what_is_under_it() {
     let (x, y) = r.locate("LOG");
     r.wheel(x, y + 2, true);
     assert_eq!(r.ui.studio.log_scroll, 2);
-    assert!(r.draw().contains("LOG · 2 newer below"));
+    assert!(r.draw().contains(" 2 newer below "));
+    // [↓ newest] jumps back.
+    let (x, y) = r.locate("[↓ newest]");
+    r.click(x + 1, y);
+    assert_eq!(r.ui.studio.log_scroll, 0);
+    assert!(!r.draw().contains("newer below"));
     let before = r.ui.studio.index(&r.ui.station);
     let (x, y) = r.locate("JINGLES (2/2)");
     r.wheel(x, y, false);

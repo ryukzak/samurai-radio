@@ -1,6 +1,6 @@
 //! The wide screen (from 120 columns; drawn for 170 × 60): a full-width
-//! header (no position bar: that is NOW's, [`crate::nowline`]), NOW and the TIMELINE on the left, the JINGLE STUDIO, STATION
-//! and LOG on the right, a key bar at the bottom. Settings, write,
+//! header (no position bar: that is NOW's, [`crate::nowline`]), NOW and the TIMELINE on the left, the JINGLE STUDIO and
+//! the STATION · LOG panel on the right, a key bar at the bottom. Settings, write,
 //! schedule and the playlist open as centered dialogs. Below 120 columns
 //! the compact screen ([`crate::compact_view::draw`]) is used, with the studio as
 //! an overlay on `j`.
@@ -35,9 +35,11 @@ use crate::timeline::{self, Plan, Tone};
 
 /// From this many columns the wide screen is drawn.
 mod dialogs;
+mod station_panel;
 mod studio_panel;
 
 pub use dialogs::draw_dialogs;
+pub use station_panel::{name_ids, slot_name, station_lines};
 pub use studio_panel::draw_studio;
 
 pub const WIDE_FROM: u16 = 120;
@@ -170,12 +172,11 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
     }
     let [left, right] =
         Layout::horizontal([Constraint::Length(LEFT_COLUMNS), Constraint::Min(0)]).areas(body);
-    // Left: NOW, TIMELINE, then STATION and LOG; right: the JINGLE STUDIO.
-    let [now_area, timeline_area, station_area, log_area] = Layout::vertical([
+    // Left: NOW, TIMELINE, then STATION · LOG; right: the JINGLE STUDIO.
+    let [now_area, timeline_area, log_area] = Layout::vertical([
         Constraint::Length(8),
         Constraint::Min(10),
-        Constraint::Length(5 + u16::from(view.status.update.is_some())),
-        Constraint::Length(10),
+        Constraint::Length(15),
     ])
     .areas(left);
     let studio_area = right;
@@ -196,8 +197,6 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
         draw_timeline(frame, &plan, studio, timeline_area);
     }
     mouse::add(studio_area, Target::Pane(Pane::Studio));
-    mouse::add(station_area, Target::Pane(Pane::Station));
-    mouse::add(log_area, Target::Pane(Pane::Log));
     draw_studio(
         frame,
         station,
@@ -206,15 +205,14 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
         studio_area,
         studio.focus == Focus::Studio,
     );
-    draw_station(frame, station, studio, view, station_area);
-    draw_log(frame, station, studio, log_area);
+    station_panel::draw_station_log(frame, station, studio, view, log_area);
     draw_keys(frame, keys, station.slots_on());
     draw_dialogs(frame, station, studio, view)
 }
 
 /// The day view (program clock on): left the NOW panel and a plain
 /// RUNDOWN, one line per item; right the picked row's DETAIL (the JINGLE
-/// STUDIO instead while it has the focus), then STATION and LOG.
+/// STUDIO instead while it has the focus), then STATION · LOG (one panel).
 fn draw_day(
     frame: &mut Frame,
     station: &mut Station,
@@ -238,12 +236,8 @@ fn draw_day(
         height: header.height.saturating_sub(3),
     };
     draw_mixer(frame, station, mixer_x, header.y + 2);
-    let [detail_area, station_area, log_area] = Layout::vertical([
-        Constraint::Min(10),
-        Constraint::Length(5 + u16::from(view.status.update.is_some())),
-        Constraint::Length(8),
-    ])
-    .areas(right);
+    let [detail_area, log_area] =
+        Layout::vertical([Constraint::Min(10), Constraint::Length(14)]).areas(right);
     let utc = view.local.with_timezone(&Utc);
     mouse::add(now_area, Target::Pane(Pane::Now));
     mouse::add(rundown_area, Target::Pane(Pane::Timeline));
@@ -256,10 +250,7 @@ fn draw_day(
         mouse::add(detail_area, Target::Pane(Pane::Detail));
         crate::day_view::draw_detail(frame, station, studio, utc, detail_area);
     }
-    mouse::add(station_area, Target::Pane(Pane::Station));
-    mouse::add(log_area, Target::Pane(Pane::Log));
-    draw_station(frame, station, studio, view, station_area);
-    draw_log(frame, station, studio, log_area);
+    station_panel::draw_station_log(frame, station, studio, view, log_area);
     draw_keys(frame, keys, true);
     draw_dialogs(frame, station, studio, view)
 }
@@ -909,95 +900,8 @@ fn draw_timeline(frame: &mut Frame, plan: &Plan, studio: &Studio, area: Rect) {
     }
 }
 
-fn draw_station(frame: &mut Frame, station: &Station, studio: &Studio, view: &View, area: Rect) {
-    let block = panel("STATION", false);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let width = inner.width.saturating_sub(12) as usize;
-    let mut lines = vec![];
-    if let Some((text, ok)) = view.status.update.clone() {
-        lines.push(Line::from(vec![
-            Span::styled(fit("update", 8), Style::default().add_modifier(BOLD)),
-            Span::styled(fit(&text, width), if ok { Style::default() } else { red() }),
-        ]));
-    }
-    for track in ["writer", "voice"] {
-        let (mut text, ok) = view.status.worker(track).clone();
-        let running: Vec<String> = studio
-            .jobs
-            .summary(view.now)
-            .into_iter()
-            .filter(|s| {
-                let writer = !s.starts_with("render ");
-                (track == "writer") == writer
-            })
-            .collect();
-        if !running.is_empty() {
-            text = format!("working: {}", running.join(", "));
-        }
-        lines.push(Line::from(vec![
-            Span::styled(fit(track, 8), Style::default().add_modifier(BOLD)),
-            Span::styled(fit(&text, width), if ok { Style::default() } else { red() }),
-        ]));
-    }
-    let player = format!(
-        "{} · {} · {} scheduled{}",
-        station.app.state.label().to_lowercase(),
-        station.settings.air_mode.label().to_lowercase(),
-        station.schedule.entries.len(),
-        station
-            .hold
-            .as_ref()
-            .map(|h| format!(" · {h}"))
-            .unwrap_or_default()
-    );
-    lines.push(Line::from(vec![
-        Span::styled(fit("player", 8), Style::default().add_modifier(BOLD)),
-        Span::raw(fit(&player, width)),
-    ]));
-    frame.render_widget(
-        Paragraph::new(lines)
-            .block(Block::default())
-            .wrap(Wrap { trim: true }),
-        inner.inner(ratatui::layout::Margin::new(1, 0)),
-    );
-}
-
 /// How long the studio shows the latest result line.
 const RESULT_FOR_SECS: i64 = 20;
-
-fn draw_log(frame: &mut Frame, station: &Station, studio: &Studio, area: Rect) {
-    let back = studio
-        .log_scroll
-        .min(station.log_lines.len().saturating_sub(1));
-    let title = if back > 0 {
-        format!("LOG · {back} newer below")
-    } else {
-        "LOG".to_string()
-    };
-    let block = panel(&title, studio.focus == Focus::Log);
-    let inner = block.inner(area).inner(ratatui::layout::Margin::new(1, 0));
-    frame.render_widget(block, area);
-    let n = inner.height as usize;
-    let width = (inner.width as usize).max(1);
-    // Newest last; long lines wrap, so take as many as fit wrapped.
-    let mut used = 0;
-    let mut lines: Vec<Line> = vec![];
-    for (at, text) in station.log_lines.iter().rev().skip(back) {
-        let line = format!("{} {text}", at.format("%H:%M:%S"));
-        let h = wrapped_height(&line, width);
-        if used + h > n && !lines.is_empty() {
-            break;
-        }
-        used += h;
-        lines.push(Line::from(vec![
-            Span::styled(format!("{} ", at.format("%H:%M:%S")), dim()),
-            Span::raw(text.clone()),
-        ]));
-    }
-    lines.reverse();
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
-}
 
 fn draw_keys(frame: &mut Frame, area: Rect, slots: bool) {
     let style = Style::default().fg(Color::Black).bg(Color::Gray);

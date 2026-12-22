@@ -90,6 +90,28 @@ pub enum Focus {
     Log,
 }
 
+/// What the STATION · LOG panel shows (its border buttons).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LogView {
+    Log,
+    Station,
+    /// The station lines on top, the log below.
+    #[default]
+    Both,
+}
+
+impl LogView {
+    pub const ALL: [LogView; 3] = [LogView::Log, LogView::Station, LogView::Both];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LogView::Log => "LOG",
+            LogView::Station => "STATION",
+            LogView::Both => "BOTH",
+        }
+    }
+}
+
 pub struct Studio {
     pub dirs: Dirs,
     pub jobs: Jobs,
@@ -103,6 +125,8 @@ pub struct Studio {
     pub timeline_pick: Option<Pick>,
     /// The log's scroll (lines back from the newest).
     pub log_scroll: usize,
+    /// What the STATION · LOG panel shows.
+    pub log_view: LogView,
     /// The repo `g` reads (None: no git top level and no setting).
     pub repo: Option<PathBuf>,
     next_refresh: Instant,
@@ -184,6 +208,7 @@ impl Studio {
             timeline_scroll: 0,
             timeline_pick: None,
             log_scroll: 0,
+            log_view: LogView::Both,
             repo,
             next_refresh: Instant::now(),
             confirm: None,
@@ -539,9 +564,11 @@ impl Studio {
         logs
     }
 
-    /// Scrolls the log `by` lines back (negative: toward the newest).
-    pub fn scroll_log(&mut self, by: i32) {
-        self.log_scroll = (self.log_scroll as i64 + i64::from(by)).clamp(0, 500) as usize;
+    /// Scrolls the log `by` lines back (negative: toward the newest), at
+    /// most to its oldest of `lines`.
+    pub fn scroll_log(&mut self, by: i32, lines: usize) {
+        let most = lines.saturating_sub(1) as i64;
+        self.log_scroll = (self.log_scroll as i64 + i64::from(by)).clamp(0, most) as usize;
     }
 
     /// A message waiting to be said (the TUI passes it to the station).

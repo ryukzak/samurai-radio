@@ -126,6 +126,10 @@ pub enum Target {
     /// [`crate::day_music::songs`]): a click puts the cursor on it, a
     /// double-click plays it.
     MusicSong(usize),
+    /// A STATION · LOG panel border button: what the panel shows.
+    LogView(crate::studio::LogView),
+    /// The panel's [↓ newest]: the log back to its newest line.
+    LogNewest,
 }
 
 /// The mixer's own channels (the listener's volume is "ALL").

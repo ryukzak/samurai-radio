@@ -131,9 +131,9 @@ fn the_wide_screen_at_170_by_60() {
         "(just now)",
         "text only - press v",
         "Добрый вечер, дамы и господа.",
-        "STATION",
-        "ready (on demand)",
-        "LOG",
+        " STATION ",
+        "on air since",
+        " LOG ",
         "ready",
         "p playlist",
     ] {

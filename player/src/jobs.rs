@@ -234,6 +234,14 @@ impl Jobs {
     }
 
     /// What runs now, for the panel: "git-news 4 s".
+    /// The running jobs with how long each has run.
+    pub fn running_for(&self, now: Instant) -> Vec<(JobKind, std::time::Duration)> {
+        self.running
+            .iter()
+            .map(|r| (r.kind.clone(), now.saturating_duration_since(r.started)))
+            .collect()
+    }
+
     pub fn summary(&self, now: Instant) -> Vec<String> {
         self.running
             .iter()

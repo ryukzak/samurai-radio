@@ -293,6 +293,16 @@ impl Ui {
                 self.key(code, none, time_pos)
             }
             Target::AirMode => self.toggle_air_mode(),
+            Target::LogView(v) => {
+                self.focus(Focus::Log);
+                self.studio.log_view = v;
+                vec![]
+            }
+            Target::LogNewest => {
+                self.focus(Focus::Log);
+                self.studio.log_scroll = 0;
+                vec![]
+            }
             Target::AddAt(index) => {
                 self.focus(Focus::Timeline);
                 self.add_here(Some(index));
@@ -550,7 +560,9 @@ impl Ui {
                     .clamp(0, i32::from(u16::MAX))
                     as u16;
             }
-            Some(Wheel::Pane(Pane::Log)) => self.studio.scroll_log(2 * by),
+            Some(Wheel::Pane(Pane::Log)) => {
+                self.studio.scroll_log(2 * by, self.station.log_lines.len())
+            }
             Some(Wheel::Pane(Pane::Playlist)) => {
                 let key = if up { Key::Up } else { Key::Down };
                 return self.station.key(key, time_pos, self.page, Instant::now());

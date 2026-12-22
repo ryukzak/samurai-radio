@@ -182,7 +182,7 @@ pub enum Past {
 }
 
 /// How many log lines the station keeps.
-pub const LOG_LINES: usize = 200;
+pub const LOG_LINES: usize = 5000;
 
 /// The spool folders.
 #[derive(Clone, Debug)]
@@ -259,6 +259,9 @@ pub struct Station {
     /// Started again for a new build (the commit): breaking news about it is due.
     pub after_update: Option<String>,
     history_path: Option<PathBuf>,
+    /// Where every log line is appended ([`crate::station_log`]); None in
+    /// tests and headless runs.
+    log_path: Option<PathBuf>,
     /// Recent notes with their time, newest last.
     pub log_lines: VecDeque<(DateTime<Local>, String)>,
     /// Merge news that airs by itself (G3).
@@ -342,6 +345,7 @@ impl Station {
             replay: None,
             after_update: None,
             history_path: None,
+            log_path: None,
             log_lines: VecDeque::new(),
             asap: crate::asap::Asap::default(),
             next_asap: now,
@@ -479,6 +483,21 @@ impl Station {
         self
     }
 
+    /// The same station, its LOG kept in `path`: the last 48 hours are
+    /// read back (older lines dropped from the file), and every new line is
+    /// appended there.
+    pub fn with_log(mut self, path: PathBuf) -> Self {
+        let mut lines: VecDeque<_> = crate::station_log::load(&path, Utc::now()).into();
+        while lines.len() > LOG_LINES {
+            lines.pop_front();
+        }
+        // Lines said before this (the schedule's errors) stay last.
+        lines.extend(self.log_lines.drain(..));
+        self.log_lines = lines;
+        self.log_path = Some(path);
+        self
+    }
+
     /// Notes something for the timeline (and its file).
     fn remember(&mut self, p: Past) {
         self.history.push(p);
@@ -509,7 +528,11 @@ impl Station {
     pub fn say(&mut self, text: impl Into<String>) {
         let text = text.into();
         self.note = Some((text.clone(), Instant::now()));
-        self.log_lines.push_back((Local::now(), text));
+        let at = Local::now();
+        if let Some(path) = &self.log_path {
+            crate::station_log::append(path, at, &text);
+        }
+        self.log_lines.push_back((at, text));
         while self.log_lines.len() > LOG_LINES {
             self.log_lines.pop_front();
         }

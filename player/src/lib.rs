@@ -40,6 +40,7 @@ pub mod settings_view;
 pub mod slots;
 pub mod state;
 pub mod station;
+pub mod station_log;
 pub mod status;
 pub mod studio;
 pub mod studio_view;

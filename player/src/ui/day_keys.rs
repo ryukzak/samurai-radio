@@ -70,6 +70,20 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "THE STATION · LOG PANEL",
+        &[
+            ("[LOG] [STATION] [BOTH]", "click: what the panel shows"),
+            (
+                "wheel · PgUp PgDn",
+                "scroll the log (the keys: after a click on it)",
+            ),
+            (
+                "End · [↓ newest]",
+                "back to the newest line (Home: the oldest)",
+            ),
+        ],
+    ),
+    (
         "STATION",
         &[
             ("b", "breaking news now"),
@@ -96,6 +110,11 @@ impl Ui {
             .is_some_and(|k| k.starts_with("block:"))
     }
 
+    fn log_by(&mut self, by: i32, lines: usize) -> Vec<Out> {
+        self.studio.scroll_log(by, lines);
+        vec![]
+    }
+
     /// A key on the day view (no dialog open). `None`: the player's own
     /// keys take it (space, volume, quit).
     pub(super) fn day_key(&mut self, code: KeyCode, mods: KeyModifiers) -> Option<Vec<Out>> {
@@ -104,6 +123,23 @@ impl Ui {
             // The list is up: any key closes it.
             self.help = false;
             return Some(vec![]);
+        }
+        // The STATION · LOG panel, once clicked: PgUp/PgDn scroll the log,
+        // Home/End go to its oldest/newest line. Any other key is the
+        // rundown's again.
+        if self.studio.focus == Focus::Log {
+            let lines = self.station.log_lines.len();
+            let page = 6;
+            match code {
+                KeyCode::PageUp => return Some(self.log_by(page, lines)),
+                KeyCode::PageDown => return Some(self.log_by(-page, lines)),
+                KeyCode::Home => return Some(self.log_by(i32::MAX / 2, lines)),
+                KeyCode::End => {
+                    self.studio.log_scroll = 0;
+                    return Some(vec![]);
+                }
+                _ => {}
+            }
         }
         self.studio.focus = Focus::Timeline;
         // Moving a row (t): its own keys (↑/↓, shift, enter, esc).

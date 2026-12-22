@@ -379,7 +379,7 @@ impl Ui {
                 x,
                 y: 5,
                 width: area.width.saturating_sub(x).min(72),
-                height: area.height.saturating_sub(6).min(36),
+                height: area.height.saturating_sub(6),
             };
             day_keys::draw_help(f, r);
         }
@@ -697,5 +697,7 @@ mod placeholder_tests;
 mod program_tests;
 #[cfg(test)]
 mod slot_tests;
+#[cfg(test)]
+mod station_panel_tests;
 #[cfg(test)]
 mod tests;

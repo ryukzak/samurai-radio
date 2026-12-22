@@ -785,6 +785,9 @@ fn keys_on_the_main_screen() {
 fn keys_move_focus_and_scroll() {
     let mut r = rig("keys-focus", None);
     let key = r.script("aside", "Focus me.");
+    for i in 0..20 {
+        r.station.say(format!("line {i}"));
+    }
     let st = &r.station;
     let s = &mut r.studio;
     // Wide: Tab cycles timeline -> studio -> log, BackTab back.
