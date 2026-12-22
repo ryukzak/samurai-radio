@@ -325,7 +325,11 @@ fn writer_line(studio: &Studio, view: &View, slots: &[Slot], today: NaiveDate) -
                 JobKind::Retro(p) => format!("retro ({p})"),
                 JobKind::Render(id) => script_name(id, slots, today),
             };
-            format!("{what} ({})", m_ss(d))
+            if studio.jobs.waits_for_voice(&k) {
+                format!("{what} waits for the voice")
+            } else {
+                format!("{what} ({})", m_ss(d))
+            }
         })
         .collect();
     if !jobs.is_empty() {

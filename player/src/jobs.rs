@@ -134,6 +134,31 @@ pub struct Jobs {
 struct Children {
     pids: HashMap<JobKind, u32>,
     stopping: bool,
+    /// Writer jobs holding until the voice is done recording.
+    waiting: std::collections::HashSet<JobKind>,
+}
+
+/// How long a writer job holds for the voice at most (then it runs anyway).
+pub const VOICE_WAIT_MAX: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// The voice is recording now: `status/voice.status.json` (next to `logs/`)
+/// says `working` and is fresh. The writer's model and the voice's are not
+/// loaded together (16 GB machines freeze), so writer jobs wait for this.
+pub fn voice_busy(logs: &Path) -> bool {
+    let Some(home) = logs.parent() else {
+        return false;
+    };
+    let Ok(b) = std::fs::read(home.join("status").join("voice.status.json")) else {
+        return false;
+    };
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&b) else {
+        return false;
+    };
+    let fresh = v["updated_at"]
+        .as_str()
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+        .is_some_and(|t| (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_seconds() < 90);
+    fresh && v["state"].as_str() == Some("working")
 }
 
 fn signal_groups(pids: &[u32], sig: libc::c_int) {
@@ -249,16 +274,36 @@ impl Jobs {
     }
 
     pub fn summary(&self, now: Instant) -> Vec<String> {
+        let waiting = self
+            .children
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .waiting
+            .clone();
         self.running
             .iter()
             .map(|r| {
+                let held = if waiting.contains(&r.kind) {
+                    " (waits for the voice)"
+                } else {
+                    ""
+                };
                 format!(
-                    "{} {} s",
+                    "{} {} s{held}",
                     r.kind.name(),
                     now.saturating_duration_since(r.started).as_secs()
                 )
             })
             .collect()
+    }
+
+    /// This job is holding for the voice to finish recording.
+    pub fn waits_for_voice(&self, kind: &JobKind) -> bool {
+        self.children
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .waiting
+            .contains(kind)
     }
 
     /// Starts `radio-<tool> args...` for `kind`. Err: a one-line reason
@@ -307,7 +352,27 @@ impl Jobs {
         let out_dir = out_dir_of(&args).unwrap_or_else(|| self.scripts.clone());
         let children = Arc::clone(&self.children);
         let progress = matches!(kind, JobKind::Plan(..)).then(|| self.progress_tx.clone());
+        let hold = (kind.tool() == "writer").then(|| self.logs.clone());
         std::thread::spawn(move || {
+            // A writer job waits while the voice records (never both models at once).
+            if let Some(logs) = hold {
+                let since = Instant::now();
+                while voice_busy(&logs) && since.elapsed() < VOICE_WAIT_MAX {
+                    {
+                        let mut c = children.lock().unwrap_or_else(|e| e.into_inner());
+                        if c.stopping {
+                            break;
+                        }
+                        c.waiting.insert(k.clone());
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                children
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .waiting
+                    .remove(&k);
+            }
             let (ok, line, no_render) = run_one(
                 &bin,
                 &args,
@@ -680,5 +745,36 @@ mod tests {
         assert!(done[0].ok, "{done:?}");
         assert!(jobs.children.lock().unwrap().pids.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod voice_wait_tests {
+    use super::*;
+
+    #[test]
+    fn the_voice_is_busy_only_when_its_fresh_status_says_working() {
+        let home = std::env::temp_dir().join(format!("voice-busy-{}", std::process::id()));
+        let logs = home.join("logs");
+        std::fs::create_dir_all(home.join("status")).unwrap();
+        let put = |state: &str, at: chrono::DateTime<chrono::Utc>| {
+            std::fs::write(
+                home.join("status/voice.status.json"),
+                format!(
+                    r#"{{"v":1,"track":"voice","state":"{state}","updated_at":"{}"}}"#,
+                    at.to_rfc3339()
+                ),
+            )
+            .unwrap();
+        };
+        assert!(!voice_busy(&logs), "no status: not busy");
+        let now = chrono::Utc::now();
+        put("working", now);
+        assert!(voice_busy(&logs));
+        put("idle", now);
+        assert!(!voice_busy(&logs));
+        put("working", now - chrono::TimeDelta::minutes(5));
+        assert!(!voice_busy(&logs), "stale: not busy");
+        std::fs::remove_dir_all(home).unwrap();
     }
 }
