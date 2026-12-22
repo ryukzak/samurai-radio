@@ -156,6 +156,8 @@ pub struct Studio {
     /// The music DETAIL's song list is in use (⏎ on the music row): the
     /// cursor's place in it (the playlist first, then every episode).
     pub music_cursor: Option<usize>,
+    /// The PROGRAM row's form (its cursor and pending values).
+    pub program_form: crate::program_form::ProgramForm,
     /// Where breaking news comes from now ("samurai-radio (auto)"), for the
     /// RUNDOWN's chip; refreshed by the UI now and then.
     pub breaking_chip: Option<String>,
@@ -212,6 +214,7 @@ impl Studio {
             row_pick: None,
             detail_scroll: 0,
             music_cursor: None,
+            program_form: Default::default(),
             breaking_chip: None,
             slot_hide_past: false,
             slot_move: None,

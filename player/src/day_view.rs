@@ -52,6 +52,9 @@ pub enum What {
     /// A jingle on air that has no slot (the studio, the library).
     Airing(String),
     Now,
+    /// The program on air (or none): pinned at the top of the RUNDOWN,
+    /// its DETAIL the program form (program_form.rs).
+    Program,
 }
 
 impl Row {
@@ -214,6 +217,11 @@ pub fn rows(station: &Station, studio: &Studio, utc: DateTime<Utc>) -> (Vec<Row>
         }
     }
     items.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    // The PROGRAM row first (the RUNDOWN pins it at the top).
+    if let Some(desk) = &station.slots {
+        let at = desk.program_on_air(utc).map_or(utc, |p| p.started_at);
+        items.insert(0, (at, 0, What::Program));
+    }
     let mut now_at = 0;
     let rows = items
         .into_iter()
@@ -227,6 +235,7 @@ pub fn rows(station: &Station, studio: &Studio, utc: DateTime<Utc>) -> (Vec<Row>
                 What::Meeting(id) => Some(format!("block:{id}")),
                 What::Merge(t) => Some(format!("merge:{t}")),
                 What::Airing(t) => Some(format!("airing:{t}")),
+                What::Program => Some(crate::program_form::ROW.into()),
                 What::Now => {
                     now_at = i;
                     None
@@ -293,7 +302,7 @@ fn line(
             .as_ref()
             .and_then(|d| d.slot(id))
             .is_some_and(|s| s.state.closed() && s.at < utc),
-        What::OnNow | What::Now => false,
+        What::OnNow | What::Now | What::Program => false,
         _ => row.at < utc,
     };
     let base = if picked {
@@ -330,6 +339,28 @@ fn line(
     };
     let music = Style::default().fg(Color::Green);
     match &row.what {
+        What::Program => {
+            let magenta = Style::default().fg(Color::Magenta).add_modifier(BOLD);
+            let Some(desk) = station.slots.as_ref() else {
+                return Line::default();
+            };
+            let on = desk.program_on_air(utc).is_some();
+            let mut l = tagged(
+                if on { "▶" } else { " " },
+                magenta,
+                "PROGRAM",
+                magenta,
+                crate::program_form::row_text(desk, utc),
+            );
+            if !on {
+                // No time: nothing started.
+                l.spans[0] = Span::styled(
+                    format!("{mark}      "),
+                    if picked { base } else { Style::default() },
+                );
+            }
+            l
+        }
         What::Now => {
             let label = match station.silence() {
                 Some(_) => format!(" ── now {} · meeting silence ", hm(utc)),
@@ -580,9 +611,33 @@ pub fn draw_rundown(
     );
     // One column for the scrollbar.
     let width = inner.width.saturating_sub(1) as usize;
-    let height = inner.height as usize;
-    let (rows, now_at) = rows(station, studio, utc);
+    let (mut rows, mut now_at) = rows(station, studio, utc);
     let pick = picked(&rows, studio);
+    // The PROGRAM row: pinned on the first line, the rest scroll under it.
+    let mut inner = inner;
+    if rows
+        .first()
+        .is_some_and(|r| matches!(r.what, What::Program))
+    {
+        let r = rows.remove(0);
+        now_at = now_at.saturating_sub(1);
+        let rect = Rect {
+            height: 1,
+            width: width as u16,
+            ..inner
+        };
+        let is = r.key.is_some() && r.key == pick;
+        frame.render_widget(
+            Paragraph::new(line(station, studio, &r, is, utc, width)),
+            rect,
+        );
+        if let Some(k) = &r.key {
+            mouse::add(rect, Target::RundownRow(k.clone()));
+        }
+        inner.y += 1;
+        inner.height -= 1;
+    }
+    let height = inner.height as usize;
     let pick_at = pick
         .as_ref()
         .and_then(|k| rows.iter().position(|r| r.key.as_ref() == Some(k)));
@@ -1332,6 +1387,11 @@ pub fn draw_detail(
         .as_ref()
         .and_then(|k| rows.iter().find(|r| r.key.as_ref() == Some(k)));
     let app = &station.app;
+    // The program on air: its form (program_form.rs).
+    if matches!(row.map(|r| &r.what), Some(What::Program)) {
+        crate::program_form::draw(frame, station, studio, utc, area, inner);
+        return;
+    }
     // The music on now: the song list (day_music.rs).
     if matches!(row.map(|r| &r.what), Some(What::OnNow | What::Music { .. }))
         && !app.episodes.is_empty()

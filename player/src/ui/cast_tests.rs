@@ -691,13 +691,20 @@ fn the_studio_list_shows_who_reads_each_jingle() {
 }
 
 #[test]
-fn h_in_the_programs_picker_moves_the_hosts_mode_on() {
+fn h_in_the_program_form_moves_the_hosts_mode_on() {
     let mut r = rig("picker", t(10, 5), |_| {});
     r.key(KeyCode::Char('p'));
-    // Pick the preset focus-2h (first row, hosts one).
-    r.ui.programs.as_mut().unwrap().pick = 0;
+    // Pick the preset focus-2h (the first program, hosts one).
+    r.ui.studio.program_form.cursor = Some(crate::program_form::Field::Program(0));
+    r.ui.studio.program_form.pick = 0;
     let s = r.screen(170, 60);
-    assert!(s.contains("hosts: Hanzō · H changes it"), "{s}");
+    let row = |s: &str| {
+        s.lines()
+            .find(|l| l.contains("▸ 2h focus"))
+            .unwrap()
+            .to_string()
+    };
+    assert!(row(&s).contains("Hanzō"), "{s}");
     r.key(KeyCode::Char('H'));
     let toml = std::fs::read_to_string(r.home.join("config.toml")).unwrap();
     assert!(toml.contains("hosts = \"alternate\""), "{toml}");
@@ -705,9 +712,6 @@ fn h_in_the_programs_picker_moves_the_hosts_mode_on() {
     assert!(toml.contains("name = \"Cast workday\""), "{toml}");
     assert!(toml.contains("[[station.speakers]]"), "{toml}");
     let s = r.screen(170, 60);
-    assert!(
-        s.contains("hosts: Hanzō & Gogo take turns, Hanzō first · H changes it"),
-        "{s}"
-    );
+    assert!(row(&s).contains("turns"), "{s}");
     r.done();
 }

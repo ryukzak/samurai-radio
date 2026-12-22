@@ -1,9 +1,10 @@
 //! Programs on the screen (docs/rundown-design.md P7.4, P8): the contract
 //! fixture day (a Friday Workday at 14:12, inside the Sprint review) as
 //! 170 x 60 and 80 x 30 golden files (tests/snapshots/ui-program-*.txt,
-//! `UPDATE_SNAPSHOTS=1` rewrites them); the picker's keys (start now,
-//! the switch confirm, S writing `auto` in config.toml, x); E / > / C on
-//! the RUNDOWN.
+//! `UPDATE_SNAPSHOTS=1` rewrites them); the PROGRAM row's form (pending
+//! end / news / host, the preview, apply, cancel; start now, the switch
+//! confirm, S writing `auto` in config.toml, stop); E / > / C on the
+//! RUNDOWN.
 
 use std::sync::Arc;
 
@@ -130,6 +131,26 @@ impl Rig {
         outs
     }
 
+    /// A left click on `target` (as last drawn).
+    pub(super) fn click(&mut self, target: Target) -> Vec<Out> {
+        use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        self.screen(170, 60);
+        let r = self
+            .ui
+            .hits
+            .find(&target)
+            .unwrap_or_else(|| panic!("no {target:?} on screen"));
+        let ev = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: r.x,
+            row: r.y,
+            modifiers: KeyModifiers::NONE,
+        };
+        let outs = self.ui.mouse(ev, None, std::time::Instant::now());
+        self.screen(170, 60);
+        outs
+    }
+
     fn day(&self) -> DayFile {
         let path = self.ui.station.slots.as_ref().unwrap().path.clone();
         crate::slots::store::read(&path).unwrap().unwrap()
@@ -195,73 +216,6 @@ fn the_rundown_shows_the_program_its_dayparts_blocks_and_held_rows() {
         .find(|l| l.contains(" 09 ") && l.contains('▲'))
         .unwrap();
     assert!(ribbon.contains('█') && ribbon.contains('░'), "{ribbon}");
-    std::fs::remove_dir_all(r.home).unwrap();
-}
-
-#[test]
-fn the_picker_starts_switches_schedules_and_stops() {
-    let mut r = rig("picker", t(14, 12), |_| {});
-    r.key(KeyCode::Char('p'));
-    let s = r.screen(170, 60);
-    println!("{s}");
-    for part in [
-        "PROGRAMS",
-        "ON AIR  Workday · started 09:00 (picked here) · ends 18:00 · now: Afternoon until 17:00",
-        "2h focus",
-        "4h half day",
-        "▸ Workday",
-        "09:00–18:00",
-        ":15 :45 / :30",
-        "MEETING a meeting 16:30–16:50 · silence · reminder 16:25 · welcome back 16:50",
-        "Enter start now (ends 18:00)",
-    ] {
-        assert!(s.contains(part), "missing `{part}`");
-    }
-    // ↑ to 6h, Enter: asks first (Workday is on air), Enter again switches.
-    r.key(KeyCode::Up);
-    r.key(KeyCode::Enter);
-    assert!(
-        r.screen(170, 60)
-            .contains("Enter again: stop Workday and start 6h")
-    );
-    assert_eq!(r.day().program.unwrap().name, "Workday");
-    r.key(KeyCode::Enter);
-    assert!(r.ui.programs.is_none(), "closed");
-    let d = r.day();
-    let p = d.program.as_ref().unwrap();
-    assert_eq!(p.name, "6h");
-    assert_eq!(p.started_at, t(14, 12));
-    assert!(d.get("20270108-1412-routine-sign_on").is_some());
-    assert!(
-        d.blocks
-            .iter()
-            .filter(|b| b.id.contains("meeting") && b.starts_at > t(14, 12))
-            .all(|b| b.state == BlockState::Cancelled),
-        "the old program's future meetings went with it"
-    );
-    // S on Workday: a [[program]] with auto = true in config.toml.
-    r.key(KeyCode::Char('p'));
-    r.key(KeyCode::Down);
-    r.key(KeyCode::Char('S'));
-    let text = std::fs::read_to_string(r.home.join("config.toml")).unwrap();
-    println!("{text}");
-    let c = Catalog::from_text(&text);
-    let w = c.user.iter().find(|p| p.name() == "Workday").unwrap();
-    assert!(w.auto() && w.preset.as_deref() == Some("workday"));
-    assert!(
-        r.screen(170, 60)
-            .contains("Workday starts by itself at 09:00")
-    );
-    // S on a "now" preset says why not.
-    r.key(KeyCode::Home);
-    r.ui.programs.as_mut().unwrap().pick = 0;
-    r.key(KeyCode::Char('S'));
-    assert!(r.screen(170, 60).contains("2h focus starts \"now\""));
-    // x stops the program on air.
-    r.key(KeyCode::Char('x'));
-    let d = r.day();
-    assert!(d.program.as_ref().unwrap().stopped_at.is_some());
-    assert!(r.ui.programs.is_none());
     std::fs::remove_dir_all(r.home).unwrap();
 }
 
@@ -508,196 +462,257 @@ fn state_of(d: &DayFile, id: &str) -> Option<crate::slots::SlotState> {
     d.get(id).map(|s| s.state)
 }
 
+use crate::program_form::{Field, Hit};
+
+fn form(h: Hit) -> Target {
+    Target::ProgramForm(h)
+}
+
+/// The place of program `name` in the form's list.
+fn program_at(r: &Rig, name: &str) -> usize {
+    let desk = r.ui.station.slots.as_ref().unwrap();
+    desk.programs
+        .all()
+        .iter()
+        .position(|p| p.name() == name)
+        .unwrap()
+}
+
 #[test]
-fn plus_and_minus_move_the_end_of_the_program_on_air() {
-    use crate::slots::SlotState::{Empty, Ready};
-    let mut r = rig("rest-end", t(14, 12), |_| {});
+fn p_picks_the_program_row_and_its_form() {
+    let mut r = rig("form-p", t(14, 12), |_| {});
+    let s = r.screen(170, 60);
+    assert!(
+        s.contains("09:00 ▶ PROGRAM  Workday · Hanzō · until 18:00 · 3 h 48 min left"),
+        "the PROGRAM row on top of the rundown: {s}"
+    );
     r.key(KeyCode::Char('p'));
+    assert_eq!(r.ui.studio.row_pick.as_deref(), Some("program"));
+    assert_eq!(r.ui.studio.program_form.cursor, Some(Field::Ends));
     let s = r.screen(170, 60);
     println!("{s}");
     for part in [
-        "THE REST OF TODAY'S PROGRAM",
-        "until 18:00 (3 h 48 min more)",
-        "news every 60 min (:30)",
-        "read by Hanzō",
-        "+/- end  n news  h host",
+        "PROGRAM · Workday · on air since 09:00",
+        "Ends      ◀       18:00       ▶",
+        "News      ◀    as planned     ▶   :30",
+        "Host      ◀   Hattori Hanzō   ▶",
+        "Talk cap    4 min / hour",
+        "Changes   none · ◀ ▶ change a value, then apply",
+        " apply ",
+        " cancel ",
+        "PROGRAMS   start   stop",
+        "4h half day",
+        "Workday          09:00–18:00",
+        "on air",
     ] {
         assert!(s.contains(part), "missing `{part}`");
     }
-    r.key(KeyCode::Char('+'));
+    // The old popup is gone: P is p on the day view.
+    assert!(!s.contains("THE REST OF TODAY'S PROGRAM"));
+    r.key(KeyCode::Esc);
+    r.key(KeyCode::Up);
+    r.key(KeyCode::Char('P'));
+    assert_eq!(r.ui.studio.row_pick.as_deref(), Some("program"));
+    assert!(!r.screen(170, 60).contains(" PROGRAMS "));
+    // The RUNDOWN's [p program] button picks it too.
+    r.key(KeyCode::Esc);
+    r.key(KeyCode::Down);
+    assert_ne!(r.ui.studio.row_pick.as_deref(), Some("program"));
+    r.click(Target::ScheduleKey(KeyCode::Char('p')));
+    assert_eq!(r.ui.studio.row_pick.as_deref(), Some("program"));
+    std::fs::remove_dir_all(r.home).unwrap();
+}
+
+#[test]
+fn the_form_changes_pending_values_and_apply_writes_them() {
+    use crate::slots::SlotState::{Empty, Skipped};
+    let mut r = rig("form-apply", t(14, 12), |_| {});
+    r.key(KeyCode::Char('p'));
+    // → on Ends: an hour later, pending only.
+    r.key(KeyCode::Right);
+    let s = r.screen(170, 60);
+    println!("{s}");
+    assert!(s.contains("19:00"), "{s}");
+    assert!(s.contains("+1 h, was 18:00"), "{s}");
+    assert!(
+        s.contains("until 19:00 (+1 h) → 4 jingle(s) added, 1 dropped, sign-off moves to 19:00"),
+        "the preview: {s}"
+    );
+    let d = r.day();
+    assert_eq!(d.program.as_ref().unwrap().ends_at, t(18, 0), "not written");
+    assert_eq!(state_of(&d, "20270108-1900-routine-sign_off"), None);
+    // ↓ News: as planned → every 15 → every 30; ↓ Host: the next one.
+    r.key(KeyCode::Down);
+    r.key(KeyCode::Right);
+    r.key(KeyCode::Right);
+    assert!(r.screen(170, 60).contains("every 30 min"));
+    r.key(KeyCode::Down);
+    r.key(KeyCode::Right);
+    let s = r.screen(170, 60);
+    assert!(s.contains("Gogo Yubari"), "{s}");
+    assert!(
+        s.contains("until 19:00 (+1 h), news every 30 min, Gogo reads the rest →"),
+        "{s}"
+    );
+    let d = r.day();
+    let p = d.program.as_ref().unwrap();
+    assert_eq!(
+        (p.ends_at, p.news_every, p.host_override.as_deref()),
+        (t(18, 0), None, None),
+        "nothing written before apply"
+    );
+    // ⏎ applies: the day file, one LOG line.
+    r.key(KeyCode::Enter);
+    let d = r.day();
+    let p = d.program.as_ref().unwrap();
+    assert_eq!(
+        (p.ends_at, p.news_every, p.host_override.as_deref()),
+        (t(19, 0), Some(30), Some("kaede"))
+    );
+    assert_eq!(state_of(&d, "20270108-1900-routine-sign_off"), Some(Empty));
+    assert_eq!(state_of(&d, "20270108-1845-news"), Some(Empty));
+    assert_eq!(
+        d.get("20270108-1900-routine-sign_off")
+            .unwrap()
+            .speaker
+            .as_deref(),
+        Some("kaede")
+    );
     assert!(logged(
         &r,
-        "Workday runs until 19:00 now (+1 h): 4 slot(s) added, 1 dropped"
+        "Workday: until 19:00 (+1 h), news every 30 min, Gogo reads the rest:"
     ));
+    let s = r.screen(170, 60);
+    assert!(s.contains("Changes   none"), "pending cleared: {s}");
+    assert!(s.contains("PROGRAM  Workday · Gogo · until 19:00"), "{s}");
+    // News none, by clicks: ◀ ▶ then [apply].
+    r.click(form(Hit::Step(Field::News, true)));
+    r.click(form(Hit::Step(Field::News, true)));
+    assert!(r.screen(170, 60).contains("no news"));
+    assert_eq!(r.day().program.unwrap().news_every, Some(30));
+    r.click(form(Hit::Apply));
     let d = r.day();
-    assert_eq!(d.program.as_ref().unwrap().ends_at, t(19, 0));
-    assert_eq!(state_of(&d, "20270108-1900-routine-sign_off"), Some(Empty));
-    assert_eq!(
-        state_of(&d, "20270108-1800-routine-sign_off"),
-        None,
-        "moved"
-    );
-    assert_eq!(
-        state_of(&d, "20270108-1800-routine-time_check"),
-        Some(Empty)
-    );
-    assert_eq!(state_of(&d, "20270108-1815-news"), Some(Empty));
-    assert!(r.screen(170, 60).contains("until 19:00 (4 h 48 min more)"));
-    // Two hours earlier: 17:00; what was past it goes, one-offs stay.
-    r.key(KeyCode::Char('-'));
-    r.key(KeyCode::Char('-'));
-    let d = r.day();
-    assert_eq!(d.program.as_ref().unwrap().ends_at, t(17, 0));
-    assert_eq!(state_of(&d, "20270108-1700-routine-sign_off"), Some(Empty));
-    for gone in [
-        "20270108-1900-routine-sign_off",
-        "20270108-1715-news",
-        "20270108-1745-news",
-        "20270108-1700-routine-time_check",
-    ] {
-        assert_eq!(state_of(&d, gone), None, "{gone}");
-    }
-    assert_eq!(
-        state_of(&d, "20270108-1445-reminder-5e1f0a2b-after"),
-        Some(Ready)
-    );
-    assert_eq!(
-        state_of(&d, "20270108-1330-news"),
-        Some(crate::slots::SlotState::Aired)
-    );
-    // Never earlier than 30 min from now.
-    for _ in 0..3 {
-        r.key(KeyCode::Char('-'));
-    }
-    assert_eq!(r.day().program.unwrap().ends_at, t(14, 42));
-    r.key(KeyCode::Char('-'));
-    assert_eq!(r.day().program.unwrap().ends_at, t(14, 42));
+    assert_eq!(d.program.as_ref().unwrap().news_every, Some(0));
+    let open: Vec<&str> = d
+        .slots
+        .iter()
+        .filter(|s| s.kind == "news" && s.at > t(14, 12) && !s.state.closed())
+        .map(|s| s.id.as_str())
+        .collect();
+    assert!(open.is_empty(), "no news left: {open:?}");
     assert!(
-        r.screen(170, 60)
-            .contains("not earlier than 30 min from now")
+        d.slots
+            .iter()
+            .any(|s| s.state == Skipped && s.note.as_deref() == Some("no news")),
+        "the planned ones are superseded, so the writer leaves them"
     );
+    assert!(logged(&r, "Workday: no news:"));
     let text = std::fs::read_to_string(r.home.join("config.toml")).unwrap_or_default();
     assert!(!text.contains("[[program]]"), "config.toml untouched");
     std::fs::remove_dir_all(r.home).unwrap();
 }
 
 #[test]
-fn n_moves_the_news_of_the_future_slots_only() {
-    use crate::slots::SlotState::{Aired, Empty, Ready, Skipped};
-    let mut r = rig("rest-news", t(14, 12), |_| {});
+fn cancel_and_esc_drop_the_pending_values() {
+    let mut r = rig("form-cancel", t(14, 12), |_| {});
     r.key(KeyCode::Char('p'));
-    r.key(KeyCode::Char('n'));
-    assert!(logged(&r, "no news for the rest of Workday"));
-    let d = r.day();
-    for id in ["20270108-1530-news", "20270108-1715-news"] {
-        let s = d.get(id).unwrap();
-        assert_eq!(
-            (s.state, s.reason, s.note.as_deref()),
-            (
-                Skipped,
-                Some(crate::slots::Reason::Superseded),
-                Some("no news")
-            )
-        );
+    r.key(KeyCode::Left);
+    assert!(r.screen(170, 60).contains("-1 h, was 18:00"));
+    r.click(form(Hit::Cancel));
+    assert!(r.ui.studio.program_form.change.is_empty());
+    assert!(r.screen(170, 60).contains("changes dropped"));
+    r.click(form(Hit::Step(Field::Ends, true)));
+    r.key(KeyCode::Esc);
+    assert!(r.ui.studio.program_form.change.is_empty());
+    assert_eq!(r.ui.studio.program_form.cursor, None);
+    // ⏎ on the row enters the form again; apply with nothing pending.
+    r.key(KeyCode::Enter);
+    assert_eq!(r.ui.studio.program_form.cursor, Some(Field::Ends));
+    r.key(KeyCode::Enter);
+    assert!(r.screen(170, 60).contains("nothing to apply"));
+    assert_eq!(r.day().program.unwrap().ends_at, t(18, 0));
+    // Leaving the row drops what is pending.
+    r.key(KeyCode::Right);
+    r.key(KeyCode::Esc);
+    r.key(KeyCode::Right);
+    r.click(form(Hit::Step(Field::Ends, true)));
+    assert!(!r.ui.studio.program_form.change.is_empty());
+    r.key(KeyCode::Esc);
+    r.key(KeyCode::Down);
+    assert!(r.ui.studio.program_form.change.is_empty());
+    // Never earlier than 30 min from now: ◀ stops there.
+    r.key(KeyCode::Char('p'));
+    for _ in 0..5 {
+        r.key(KeyCode::Left);
     }
-    assert_eq!(
-        state_of(&d, "20270108-1330-news"),
-        Some(Aired),
-        "the past stays"
-    );
-    r.key(KeyCode::Char('n'));
-    assert!(logged(
-        &r,
-        "news every 15 min (:15 :30 :45) for the rest of Workday"
-    ));
-    let d = r.day();
-    for id in [
-        "20270108-1415-news",
-        "20270108-1515-news",
-        "20270108-1530-news",
-        "20270108-1545-news",
-        "20270108-1615-news",
-    ] {
-        assert_eq!(state_of(&d, id), Some(Empty), "{id}");
-    }
-    // A written one at a time the next grid keeps stays as it is.
-    let desk = r.ui.station.slots.as_mut().unwrap();
-    desk.edit(|d| {
-        let s = d.get_mut("20270108-1615-news").unwrap();
-        s.state = Ready;
-        s.script_id = Some("news-1615".into());
-        true
-    });
-    r.key(KeyCode::Char('n'));
-    let d = r.day();
-    assert_eq!(state_of(&d, "20270108-1615-news"), Some(Ready));
-    assert_eq!(state_of(&d, "20270108-1545-news"), Some(Empty));
-    assert_eq!(state_of(&d, "20270108-1530-news"), Some(Skipped));
+    assert_eq!(r.ui.studio.program_form.change.ends, Some(t(14, 42)));
     assert!(
         r.screen(170, 60)
-            .contains("news every 30 min (:15 :45) · n: every 15, 30, 60 min, none")
+            .contains("not earlier than 30 min from now")
     );
-    // Kept in the day file's program, where the writer plans by it; a
-    // later + keeps it.
-    assert_eq!(r.day().program.unwrap().news_every, Some(30));
-    r.key(KeyCode::Char('+'));
-    let d = r.day();
-    assert_eq!(d.program.as_ref().unwrap().news_every, Some(30));
-    assert_eq!(state_of(&d, "20270108-1845-news"), Some(Empty));
-    assert!(!r.home.join("state/program-rest.json").exists());
+    assert_eq!(r.day().program.unwrap().ends_at, t(18, 0));
     std::fs::remove_dir_all(r.home).unwrap();
 }
 
 #[test]
-fn h_gives_the_unwritten_rest_to_the_next_host() {
-    let mut r = rig("rest-host", t(14, 12), |d| {
-        d.get_mut("20270108-1445-reminder-5e1f0a2b-after")
-            .unwrap()
-            .speaker = Some("kenta".into());
-    });
+fn the_form_starts_schedules_and_stops_programs() {
+    let mut r = rig("form-start", t(14, 12), |_| {});
     r.key(KeyCode::Char('p'));
-    r.key(KeyCode::Char('h'));
-    assert!(logged(
-        &r,
-        "Gogo reads the rest of Workday: 11 jingle(s) to write; 1 ready jingle(s) keep their reader; r rewrites one"
-    ));
+    let six = program_at(&r, "6h");
+    // A click on 6h, [start]: asks first (Workday is on air), again switches.
+    r.click(form(Hit::Pick(Field::Program(six))));
+    r.click(form(Hit::Start));
+    assert!(
+        r.screen(170, 60)
+            .contains("⏎ / start again: stop Workday and start 6h")
+    );
+    assert_eq!(r.day().program.unwrap().name, "Workday");
+    r.click(form(Hit::Start));
     let d = r.day();
-    for id in ["20270108-1500-routine-time_check", "20270108-1530-news"] {
-        let s = d.get(id).unwrap();
-        assert_eq!(
-            (s.speaker.as_deref(), s.speaker_pinned),
-            (Some("kaede"), Some(true)),
-            "{id}"
-        );
-    }
-    let ready = d.get("20270108-1445-reminder-5e1f0a2b-after").unwrap();
-    assert_eq!(ready.speaker.as_deref(), Some("kenta"), "written: keeps it");
-    assert!(r.screen(170, 60).contains("read by Gogo"));
     let p = d.program.as_ref().unwrap();
-    assert_eq!(
-        (
-            p.host_override.as_deref(),
-            p.hosts.as_deref(),
-            p.host.as_deref()
-        ),
-        (Some("kaede"), Some("one"), Some("kaede")),
-        "kept in the day file's program for the writer"
+    assert_eq!((p.name.as_str(), p.started_at), ("6h", t(14, 12)));
+    assert!(d.get("20270108-1412-routine-sign_on").is_some());
+    assert!(
+        d.blocks
+            .iter()
+            .filter(|b| b.id.contains("meeting") && b.starts_at > t(14, 12))
+            .all(|b| b.state == BlockState::Cancelled),
+        "the old program's future meetings went with it"
     );
-    // A later + keeps the host on the new slots.
-    r.key(KeyCode::Char('+'));
+    assert!(
+        r.screen(170, 60)
+            .contains("PROGRAM · 6h · on air since 14:12")
+    );
+    // S on Workday (keys: ↓ to it): a [[program]] with auto = true.
+    let workday = program_at(&r, "Workday");
+    while r.ui.studio.program_form.cursor != Some(Field::Program(workday)) {
+        r.key(KeyCode::Down);
+    }
+    r.key(KeyCode::Char('S'));
+    let text = std::fs::read_to_string(r.home.join("config.toml")).unwrap();
+    let c = Catalog::from_text(&text);
+    let w = c.user.iter().find(|p| p.name() == "Workday").unwrap();
+    assert!(w.auto() && w.preset.as_deref() == Some("workday"));
+    assert!(
+        r.screen(170, 60)
+            .contains("Workday starts by itself at 09:00")
+    );
+    // [stop] stops the program on air.
+    r.click(form(Hit::Stop));
     let d = r.day();
-    let off = d.get("20270108-1900-routine-sign_off").unwrap();
-    assert_eq!(off.speaker.as_deref(), Some("kaede"));
-    assert_eq!(
-        d.program.as_ref().unwrap().host_override.as_deref(),
-        Some("kaede")
-    );
-    // A restart reads it back from the day file.
-    let mut desk = Desk::new(r.home.join("state"), ClockConfig::default());
-    desk.refresh(t(14, 13));
-    assert_eq!(
-        desk.hosts_at(t(15, 0)),
-        Some(("one".to_string(), Some("kaede".to_string())))
-    );
+    assert!(d.program.as_ref().unwrap().stopped_at.is_some());
+    let s = r.screen(170, 60);
+    assert!(s.contains("PROGRAM · none on air"), "{s}");
+    assert!(s.contains("PROGRAM  none on air · p to start one"), "{s}");
+    // None on air: ⏎ on a program starts it at once.
+    r.key(KeyCode::Char('p'));
+    assert_eq!(r.ui.studio.program_form.cursor, Some(Field::Program(0)));
+    let first = r.ui.station.slots.as_ref().unwrap().programs.all()[0]
+        .name()
+        .to_string();
+    r.key(KeyCode::Enter);
+    let d = r.day();
+    assert_eq!(d.program.as_ref().unwrap().name, first);
+    assert_eq!(r.ui.studio.program_form.cursor, Some(Field::Ends));
     std::fs::remove_dir_all(r.home).unwrap();
 }

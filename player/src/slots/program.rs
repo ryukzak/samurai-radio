@@ -91,11 +91,11 @@ pub struct DayProgram {
     /// The resolved program host (speaker id).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
-    /// The user's news grid for the rest of this run (the picker's `n`;
+    /// The user's news grid for the rest of this run (the PROGRAM form's News;
     /// minutes, 0: none), over every part's own. The writer plans by it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub news_every: Option<u32>,
-    /// The user's host for the rest of this run (the picker's `h`): hosts
+    /// The user's host for the rest of this run (the PROGRAM form's Host): hosts
     /// one with this speaker. The writer plans by it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_override: Option<String>,

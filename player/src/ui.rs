@@ -102,8 +102,6 @@ pub struct Ui {
     reschedule: Option<u64>,
     /// The wall clock (pinned in tests, see [`Ui::with_clock`]).
     clock: Arc<dyn Clock>,
-    /// The Programs picker, while it is open (`P`).
-    pub programs: Option<crate::schedule_view::ProgramPicker>,
     /// `H` on a locked slot waits for a second `H` (its text is the
     /// user's): the slot id.
     pub speaker_confirm: Option<String>,
@@ -144,7 +142,6 @@ impl Ui {
             drag_column: None,
             reschedule: None,
             clock: Arc::new(SystemClock),
-            programs: None,
             speaker_confirm: None,
             retaken: std::collections::HashSet::new(),
             breaking_src: None,
@@ -345,21 +342,6 @@ impl Ui {
                 shown
             }
         };
-        if let Some(p) = &self.programs {
-            // Over the right column (the studio's place), else centered.
-            let r = if wide {
-                let x = crate::studio_view::LEFT_COLUMNS;
-                ratatui::layout::Rect {
-                    x,
-                    y: 3,
-                    width: area.width.saturating_sub(x),
-                    height: area.height.saturating_sub(4),
-                }
-            } else {
-                crate::studio_view::centered(area, area.width, area.height)
-            };
-            crate::schedule_view::draw_programs(f, &self.station, p, self.clock.utc(), r);
-        }
         if let Some(p) = &self.breaking_src {
             let r = if wide {
                 let x = crate::studio_view::LEFT_COLUMNS;

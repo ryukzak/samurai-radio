@@ -55,18 +55,25 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "THE PROGRAM PICKER (p)",
+        "THE PROGRAM ROW (p, the top of the RUNDOWN)",
         &[
-            ("↑ ↓", "pick a program"),
+            ("p", "pick it, the keys in its form (⏎ on the row too)"),
+            ("↑ ↓", "a field: Ends, News, Host, apply, cancel, a program"),
             (
-                "⏎ / S / H",
-                "start now / start by itself / its hosts (config)",
+                "← → · click ◀ ▶",
+                "the end ±1 h, the news, the host: pending, not written yet",
             ),
-            ("x", "stop the program on air"),
-            ("+ / -", "on air: the end an hour later / earlier (today)"),
-            ("n", "on air: news every 15, 30, 60 min, none (today)"),
-            ("h", "on air: the next host reads the rest (today)"),
-            ("esc", "close"),
+            ("⏎ (on a value or apply)", "apply: the rest of today's run"),
+            ("esc · cancel", "drop the pending changes"),
+            (
+                "⏎ / start (on a program)",
+                "start it now (⏎ again to switch)",
+            ),
+            (
+                "S / H (on a program)",
+                "start by itself on its days / its hosts (config)",
+            ),
+            ("x · stop", "stop the program on air"),
         ],
     ),
     (
@@ -91,7 +98,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
         &[
             ("b", "breaking news now"),
             ("B", "where breaking news comes from"),
-            ("p", "program"),
+            ("p", "the program: its end, news, host; start / stop"),
             ("s", "settings"),
             ("?", "this list"),
             ("q", "quit"),
@@ -148,6 +155,10 @@ impl Ui {
         // Moving a row (t): its own keys (↑/↓, shift, enter, esc).
         if self.studio.slot_move.is_some() {
             return Some(self.schedule_key(code, mods).unwrap_or_default());
+        }
+        // The PROGRAM row's form, while that row is picked.
+        if let Some(outs) = self.program_form_key(code) {
+            return Some(outs);
         }
         // The music: [ ] n, and the music row's song list.
         if let Some(outs) = self.music_key(code) {
@@ -210,7 +221,7 @@ impl Ui {
             // The station.
             KeyCode::Char('b') => self.breaking_now(),
             KeyCode::Char('B') => self.toggle_breaking_src(),
-            KeyCode::Char('p') => self.toggle_programs(),
+            KeyCode::Char('p' | 'P') => self.pick_program_row(),
             KeyCode::Char('s') => {
                 self.form.rediscover_missing();
                 self.studio.dialog = Some(Dialog::Settings);

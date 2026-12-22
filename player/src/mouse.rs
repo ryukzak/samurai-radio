@@ -130,6 +130,8 @@ pub enum Target {
     LogFilter(crate::log_story::Filter),
     /// The panel's [↓ newest]: the log back to its newest line.
     LogNewest,
+    /// The PROGRAM row's form: a field, ◀ ▶, a button.
+    ProgramForm(crate::program_form::Hit),
 }
 
 /// The mixer's own channels (the listener's volume is "ALL").

@@ -279,6 +279,9 @@ impl Ui {
             Target::RundownRow(k) => {
                 self.studio.detail_scroll = 0;
                 self.studio.row_pick = Some(k.clone());
+                if k != crate::program_form::ROW {
+                    self.leave_program_row();
+                }
                 match k.strip_prefix("slot:") {
                     Some(id) => self.click_slot_row(id.to_string(), double),
                     None => {
@@ -291,6 +294,10 @@ impl Ui {
             Target::ScheduleKey(code) => {
                 self.focus(Focus::Timeline);
                 self.key(code, none, time_pos)
+            }
+            Target::ProgramForm(h) => {
+                self.focus(Focus::Timeline);
+                self.form_hit(h)
             }
             Target::AirMode => self.toggle_air_mode(),
             Target::LogFilter(f) => {

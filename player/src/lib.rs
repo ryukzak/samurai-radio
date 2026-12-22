@@ -30,6 +30,7 @@ pub mod music_cache;
 pub mod nowline;
 pub mod player_settings;
 pub mod playlist;
+pub mod program_form;
 pub mod render;
 pub mod replay;
 pub mod restart;
