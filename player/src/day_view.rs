@@ -465,12 +465,11 @@ fn line(
                 Some(m) => format!("late {m} min · {}", title(s)),
                 None => title(s),
             };
-            let who = s
-                .speaker
-                .as_deref()
-                .and_then(|w| station.cast().get(w))
-                .map(|sp| sp.name.split_whitespace().next().unwrap_or("").to_string())
-                .unwrap_or_default();
+            // The reader's chip (docs/cast-design.md 9.1): the call name
+            // ("Hanzō"), a duet "Han+Gog", "•" when pinned, hand-off arrows.
+            let taken = handoff_source(station, &s.id).is_some();
+            let (who, who_style) =
+                crate::schedule_view::speaker_chip(s, station.cast(), taken).unwrap_or_default();
             let mut l = tagged(
                 glyph,
                 gstyle,
@@ -489,7 +488,8 @@ fn line(
                         .map(|x| x.content.to_string())
                         .unwrap_or_default();
                     let keep = room.saturating_sub(used - last.width());
-                    l.spans.push(Span::styled(fit(&last, keep), base));
+                    // Without fit's padding: "…" only when text is cut.
+                    l.spans.push(Span::styled(fit(last.trim_end(), keep), base));
                 }
                 let used: usize = l.spans.iter().map(|x| x.content.width()).sum();
                 l.spans.push(Span::styled(
@@ -497,7 +497,7 @@ fn line(
                         "{}{who}",
                         " ".repeat(width.saturating_sub(used + who.width()))
                     ),
-                    base.add_modifier(Modifier::DIM),
+                    base.patch(who_style),
                 ));
             }
             l
@@ -1098,7 +1098,7 @@ fn slot_detail(
             Color::Magenta,
             match s.state {
                 SlotState::Empty | SlotState::Planned => {
-                    "waits: the writer fills it before it airs (F writes it now)".into()
+                    "waits: the writer fills it before it airs (r writes it now)".into()
                 }
                 _ if s.script_id.is_some() => "the script is not in the spool any more".into(),
                 _ => "no script: the station's own words".into(),
@@ -1419,7 +1419,8 @@ pub fn draw_detail(
                 field(
                     &mut out,
                     "Keys",
-                    "E end now · > extend 5 min · C cancel the silence",
+                    // The day view's keys on a meeting row (ui/day_keys.rs).
+                    "⏎ end now · t 5 more minutes · d no silence",
                 );
                 out
             }
@@ -1463,8 +1464,14 @@ pub fn draw_detail(
             if voiced {
                 b.push((" o listen ", KeyCode::Char('o'), Color::Gray));
             }
+            // r on an empty slot writes it (day_keys.rs), else again.
+            let write = if s.state == SlotState::Empty {
+                " r write it "
+            } else {
+                " r write again "
+            };
             b.extend([
-                (" r write again ", KeyCode::Char('r'), Color::Gray),
+                (write, KeyCode::Char('r'), Color::Gray),
                 (" e edit ", KeyCode::Char('e'), Color::Gray),
                 (" t time ", KeyCode::Char('t'), Color::Gray),
                 (" d drop ", KeyCode::Char('d'), Color::Gray),

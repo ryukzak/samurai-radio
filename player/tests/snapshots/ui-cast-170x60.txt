@@ -1,35 +1,50 @@
 ╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
-║ SAMURAI RADIO   ▶ MANUAL   ON AIR: Workday · Morning show (Hanzō & Gogo) · until 12:30    talk 0:00/4:00 this hour   slots: 1 ready, 1  vol ▕███████░░░▏ 70   10:05:00 ║
+║ SAMURAI RADIO   10:05:00    ● ON AIR    ansara build green  ·  09:16 NEWS sansara: two merged PRs · 09:01 SIGN-ON Good morning, Mond    ALL      ━━━━━━●───  70  mute  ║
+║ 09:00 ·············●─▮─────▮────────────────────────────────▮───────────────────────────────────────────────▮────── 18:00 10:05 LIVE    MUSIC    ━━━━━━━━━●  100       ║
+║ late 10:00 (5 min ago)  ROUTINE·time_check  voicing                                                                                     JINGLES  ━━━━━━━━━●  100       ║
 ╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
-╭ NOW ─────────────────────────────────────────────────────────────────╮╭ JINGLE STUDIO ─────────────────────────────────────────────────────────────────────────────────╮
-│ PLAYING   vol 70   #78 · 3rd newest of 80                            ││ RUNDOWN (0)                                                                                    │
-│ ▶ Episode 78: Artist 78  █████████░░░░░░░░░░░░░░░░░  23:10 / 1:04:07 ││   nothing scheduled · t on a jingle, or a in the timeline to add one there                     │
-│                                                                      ││                                                                                                │
-│ next slot 10:00  ROUTINE·time_check  voicing                         ││ JINGLES (1/1)  newest first · library last · f all kinds · h aired shown                       │
-│ next episode in 41 min · #77 Artist 77 · 10:45                       ││ ▸  ROUTINE·station id  station-id (library)                    voiced 0:02 (library)           │
-│                                                                      ││                                                                                                │
-╰──────────────────────────────────────────────────────────────────────╯│                                                                                                │
-┏ RUNDOWN · Mon 11 Jan · Workday 09:00–18:00 · talk cap 4 min/h ━━━━━━━┓│                                                                                                │
-┃ 09 ───────▲────────────────────────────────────────────────────── 18 ┃│                                                                                                │
-┃    Morning show 09:00–12:30 · ░ Lunch 12:30–13:30 · Afternoon 13:30–…┃│                                                                                                │
-┃ ── Morning show 09:00–12:30 · Hanzō & Gogo · news :15 :45 ───────────┃│                                                                                                │
-┃ 09:00 ✓ ROUTINE·sign_on Han+Gog aired · Good morning, Mo… aired 09:01┃│                                                                                                │
-┃ 09:15 ✓ NEWS Gogo aired · sansara: two merged PRs        aired 09:16 ┃│                                                                                                │
-┃ 09:45 ● NEWS Hanzō → ready · codegen 0.9 released; sansara build gr… ┃│                                                                                                │
-┃▸10:00 ◐ ROUTINE·time_check → Gogo voicing… ⠋ 900 s · Thanks, Kenta…  ┃│                                                                                                │
-┃       Gogo Yubari · takes it from 09:45 (Hanzō) · soft until 10:10 … ┃│                                                                                                │
-┃ ── now 10:05 ────────────────────────────────────────────────────────┃│                                                                                                │
-┃       ♪ #78 Artist 78 · mix on now, ends ~10:45                      ┃│                                                                                                │
-┃ 10:15 · NEWS Hanzō empty                                             ┃│                                                                                                │
-┃ 10:45 ○ NEWS •Hanzō planned · user: Kenta reads this one             ┃│                                                                                                │
-┃       ♪ #77 Artist 77 · mix ~10:45–11:47                             ┃│                                                                                                │
-┃       ♪ #76 Artist 76 · mix ~11:47–12:48                             ┃│                                                                                                │
-┃ ── Lunch 12:30–13:30 · quiet, music only ────────────────────────────┃│                                                                                                │
-┃ ── Afternoon 13:30–17:00 · Gogo · news :30 · weather 15:00 ──────────┃│                                                                                                │
-┃ 13:30 · NEWS Gogo empty                                              ┃│                                                                                                │
-┃ ── Wrap-up 17:00–18:00 · Hanzō & Gogo · news :15 :45 ────────────────┃│                                                                                                │
-┃ 17:30 · RETRO Han+Gog empty · day retro                              ┃│                                                                                                │
-┃ 18:00 · ROUTINE·sign_off Han+Gog empty                               ┃│                                                                                                │
+┏ RUNDOWN · Mon 11 Jan · Workday 09:00–18:00 · talk cap 4 min/h ━━━━━━━┓╭ DETAIL ───────────────────────────────── ⏎ choose a song ─ n next song ─ [ -1 min ─ ] +1 min ──╮
+┃ 09:00 ▶ PROGRAM  Workday · Hanzō & Gogo · until 18:00 · 7 h 55 min … ┃│MUSIC · on air now                                                                              │
+┃ 09:00 ✓ SIGN-ON  Good morning, Monday: Kenta and Kaede; sta… Han+Gog ┃│Episode 78: Artist 78                                                                           │
+┃ 09:15 ✓ NEWS     sansara: two merged PRs                        Gogo ┃│━━━━━━━━━━━━━━━━━━━━━━●─────────────────────────────────────  23:10 / 1:04:07                   │
+┃ ── now 10:05 ─────────────────────────────────────────────────────── ┃│[ / ] a minute back / on · click the bar · n next song                                          │
+┃▸10:05 ▶ music    10 min more · until 10:15                           ┃│                                                                                                │
+┃ 09:45 ● NEWS     late 20 min · codegen 0.9 released; sansar… Hanzō → ┃│UP NEXT (playlist)                                                                              │
+┃ 10:00 ◐ ID       Thanks, Kenta: ten o'clock                   → Gogo ┃│  empty: the feed's next plays, #77 Artist 77  1:01:17 · a adds a song                          │
+┃ 10:15 · NEWS     news, if there is any                         Hanzō ┃│                                                                                                │
+┃ 10:15 ♪ music    30 min · until 10:45                                ┃│ALL EPISODES (80, newest first)                                                                 │
+┃ 10:45 ○ NEWS     user: Kenta reads this one                   •Hanzō ┃│  #80 Artist 80  1:01:20                                                                        │
+┃ 10:45 ♪ music    2 h 45 min · until 13:30                            ┃│  #79 Artist 79  1:01:19                                                                        │
+┃ 13:30 · NEWS     news, if there is any                          Gogo ┃│  #78 Artist 78  1:01:18  ♪ on now                                                              │
+┃ 13:30 ♪ music    4 h · until 17:30                                   ┃│  #77 Artist 77  1:01:17                                                                        │
+┃ 17:30 · RETRO    day retro                                   Han+Gog ┃│  #76 Artist 76  1:01:16                                                                        │
+┃ 17:30 ♪ music    30 min · until 18:00                                ┃│  #75 Artist 75  1:01:15                                                                        │
+┃ 18:00 · SIGN-OFF sign-off                                    Han+Gog ┃│  #74 Artist 74  1:01:14                                                                        │
+┃ 18:00 ♪ music                                                        ┃│  #73 Artist 73  1:01:13                                                                        │
+┃                                                                      ┃│  #72 Artist 72  1:01:12                                                                        │
+┃                                                                      ┃│  #71 Artist 71  1:01:11                                                                        │
+┃                                                                      ┃│  #70 Artist 70  1:01:10                                                                        │
+┃                                                                      ┃│  #69 Artist 69  1:01:09                                                                        │
+┃                                                                      ┃│  #68 Artist 68  1:01:08                                                                        │
+┃                                                                      ┃│  #67 Artist 67  1:01:07                                                                        │
+┃                                                                      ┃│  #66 Artist 66  1:01:06                                                                        │
+┃                                                                      ┃│  #65 Artist 65  1:01:05                                                                        │
+┃                                                                      ┃│  #64 Artist 64  1:01:04                                                                        │
+┃                                                                      ┃│  #63 Artist 63  1:01:03                                                                        │
+┃                                                                      ┃│  #62 Artist 62  1:01:02                                                                        │
+┃                                                                      ┃│  #61 Artist 61  1:01:01                                                                        │
+┃                                                                      ┃│  #60 Artist 60  1:01:00                                                                        │
+┃                                                                      ┃│  #59 Artist 59  1:00:59                                                                        │
+┃                                                                      ┃│  #58 Artist 58  1:00:58                                                                        │
+┃                                                                      ┃│  #57 Artist 57  1:00:57                                                                        │
+┃                                                                      ┃│  #56 Artist 56  1:00:56                                                                        │
+┃                                                                      ┃│  #55 Artist 55  1:00:55                                                                        │
+┃                                                                      ┃│  #54 Artist 54  1:00:54                                                                        │
+┃                                                                      ┃│  #53 Artist 53  1:00:53                                                                        │
+┃                                                                      ┃│  #52 Artist 52  1:00:52                                                                        │
+┃                                                                      ┃╰────────────────────────────────────────────────────────────────────────────────────────────────╯
+┃                                                                      ┃╭─ LOG  all · player · writer · voice ───────────────────────────────────────────────────────────╮
+┃                                                                      ┃│ writer: idle · last: 10:00 ID written 09:50 · voice: idle · 3 jingles today · 1 waiting · play │
 ┃                                                                      ┃│                                                                                                │
 ┃                                                                      ┃│                                                                                                │
 ┃                                                                      ┃│                                                                                                │
@@ -38,23 +53,8 @@
 ┃                                                                      ┃│                                                                                                │
 ┃                                                                      ┃│                                                                                                │
 ┃                                                                      ┃│                                                                                                │
-┃✓aired ●ready ◐writing/voicing ○planned ·empty –skipped/held ✗missed  ┃│                                                                                                │
-┃Enter air now F fill R regen e edit L lock X skip m move a add H host ┃│ ────────────────────────────────────────────────────────────────────────────────────────────── │
-┃on a MEETING: E end now > extend C cancel silence   P programs        ┃│  ROUTINE·station id  station-id · lib-station-id-B                                             │
-┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛│ You're listening to Samurai Radio! ... Stay tuned!                                             │
-╭ STATION ─────────────────────────────────────────────────────────────╮│                                                                                                │
-│ writer                                                               ││                                                                                                │
-│ voice                                                                ││                                                                                                │
-│ player  playing · manual · 0 scheduled                               ││                                                                                                │
-╰──────────────────────────────────────────────────────────────────────╯│                                                                                                │
-╭ LOG ─────────────────────────────────────────────────────────────────╮│                                                                                                │
-│                                                                      ││                                                                                                │
-│                                                                      ││                                                                                                │
-│                                                                      ││                                                                                                │
-│                                                                      ││                                                                                                │
-│                                                                      ││                                                                                                │
-│                                                                      ││ write: [g news] [i routine] [r retro] [w my own]                                               │
-│                                                                      ││ item:  [▶ air] [o listen] [t schedule] [e edit] [v voice] [R regen] [x delete]                 │
-│                                                                      ││ enter air now  ↑/↓ choose  x on a schedule row unschedules  esc back                           │
-╰──────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────╯
-space play/pause  ←/→ seek (jingle ±5s)  k skip jingle  n/b next/prev  +/- vol  p playlist  j studio  tab focus  ↑/↓ pick slot  A auto  P programs  s settings  q quit
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┗━ b breaking news now ━ p program ━ B breaking from: … ━━━━━━━━━━━━━━━┛╰────────────────────────────────────────────────────────────────────────────────────────────────╯
+space pause  ←/→ time-shift  l live  [/] ±1 min  n next song  m mute  +/- vol  ↑/↓ pick  b breaking  B source  p program  s settings  ? keys  q quit

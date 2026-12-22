@@ -280,28 +280,46 @@ fn the_schedule_panel_shows_slots_music_and_now() {
     println!();
     for part in [
         "RUNDOWN · Fri 18 Dec · clock 09-18 · lead 45 min",
-        "13:12 ✓ NEWS HARD merge aired · Merged: p-lane airing",
-        "13:15 – NEWS skipped: news gap (merge news at 13:12)",
-        "13:45 ✗ NEWS missed: late",
+        "PROGRAM  none on air · p to start one",
+        "13:12 ✓ NEWS     Merged: p-lane airing state machine",
+        "13:15 – NEWS     skipped: news gap (merge news at 13:12)",
+        "13:45 ✗ NEWS     missed: late",
         "── now 14:11 ─",
-        "♪ #78 Artist 78 · mix on now, ends ~14:51",
-        "▸14:15 ● NEWS ready · codegen 0.9 released; sansara CI back to green",
-        "soft until 14:30 · over the mix · waits for you (MANUAL)",
-        "14:18 ● ROUTINE·station_id migrated ready · Station id (was:",
-        "14:25 ◐ ROUTINE·reminder HARD reminder voicing… · Daily stand-up at",
-        "14:30 ◐ ROUTINE·weather writing… · sansara: 2 red runs since 13:30",
-        "ROUTINE·weather     slot 14:30 · sansara: 2 red runs since 13:30  writing…",
-        "14:40 ○ NEWS user planned · Birthday shout-out",
-        "locked",
-        "✓aired ●ready ◐writing/voicing ○planned ·empty –skipped/held ✗missed",
-        "Enter air now F fill R regen e edit L lock X skip m move a add",
-        "slots: 2 ready, 2 voicing, 2 writing",
-        "next slot 14:15  NEWS  ready · waits for you (MANUAL), Enter airs it",
-        "A auto",
+        // Music is a time interval: until the next jingle.
+        "▸14:11 ▶ music    4 min more · until 14:15",
+        "14:15 ● NEWS     codegen 0.9 released; sansara CI back to green",
+        "14:15 ♪ music    3 min · until 14:18",
+        "14:18 ● ID       Station id (was: after this track)",
+        "14:25 ◐ REMIND   Daily stand-up at 14:30, Kyoto room",
+        "14:30 ◐ WEATHER  sansara: 2 red runs since 13:30",
+        "14:40 ○ NEWS     Birthday shout-out",
+        "14:45 ◐ NEWS     codegen docs site (edited)",
+        // DETAIL: the music on now (the picked row).
+        "MUSIC · on air now",
+        "next 14:15  NEWS  ready",
+        "writer: writing 14:30 WEATHER",
+        "↑/↓ pick  b breaking  B source  p program",
     ] {
         assert!(s.contains(part), "missing `{part}`");
     }
     assert!(!s.contains("TIMELINE"), "the RUNDOWN took its place");
+    // The picked slot's DETAIL: its state, how it airs, its actions.
+    r.ui.studio.slot_pick = Some("20261218-1415-news".into());
+    let s = r.screen(170, 60);
+    for part in [
+        "▸14:15 ● NEWS",
+        "NEWS · 14:15 · program clock   ● ready",
+        "14:15  AIR      soft until 14:30 · over the mix",
+        "⏎ air now ─ o listen ─ r write again ─ e edit ─ t time ─ d drop",
+    ] {
+        assert!(s.contains(part), "missing `{part}`:\n{s}");
+    }
+    r.ui.studio.slot_pick = Some("20261218-1445-news".into());
+    let s = r.screen(170, 60);
+    assert!(
+        s.contains("NEWS · 14:45 · program clock   ◐ voicing…"),
+        "{s}"
+    );
     std::fs::remove_dir_all(r.home).unwrap();
 }
 
@@ -321,28 +339,33 @@ fn picked_row(r: &mut Rig) -> String {
 fn slot_keys_change_the_day_file() {
     let mut r = rig("keys");
     r.screen(170, 60);
-    assert_eq!(
-        r.ui.studio.slot_pick.as_deref(),
-        None,
-        "the next slot is shown picked"
-    );
+    assert_eq!(r.ui.studio.slot_pick.as_deref(), None);
     assert!(
-        picked_row(&mut r).contains("14:15"),
-        "the next slot (14:15) is highlighted: {}",
+        picked_row(&mut r).contains("14:11 ▶ music"),
+        "the music on now is picked at first: {}",
         picked_row(&mut r)
     );
-    // The first ↓ moves the highlight to the slot after the next one.
+    // ↓ goes row by row: the next slot, its music, the slot after.
+    r.key(KeyCode::Down);
+    assert_eq!(r.ui.studio.slot_pick.as_deref(), Some("20261218-1415-news"));
+    assert!(
+        picked_row(&mut r).contains("14:15 ● NEWS"),
+        "{}",
+        picked_row(&mut r)
+    );
+    r.key(KeyCode::Down);
+    assert_eq!(r.ui.studio.slot_pick.as_deref(), None, "a music row");
     r.key(KeyCode::Down);
     assert_eq!(
         r.ui.studio.slot_pick.as_deref(),
-        Some("20261218-1418-migrated-3"),
-        "first ↓ moves past the highlighted next slot"
+        Some("20261218-1418-migrated-3")
     );
     assert!(
         picked_row(&mut r).contains("14:18"),
         "{}",
         picked_row(&mut r)
     );
+    r.key(KeyCode::Up);
     r.key(KeyCode::Up);
     assert_eq!(r.ui.studio.slot_pick.as_deref(), Some("20261218-1415-news"));
     let id = "20261218-1415-news";
@@ -356,7 +379,11 @@ fn slot_keys_change_the_day_file() {
     assert_eq!(r.slot(id).state, SlotState::Ready);
     // t: ↓ +5, shift+↑ -1, enter: moved 4 min; the id stays.
     r.key(KeyCode::Char('t'));
-    assert!(r.screen(170, 60).contains("MOVE: ↑/↓ ±5 min"));
+    // The LOG says the move's keys.
+    assert!(
+        r.screen(170, 60)
+            .contains("move: ↑/↓ ±5 min, shift ±1 min, enter done, esc cancel")
+    );
     r.key(KeyCode::Down);
     r.key_with(KeyCode::Up, KeyModifiers::SHIFT);
     r.key(KeyCode::Enter);
@@ -379,13 +406,6 @@ fn slot_keys_change_the_day_file() {
     // X on a user slot deletes it.
     r.key(KeyCode::Char('d'));
     assert!(r.ui.station.slots.as_ref().unwrap().slot(&user).is_none());
-    // h hides the past.
-    let before = r.screen(170, 60);
-    assert!(before.contains("13:12 ✓"));
-    r.key(KeyCode::Char('h'));
-    let after = r.screen(170, 60);
-    assert!(!after.contains("13:12 ✓"), "past hidden");
-    r.key(KeyCode::Char('h'));
     // Enter on the ready 14:15 slot: armed to air now, whatever the mode.
     r.ui.studio.slot_pick = Some(id.into());
     r.key(KeyCode::Enter);
@@ -439,17 +459,19 @@ fn f_runs_the_writer_plan_for_the_slot() {
 fn clicks_pick_a_slot_and_a_double_click_airs_it() {
     let mut r = rig("mouse");
     let id = "20261218-1418-migrated-3".to_string();
-    r.click(&Target::SlotRow(id.clone()), false);
+    // The day view's rows: `slot:<id>`.
+    let row = format!("slot:{id}");
+    r.click(&Target::RundownRow(row.clone()), false);
     assert_eq!(r.ui.studio.slot_pick.as_deref(), Some(id.as_str()));
     assert_eq!(r.ui.studio.focus, Focus::Timeline);
-    r.click(&Target::SlotRow(id.clone()), true);
+    r.click(&Target::RundownRow(row.clone()), true);
     assert!(
         r.ui.station.slots.as_ref().unwrap().air_soon.contains(&id),
         "double-click airs it"
     );
     // The wheel scrolls the panel.
     r.screen(170, 60);
-    let rect = r.ui.hits.find(&Target::SlotRow(id.clone())).unwrap();
+    let rect = r.ui.hits.find(&Target::RundownRow(row.clone())).unwrap();
     let ev = MouseEvent {
         kind: MouseEventKind::ScrollUp,
         column: rect.x,

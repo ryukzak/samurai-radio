@@ -316,31 +316,40 @@ fn the_rundown_shows_speakers_hand_offs_pins_and_duets() {
     {
         println!("{}", l.split('│').next().unwrap_or(l));
     }
-    // The header: the program, the daypart, its hosts (alternate).
+    // The PROGRAM row on top: the program and its hosts (alternate).
     assert!(
-        s.contains("ON AIR: Workday · Morning show (Hanzō & Gogo) · until 12:30"),
+        row(&s, "09:00").contains("PROGRAM  Workday · Hanzō & Gogo · until 18:00"),
         "{s}"
     );
-    // 09:45 hands off to 10:00, 10:00 takes it.
+    // 09:45 hands off to 10:00, 10:00 takes it (the reader at the
+    // row's right edge).
     assert!(row(&s, "09:45").contains("Hanzō →"), "{s}");
     assert!(row(&s, "10:00").contains("→ Gogo"), "{s}");
     // Tentative, pinned, duet.
     assert!(row(&s, "10:15").contains(" Hanzō "), "{s}");
     assert!(row(&s, "10:45").contains("•Hanzō"), "{s}");
-    assert!(row(&s, "09:00").contains("Han+Gog"), "{s}");
-    // The daypart rules name their hosts (by_daypart).
-    assert!(s.contains("Afternoon 13:30–17:00"), "{s}");
-    assert!(s.contains("· Gogo"), "{s}");
-    // The picked row's second line: who and the hand-off.
+    assert!(
+        s.lines()
+            .find(|l| l.contains("┃ 09:00 ✓ SIGN-ON"))
+            .is_some_and(|l| l.contains("Han+Gog")),
+        "{s}"
+    );
+    // The picked row's DETAIL: who reads it, the daypart it was written
+    // for, the hand-off.
     r.ui.studio.slot_pick = Some(NEWS_0945.into());
+    r.ui.studio.row_pick = Some(format!("slot:{NEWS_0945}"));
     let s = r.screen(170, 60);
+    assert!(s.contains("read by Hattori Hanzō (voice C)"), "{s}");
+    assert!(s.contains("program: Workday · Morning show"), "{s}");
     assert!(
         s.contains("Hattori Hanzō · hand-off to 10:00 (Gogo)"),
         "{s}"
     );
     r.ui.studio.slot_pick = Some(NEWS_1045.into());
+    r.ui.studio.row_pick = Some(format!("slot:{NEWS_1045}"));
     assert!(r.screen(170, 60).contains("Hattori Hanzō (chosen by you)"));
     r.ui.studio.slot_pick = Some(NEWS_1015.into());
+    r.ui.studio.row_pick = Some(format!("slot:{NEWS_1015}"));
     assert!(r.screen(170, 60).contains("Hattori Hanzō (tentative)"));
     r.done();
 }
@@ -356,13 +365,17 @@ fn rows_without_speakers_look_as_before() {
         }
     });
     let s = r.screen(170, 60);
-    // No chip between the badge and the state word.
-    assert!(row(&s, "09:45").contains("● NEWS ready ·"), "{s}");
+    // No reader at the right edge: the title has the whole row.
     assert!(
-        row(&s, "10:00").contains("◐ ROUTINE·time_check voicing"),
+        row(&s, "10:00").contains("◐ ID       Thanks, Kenta: ten o'clock  "),
         "{s}"
     );
-    assert!(row(&s, "09:00").contains("ROUTINE·sign_on aired"), "{s}");
+    for hhmm in ["09:15", "09:45", "10:00", "10:15", "10:45", "17:30"] {
+        let r = row(&s, hhmm).split('┃').nth(1).unwrap();
+        for chip in ["Hanzō", "Gogo", "Han+Gog", "→", "•"] {
+            assert!(!r.contains(chip), "{chip} in {r}");
+        }
+    }
     r.done();
 }
 
@@ -502,7 +515,7 @@ fn old_ids_in_the_day_file_show_and_swap_as_the_new_cast() {
     assert_eq!(r.slot(RETRO).speaker.as_deref(), Some("buster"));
     let screen = r.screen(170, 60);
     assert!(row(&screen, "17:30").contains("Han+Gog"), "{screen}");
-    assert!(row(&screen, "09:45").contains("NEWS Hanzō →"), "{screen}");
+    assert!(row(&screen, "09:45").contains("Hanzō →"), "{screen}");
     assert!(
         !screen.contains("buster") && !screen.contains("viola"),
         "{screen}"
@@ -630,9 +643,18 @@ fn now_names_the_speaker_and_follows_a_duets_line_times() {
         at(17.0).speaker.as_deref(),
         Some("Hattori Hanzō, with Gogo")
     );
+    // The day view: the header's rolling line opens with the jingle on air.
     let s = r.screen(170, 60);
+    assert!(s.contains("ON AIR · HANZŌ & GOGO · "), "{s}");
+    // The compact screen's NOW line names the speaker; narrower, a long
+    // name gives way to its call name; the time stays whole.
+    let s = r.screen(80, 24);
     assert!(
-        // A long name gives way to its call name; the time stays whole.
+        s.contains("JINGLE · RETRO · Hattori Hanzō, with Gogo · 0:17 / 0:25"),
+        "{s}"
+    );
+    let s = r.screen(70, 24);
+    assert!(
         s.contains("JINGLE · RETRO · Hanzō, with Gogo · 0:17 / 0:25"),
         "{s}"
     );
@@ -670,6 +692,8 @@ fn the_studio_list_shows_who_reads_each_jingle() {
         .unwrap();
     }
     r.ui.studio.refresh();
+    // The day view: the JINGLE STUDIO takes DETAIL's place while focused.
+    r.ui.studio.focus = crate::studio::Focus::Studio;
     let s = r.screen(170, 60);
     let line = |needle: &str| {
         s.lines()

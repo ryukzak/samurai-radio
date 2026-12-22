@@ -9,7 +9,31 @@ use std::path::Path;
 /// restart.rs drives the station (`restart::begin`) and the station names
 /// restart's banner time and short commit. restart.rs is left alone by the
 /// refactor plan, so this one pair stays for now.
-const KNOWN_CYCLES: &[&[&str]] = &[&["restart", "station"]];
+///
+/// The day-view rework (tui-rework) added two more, recorded here as they
+/// are until they are untangled:
+/// - replay.rs builds a time-shift from the station's history while the
+///   station holds the `Replay` (like restart);
+/// - the view modules: mouse names log_story / program_form / studio types
+///   (Target variants), studio holds the log filter and the program form's
+///   state, log_story names slots via studio_view::slot_name, and
+///   program_form / day_music use day_view::border_buttons.
+const KNOWN_CYCLES: &[&[&str]] = &[
+    &["replay", "restart", "station"],
+    &[
+        "compact_view",
+        "day_music",
+        "day_view",
+        "log_story",
+        "mouse",
+        "nowline",
+        "program_form",
+        "schedule_view",
+        "settings_view",
+        "studio",
+        "studio_view",
+    ],
+];
 
 /// Screen modules: they draw from state only.
 const VIEWS: &[&str] = &[

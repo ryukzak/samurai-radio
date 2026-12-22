@@ -11,8 +11,8 @@ use common::Tui;
 use std::io::Write as _;
 use std::path::PathBuf;
 
-/// The wide screen's key bar (its last row), on the program clock.
-const BAR: &str = "space play/pause  ←/→ seek (jingle ±5s)  k skip jingle  n/b next/prev  +/- vol  p playlist  j studio  tab focus  ↑/↓ pick slot  A auto  P programs  s settings  q quit  ";
+/// The day view's key bar (its last row), on the program clock.
+const BAR: &str = "space pause  ←/→ time-shift  l live  [/] ±1 min  n next song  m mute  +/- vol  ↑/↓ pick  b breaking  B source  p program  s settings  ? keys  q quit";
 
 /// 1-based column of `word` in the key bar (every character is one column).
 fn column(word: &str) -> usize {
@@ -50,15 +50,17 @@ fn clicks_in_a_real_pty_open_settings_close_them_and_quit() {
         "click 's settings' (col {}, row 60): SETTINGS drawn",
         column("s settings")
     );
-    let mark = tui.len();
     tui.click(1, 1);
-    // The studio list's first row sits under the dialog: redrawn once it
-    // closes (ratatui only sends cells that changed).
+    // The day view again: its RUNDOWN on the screen, no SETTINGS.
     assert!(
-        tui.wait_for(mark, b"no jingles yet", 5),
-        "a click outside closes them"
+        common::wait_until(std::time::Duration::from_secs(5), || {
+            let s = tui.screen().text();
+            s.contains("┏ RUNDOWN") && !s.contains("SETTINGS")
+        }),
+        "a click outside closes them:\n{}",
+        tui.screen().text()
     );
-    println!("click (1,1) outside the dialog: closed, the studio list drawn again");
+    println!("click (1,1) outside the dialog: closed, the RUNDOWN drawn again");
     let mark = tui.len();
     tui.click(column("q quit"), 60);
     let status = tui.exited(10).expect("a click on q quits");

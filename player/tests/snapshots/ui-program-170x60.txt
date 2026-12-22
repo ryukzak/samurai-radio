@@ -1,60 +1,60 @@
 ╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
-║ SAMURAI RADIO   ⏸ MANUAL   ON AIR: Workday · Afternoon · until 17:00   ■ MEETING Sprint review · until 14:45  talk 0:00/4:00 this hour  vol ▕███████░░░▏ 70   14:12:00 ║
+║ SAMURAI RADIO   14:12:00    ⏸ PAUSED    m the Sprint review; merge news next · next 14:07 NEWS Merged: program presets contract  ·      ALL      ━━━━━━●───  70  mute  ║
+║ 09:00 ······························································●┄┄┄┄┄┄▮──▮─────▮─────▮────▮┄┄┄┄▮─▮──▮──▮──▮─── 18:00 14:12 LIVE    MUSIC    ━━━━━━━━━●  100       ║
+║ ■ SILENCE · Sprint review 14:00–14:45 · 12/45 min · paused at 23:10                                                                     JINGLES  ━━━━━━━━━●  100       ║
 ╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
-╭ NOW ─────────────────────────────────────────────────────────────────╮╭ JINGLE STUDIO ─────────────────────────────────────────────────────────────────────────────────╮
-│ PAUSED   vol 70   #78 · 3rd newest of 80                             ││ RUNDOWN (0)                                                                                    │
-│ ⏸ Episode 78: Artist 78  █████████░░░░░░░░░░░░░░░░░  23:10 / 1:04:07 ││   nothing scheduled · t on a jingle, or a in the timeline to add one there                     │
-│ ■ SILENCE · Sprint review 14:00–14:45 · 12/45 min · paused at 23:10  ││                                                                                                │
-│ 14:45 welcome back (ready) → music → 1 held · E end  > +5  C cancel  ││ JINGLES (1/1)  newest first · library last · f all kinds · h aired shown                       │
-│ next episode in 41 min · #77 Artist 77 · 14:52                       ││ ▸  ROUTINE·station id  station-id (library)                    voiced 0:02 (library)           │
-│                                                                      ││                                                                                                │
-╰──────────────────────────────────────────────────────────────────────╯│                                                                                                │
-┏ RUNDOWN · Fri 8 Jan · Workday 09:00–18:00 · talk cap 4 min/h ━━━━━━━━┓│                                                                                                │
-┃ 09 ────────────────────────░░░░░░░───█▲████───────────███──────── 18 ┃│                                                                                                │
-┃    Morning show 09:00–12:30 · ░ Lunch 12:30–13:30 · Afternoon 13:30–…┃│                                                                                                │
-┃  ▲ 10 earlier   [h] hide past                                        ┃│                                                                                                │
-┃ ── Afternoon 13:30–17:00 · news :30 · weather 15:00 ─────────────────┃│                                                                                                │
-┃ 13:30 ✓ NEWS aired · two PRs merged in samurai-radio ove… aired 13:31┃│                                                                                                │
-┃ 13:55 ✓ ROUTINE·meeting_before HARD reminder aired · Spr… aired 13:55┃│                                                                                                │
-┃ ┌ 14:00–14:45 MEETING Sprint review · silence · active ──────────────┃│                                                                                                │
-┃ │ 14:00 – ROUTINE·time_check held: meeting                           ┃│                                                                                                │
-┃▸│ 14:07 ● NEWS HARD merge ready · Merged: program presets contract   ┃│                                                                                                │
-┃       HARD · breaks in at 14:07 · held: meeting until 14:45 · airs a…┃│                                                                                                │
-┃ │ ── now 14:12 · silence · music paused at 23:10 ────────────────────┃│                                                                                                │
-┃       ♪ #78 Artist 78 · mix on now, ends ~14:52                      ┃│                                                                                                │
-┃ │ 14:30 – NEWS held: meeting (stories fold into 15:30)               ┃│                                                                                                │
-┃ └ 14:45 ● ROUTINE·meeting_after HARD reminder ready · Welcome back … ┃│                                                                                                │
-┃       ♪ #77 Artist 77 · mix ~14:52–15:54                             ┃│                                                                                                │
-┃ 15:00 · ROUTINE·time_check empty · station id + time                 ┃│                                                                                                │
-┃ 15:00 · ROUTINE·weather empty · repo & CI weather                    ┃│                                                                                                │
-┃ 15:30 · NEWS empty                                                   ┃│                                                                                                │
-┃       ♪ #76 Artist 76 · mix ~15:54–16:55                             ┃│                                                                                                │
-┃ 16:00 · ROUTINE·time_check empty · station id + time                 ┃│                                                                                                │
-┃ 16:25 · ROUTINE·meeting_before HARD reminder empty                   ┃│                                                                                                │
-┃ ┌ 16:30–16:50 MEETING a meeting · silence · upcoming ────────────────┃│                                                                                                │
-┃ │ 16:30 – NEWS held: meeting                                         ┃│                                                                                                │
-┃ └ 16:50 · ROUTINE·meeting_after HARD reminder empty                  ┃│                                                                                                │
-┃ ── Wrap-up 17:00–18:00 · news :15 :45 ───────────────────────────────┃│                                                                                                │
-┃ 17:00 · ROUTINE·time_check empty · station id + time                 ┃│                                                                                                │
-┃ 17:15 · NEWS empty                                                   ┃│                                                                                                │
-┃  ▼ 3 later (17:30 RETRO … 18:00 ROUTINE·sign_off)                    ┃│                                                                                                │
-┃✓aired ●ready ◐writing/voicing ○planned ·empty –skipped/held ✗missed  ┃│                                                                                                │
-┃Enter air now F fill R regen e edit L lock X skip m move a add H host ┃│ ────────────────────────────────────────────────────────────────────────────────────────────── │
-┃on a MEETING: E end now > extend C cancel silence   P programs        ┃│  ROUTINE·station id  station-id · lib-station-id-B                                             │
-┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛│ You're listening to Samurai Radio! ... Stay tuned!                                             │
-╭ STATION ─────────────────────────────────────────────────────────────╮│                                                                                                │
-│ writer                                                               ││                                                                                                │
-│ voice                                                                ││                                                                                                │
-│ player  paused · manual · 0 scheduled                                ││                                                                                                │
-╰──────────────────────────────────────────────────────────────────────╯│                                                                                                │
-╭ LOG ─────────────────────────────────────────────────────────────────╮│                                                                                                │
-│                                                                      ││                                                                                                │
-│                                                                      ││                                                                                                │
-│                                                                      ││                                                                                                │
-│                                                                      ││                                                                                                │
-│                                                                      ││                                                                                                │
-│                                                                      ││ write: [g news] [i routine] [r retro] [w my own]                                               │
-│                                                                      ││ item:  [▶ air] [o listen] [t schedule] [e edit] [v voice] [R regen] [x delete]                 │
-│                                                                      ││ enter air now  ↑/↓ choose  x on a schedule row unschedules  esc back                           │
-╰──────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────╯
-space play/pause  ←/→ seek (jingle ±5s)  k skip jingle  n/b next/prev  +/- vol  p playlist  j studio  tab focus  ↑/↓ pick slot  A auto  P programs  s settings  q quit
+┏ RUNDOWN · Fri 8 Jan · Workday 09:00–18:00 · talk cap 4 min/h ━━━━━━━━┓╭ DETAIL ───────────────────────────────── ⏎ choose a song ─ n next song ─ [ -1 min ─ ] +1 min ──╮
+┃ 09:00 ▶ PROGRAM  Workday · Hanzō · until 18:00 · 3 h 48 min left     ┃│MUSIC · on air now                                                                              │
+┃ 09:00 ✓ SIGN-ON  Good morning, Friday; Sprint review at 2, one more… ┃│Episode 78: Artist 78                                                                           │
+┃ 09:15 ✓ NEWS     codegen 0.9 released                                ┃│━━━━━━━━━━━━━━━━━━━━━━●─────────────────────────────────────  23:10 / 1:04:07                   │
+┃ 09:45 – NEWS     skipped: nothing new                                ┃│[ / ] a minute back / on · click the bar · n next song                                          │
+┃ 11:45 – NEWS     skipped: talk cap (the hour had 3:52 of 4:00 talk … ┃│                                                                                                │
+┃ 12:15 ✓ NEWS     sansara CI back to green; Health Samurai blog: FHI… ┃│UP NEXT (playlist)                                                                              │
+┃ 13:00 – ID       held: quiet                                         ┃│  empty: the feed's next plays, #77 Artist 77  1:01:17 · a adds a song                          │
+┃ 13:30 ✓ NEWS     two PRs merged in samurai-radio over lunch          ┃│                                                                                                │
+┃ 13:55 ✓ REMIND   Sprint review at 14:00, Kyoto room                  ┃│ALL EPISODES (80, newest first)                                                                 │
+┃ 14:00 ■ MEETING  Sprint review · until 14:45                         ┃│  #80 Artist 80  1:01:20                                                                        │
+┃ 14:00 – ID       held: meeting                                       ┃│  #79 Artist 79  1:01:19                                                                        │
+┃ ── now 14:12 · meeting silence ───────────────────────────────────── ┃│  #78 Artist 78  1:01:18  ♪ on now                                                              │
+┃▸14:12 ▶ music    paused for the meeting                              ┃│  #77 Artist 77  1:01:17                                                                        │
+┃ 14:07 ● NEWS     late 5 min · Merged: program presets contract       ┃│  #76 Artist 76  1:01:16                                                                        │
+┃ 14:30 – NEWS     held: meeting (stories fold into 15:30)             ┃│  #75 Artist 75  1:01:15                                                                        │
+┃ 14:45 ● WELCOME  Welcome back from the Sprint review; merge news ne… ┃│  #74 Artist 74  1:01:14                                                                        │
+┃ 14:45 ♪ music    15 min · until 15:00                                ┃│  #73 Artist 73  1:01:13                                                                        │
+┃ 15:00 · ID       station id + time                                   ┃│  #72 Artist 72  1:01:12                                                                        │
+┃ 15:00 · WEATHER  repo & CI weather                                   ┃│  #71 Artist 71  1:01:11                                                                        │
+┃ 15:00 ♪ music    30 min · until 15:30                                ┃│  #70 Artist 70  1:01:10                                                                        │
+┃ 15:30 · NEWS     news, if there is any                               ┃│  #69 Artist 69  1:01:09                                                                        │
+┃ 15:30 ♪ music    30 min · until 16:00                                ┃│  #68 Artist 68  1:01:08                                                                        │
+┃ 16:00 · ID       station id + time                                   ┃│  #67 Artist 67  1:01:07                                                                        │
+┃ 16:00 ♪ music    25 min · until 16:25                                ┃│  #66 Artist 66  1:01:06                                                                        │
+┃ 16:25 · REMIND   meeting reminder                                    ┃│  #65 Artist 65  1:01:05                                                                        │
+┃ 16:25 ♪ music    5 min · until 16:30                                 ┃│  #64 Artist 64  1:01:04                                                                        │
+┃ 16:30 ■ MEETING  a meeting · until 16:50                             ┃│  #63 Artist 63  1:01:03                                                                        │
+┃ 16:30 – NEWS     held: meeting                                       ┃│  #62 Artist 62  1:01:02                                                                        │
+┃ 16:50 · WELCOME  welcome back                                        ┃│  #61 Artist 61  1:01:01                                                                        │
+┃ 16:50 ♪ music    10 min · until 17:00                                ┃│  #60 Artist 60  1:01:00                                                                        │
+┃ 17:00 · ID       station id + time                                   ┃│  #59 Artist 59  1:00:59                                                                        │
+┃ 17:00 ♪ music    15 min · until 17:15                                ┃│  #58 Artist 58  1:00:58                                                                        │
+┃ 17:15 · NEWS     news, if there is any                               ┃│  #57 Artist 57  1:00:57                                                                        │
+┃ 17:15 ♪ music    15 min · until 17:30                                ┃│  #56 Artist 56  1:00:56                                                                        │
+┃ 17:30 · RETRO    end of week                                         ┃│  #55 Artist 55  1:00:55                                                                        │
+┃ 17:30 ♪ music    15 min · until 17:45                                ┃│  #54 Artist 54  1:00:54                                                                        │
+┃ 17:45 · NEWS     news, if there is any                               ┃│  #53 Artist 53  1:00:53                                                                        │
+┃ 17:45 ♪ music    15 min · until 18:00                                ┃│  #52 Artist 52  1:00:52                                                                        │
+┃ 18:00 · SIGN-OFF sign-off                                            ┃╰────────────────────────────────────────────────────────────────────────────────────────────────╯
+┃ 18:00 ♪ music                                                        ┃╭─ LOG  all · player · writer · voice ───────────────────────────────────────────────────────────╮
+┃                                                                      ┃│ writer: idle · last: 14:45 WELCOME written 14:12 · voice: idle · 7 jingles today · player: mus │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│                                                                                                │
+┗━ b breaking news now ━ p program ━ B breaking from: … ━━━━━━━━━━━━━━━┛╰────────────────────────────────────────────────────────────────────────────────────────────────╯
+space pause  ←/→ time-shift  l live  [/] ±1 min  n next song  m mute  +/- vol  ↑/↓ pick  b breaking  B source  p program  s settings  ? keys  q quit

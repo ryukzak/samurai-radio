@@ -105,7 +105,8 @@ fn the_wide_screen_at_170_by_60() {
     let s = render(&mut station, &studio, &home, 170, 60);
     for part in [
         "SAMURAI RADIO",
-        "MANUAL",
+        // No program on air: the header's lamp says so.
+        "off air",
         "next: written by hand at ",
         "NOW",
         "PLAYING",
@@ -131,9 +132,9 @@ fn the_wide_screen_at_170_by_60() {
         "(just now)",
         "text only - press v",
         "Добрый вечер, дамы и господа.",
-        " STATION ",
-        "on air since",
+        // One merged LOG panel: the station's status line on top.
         " LOG ",
+        "writer: idle · voice: idle",
         "ready",
         "p playlist",
     ] {
