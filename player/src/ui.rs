@@ -361,7 +361,7 @@ impl Ui {
             let r = ratatui::layout::Rect {
                 x,
                 y: 5,
-                width: area.width.saturating_sub(x).min(72),
+                width: area.width.saturating_sub(x),
                 height: area.height.saturating_sub(6),
             };
             day_keys::draw_help(f, r);
@@ -678,6 +678,8 @@ mod music_tests;
 mod placeholder_tests;
 #[cfg(test)]
 mod program_tests;
+#[cfg(test)]
+mod screenshots;
 #[cfg(test)]
 mod slot_tests;
 #[cfg(test)]

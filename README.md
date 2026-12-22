@@ -13,6 +13,8 @@ Built at the [Health Samurai Hackathon 2026](https://www.health-samurai.io/hacka
 directing a team of Claude Code agents. The story is in [docs/HISTORY.md](docs/HISTORY.md); what
 comes next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
+![The day view: the rundown of a Friday workday, the story of a merge news item in DETAIL, and the log](docs/screenshots/day-view.svg)
+
 ## Why you'll like it
 
 - **News about your day, read on air.** The station follows your git repos, GitHub pull requests
@@ -50,9 +52,19 @@ comes next is in [docs/ROADMAP.md](docs/ROADMAP.md).
   aired. Play it again, write it again, edit it, move it, or drop it.
 - **Program editor:** extend the program by an hour, change how often the news airs, or hand the rest
   of the day to the other host. A preview shows what will change before you apply it.
+
+  ![The program editor: one more hour pending, with its preview](docs/screenshots/program-editor.svg)
+
 - **Music:** pick the next episode, build a playlist, skip a minute ahead with `[` and `]`.
+
+  ![Music: the song on air, the playlist and every episode](docs/screenshots/music.svg)
+
 - **One log:** the player, the writer and the voice in one list, kept for two days.
 - **`?` shows every key.**
+
+  ![The keys panel](docs/screenshots/help.svg)
+
+  The screenshots are the player's own screen, drawn from an invented day: `make -C player screenshots`.
 
 ## Live station
 

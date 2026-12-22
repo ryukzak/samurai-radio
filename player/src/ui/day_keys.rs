@@ -242,6 +242,15 @@ pub fn draw_help(frame: &mut Frame, area: ratatui::layout::Rect) {
     use ratatui::style::{Color, Modifier, Style};
     use ratatui::text::{Line, Span};
     use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+    use unicode_width::UnicodeWidthStr;
+    // The key column fits the longest key, so no key runs into its text.
+    let kw = HELP
+        .iter()
+        .flat_map(|(_, keys)| keys.iter())
+        .map(|(k, _)| k.width())
+        .max()
+        .unwrap_or(0)
+        + 2;
     let mut lines = vec![];
     for (group, keys) in HELP {
         lines.push(Line::from(Span::styled(
@@ -250,7 +259,10 @@ pub fn draw_help(frame: &mut Frame, area: ratatui::layout::Rect) {
         )));
         for (k, what) in *keys {
             lines.push(Line::from(vec![
-                Span::styled(format!("  {k:<24}"), Style::default().fg(Color::Yellow)),
+                Span::styled(
+                    format!("  {k}{}", " ".repeat(kw - k.width())),
+                    Style::default().fg(Color::Yellow),
+                ),
                 Span::raw(*what),
             ]));
         }
