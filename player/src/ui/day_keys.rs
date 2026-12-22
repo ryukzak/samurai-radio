@@ -83,7 +83,11 @@ impl Ui {
         let row =
             |me: &mut Self, c: char| me.schedule_key(KeyCode::Char(c), mods).unwrap_or_default();
         Some(match code {
-            // Listening.
+            // Listening. The mixer is off while muted.
+            KeyCode::Char('+' | '=' | '-' | '_') if self.station.muted => {
+                self.station.say("muted: the mixer is off (m unmutes)");
+                vec![]
+            }
             KeyCode::Char(' ' | '+' | '=' | '-' | '_' | 'q' | 'Q') => return None,
             KeyCode::Left | KeyCode::Right => {
                 let m = if shift { 10 } else { 1 };

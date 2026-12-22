@@ -472,3 +472,24 @@ fn the_station_prepares_the_next_empty_slot_by_itself_once() {
     }
     std::fs::remove_dir_all(r.home).unwrap();
 }
+
+#[test]
+fn muted_the_mixer_is_off() {
+    let mut r = rig("muted-mixer", t(14, 12), |_| {});
+    r.screen(170, 60);
+    assert!(r.ui.hits.find(&Target::VolumeBar).is_some());
+    r.key(KeyCode::Char('m'));
+    r.screen(170, 60);
+    assert!(r.ui.hits.find(&Target::VolumeBar).is_none(), "no slider while muted");
+    assert!(
+        r.ui.hits.find(&Target::MixBar(crate::mouse::Mix::Music)).is_none(),
+        "nor the music slider"
+    );
+    let v = r.ui.station.app.volume;
+    r.key(KeyCode::Char('+'));
+    assert_eq!(r.ui.station.app.volume, v, "+ does nothing while muted");
+    r.key(KeyCode::Char('m'));
+    r.screen(170, 60);
+    assert!(r.ui.hits.find(&Target::VolumeBar).is_some());
+    std::fs::remove_dir_all(r.home).unwrap();
+}

@@ -460,4 +460,3 @@ fn clicks_pick_a_slot_and_a_double_click_airs_it() {
     assert_eq!(r.ui.studio.timeline_scroll, 2);
     std::fs::remove_dir_all(r.home).unwrap();
 }
-

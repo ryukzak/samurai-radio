@@ -429,13 +429,13 @@ fn draw_header(
     // mixer's first row, ALL; MUSIC and JINGLES sit under it).
     let mut right = if area.height >= 5 {
         // ALL: the volume and the mute (the station stays on air).
-        let style = if station.muted {
-            Style::default().fg(Color::Cyan).add_modifier(Modifier::DIM)
-        } else {
-            Style::default().fg(Color::Cyan)
-        };
-        let mut parts =
-            mouse::mixer_parts("ALL", app.volume, style, Target::Volume, Target::VolumeBar);
+        let mut parts = mixer_row(
+            "ALL",
+            app.volume,
+            station.muted,
+            Target::Volume,
+            Target::VolumeBar,
+        );
         parts.push((
             if station.muted {
                 Span::styled(
@@ -479,6 +479,29 @@ fn draw_header(
 const MIXER_RIGHT: u16 = 30;
 
 /// The mixer's MUSIC and JINGLES rows (ALL is the header's first line).
+/// A mixer row; muted: dimmed and not clickable (only the mute button is).
+fn mixer_row(
+    label: &str,
+    value: u32,
+    muted: bool,
+    label_target: Target,
+    bar_target: Target,
+) -> Vec<(Span<'static>, Option<Target>)> {
+    if !muted {
+        return mouse::mixer_parts(
+            label,
+            value,
+            Style::default().fg(Color::Cyan),
+            label_target,
+            bar_target,
+        );
+    }
+    mouse::mixer_parts(label, value, dim(), label_target, bar_target)
+        .into_iter()
+        .map(|(s, _)| (s, None))
+        .collect()
+}
+
 fn draw_mixer(frame: &mut Frame, station: &Station, x: u16, y: u16) {
     let rows = [
         (
@@ -499,10 +522,10 @@ fn draw_mixer(frame: &mut Frame, station: &Station, x: u16, y: u16) {
             width: MIXER_RIGHT,
             height: 1,
         };
-        let mut parts = mouse::mixer_parts(
+        let mut parts = mixer_row(
             label,
             (level * 100.).round() as u32,
-            Style::default().fg(Color::Cyan),
+            station.muted,
             Target::MixLabel(mix),
             Target::MixBar(mix),
         );
