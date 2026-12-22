@@ -27,6 +27,7 @@ pub mod nowline;
 pub mod player_settings;
 pub mod playlist;
 pub mod render;
+pub mod replay;
 pub mod restart;
 pub mod schedule;
 pub mod schedule_view;

@@ -71,6 +71,8 @@ pub enum Out {
     StaticStop,
     /// A JSON line for headless mode (the TUI shows its text).
     Log(Value),
+    /// The time-shift's own mpvs.
+    Replay(crate::replay::ROut),
 }
 
 /// The jingle on air, as the NOW line shows it.
@@ -247,6 +249,9 @@ pub struct Station {
     /// When this player started (the day scrubber: before it, the station
     /// was off unless the log says otherwise).
     pub booted: DateTime<Utc>,
+    /// Time-shift: the listener hears the day again from a past moment
+    /// (the station runs on, silent for them).
+    pub replay: Option<crate::replay::Replay>,
     history_path: Option<PathBuf>,
     /// Recent notes with their time, newest last.
     pub log_lines: VecDeque<(DateTime<Local>, String)>,
@@ -326,6 +331,7 @@ impl Station {
             history: vec![],
             muted: false,
             booted: Utc::now(),
+            replay: None,
             history_path: None,
             log_lines: VecDeque::new(),
             asap: crate::asap::Asap::default(),
@@ -531,7 +537,7 @@ impl Station {
     /// The music's mpv volume now: the listener's volume, ducked and faded.
     pub fn music_volume(&self, now: Instant) -> f64 {
         f64::from(self.app.volume)
-            * if self.muted { 0. } else { 1. }
+            * if self.silent() { 0. } else { 1. }
             * self.settings.music_level
             * self.duck.at(now)
             * self.fade.at(now)
@@ -540,10 +546,39 @@ impl Station {
     /// The jingles' mpv volume: the listener's volume times the mixer's
     /// jingle level.
     pub fn jingle_volume(&self) -> f64 {
-        if self.muted {
+        if self.silent() {
             return 0.;
         }
         f64::from(self.app.volume) * self.settings.jingle_level
+    }
+
+    /// The listener hears nothing of the live station: muted, or replaying.
+    pub fn silent(&self) -> bool {
+        self.muted || self.replay.is_some()
+    }
+
+    /// The listener's own levels, unmuted: (music, jingles, duck).
+    pub fn replay_levels(&self) -> (f64, f64, f64) {
+        let v = f64::from(self.app.volume);
+        let m = if self.muted { 0. } else { 1. };
+        (
+            v * m * self.settings.music_level,
+            v * m * self.settings.jingle_level,
+            self.settings.duck_level,
+        )
+    }
+
+    /// The episode on now: since when (UTC), from which offset.
+    pub fn music_now(&self) -> Option<(DateTime<Utc>, f64)> {
+        self.music_since.map(|(t, from)| (t.with_timezone(&Utc), from))
+    }
+
+    /// Re-sends the live volumes (after the replay starts or ends).
+    pub fn volumes_out(&mut self, now: Instant) -> Vec<Out> {
+        let mut out = vec![];
+        self.volume_out(now, true, &mut out);
+        out.push(Out::SegmentVolume(self.jingle_volume()));
+        out
     }
 
     pub fn started_at(&self) -> Option<DateTime<Utc>> {

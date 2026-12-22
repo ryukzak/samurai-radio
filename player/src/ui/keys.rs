@@ -205,6 +205,15 @@ impl Ui {
         if code == KeyCode::Char('M') && self.studio.dialog.is_none() {
             return Step::Done(self.station.toggle_mute(Instant::now()));
         }
+        // , / .: time-shift a minute back / on (on past now: live).
+        if let KeyCode::Char(c @ (',' | '.')) = code
+            && self.studio.dialog.is_none()
+            && self.station.slots_on()
+        {
+            let by = chrono::TimeDelta::minutes(if c == ',' { -1 } else { 1 });
+            let at = self.listening_at() + by;
+            return Step::Done(self.replay_to(at));
+        }
         // W: where breaking news comes from.
         if code == KeyCode::Char('W') && self.studio.dialog.is_none() && self.station.slots_on() {
             return Step::Done(self.toggle_breaking_src());

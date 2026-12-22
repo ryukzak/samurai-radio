@@ -105,6 +105,8 @@ pub enum Target {
     ScheduleKey(KeyCode),
     /// The header's [MANUAL|auto]: toggles the air mode.
     AirMode,
+    /// The scrubber's LIVE: back to live (time-shift).
+    Live,
     /// The header's day scrubber (its columns start at `x`).
     DayBar {
         x: u16,

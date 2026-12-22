@@ -29,6 +29,12 @@ impl Ui {
                     self.drag_column = Some(x);
                     return self.set_mix(mix, mouse::volume_at(x, x0, width));
                 }
+                if let Target::DayBar { x: x0, width } = target {
+                    self.last_click = None;
+                    self.drag = Some(Drag::Day { x: x0, width });
+                    self.drag_column = Some(x);
+                    return self.replay_at_column(x, x0, width);
+                }
                 if target == Target::VolumeBar {
                     // The cells sit between the two edges.
                     let (x0, width) = (rect.x + 1, rect.width.saturating_sub(2));
@@ -73,6 +79,10 @@ impl Ui {
                     let out = self.form.set_fraction(fraction(x, x0, width));
                     self.form_out(out)
                 }
+                Some(Drag::Day { x: x0, width }) => {
+                    self.drag_column = Some(x);
+                    self.replay_at_column(x, x0, width)
+                }
                 Some(Drag::Mix { mix, x: x0, width }) => {
                     self.drag_column = Some(x);
                     self.set_mix(mix, mouse::volume_at(x, x0, width))
@@ -101,6 +111,18 @@ impl Ui {
             }
             _ => vec![],
         }
+    }
+
+    /// The day scrubber pressed or dragged at `column`.
+    fn replay_at_column(&mut self, column: u16, x: u16, width: u16) -> Vec<Out> {
+        let utc = self.clock_utc();
+        let col = column.saturating_sub(x) as usize;
+        let at = crate::day_bar::time_at(&self.station, utc, col, width as usize);
+        // The last column is live.
+        if col + 1 >= width as usize {
+            return self.go_live();
+        }
+        self.replay_to(at)
     }
 
     fn seek_at(&mut self, column: u16, x: u16, width: u16, time_pos: Option<f64>) -> Vec<Out> {
@@ -232,12 +254,9 @@ impl Ui {
             Target::SlotRow(id) => self.click_slot_row(id, double),
             // The wheel moves it; a click on the cells is handled on press.
             Target::MixLabel(_) | Target::MixBar(_) => vec![],
-            // Replay from a moment of today: the next step (slice 2).
-            Target::DayBar { .. } => {
-                self.station
-                    .say("replay from the day bar comes next; for now the bar shows the day");
-                vec![]
-            }
+            // Pressed (and dragged) in `mouse`.
+            Target::DayBar { .. } => vec![],
+            Target::Live => self.go_live(),
             Target::RundownRow(k) => {
                 self.studio.detail_scroll = 0;
                 self.studio.row_pick = Some(k.clone());

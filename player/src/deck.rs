@@ -24,6 +24,8 @@ pub struct Deck {
     /// if that comes sooner), so three mpvs never boot at once.
     noise: Arc<Mutex<Option<Player>>>,
     noise_options: Options,
+    /// The time-shift's music and jingle mpvs, started at the first replay.
+    replay: Mutex<Option<(Player, Player)>>,
 }
 
 /// When the static mpv starts on its own.
@@ -80,6 +82,7 @@ impl Deck {
                 segment,
                 noise,
                 noise_options,
+                replay: Mutex::new(None),
             },
             Events {
                 music: music_events,
@@ -178,8 +181,49 @@ impl Deck {
             }
             Out::StaticStop => self.with_noise(Player::stop)?,
             Out::Log(_) => {}
+            Out::Replay(r) => self.run_replay(r)?,
         }
         Ok(true)
+    }
+}
+
+impl Deck {
+    /// The replay mpvs: started on first use (their events are not needed,
+    /// but are read so mpv's replies keep flowing).
+    fn run_replay(&self, r: &crate::replay::ROut) -> Result<()> {
+        use crate::replay::ROut;
+        let mut slot = self.replay.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_none() {
+            if matches!(r, ROut::MusicStop | ROut::JingleStop | ROut::MusicVolume(_)) {
+                return Ok(());
+            }
+            let start = || -> Result<Player> {
+                let (p, events) = Player::start(&self.noise_options).context("a replay mpv")?;
+                std::thread::Builder::new()
+                    .name("radio-mpv-replay".into())
+                    .spawn(move || for _ in events {})?;
+                Ok(p)
+            };
+            *slot = Some((start()?, start()?));
+        }
+        let (music, jingle) = slot.as_ref().expect("started");
+        match r {
+            ROut::Music { url, start } => music.play_from(url, *start)?,
+            ROut::MusicVolume(v) => music.set_volume_f(*v)?,
+            ROut::MusicStop => music.stop()?,
+            ROut::Jingle {
+                path,
+                start,
+                graph,
+                volume,
+            } => {
+                jingle.set_filter(graph.as_deref())?;
+                jingle.set_volume_f(*volume)?;
+                jingle.play_from(&path.display().to_string(), *start)?;
+            }
+            ROut::JingleStop => jingle.stop()?,
+        }
+        Ok(())
     }
 }
 

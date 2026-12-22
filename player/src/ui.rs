@@ -42,6 +42,11 @@ pub const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// What a held left button drags.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Drag {
+    /// The day scrubber (time-shift).
+    Day {
+        x: u16,
+        width: u16,
+    },
     Progress {
         x: u16,
         width: u16,
@@ -168,6 +173,87 @@ impl Ui {
     }
 
     /// The spool root (config, state).
+    /// Time-shift: hear the day again from `at` (now or later: live).
+    pub fn replay_to(&mut self, at: chrono::DateTime<chrono::Utc>) -> Vec<Out> {
+        let utc = self.clock.utc();
+        let now = Instant::now();
+        if at >= utc - chrono::TimeDelta::seconds(crate::replay::LIVE_SECONDS) {
+            return self.go_live();
+        }
+        let at = at.max(crate::day_bar::bar_start(&self.station, utc));
+        let mut outs = vec![];
+        match &mut self.station.replay {
+            Some(r) => {
+                let by = at - r.position(now);
+                r.shift(by, now);
+            }
+            None => {
+                self.station.replay = Some(crate::replay::Replay::new(&self.station, at, now, utc));
+                outs.extend(self.station.volumes_out(now));
+            }
+        }
+        let behind = crate::timefmt::minutes_text((utc - at).num_seconds() as f64);
+        self.station.say(format!(
+            "time-shift: from {} ({behind} behind live) · , / . a minute back / on · click LIVE to return",
+            at.with_timezone(&chrono::Local).format("%H:%M:%S")
+        ));
+        outs.extend(self.replay_tick());
+        outs
+    }
+
+    /// Back to live: the replay stops, the station is heard again.
+    pub fn go_live(&mut self) -> Vec<Out> {
+        if self.station.replay.take().is_none() {
+            return vec![];
+        }
+        self.station.say("live again");
+        let mut outs = vec![
+            Out::Replay(crate::replay::ROut::MusicStop),
+            Out::Replay(crate::replay::ROut::JingleStop),
+        ];
+        outs.extend(self.station.volumes_out(Instant::now()));
+        outs
+    }
+
+    pub fn clock_utc(&self) -> chrono::DateTime<chrono::Utc> {
+        self.clock.utc()
+    }
+
+    /// The listener's place in the day (live: now).
+    pub fn listening_at(&self) -> chrono::DateTime<chrono::Utc> {
+        match &self.station.replay {
+            Some(r) => r.position(Instant::now()),
+            None => self.clock.utc(),
+        }
+    }
+
+    /// Runs the replay on (every loop turn).
+    pub fn replay_tick(&mut self) -> Vec<Out> {
+        let now = Instant::now();
+        let utc = self.clock.utc();
+        if self
+            .station
+            .replay
+            .as_ref()
+            .is_some_and(|r| r.caught_up(now, utc))
+        {
+            return self.go_live();
+        }
+        let (music, jingle, duck) = self.station.replay_levels();
+        let graph = crate::station::jingle_graph(
+            Some(self.station.settings.radio.graph()),
+            self.station.settings.jingle_gain_db,
+        );
+        let Some(r) = &mut self.station.replay else {
+            return vec![];
+        };
+        let outs = r.tick(now, music, duck, jingle, &graph);
+        if let Some(note) = r.note.take() {
+            self.station.say(note);
+        }
+        outs.into_iter().map(Out::Replay).collect()
+    }
+
     fn home(&self) -> std::path::PathBuf {
         self.station
             .dirs

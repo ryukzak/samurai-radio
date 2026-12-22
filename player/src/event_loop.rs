@@ -147,6 +147,7 @@ pub fn run(
                 ui.station.say(note);
             }
             run_all(ui.station.tick(Instant::now(), Utc::now()), &mut logs)?;
+            run_all(ui.replay_tick(), &mut logs)?;
             // The deck's verdicts on filter changes: shown as a note.
             for log in logs.drain(..) {
                 if log["mpv"].as_str().is_some_and(|v| v != "success") {

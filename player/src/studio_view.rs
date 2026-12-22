@@ -320,9 +320,22 @@ fn draw_header(
             None,
         ));
         left.push((Span::raw("   "), None));
-        let (badge, style) = if station.muted {
+        let utc_now = view.local.with_timezone(&Utc);
+        let replay = station.replay.as_ref().map(|r| {
+            let b = r.behind(std::time::Instant::now(), utc_now).num_seconds().max(0);
+            format!(" ⏪ {}:{:02} BEHIND ", b / 60, b % 60)
+        });
+        let (badge, style): (String, Style) = if let Some(b) = replay {
             (
-                " ◐ MUTED ",
+                b,
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Cyan)
+                    .add_modifier(BOLD),
+            )
+        } else if station.muted {
+            (
+                " ◐ MUTED ".into(),
                 Style::default()
                     .fg(Color::Black)
                     .bg(Color::Yellow)
@@ -330,7 +343,7 @@ fn draw_header(
             )
         } else if app.paused {
             (
-                " ⏸ PAUSED ",
+                " ⏸ PAUSED ".into(),
                 Style::default()
                     .fg(Color::Black)
                     .bg(Color::Gray)
@@ -338,7 +351,7 @@ fn draw_header(
             )
         } else {
             (
-                " ● ON AIR ",
+                " ● ON AIR ".into(),
                 Style::default()
                     .fg(Color::White)
                     .bg(Color::Red)
@@ -347,7 +360,11 @@ fn draw_header(
         };
         left.push((
             Span::styled(badge, style),
-            Some(Target::ScheduleKey(KeyCode::Char('M'))),
+            Some(if station.replay.is_some() {
+                Target::Live
+            } else {
+                Target::ScheduleKey(KeyCode::Char('M'))
+            }),
         ));
         left.push((Span::raw("   "), None));
     }
@@ -506,26 +523,63 @@ fn draw_now_small(frame: &mut Frame, station: &Station, view: &View, area: Rect)
     // where the listener is (live: the right end).
     let start = crate::day_bar::bar_start(station, utc);
     let left = format!("{} ", start.with_timezone(&chrono::Local).format("%H:%M"));
-    let right = format!(" {} LIVE", view.local.format("%H:%M"));
+    let at = station
+        .replay
+        .as_ref()
+        .map(|r| r.position(std::time::Instant::now()));
+    let right = match at {
+        Some(_) => format!(" {} ⏭ LIVE ", view.local.format("%H:%M")),
+        None => format!(" {} LIVE", view.local.format("%H:%M")),
+    };
     let width = (position.width as usize).saturating_sub(left.width() + right.width());
     let mut spans = vec![Span::styled(left.clone(), dim())];
-    spans.extend(crate::day_bar::bar(station, utc, width, None));
-    spans.push(Span::styled(
-        right.clone(),
-        Style::default().fg(Color::Yellow).add_modifier(BOLD),
-    ));
+    spans.extend(crate::day_bar::bar(station, utc, width, at));
+    let live_style = match at {
+        Some(_) => Style::default()
+            .fg(Color::Black)
+            .bg(Color::Yellow)
+            .add_modifier(BOLD),
+        None => Style::default().fg(Color::Yellow).add_modifier(BOLD),
+    };
+    spans.push(Span::styled(right.clone(), live_style));
     frame.render_widget(Paragraph::new(Line::from(spans)), position);
+    let bar_x = position.x + left.width() as u16;
     crate::mouse::add(
         Rect {
-            x: position.x + left.width() as u16,
+            x: bar_x,
             width: width as u16,
             ..position
         },
         Target::DayBar {
-            x: position.x + left.width() as u16,
+            x: bar_x,
             width: width as u16,
         },
     );
+    crate::mouse::add(
+        Rect {
+            x: bar_x + width as u16,
+            width: right.width() as u16,
+            ..position
+        },
+        Target::Live,
+    );
+    // Time-shifted: what the listener hears, instead of what is next.
+    if let (Some(at), Some(r)) = (at, station.replay.as_ref()) {
+        let what = match r.spot_now() {
+            Some(s) => format!("jingle {}", s.title),
+            None => "music".to_string(),
+        };
+        let line = Line::from(vec![
+            Span::styled(
+                format!("⏪ replaying {} ", at.with_timezone(&chrono::Local).format("%H:%M:%S")),
+                Style::default().fg(Color::Cyan).add_modifier(BOLD),
+            ),
+            Span::raw(what),
+            Span::styled("  · , / . ±1 min · click the bar · ⏭ LIVE", dim()),
+        ]);
+        frame.render_widget(Paragraph::new(line), next);
+        return;
+    }
     let line = match crate::schedule_view::silence_lines(station, utc, next.width as usize) {
         Some([a, _]) => a,
         None => crate::schedule_view::next_line(station, utc)
