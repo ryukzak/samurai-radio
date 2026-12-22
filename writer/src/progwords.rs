@@ -572,13 +572,19 @@ mod tests {
         assert!(w.contains("Later today: the news two times"), "{w}");
         let p = s.prompt();
         assert!(p.contains("Sprint review at two o'clock"), "{p}");
-        assert!(p.contains("maybe one more at half past four (after the program)"), "{p}");
+        assert!(
+            p.contains("maybe one more at half past four (after the program)"),
+            "{p}"
+        );
         assert!(p.contains("not confirmed"), "{p}");
         assert!(p.contains("the weather at five past ten"), "{p}");
         assert!(p.contains("the sign-off at three o'clock"), "{p}");
         assert!(!p.contains("ten o'clock"), "time checks are left out: {p}");
         // The calendar unreadable: meetings are not mentioned (never "no meetings").
-        let blind = SignOn { meetings: None, ..s };
+        let blind = SignOn {
+            meetings: None,
+            ..s
+        };
         assert!(blind.prompt().contains("Do not mention meetings"));
         assert!(!blind.template().contains("meeting"));
     }

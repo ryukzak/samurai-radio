@@ -102,9 +102,11 @@ fn reply(e: &EKEvent) -> crate::calendar::Reply {
     use crate::calendar::Reply;
     // SAFETY: read-only property getters.
     unsafe {
-        let me = e
-            .attendees()
-            .and_then(|a| a.iter().find(|p| p.isCurrentUser()).map(|p| p.participantStatus()));
+        let me = e.attendees().and_then(|a| {
+            a.iter()
+                .find(|p| p.isCurrentUser())
+                .map(|p| p.participantStatus())
+        });
         match me {
             None => Reply::Accepted,
             Some(s) if s == EKParticipantStatus::Accepted || s == EKParticipantStatus::Declined => {

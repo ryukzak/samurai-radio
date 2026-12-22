@@ -151,12 +151,10 @@ pub fn from_value(v: &toml::Value, warnings: &mut Vec<String>) -> Result<Calenda
                     _ => c.poll_seconds = n as u64,
                 }
             }
-            Kind::Choice(ok) => {
-                match v.as_str().filter(|x| ok.contains(x)) {
-                    Some(x) => c.maybe = x.to_string(),
-                    None => return bad(&format!("one of {}", ok.join(", "))),
-                }
-            }
+            Kind::Choice(ok) => match v.as_str().filter(|x| ok.contains(x)) {
+                Some(x) => c.maybe = x.to_string(),
+                None => return bad(&format!("one of {}", ok.join(", "))),
+            },
             Kind::List => {
                 let ok = v.is_str()
                     || v.as_array()
