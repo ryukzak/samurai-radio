@@ -23,7 +23,7 @@ fn restart_json_exits_75_and_the_next_start_says_back_on_air() {
     let mut tui = Tui::start(&home);
     assert!(tui.wait_for(0, b"JINGLE", 10), "the wide screen is drawn");
     // Ready: the music plays, so there is something to fade out.
-    assert!(tui.wait_screen("PLAYING", 20), "{}", tui.screen().text());
+    assert!(tui.wait_screen("● ON AIR", 20), "{}", tui.screen().text());
     let request = home.join("control/restart.json");
     std::fs::write(
         &request,
@@ -67,7 +67,7 @@ fn a_restart_while_paused_starts_paused() {
     let home = home("paused");
     let mut tui = Tui::start(&home);
     assert!(tui.wait_for(0, b"JINGLE", 10), "the wide screen is drawn");
-    assert!(tui.wait_screen("PLAYING", 20), "{}", tui.screen().text());
+    assert!(tui.wait_screen("● ON AIR", 20), "{}", tui.screen().text());
     tui.input.write_all(b" ").unwrap();
     // The fade-out, then mpv says it paused.
     assert!(tui.wait_screen("PAUSED", 20), "{}", tui.screen().text());
@@ -84,8 +84,10 @@ fn a_restart_while_paused_starts_paused() {
 
     let mut tui = Tui::start(&home);
     assert!(
-        tui.wait_for(0, b"as you left it", 10),
-        "started again, paused"
+        // The LOG line (the screen: ratatui redraws only changed cells).
+        tui.wait_screen("(paused, as you left it)", 10),
+        "started again, paused: {}",
+        tui.screen().text()
     );
     tui.input.write_all(b"q").unwrap();
     assert!(tui.exited(10).expect("q quits").success());
@@ -100,8 +102,17 @@ fn sigterm_quits_cleanly() {
     let home = home("sigterm");
     let mut tui = Tui::start(&home);
     assert!(tui.wait_for(0, b"JINGLE", 10), "the wide screen is drawn");
-    // Ready: the music plays, so there is a stretch for the history.
-    assert!(tui.wait_screen("PLAYING", 20), "{}", tui.screen().text());
+    // Ready: the music plays (the day view's DETAIL shows its position
+    // past 0:00), so there is a stretch for the history.
+    assert!(tui.wait_screen("● ON AIR", 20), "{}", tui.screen().text());
+    assert!(
+        common::wait_until(Duration::from_secs(20), || {
+            let s = tui.screen().text();
+            s.contains(" / 0:20") && !s.contains("0:00 / 0:20")
+        }),
+        "{}",
+        tui.screen().text()
+    );
     let from = tui.len();
     // SAFETY: signalling our own child.
     unsafe { libc::kill(tui.child.id() as i32, libc::SIGTERM) };

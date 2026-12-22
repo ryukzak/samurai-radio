@@ -1,60 +1,60 @@
 ╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
-║ SAMURAI RADIO   ▶ Episode 78: Artist 78    off air    MANUAL   slots: 2 ready, 2 voicing, 2 writing   next: 14:15 NEWS ready, waits for vol ▕███████░░░▏ 70   14:11:00 ║
+║ SAMURAI RADIO   14:11:00    ● ON AIR    ·  13:12 NEWS Merged: p-lane airing state machine · 13:03 ID One o'clock, Samurai Radio · ne    ALL      ━━━━━━●───  70  mute  ║
+║ 13:00 ··················································································································● 14:11 LIVE    MUSIC    ━━━━━━━━━●  100       ║
+║ next 14:15  NEWS  ready                                                                                                                 JINGLES  ━━━━━━━━━●  100       ║
 ╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
-╭ NOW ─────────────────────────────────────────────────────────────────╮╭ JINGLE STUDIO ─────────────────────────────────────────────────────────────────────────────────╮
-│ PLAYING   vol 70   #78 · 3rd newest of 80                            ││ RUNDOWN (0)                                                                                    │
-│ ▶ Episode 78: Artist 78  █████████░░░░░░░░░░░░░░░░░  23:10 / 1:04:07 ││   nothing scheduled · t on a jingle, or a in the timeline to add one there                     │
-│                                                                      ││                                                                                                │
-│ next slot 14:15  NEWS  ready · waits for you (MANUAL), Enter airs it ││ JINGLES (1/1)  newest first · library last · f all kinds · h aired shown                       │
-│ next episode in 41 min · #77 Artist 77 · 14:51                       ││    ROUTINE·weather     slot 14:30 · sansara: 2 red runs since 13:30  writing…                  │
-│                                                                      ││ ▸  ROUTINE·station id  station-id (library)                    voiced 0:02 (library)           │
-╰──────────────────────────────────────────────────────────────────────╯│                                                                                                │
-┏ RUNDOWN · Fri 18 Dec · clock 09-18 · lead 45 min ━━━━━━━━━━━━━━━━━━━━┓│                                                                                                │
-┃  ▲ 14 earlier   [h] hide past                                        ┃│                                                                                                │
-┃ 12:30 – ROUTINE·weather skipped: nothing changed                     ┃│                                                                                                │
-┃ 12:45 – NEWS skipped: nothing new                                    ┃│                                                                                                │
-┃ 13:00 ✓ ROUTINE·time_check aired · One o'clock, Samurai … aired 13:03┃│                                                                                                │
-┃ 13:12 ✓ NEWS HARD merge aired · Merged: p-lane airing st… aired 13:12┃│                                                                                                │
-┃ 13:15 – NEWS skipped: news gap (merge news at 13:12)                 ┃│                                                                                                │
-┃ 13:30 – ROUTINE·weather skipped: nothing changed                     ┃│                                                                                                │
-┃ 13:45 ✗ NEWS missed: late                                            ┃│                                                                                                │
-┃ 14:00 ✓ ROUTINE·time_check aired · station id + time      aired 14:04┃│                                                                                                │
-┃ ── now 14:11 ────────────────────────────────────────────────────────┃│                                                                                                │
-┃       ♪ #78 Artist 78 · mix on now, ends ~14:51                      ┃│                                                                                                │
-┃▸14:15 ● NEWS ready · codegen 0.9 released; sansara CI back to green  ┃│                                                                                                │
-┃       soft until 14:30 · over the mix · waits for you (MANUAL)       ┃│                                                                                                │
-┃ 14:18 ● ROUTINE·station_id migrated ready · Station id (was: … locked┃│                                                                                                │
-┃ 14:25 ◐ ROUTINE·reminder HARD reminder voicing… · Daily stand-up at… ┃│                                                                                                │
-┃ 14:30 ◐ ROUTINE·weather writing… · sansara: 2 red runs since 13:30   ┃│                                                                                                │
-┃ 14:40 ○ NEWS user planned · Birthday shout-out                       ┃│                                                                                                │
-┃ 14:45 ◐ NEWS voicing… · codegen docs site (edited)             locked┃│                                                                                                │
-┃       ♪ #77 Artist 77 · mix ~14:51–15:53                             ┃│                                                                                                │
-┃ 15:00 · ROUTINE·time_check empty · station id + time                 ┃│                                                                                                │
-┃ 15:15 · NEWS empty                                                   ┃│                                                                                                │
-┃ 15:30 · ROUTINE·weather empty · repo & CI weather                    ┃│                                                                                                │
-┃ 15:45 · NEWS empty                                                   ┃│                                                                                                │
-┃       ♪ #76 Artist 76 · mix ~15:53–16:54                             ┃│                                                                                                │
-┃ 16:00 · ROUTINE·time_check empty · station id + time                 ┃│                                                                                                │
-┃ 16:15 · NEWS empty                                                   ┃│                                                                                                │
-┃ 16:30 · ROUTINE·weather empty · repo & CI weather                    ┃│                                                                                                │
-┃ 16:45 · NEWS empty                                                   ┃│                                                                                                │
-┃  ▼ 4 later (17:00 ROUTINE·time_check … 17:45 NEWS)                   ┃│                                                                                                │
-┃✓aired ●ready ◐writing/voicing ○planned ·empty –skipped/held ✗missed  ┃│ ────────────────────────────────────────────────────────────────────────────────────────────── │
-┃Enter air now F fill R regen e edit L lock X skip m move a add H host ┃│  ROUTINE·station id  station-id · lib-station-id-B                                             │
-┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛│ You're listening to Samurai Radio! ... Stay tuned!                                             │
-╭ STATION ─────────────────────────────────────────────────────────────╮│                                                                                                │
-│ writer                                                               ││                                                                                                │
-│ voice                                                                ││                                                                                                │
-│ player  playing · manual · 0 scheduled                               ││                                                                                                │
-╰──────────────────────────────────────────────────────────────────────╯│                                                                                                │
-╭ LOG ─────────────────────────────────────────────────────────────────╮│                                                                                                │
-│                                                                      ││                                                                                                │
-│                                                                      ││                                                                                                │
-│                                                                      ││                                                                                                │
-│                                                                      ││                                                                                                │
-│                                                                      ││                                                                                                │
-│                                                                      ││ write: [g news] [i routine] [r retro] [w my own]                                               │
-│                                                                      ││ item:  [▶ air] [o listen] [t schedule] [e edit] [v voice] [R regen] [x delete]                 │
-│                                                                      ││ enter air now  ↑/↓ choose  x on a schedule row unschedules  esc back                           │
-╰──────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────────────────────────────╯
-space play/pause  ←/→ seek (jingle ±5s)  k skip jingle  n/b next/prev  +/- vol  p playlist  j studio  tab focus  ↑/↓ pick slot  A auto  P programs  s settings  q quit
+┏ RUNDOWN · Fri 18 Dec · clock 09-18 · lead 45 min ━━━━━━━━━━━━━━━━━━━━┓╭ DETAIL ───────────────────────────────── ⏎ choose a song ─ n next song ─ [ -1 min ─ ] +1 min ──╮
+┃         PROGRAM  none on air · p to start one                        ▲│MUSIC · on air now                                                                              │
+┃ 10:15 – NEWS     skipped: nothing new                                ││Episode 78: Artist 78                                                                           │
+┃ 10:30 – WEATHER  skipped: nothing changed                            ││━━━━━━━━━━━━━━━━━━━━━━●─────────────────────────────────────  23:10 / 1:04:07                   │
+┃ 10:45 – NEWS     skipped: nothing new                                ││[ / ] a minute back / on · click the bar · n next song                                          │
+┃ 11:00 ✓ ID       station id + time                                   ││                                                                                                │
+┃ 11:15 – NEWS     skipped: nothing new                                █│UP NEXT (playlist)                                                                              │
+┃ 11:30 – WEATHER  skipped: nothing changed                            █│  empty: the feed's next plays, #77 Artist 77  1:01:17 · a adds a song                          │
+┃ 11:45 – NEWS     skipped: nothing new                                █│                                                                                                │
+┃ 12:00 ✓ ID       station id + time                                   █│ALL EPISODES (80, newest first)                                                                 │
+┃ 12:15 – NEWS     skipped: nothing new                                █│  #80 Artist 80  1:01:20                                                                        │
+┃ 12:30 – WEATHER  skipped: nothing changed                            █│  #79 Artist 79  1:01:19                                                                        │
+┃ 12:45 – NEWS     skipped: nothing new                                █│  #78 Artist 78  1:01:18  ♪ on now                                                              │
+┃ 13:00 ✓ ID       One o'clock, Samurai Radio                          █│  #77 Artist 77  1:01:17                                                                        │
+┃ 13:12 ✓ NEWS     Merged: p-lane airing state machine                 █│  #76 Artist 76  1:01:16                                                                        │
+┃ 13:15 – NEWS     skipped: news gap (merge news at 13:12)             █│  #75 Artist 75  1:01:15                                                                        │
+┃ 13:30 – WEATHER  skipped: nothing changed                            █│  #74 Artist 74  1:01:14                                                                        │
+┃ 13:45 ✗ NEWS     missed: late                                        █│  #73 Artist 73  1:01:13                                                                        │
+┃ 14:00 ✓ ID       station id + time                                   █│  #72 Artist 72  1:01:12                                                                        │
+┃ ── now 14:11 ─────────────────────────────────────────────────────── █│  #71 Artist 71  1:01:11                                                                        │
+┃▸14:11 ▶ music    4 min more · until 14:15                            █│  #70 Artist 70  1:01:10                                                                        │
+┃ 14:15 ● NEWS     codegen 0.9 released; sansara CI back to green      █│  #69 Artist 69  1:01:09                                                                        │
+┃ 14:15 ♪ music    3 min · until 14:18                                 █│  #68 Artist 68  1:01:08                                                                        │
+┃ 14:18 ● ID       Station id (was: after this track)                  █│  #67 Artist 67  1:01:07                                                                        │
+┃ 14:18 ♪ music    7 min · until 14:25                                 █│  #66 Artist 66  1:01:06                                                                        │
+┃ 14:25 ◐ REMIND   Daily stand-up at 14:30, Kyoto room                 █│  #65 Artist 65  1:01:05                                                                        │
+┃ 14:25 ♪ music    5 min · until 14:30                                 █│  #64 Artist 64  1:01:04                                                                        │
+┃ 14:30 ◐ WEATHER  sansara: 2 red runs since 13:30                     █│  #63 Artist 63  1:01:03                                                                        │
+┃ 14:30 ♪ music    10 min · until 14:40                                █│  #62 Artist 62  1:01:02                                                                        │
+┃ 14:40 ○ NEWS     Birthday shout-out                                  █│  #61 Artist 61  1:01:01                                                                        │
+┃ 14:40 ♪ music    5 min · until 14:45                                 █│  #60 Artist 60  1:01:00                                                                        │
+┃ 14:45 ◐ NEWS     codegen docs site (edited)                          █│  #59 Artist 59  1:00:59                                                                        │
+┃ 14:45 ♪ music    15 min · until 15:00                                █│  #58 Artist 58  1:00:58                                                                        │
+┃ 15:00 · ID       station id + time                                   █│  #57 Artist 57  1:00:57                                                                        │
+┃ 15:00 ♪ music    15 min · until 15:15                                █│  #56 Artist 56  1:00:56                                                                        │
+┃ 15:15 · NEWS     news, if there is any                               █│  #55 Artist 55  1:00:55                                                                        │
+┃ 15:15 ♪ music    15 min · until 15:30                                █│  #54 Artist 54  1:00:54                                                                        │
+┃ 15:30 · WEATHER  repo & CI weather                                   █│  #53 Artist 53  1:00:53                                                                        │
+┃ 15:30 ♪ music    15 min · until 15:45                                █│  #52 Artist 52  1:00:52                                                                        │
+┃ 15:45 · NEWS     news, if there is any                               █╰────────────────────────────────────────────────────────────────────────────────────────────────╯
+┃ 15:45 ♪ music    15 min · until 16:00                                █╭─ LOG  all · player · writer · voice ───────────────────────────────────────────────────────────╮
+┃ 16:00 · ID       station id + time                                   █│ writer: writing 14:30 WEATHER · voice: idle · 9 jingles today · 2 waiting · player: music · ne │
+┃ 16:00 ♪ music    15 min · until 16:15                                █│                                                                                                │
+┃ 16:15 · NEWS     news, if there is any                               █│                                                                                                │
+┃ 16:15 ♪ music    15 min · until 16:30                                █│                                                                                                │
+┃ 16:30 · WEATHER  repo & CI weather                                   █│                                                                                                │
+┃ 16:30 ♪ music    15 min · until 16:45                                █│                                                                                                │
+┃ 16:45 · NEWS     news, if there is any                               █│                                                                                                │
+┃ 16:45 ♪ music    15 min · until 17:00                                █│                                                                                                │
+┃ 17:00 · ID       station id + time                                   ││                                                                                                │
+┃ 17:00 ♪ music    15 min · until 17:15                                ││                                                                                                │
+┃ 17:15 · NEWS     news, if there is any                               ││                                                                                                │
+┃ 17:15 ♪ music    15 min · until 17:30                                ▼│                                                                                                │
+┗━ b breaking news now ━ p program ━ B breaking from: … ━━━━━━━━━━━━━━━┛╰────────────────────────────────────────────────────────────────────────────────────────────────╯
+space pause  ←/→ time-shift  l live  [/] ±1 min  n next song  m mute  +/- vol  ↑/↓ pick  b breaking  B source  p program  s settings  ? keys  q quit

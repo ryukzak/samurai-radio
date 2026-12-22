@@ -17,7 +17,7 @@ fn home(name: &str) -> PathBuf {
 
 /// Starts the TUI and waits until the music plays and both mpvs run.
 fn on_air(tui: Tui) -> (Tui, Vec<u32>) {
-    assert!(tui.wait_screen("PLAYING", 20), "{}", tui.screen().text());
+    assert!(tui.wait_screen("● ON AIR", 20), "{}", tui.screen().text());
     let mut mpvs = vec![];
     assert!(
         wait_until(Duration::from_secs(10), || {

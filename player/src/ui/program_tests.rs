@@ -192,30 +192,47 @@ fn the_rundown_shows_the_program_its_dayparts_blocks_and_held_rows() {
     let s = r.screen(170, 60);
     println!("{s}");
     for part in [
-        "ON AIR: Workday · Afternoon · until 17:00",
-        "■ MEETING Sprint review · until 14:45",
-        "talk 0:00/4:00 this hour",
-        "── now 14:12 · silence · music paused at 23:10",
         "RUNDOWN · Fri 8 Jan · Workday 09:00–18:00 · talk cap 4 min/h",
-        "── Afternoon 13:30–17:00 · news :30 · weather 15:00",
-        "┌ 14:00–14:45 MEETING Sprint review · silence · active",
-        "│ 14:00 – ROUTINE·time_check held: meeting",
-        "│ 14:07 ● NEWS HARD merge ready · Merged: program presets contract",
-        "└ 14:45 ● ROUTINE·meeting_after HARD reminder ready",
-        "┌ 16:30–16:50 MEETING a meeting · silence · upcoming",
+        // The PROGRAM row on top: the program, its host, its end.
+        "09:00 ▶ PROGRAM  Workday · Hanzō · until 18:00 · 3 h 48 min left",
+        "11:45 – NEWS     skipped: talk cap",
+        "13:00 – ID       held: quiet",
+        "14:00 ■ MEETING  Sprint review · until 14:45",
+        "14:00 – ID       held: meeting",
+        "── now 14:12 · meeting silence ─",
+        "▸14:12 ▶ music    paused for the meeting",
+        "14:07 ● NEWS     late 5 min · Merged: program presets contract",
+        "14:30 – NEWS     held: meeting (stories fold into 15:30)",
+        "14:45 ● WELCOME  Welcome back from the Sprint review",
+        "16:25 · REMIND   meeting reminder",
+        "16:30 ■ MEETING  a meeting · until 16:50",
+        "16:30 – NEWS     held: meeting",
+        "16:50 · WELCOME  welcome back",
+        // The header: the silence on now.
         "■ SILENCE · Sprint review 14:00–14:45 · 12/45 min · paused at 23:10",
-        "14:45 welcome back (ready) → music → 1 held · E end  > +5  C cancel",
-        "on a MEETING: E end now > extend C cancel silence   P programs",
-        "–skipped/held",
     ] {
         assert!(s.contains(part), "missing `{part}`");
     }
-    // The ribbon: meetings █, lunch ░, now ▲.
-    let ribbon = s
+    // The header's day bar: the program's span, now ●, the meetings to
+    // come ┄, the jingles to come ▮.
+    let bar = s
         .lines()
-        .find(|l| l.contains(" 09 ") && l.contains('▲'))
+        .find(|l| l.contains(" 09:00 ") && l.contains(" 18:00 "))
         .unwrap();
-    assert!(ribbon.contains('█') && ribbon.contains('░'), "{ribbon}");
+    assert!(
+        bar.contains('●') && bar.contains('┄') && bar.contains('▮'),
+        "{bar}"
+    );
+    // A meeting's DETAIL: its keys.
+    r.ui.studio.row_pick = Some("block:20270108-1400-meeting-5e1f0a2b".into());
+    let s = r.screen(170, 60);
+    for part in [
+        "MEETING · 14:00–14:45",
+        "silence: the music fades out, no jingles",
+        "⏎ end now · t 5 more minutes · d no silence",
+    ] {
+        assert!(s.contains(part), "missing `{part}`:\n{s}");
+    }
     std::fs::remove_dir_all(r.home).unwrap();
 }
 
