@@ -55,6 +55,21 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "THE PROGRAM PICKER (p)",
+        &[
+            ("↑ ↓", "pick a program"),
+            (
+                "⏎ / S / H",
+                "start now / start by itself / its hosts (config)",
+            ),
+            ("x", "stop the program on air"),
+            ("+ / -", "on air: the end an hour later / earlier (today)"),
+            ("n", "on air: news every 15, 30, 60 min, none (today)"),
+            ("h", "on air: the next host reads the rest (today)"),
+            ("esc", "close"),
+        ],
+    ),
+    (
         "STATION",
         &[
             ("b", "breaking news now"),

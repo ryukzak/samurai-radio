@@ -485,7 +485,11 @@ fn daypart_text(station: &Station, d: &program::DayPart, utc: DateTime<Utc>) -> 
     }
     if let Some(p) = station.slots.as_ref().and_then(|desk| desk.running(utc)) {
         let part = p.part(Some(&d.name));
-        t.push_str(&format!(" · news {}", part.news_text()));
+        let news = match station.slots.as_ref().and_then(|x| x.news_override(utc)) {
+            Some(n) if d.to > utc => crate::slots::rest::news_text(n),
+            _ => part.news_text(),
+        };
+        t.push_str(&format!(" · news {news}"));
         if let Some(w) = part.weather_at.as_ref().filter(|w| !w.is_empty()) {
             t.push_str(&format!(" · weather {}", w.join(" ")));
         }
@@ -1186,8 +1190,11 @@ pub fn header_parts(station: &Station, utc: DateTime<Utc>) -> Vec<(Span<'static>
         Some(d) => (format!(" · {}", d.name), d.to),
         None => (String::new(), p.ends_at),
     };
-    if let Some((hosts, host)) = p.hosts_at(utc) {
-        part.push_str(&format!(" ({})", desk.cast.on_air_text(hosts, host)));
+    if let Some((hosts, host)) = desk.hosts_at(utc) {
+        part.push_str(&format!(
+            " ({})",
+            desk.cast.on_air_text(&hosts, host.as_deref())
+        ));
     }
     out.push((Span::raw("  "), None));
     out.push((
@@ -1478,6 +1485,46 @@ fn picker_plan(
     out
 }
 
+/// "THE REST OF TODAY'S PROGRAM": the end, the news and the host of the
+/// program on air from now, and the keys that change them.
+fn rest_lines(
+    desk: &crate::slots::Desk,
+    v: &crate::slots::rest::RestView,
+    utc: DateTime<Utc>,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let left = (v.ends_at - utc).num_minutes().max(0);
+    let news = match v.news_every {
+        Some(0) => "no news".to_string(),
+        Some(n) => format!("news every {n} min ({})", v.news_text),
+        None => format!("news at {}", v.news_text),
+    };
+    let host = desk.cast.hosts_text(&v.hosts, v.host.as_deref());
+    let mut out = vec![
+        Line::from(""),
+        Line::from(Span::styled(
+            fit(
+                "  THE REST OF TODAY'S PROGRAM (today only, not config.toml)",
+                width,
+            ),
+            Style::default().fg(Color::Magenta).add_modifier(BOLD),
+        )),
+    ];
+    for row in [
+        format!(
+            "    until {} ({} h {:02} min more) · + an hour later  - an hour earlier",
+            hm(v.ends_at),
+            left / 60,
+            left % 60
+        ),
+        format!("    {news} · n: every 15, 30, 60 min, none"),
+        format!("    read by {host} · h: the next host"),
+    ] {
+        out.push(Line::from(Span::raw(fit(&row, width))));
+    }
+    out
+}
+
 /// The Programs picker over `area` (the right column on the wide screen).
 pub fn draw_programs(
     frame: &mut Frame,
@@ -1578,6 +1625,12 @@ pub fn draw_programs(
     if let Some(p) = picked {
         lines.extend(picker_plan(station, p, utc, width));
     }
+    let rest = desk
+        .rest_view(utc)
+        .filter(|v| picked.is_some_and(|p| p.name() == v.name));
+    if let Some(v) = &rest {
+        lines.extend(rest_lines(desk, v, utc, width));
+    }
     lines.push(Line::from(""));
     if let Some(c) = &picker.confirm {
         let on = on_air.map(|p| p.name.as_str()).unwrap_or("it");
@@ -1633,6 +1686,23 @@ pub fn draw_programs(
             Some(Target::Key(KeyCode::Char('H'))),
         ),
         (Span::raw(" hosts  "), Some(Target::Key(KeyCode::Char('H')))),
+    ];
+    let mut parts = parts;
+    if rest.is_some() {
+        for (k, what) in [
+            ('+', "/"),
+            ('-', " end  "),
+            ('n', " news  "),
+            ('h', " host  "),
+        ] {
+            parts.push((
+                Span::styled(k.to_string(), key_style),
+                Some(Target::Key(KeyCode::Char(k))),
+            ));
+            parts.push((Span::raw(what), Some(Target::Key(KeyCode::Char(k)))));
+        }
+    }
+    parts.extend([
         (
             Span::styled("x", key_style),
             Some(Target::Key(KeyCode::Char('x'))),
@@ -1646,7 +1716,7 @@ pub fn draw_programs(
             Some(Target::Key(KeyCode::Esc)),
         ),
         (Span::raw(" close"), Some(Target::Key(KeyCode::Esc))),
-    ];
+    ]);
     frame.render_widget(Paragraph::new(hot_line(keys, parts)), keys);
 }
 

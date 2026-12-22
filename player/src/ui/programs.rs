@@ -3,6 +3,9 @@
 //! switch when one is on air), S makes it start by itself at its start on
 //! its days (config.toml), H moves its hosts mode on (one, alternate,
 //! by_daypart; config.toml), x stops the program on air, Esc or P closes.
+//! On the program on air, the rest of today's run (not config.toml): the
+//! keys + and - end it an hour later or earlier, n moves its news on (15,
+//! 30, 60 min, none), h gives it the cast's next host (slots/rest.rs).
 //! And the meeting keys: E ends the meeting now, > extends it by 5
 //! minutes, C cancels its silence.
 
@@ -130,6 +133,29 @@ impl Ui {
                         p.pick = i;
                     }
                 }
+                vec![]
+            }
+            KeyCode::Char('+' | '=' | '-' | 'n' | 'h') => {
+                let KeyCode::Char(c) = code else {
+                    return vec![];
+                };
+                let said = if picked.is_none() || picked != on {
+                    Err("pick the program on air to change the rest of today's".to_string())
+                } else {
+                    match c {
+                        '+' | '=' => desk.move_program_end(1, utc),
+                        '-' => desk.move_program_end(-1, utc),
+                        'n' => desk.cycle_program_news(utc),
+                        _ => desk.cycle_program_host(utc),
+                    }
+                };
+                let said = said.unwrap_or_else(|e| e);
+                self.station.say(said.clone());
+                if let Some(p) = self.programs.as_mut() {
+                    p.said = Some(said);
+                    p.confirm = None;
+                }
+                self.station.slots_soon();
                 vec![]
             }
             KeyCode::Char('x') => {

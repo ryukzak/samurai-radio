@@ -499,3 +499,178 @@ fn muted_the_mixer_is_off() {
     assert!(r.ui.hits.find(&Target::VolumeBar).is_some());
     std::fs::remove_dir_all(r.home).unwrap();
 }
+
+fn logged(r: &Rig, text: &str) -> bool {
+    r.ui.station.log_lines.iter().any(|(_, t)| t.contains(text))
+}
+
+fn state_of(d: &DayFile, id: &str) -> Option<crate::slots::SlotState> {
+    d.get(id).map(|s| s.state)
+}
+
+#[test]
+fn plus_and_minus_move_the_end_of_the_program_on_air() {
+    use crate::slots::SlotState::{Empty, Ready};
+    let mut r = rig("rest-end", t(14, 12), |_| {});
+    r.key(KeyCode::Char('p'));
+    let s = r.screen(170, 60);
+    println!("{s}");
+    for part in [
+        "THE REST OF TODAY'S PROGRAM",
+        "until 18:00 (3 h 48 min more)",
+        "news every 60 min (:30)",
+        "read by Kenta",
+        "+/- end  n news  h host",
+    ] {
+        assert!(s.contains(part), "missing `{part}`");
+    }
+    r.key(KeyCode::Char('+'));
+    assert!(logged(
+        &r,
+        "Workday runs until 19:00 now (+1 h): 4 slot(s) added, 1 dropped"
+    ));
+    let d = r.day();
+    assert_eq!(d.program.as_ref().unwrap().ends_at, t(19, 0));
+    assert_eq!(state_of(&d, "20270108-1900-routine-sign_off"), Some(Empty));
+    assert_eq!(
+        state_of(&d, "20270108-1800-routine-sign_off"),
+        None,
+        "moved"
+    );
+    assert_eq!(
+        state_of(&d, "20270108-1800-routine-time_check"),
+        Some(Empty)
+    );
+    assert_eq!(state_of(&d, "20270108-1815-news"), Some(Empty));
+    assert!(r.screen(170, 60).contains("until 19:00 (4 h 48 min more)"));
+    // Two hours earlier: 17:00; what was past it goes, one-offs stay.
+    r.key(KeyCode::Char('-'));
+    r.key(KeyCode::Char('-'));
+    let d = r.day();
+    assert_eq!(d.program.as_ref().unwrap().ends_at, t(17, 0));
+    assert_eq!(state_of(&d, "20270108-1700-routine-sign_off"), Some(Empty));
+    for gone in [
+        "20270108-1900-routine-sign_off",
+        "20270108-1715-news",
+        "20270108-1745-news",
+        "20270108-1700-routine-time_check",
+    ] {
+        assert_eq!(state_of(&d, gone), None, "{gone}");
+    }
+    assert_eq!(
+        state_of(&d, "20270108-1445-reminder-5e1f0a2b-after"),
+        Some(Ready)
+    );
+    assert_eq!(
+        state_of(&d, "20270108-1330-news"),
+        Some(crate::slots::SlotState::Aired)
+    );
+    // Never earlier than 30 min from now.
+    for _ in 0..3 {
+        r.key(KeyCode::Char('-'));
+    }
+    assert_eq!(r.day().program.unwrap().ends_at, t(14, 42));
+    r.key(KeyCode::Char('-'));
+    assert_eq!(r.day().program.unwrap().ends_at, t(14, 42));
+    assert!(
+        r.screen(170, 60)
+            .contains("not earlier than 30 min from now")
+    );
+    let text = std::fs::read_to_string(r.home.join("config.toml")).unwrap_or_default();
+    assert!(!text.contains("[[program]]"), "config.toml untouched");
+    std::fs::remove_dir_all(r.home).unwrap();
+}
+
+#[test]
+fn n_moves_the_news_of_the_future_slots_only() {
+    use crate::slots::SlotState::{Aired, Empty, Ready, Skipped};
+    let mut r = rig("rest-news", t(14, 12), |_| {});
+    r.key(KeyCode::Char('p'));
+    r.key(KeyCode::Char('n'));
+    assert!(logged(&r, "no news for the rest of Workday"));
+    let d = r.day();
+    for id in ["20270108-1530-news", "20270108-1715-news"] {
+        let s = d.get(id).unwrap();
+        assert_eq!(
+            (s.state, s.reason, s.note.as_deref()),
+            (
+                Skipped,
+                Some(crate::slots::Reason::Superseded),
+                Some("no news")
+            )
+        );
+    }
+    assert_eq!(
+        state_of(&d, "20270108-1330-news"),
+        Some(Aired),
+        "the past stays"
+    );
+    r.key(KeyCode::Char('n'));
+    assert!(logged(
+        &r,
+        "news every 15 min (:15 :30 :45) for the rest of Workday"
+    ));
+    let d = r.day();
+    for id in [
+        "20270108-1415-news",
+        "20270108-1515-news",
+        "20270108-1530-news",
+        "20270108-1545-news",
+        "20270108-1615-news",
+    ] {
+        assert_eq!(state_of(&d, id), Some(Empty), "{id}");
+    }
+    // A written one at a time the next grid keeps stays as it is.
+    let desk = r.ui.station.slots.as_mut().unwrap();
+    desk.edit(|d| {
+        let s = d.get_mut("20270108-1615-news").unwrap();
+        s.state = Ready;
+        s.script_id = Some("news-1615".into());
+        true
+    });
+    r.key(KeyCode::Char('n'));
+    let d = r.day();
+    assert_eq!(state_of(&d, "20270108-1615-news"), Some(Ready));
+    assert_eq!(state_of(&d, "20270108-1545-news"), Some(Empty));
+    assert_eq!(state_of(&d, "20270108-1530-news"), Some(Skipped));
+    assert!(
+        r.screen(170, 60)
+            .contains("news every 30 min (:15 :45) · n: every 15, 30, 60 min, none")
+    );
+    let kept = crate::slots::rest::load(&r.home.join("state")).unwrap();
+    assert_eq!(kept.news_every, Some(30));
+    std::fs::remove_dir_all(r.home).unwrap();
+}
+
+#[test]
+fn h_gives_the_unwritten_rest_to_the_next_host() {
+    let mut r = rig("rest-host", t(14, 12), |d| {
+        d.get_mut("20270108-1445-reminder-5e1f0a2b-after")
+            .unwrap()
+            .speaker = Some("kenta".into());
+    });
+    r.key(KeyCode::Char('p'));
+    r.key(KeyCode::Char('h'));
+    assert!(logged(
+        &r,
+        "Kaede reads the rest of Workday: 11 jingle(s) to write; 1 ready jingle(s) keep their reader; r rewrites one"
+    ));
+    let d = r.day();
+    for id in ["20270108-1500-routine-time_check", "20270108-1530-news"] {
+        let s = d.get(id).unwrap();
+        assert_eq!(
+            (s.speaker.as_deref(), s.speaker_pinned),
+            (Some("kaede"), Some(true)),
+            "{id}"
+        );
+    }
+    let ready = d.get("20270108-1445-reminder-5e1f0a2b-after").unwrap();
+    assert_eq!(ready.speaker.as_deref(), Some("kenta"), "written: keeps it");
+    assert!(r.screen(170, 60).contains("read by Kaede"));
+    // A later + keeps the host on the new slots.
+    r.key(KeyCode::Char('+'));
+    let d = r.day();
+    let off = d.get("20270108-1900-routine-sign_off").unwrap();
+    assert_eq!(off.speaker.as_deref(), Some("kaede"));
+    std::fs::remove_dir_all(r.home).unwrap();
+}
