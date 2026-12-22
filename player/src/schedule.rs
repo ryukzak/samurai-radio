@@ -158,12 +158,16 @@ impl Schedule {
         gone
     }
 
-    /// The earliest timed entry that is due.
+    /// The timed entry that airs now: of the due ones, breaking news first,
+    /// then the earliest.
     pub fn due(&self, now: DateTime<Utc>) -> Option<&Entry> {
-        self.timed().into_iter().find(|e| match e.when {
-            When::At { at } => at <= now,
-            _ => false,
-        })
+        let due = |e: &&Entry| matches!(e.when, When::At { at } if at <= now);
+        let timed = self.timed();
+        timed
+            .iter()
+            .find(|e| due(e) && e.kind == "breaking")
+            .or_else(|| timed.iter().find(|e| due(e)))
+            .copied()
     }
 
     /// Timed entries, soonest first.
@@ -180,12 +184,16 @@ impl Schedule {
         v
     }
 
-    /// "After this track" entries, in the order they were added.
+    /// "After this track" entries, breaking news first, else in the order
+    /// they were added.
     pub fn after_track(&self) -> Vec<&Entry> {
-        self.entries
+        let mut v: Vec<&Entry> = self
+            .entries
             .iter()
             .filter(|e| e.when == When::AfterTrack)
-            .collect()
+            .collect();
+        v.sort_by_key(|e| e.kind != "breaking");
+        v
     }
 
     /// A track ends and `starting` is next (`finished` just ended): the
@@ -369,5 +377,38 @@ mod tests {
         assert!(at - now > TimeDelta::hours(23), "tomorrow: {at}");
         assert!(at_clock("25:00", now).is_err());
         assert!(at_clock("soon", now).is_err());
+    }
+
+    #[test]
+    fn breaking_news_airs_first_of_the_due_ones() {
+        let dir = temp_dir("schedule-breaking");
+        let now = at("2026-12-18T12:00:00Z");
+        let mut s = Schedule::load(&dir.join("state/player-schedule.json"));
+        let early = When::At {
+            at: now - chrono::TimeDelta::minutes(5),
+        };
+        s.add("script:news", "news", "news", early.clone(), "", now);
+        s.add(
+            "script:brk",
+            "breaking",
+            "breaking",
+            When::At { at: now },
+            "",
+            now,
+        );
+        s.add(
+            "script:later",
+            "breaking later",
+            "breaking",
+            in_minutes(10, now),
+            "",
+            now,
+        );
+        assert_eq!(s.due(now).unwrap().jingle, "script:brk");
+        s.add("lib:a", "a", "news", When::AfterTrack, "", now);
+        s.add("lib:b", "b", "breaking", When::AfterTrack, "", now);
+        let after: Vec<&str> = s.after_track().iter().map(|e| e.jingle.as_str()).collect();
+        assert_eq!(after, ["lib:b", "lib:a"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
