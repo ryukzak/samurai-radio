@@ -24,6 +24,7 @@ pub mod kind;
 pub mod lock;
 pub mod mouse;
 pub mod mpv;
+pub mod music_cache;
 pub mod nowline;
 pub mod player_settings;
 pub mod playlist;

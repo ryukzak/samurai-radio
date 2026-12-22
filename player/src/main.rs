@@ -384,6 +384,7 @@ fn run(mut args: Args) -> Result<ExitCode> {
         }
         None => {}
     }
+    radio_player::music_cache::enable();
     let result = event_loop::run(
         &deck,
         &events,

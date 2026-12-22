@@ -208,7 +208,9 @@ impl Deck {
         }
         let (music, jingle) = slot.as_ref().expect("started");
         match r {
-            ROut::Music { url, start } => music.play_from(url, *start)?,
+            ROut::Music { url, start } => {
+                music.play_from(&crate::music_cache::local_or_fetch(url), *start)?
+            }
             ROut::MusicVolume(v) => music.set_volume_f(*v)?,
             ROut::MusicStop => music.stop()?,
             ROut::Jingle {
@@ -234,7 +236,9 @@ pub fn static_url() -> String {
 
 pub fn run_music(player: &Player, command: &Command) -> Result<()> {
     match command {
-        Command::Play { url, start } => player.play_from(url, *start),
+        Command::Play { url, start } => {
+            player.play_from(&crate::music_cache::local_or_fetch(url), *start)
+        }
         Command::SeekTo(t) => player.seek_to(*t),
         Command::SetPaused(p) => player.set_paused(*p),
         Command::SetVolume(v) => player.set_volume(*v),
