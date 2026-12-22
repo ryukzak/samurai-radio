@@ -3,9 +3,9 @@
 //! player never assigns speakers (the writer does); it only shows them and
 //! lets the user swap one (`H` on a RUNDOWN row, section 9.3).
 //!
-//! No `[station]` table, or no `speakers`: the default cast, Kenta Ikazuchi
-//! (voice C, male) and Kaede Yūgure (voice G, female), both original
-//! samurai-style on-air names. The first default cast's ids (`buster`,
+//! No `[station]` table, or no `speakers`: the default cast, Hattori Hanzō
+//! (voice C, male) and Gogo Yubari (voice G, female): the user's chosen
+//! stage names; the voices stay original, never cloned. The first default cast's ids (`buster`,
 //! `viola`) still read as theirs: [`LEGACY_IDS`].
 
 use std::collections::BTreeMap;
@@ -82,11 +82,19 @@ impl Default for Cast {
 /// is read (day files, segments, `[station] host`), never written.
 pub const LEGACY_IDS: [(&str, &str); 2] = [("buster", "kenta"), ("viola", "kaede")];
 
-fn speaker(id: &str, name: &str, ru: &str, voice: &str, gender: &str, speed: f64) -> Speaker {
+fn speaker(
+    id: &str,
+    name: &str,
+    call: &str,
+    ru: &str,
+    voice: &str,
+    gender: &str,
+    speed: f64,
+) -> Speaker {
     Speaker {
         id: id.into(),
         name: name.into(),
-        call: name.split_whitespace().next().map(str::to_string),
+        call: Some(call.into()),
         names: BTreeMap::from([("ru".to_string(), ru.to_string())]),
         voice: voice.into(),
         gender: gender.into(),
@@ -102,13 +110,22 @@ impl Cast {
             speakers: vec![
                 speaker(
                     "kenta",
-                    "Kenta Ikazuchi",
-                    "Кента Икадзути",
+                    "Hattori Hanzō",
+                    "Hanzō",
+                    "Хаттори Хандзо",
                     "C",
                     "male",
                     1.08,
                 ),
-                speaker("kaede", "Kaede Yūgure", "Каэдэ Югурэ", "G", "female", 1.0),
+                speaker(
+                    "kaede",
+                    "Gogo Yubari",
+                    "Gogo",
+                    "Гого Юбари",
+                    "G",
+                    "female",
+                    1.0,
+                ),
             ],
             hosts: "alternate".into(),
             host: None,
@@ -176,12 +193,12 @@ impl Cast {
             .or_else(|| self.speakers.first().map(|s| s.id.as_str()))
     }
 
-    /// "Kaede"; an id not in the cast (removed from config) shows bare.
+    /// "Gogo"; an id not in the cast (removed from config) shows bare.
     pub fn call<'a>(&'a self, id: &'a str) -> &'a str {
         self.get(id).map_or(id, Speaker::call)
     }
 
-    /// "Kaede Yūgure"; an unknown id shows bare.
+    /// "Gogo Yubari"; an unknown id shows bare.
     pub fn name<'a>(&'a self, id: &'a str) -> &'a str {
         self.get(id).map_or(id, |s| s.name.as_str())
     }
@@ -197,14 +214,14 @@ impl Cast {
         Some(self.speakers[i].id.as_str())
     }
 
-    /// The short duet label: "Ken+Kae" (the first three letters of each
+    /// The short duet label: "Han+Gog" (the first three letters of each
     /// call).
     pub fn duet(&self, lead: &str, cohost: &str) -> String {
         let short = |id: &str| self.call(id).chars().take(3).collect::<String>();
         format!("{}+{}", short(lead), short(cohost))
     }
 
-    /// "Kenta & Kaede", for the header and the picker.
+    /// "Hanzō & Gogo", for the header and the picker.
     pub fn pair(&self) -> String {
         self.speakers
             .iter()
@@ -213,7 +230,7 @@ impl Cast {
             .join(" & ")
     }
 
-    /// The header's hosts: "Kenta & Kaede" (alternate), "Kaede" (one).
+    /// The header's hosts: "Hanzō & Gogo" (alternate), "Gogo" (one).
     pub fn on_air_text(&self, hosts: &str, host: Option<&str>) -> String {
         match hosts {
             "alternate" if self.speakers.len() > 1 => self.pair(),
@@ -221,8 +238,8 @@ impl Cast {
         }
     }
 
-    /// Who speaks under a hosts mode: "Kenta", "Kenta & Kaede take
-    /// turns, Kenta first", "by daypart".
+    /// Who speaks under a hosts mode: "Hanzō", "Hanzō & Gogo take
+    /// turns, Hanzō first", "by daypart".
     pub fn hosts_text(&self, hosts: &str, host: Option<&str>) -> String {
         let host = host.or(self.lead()).unwrap_or("");
         match hosts {
@@ -243,10 +260,12 @@ mod tests {
     fn default_cast_without_a_station_table() {
         let c = Cast::from_text("[player]\nair_mode = \"auto\"\n");
         assert_eq!(c, Cast::builtin());
-        assert_eq!(c.call("kenta"), "Kenta");
-        assert_eq!(c.name("kaede"), "Kaede Yūgure");
+        assert_eq!(c.call("kenta"), "Hanzō");
+        assert_eq!(c.name("kaede"), "Gogo Yubari");
         assert_eq!(c.get("kaede").unwrap().gender, "female");
-        // Kenta's default voice is C (blind round VM1); Kaede stays on G.
+        assert_eq!(c.get("kenta").unwrap().names["ru"], "Хаттори Хандзо");
+        assert_eq!(c.get("kaede").unwrap().names["ru"], "Гого Юбари");
+        // Hanzō's default voice is C (blind round VM1); Gogo stays on G.
         assert_eq!(c.get("kenta").unwrap().voice, "C");
         assert_eq!(c.get("kaede").unwrap().voice, "G");
         assert_eq!(c.lead(), Some("kenta"));
@@ -255,8 +274,8 @@ mod tests {
         // A removed speaker shows bare and cycles to the first.
         assert_eq!(c.call("ghost"), "ghost");
         assert_eq!(c.next_after("ghost"), Some("kenta"));
-        assert_eq!(c.duet("kenta", "kaede"), "Ken+Kae");
-        assert_eq!(c.pair(), "Kenta & Kaede");
+        assert_eq!(c.duet("kenta", "kaede"), "Han+Gog");
+        assert_eq!(c.pair(), "Hanzō & Gogo");
     }
 
     #[test]
@@ -317,16 +336,16 @@ gender = "female"
     #[test]
     fn old_default_ids_read_as_the_new_ones() {
         let c = Cast::builtin();
-        assert_eq!(c.call("buster"), "Kenta");
-        assert_eq!(c.name("viola"), "Kaede Yūgure");
+        assert_eq!(c.call("buster"), "Hanzō");
+        assert_eq!(c.name("viola"), "Gogo Yubari");
         assert_eq!(c.canon("viola"), "kaede");
         assert_eq!(c.canon("ghost"), "ghost");
         assert_eq!(c.index("viola"), Some(1));
         assert_eq!(c.next_after("buster"), Some("kaede"));
-        assert_eq!(c.duet("buster", "viola"), "Ken+Kae");
+        assert_eq!(c.duet("buster", "viola"), "Han+Gog");
         let c = Cast::from_text("[station]\nhosts = \"one\"\nhost = \"viola\"\n");
         assert_eq!(c.lead(), Some("kaede"));
-        assert_eq!(c.hosts_text("one", None), "Kaede");
+        assert_eq!(c.hosts_text("one", None), "Gogo");
         let own = Cast::from_text(
             r#"
 [[station.speakers]]

@@ -2133,7 +2133,7 @@ pub fn with_handoff(
         let c: Vec<char> = body.chars().collect();
         c[c.len().saturating_sub(160)..].iter().collect()
     };
-    let body = if !template && tail.contains(&to.call) {
+    let body = if !template && tail.contains(&to.spoken_call()) {
         body
     } else {
         let line = cast::handoff_en(to, what, seed);

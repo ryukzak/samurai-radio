@@ -531,7 +531,7 @@ pub fn context<Tz: TimeZone>(d: &DayFile, st: &Station, s: &Slot, t: &Turn, tz: 
              words (\"Thank you, {}!\").\n",
             a.spoken(),
             a.gender.pick("him", "her"),
-            a.call
+            a.spoken_call()
         )),
         None => o.push_str("HAND-OFF IN: none. Do not thank anyone for the microphone.\n"),
     }
@@ -546,7 +546,7 @@ pub fn context<Tz: TimeZone>(d: &DayFile, st: &Station, s: &Slot, t: &Turn, tz: 
                 "HAND-OFF OUT: allowed: the next talk is {} in {mins} min. End with one short \
                  sentence passing the microphone to \"{}\".\n",
                 sp.spoken(),
-                sp.call
+                sp.spoken_call()
             ));
         }
         None => {
@@ -679,7 +679,7 @@ mod tests {
             s.speaker = None;
             s.cohost = None;
         }
-        // Two news in the Wrap-up, alternate from Kenta, after an Afternoon of Kaede.
+        // Two news in the Wrap-up, alternate from Hanzō, after an Afternoon of Gogo.
         for (id, at, dp) in [
             ("a", "2027-01-11T15:45:00Z", "Afternoon"),
             ("b", "2027-01-11T16:00:00Z", "Wrap-up"),
@@ -694,7 +694,7 @@ mod tests {
         assert_eq!(sp(&d, "a").0, o("kaede"));
         assert_eq!(sp(&d, "b").0, o("kenta"));
         assert_eq!(sp(&d, "c").0, o("kaede"));
-        // The retro restarts nothing (same daypart): Kenta after Kaede, Kaede co-host.
+        // The retro restarts nothing (same daypart): Hanzō after Gogo, Gogo co-host.
         assert_eq!(sp(&d, "20270111-1730-retro"), (o("kenta"), o("kaede")));
     }
 
@@ -870,7 +870,7 @@ mod tests {
         assert_eq!(take_from(&d, &st, &b), None, "A skipped: nobody heard it");
     }
 
-    /// The fixture's 10:00 time check: Kenta passed to Kaede at 09:45.
+    /// The fixture's 10:00 time check: Hanzō passed to Gogo at 09:45.
     #[test]
     fn context_block_for_the_fixture_10_00() {
         let st = Station::default();
@@ -885,12 +885,12 @@ mod tests {
         let tz = chrono::FixedOffset::east_opt(3600).unwrap();
         let c = context(&d2, &st, &s, &t, &tz);
         let want = "RUNDOWN (local times):
-  09:45  news              Kenta Ikazuchi  ready    \"codegen 0.9 released; sansara build green\"  <- previous talk
-> 10:00  station id + time Kaede Yugure    (you)    soft, airs 10:00-10:10
-  10:15  news              Kenta Ikazuchi  empty    <- next talk, in 15 min
-HAND-OFF IN: Kenta Ikazuchi passed the microphone to you. You may open by thanking him in a few words (\"Thank you, Kenta!\").
+  09:45  news              Hattori Hanzo   ready    \"codegen 0.9 released; sansara build green\"  <- previous talk
+> 10:00  station id + time Gogo Yubari     (you)    soft, airs 10:00-10:10
+  10:15  news              Hattori Hanzo   empty    <- next talk, in 15 min
+HAND-OFF IN: Hattori Hanzo passed the microphone to you. You may open by thanking him in a few words (\"Thank you, Hanzo!\").
 HAND-OFF OUT: none (the next talk may not air). Do not pass the microphone.
-NAMING: say your name once (\"This is Kaede Yugure\").
+NAMING: say your name once (\"This is Gogo Yubari\").
 ";
         assert_eq!(c, want, "\n{c}");
     }

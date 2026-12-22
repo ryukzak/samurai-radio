@@ -88,11 +88,15 @@ impl Duet {
             co = self.cohost.spoken(),
             cid = self.cohost.id,
             cg = self.cohost.gender.as_str(),
-            lcall = self.lead.call,
-            ccall = self.cohost.call,
+            lcall = self.lead.spoken_call(),
+            ccall = self.cohost.spoken_call(),
         );
         if let Some(st) = &self.cohost.style {
-            s.push_str(&format!(" {}'s manner: {st}", self.cohost.call));
+            s.push_str(&format!(
+                " {}'s manner: {}",
+                self.cohost.spoken_call(),
+                cast::spoken_name(st)
+            ));
         }
         s.push_str(&keep);
         s
@@ -131,7 +135,7 @@ impl Duet {
             "sign_on" => format!(
                 "And I'm {}, right here beside {}.{lang_line}",
                 co.spoken(),
-                lead.call
+                lead.spoken_call()
             ),
             "sign_off" => format!(
                 "And from me, {}: thank you for listening, folks.{}",
@@ -141,14 +145,14 @@ impl Duet {
                     .map(|l| format!(" {}", cast::colleague_ready(*l, lead)))
                     .unwrap_or_default()
             ),
-            _ => format!("Right you are, {}!", lead.call),
+            _ => format!("Right you are, {}!", lead.spoken_call()),
         };
         let second = if b.is_empty() {
             answer
         } else {
             match self.occasion.as_str() {
                 "sign_on" | "sign_off" => format!("{answer} {b}"),
-                _ => format!("Right you are, {}! {b}", lead.call),
+                _ => format!("Right you are, {}! {b}", lead.spoken_call()),
             }
         };
         vec![
@@ -270,7 +274,7 @@ fn clean_line(raw: &str) -> Option<String> {
         .trim();
     match crate::speak::sanitize(t, 60.0) {
         Some(s) => Some(s.replace("\n\n", " ")),
-        // Shorter than the bulletin minimum ("Not one, Kenta?"): kept when it has letters.
+        // Shorter than the bulletin minimum ("Not one, Hanzo?"): kept when it has letters.
         None if !t.is_empty()
             && t.chars().any(|c| c.is_alphabetic())
             && t.split_whitespace().count() <= 60
@@ -323,19 +327,19 @@ mod tests {
         assert_eq!(l[0].text, "Twelve merges today. One release.");
         assert_eq!(
             l[1].text,
-            "Right you are, Kenta! The build is green. Have a good night."
+            "Right you are, Hanzo! The build is green. Have a good night."
         );
         let l = d.template("Word from the workshop ... At sansara, a merge. ... At codegen, a fix. ... Back to the music!");
         assert_eq!(l[0].text, "Word from the workshop ... At sansara, a merge.");
         assert_eq!(
             l[1].text,
-            "Right you are, Kenta! At codegen, a fix. ... Back to the music!"
+            "Right you are, Hanzo! At codegen, a fix. ... Back to the music!"
         );
         let d = duet("sign_on", vec![Lang::Ru]);
         let l = d.template("Good morning, this is Samurai Radio.");
         assert_eq!(
             l[1].text,
-            "And I'm Kaede Yugure, right here beside Kenta. Я рада быть с вами!"
+            "And I'm Gogo Yubari, right here beside Hanzo. Я рада быть с вами!"
         );
         // A male co-host: the masculine form.
         let st = Station::default();

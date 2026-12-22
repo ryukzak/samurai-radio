@@ -1,6 +1,6 @@
 //! C2: the cast on the writer side (docs/cast-design.md section 11, writer) through the binary:
 //! a Monday morning of the fixture's "Cast workday" (by_daypart, Morning show alternate from
-//! Kenta) with a fake clock (`--now`, TZ=Europe/Amsterdam), a fake calendar (Standup
+//! Hanzō) with a fake clock (`--now`, TZ=Europe/Amsterdam), a fake calendar (Standup
 //! 11:30-11:45), template words or a stub claude, a stand-in player that airs what is due.
 //! Checks: alternation and by_daypart, hand-offs only to a soon slot of the other speaker (and
 //! `handoff_to` only with the hand-off sentence), takes, duets (2-4 alternating lines, the lead
@@ -29,9 +29,22 @@ fn fixture(rel: &str) -> String {
 }
 
 /// A home with the fixture cast and program, the fake calendar and the inbox.
+/// The fixture's cast as the default cast now stands: the same ids, voices and styles, the
+/// default names (Hattori Hanzō, Gogo Yubari).
+fn default_names(cast: &str) -> String {
+    cast.replace("Kenta Ikazuchi", "Hattori Hanzō")
+        .replace("call = \"Kenta\"", "call = \"Hanzō\"")
+        .replace("Кента Икадзути", "Хаттори Хандзо")
+        .replace("teases Kenta", "teases Hanzō")
+        .replace("Kaede Yūgure", "Gogo Yubari")
+        .replace("call = \"Kaede\"", "call = \"Gogo\"")
+        .replace("Каэдэ Югурэ", "Гого Юбари")
+}
+
 fn home(name: &str, cast_emit: bool) -> PathBuf {
     let h = out_dir("test-cast", name);
-    let cast = fixture("config/cast.toml");
+    // The fixture's cast (contracts v1) with today's default names: the built-in hosts.
+    let cast = default_names(&fixture("config/cast.toml"));
     let station = &cast[cast.find("\n[station]").unwrap()..];
     std::fs::write(
         h.join("config.toml"),
@@ -235,14 +248,14 @@ fn a_morning_alternates_hands_off_and_takes() {
     morning(&h, 210);
     let d = day(&h);
     let who = |id: &str| slot(&d, id)["speaker"].as_str().unwrap_or("-").to_string();
-    // Alternation in the Morning show, from Kenta (the sign-on duet's lead).
+    // Alternation in the Morning show, from Hanzō (the sign-on duet's lead).
     assert_eq!(
         [SIGN_ON, N0915, N0945, T1000, N1045, T1100].map(who),
         ["kenta", "kaede", "kenta", "kaede", "kaede", "kenta"],
-        "10:15 is Kenta between them"
+        "10:15 is Hanzō between them"
     );
     assert_eq!(who("20270111-1015-news"), "kenta");
-    // The sign-on is a duet: Kenta leads, Kaede answers (feminine in Russian).
+    // The sign-on is a duet: Hanzō leads, Gogo answers (feminine in Russian).
     let s = slot(&d, SIGN_ON);
     assert_eq!(s["cohost"], "kaede");
     let sc = script_of(&h, &s);
@@ -252,7 +265,7 @@ fn a_morning_alternates_hands_off_and_takes() {
         "{sc}"
     );
     assert_eq!(sc["lines"][1]["voice"], "G");
-    // Hand-offs: 09:45 Kenta -> 10:00 Kaede (15 min, the time check always airs).
+    // Hand-offs: 09:45 Hanzō -> 10:00 Gogo (15 min, the time check always airs).
     assert_eq!(slot(&d, N0945)["handoff_to"], T1000);
     let t = script_of(&h, &slot(&d, N0945))["text"]
         .as_str()
@@ -261,7 +274,7 @@ fn a_morning_alternates_hands_off_and_takes() {
     let body = t.split("\n\n").next().unwrap();
     assert!(
         // The 10:00 slot id draws the playful honorific (cast::address).
-        body.ends_with("And now, over to Kaede-san with the time!"),
+        body.ends_with("And now, over to Gogo-san with the time!"),
         "{t}"
     );
     // ... and only with the sentence; never across lunch (12:15 -> 13:45), never from the
@@ -291,15 +304,12 @@ fn a_morning_alternates_hands_off_and_takes() {
     }
     assert!(slot(&d, N1215)["handoff_to"].is_null());
     assert!(slot(&d, "20270111-1125-reminder-8b6b5cb8")["handoff_to"].is_null());
-    // The take: 10:45 Kaede passed to 11:00 Kenta before it was written.
+    // The take: 10:45 Gogo passed to 11:00 Hanzō before it was written.
     let t = script_of(&h, &slot(&d, T1100))["text"]
         .as_str()
         .unwrap()
         .to_string();
-    assert!(
-        t.starts_with("Thank you, Kaede! Kenta Ikazuchi here."),
-        "{t}"
-    );
+    assert!(t.starts_with("Thank you, Gogo! Hattori Hanzo here."), "{t}");
     // 10:00 was written before 09:45 passed to it: no take.
     let t = script_of(&h, &slot(&d, T1000))["text"]
         .as_str()
@@ -373,7 +383,7 @@ fn by_daypart_gives_every_slot_of_the_day_a_speaker() {
         &["program", "rundown", "--date", DATE, "--now", &at(0)],
     ));
     let r = String::from_utf8_lossy(&out.stdout);
-    assert!(r.contains("retro (end of day)   Ken+Kae"), "{r}");
+    assert!(r.contains("retro (end of day)   Han+Gog"), "{r}");
     validate(&[h.join("state")]);
 }
 
@@ -450,9 +460,9 @@ fn sign_on_with(name: &str, replies: &[&str]) -> (PathBuf, Value, String) {
 }
 
 const GOOD_LINES: &str = r#"{"lines": [
- {"speaker": "kenta", "text": "Good morning, Samurai Radio! Kenta Ikazuchi here, and the Cast workday is on the air!"},
- {"speaker": "kaede", "text": "And Kaede Yūgure beside him. One meeting today, Kenta: Standup at half past eleven."},
- {"speaker": "kenta", "text": "Standup at half past eleven, folks! Now, music!"}], "title": "Kenta and Kaede open the day"}"#;
+ {"speaker": "kenta", "text": "Good morning, Samurai Radio! Hattori Hanzo here, and the Cast workday is on the air!"},
+ {"speaker": "kaede", "text": "And Gogo Yubari beside him. One meeting today, Hanzo: Standup at half past eleven."},
+ {"speaker": "kenta", "text": "Standup at half past eleven, folks! Now, music!"}], "title": "Hanzo and Gogo open the day"}"#;
 
 #[test]
 fn duet_lines_from_claude() {
@@ -461,7 +471,7 @@ fn duet_lines_from_claude() {
     lines_ok(&sc, "kenta", "kaede");
     assert_eq!(sc["lines"].as_array().unwrap().len(), 3);
     assert_eq!(log.matches("=== call").count(), 1);
-    assert!(log.contains("You are writing for KENTA IKAZUCHI"), "{log}");
+    assert!(log.contains("You are writing for HATTORI HANZO"), "{log}");
     assert!(log.contains("TWO-VOICE jingle"), "{log}");
     assert!(log.contains("RUNDOWN (local times):"), "{log}");
     assert!(
@@ -479,7 +489,7 @@ fn bad_duet_json_retries_once_then_the_template() {
     assert_eq!(sc["origin"], "claude");
     assert_eq!(log.matches("=== call").count(), 2);
     lines_ok(&sc, "kenta", "kaede");
-    let wrong_lead = r#"{"lines": [{"speaker": "kaede", "text": "Me first, Kenta."}, {"speaker": "kenta", "text": "Fine by me."}]}"#;
+    let wrong_lead = r#"{"lines": [{"speaker": "kaede", "text": "Me first, Hanzo."}, {"speaker": "kenta", "text": "Fine by me."}]}"#;
     let (h, sc, log) = sign_on_with("duet-template", &[wrong_lead, "not json at all"]);
     assert_eq!(log.matches("=== call").count(), 2);
     assert_eq!(sc["origin"], "template");
@@ -517,20 +527,20 @@ fn claude_words_keep_the_handoff_and_persona() {
         t.split("\n\n")
             .next()
             .unwrap()
-            .ends_with("over to Kaede-san with the time!"),
+            .ends_with("over to Gogo-san with the time!"),
         "{t}"
     );
     let log = std::fs::read_to_string(h.join("bin/log")).unwrap();
     assert!(
-        log.contains("You are writing for KENTA IKAZUCHI, a male"),
+        log.contains("You are writing for HATTORI HANZO, a male"),
         "{log}"
     );
     assert!(
-        log.contains("HAND-OFF OUT: allowed: the next talk is Kaede Yugure in 15 min."),
+        log.contains("HAND-OFF OUT: allowed: the next talk is Gogo Yubari in 15 min."),
         "{log}"
     );
-    // The prompt spells every name plain (the screen keeps "Yūgure").
-    assert!(!log.contains('ū'), "{log}");
+    // The prompt spells every name plain (the screen keeps "Hanzō").
+    assert!(!log.contains('ō'), "{log}");
 }
 
 #[test]
@@ -683,7 +693,7 @@ fn one_speaker_no_duets_no_handoffs() {
     let prog = prog.replace("host = \"kaede\"", "host = \"kenta\"");
     std::fs::write(
         h.join("config.toml"),
-        format!("{head}[[station.speakers]]\nid = \"kenta\"\nname = \"Kenta Ikazuchi\"\nvoice = \"C\"\ngender = \"male\"\n\n{prog}"),
+        format!("{head}[[station.speakers]]\nid = \"kenta\"\nname = \"Hattori Hanzō\"\nvoice = \"C\"\ngender = \"male\"\n\n{prog}"),
     )
     .unwrap();
     morning(&h, 60);

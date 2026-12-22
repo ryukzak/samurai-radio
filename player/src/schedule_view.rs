@@ -162,8 +162,8 @@ pub fn how_it_airs(s: &Slot, station: &Station, studio: &Studio, utc: DateTime<U
     all.join(" · ")
 }
 
-/// The picked row's cast notes: "Kaede Yūgure (chosen by you)", "with
-/// Kenta", "hand-off to 10:00 (Kaede)", "takes it from 09:45 (Kenta)".
+/// The picked row's cast notes: "Gogo Yubari (chosen by you)", "with
+/// Hanzō", "hand-off to 10:00 (Gogo)", "takes it from 09:45 (Hanzō)".
 fn speaker_notes(s: &Slot, station: &Station) -> Vec<String> {
     let cast = station.cast();
     let Some(id) = s.speaker.as_deref() else {
@@ -303,7 +303,7 @@ pub fn speaker_final(s: &Slot, taken: bool) -> bool {
         )
 }
 
-/// The RUNDOWN row's speaker (section 9.1): "Kenta", a duet "Ken+Kae",
+/// The RUNDOWN row's speaker (section 9.1): "Hanzō", a duet "Han+Gog",
 /// "•" when pinned, "→" before a hand-off target (`taken`) and after a
 /// hand-off source. None: the slot names no speaker.
 pub fn speaker_chip(s: &Slot, cast: &Cast, taken: bool) -> Option<(String, Style)> {
@@ -1174,7 +1174,7 @@ pub fn header_counts(station: &Station) -> Option<String> {
     })
 }
 
-/// The header's program part: "ON AIR: Workday · Afternoon (Kaede) · until
+/// The header's program part: "ON AIR: Workday · Afternoon (Gogo) · until
 /// 17:00" (the hosts when the day file names them),
 /// during a meeting "■ MEETING Sprint review · silent until 14:45", and
 /// "talk 0:28 / 4:00 this hour" (a click on the program opens the picker).
@@ -1334,7 +1334,7 @@ fn news_text(p: &program::Program) -> String {
     parts.join(" / ")
 }
 
-/// The picker's hosts column: "Kenta", "turns", "by part".
+/// The picker's hosts column: "Hanzō", "turns", "by part".
 fn hosts_cell(p: &program::Program, cast: &Cast) -> String {
     match p.hosts() {
         "alternate" => "turns".into(),

@@ -519,7 +519,7 @@ fn plus_and_minus_move_the_end_of_the_program_on_air() {
         "THE REST OF TODAY'S PROGRAM",
         "until 18:00 (3 h 48 min more)",
         "news every 60 min (:30)",
-        "read by Kenta",
+        "read by Hanzō",
         "+/- end  n news  h host",
     ] {
         assert!(s.contains(part), "missing `{part}`");
@@ -653,7 +653,7 @@ fn h_gives_the_unwritten_rest_to_the_next_host() {
     r.key(KeyCode::Char('h'));
     assert!(logged(
         &r,
-        "Kaede reads the rest of Workday: 11 jingle(s) to write; 1 ready jingle(s) keep their reader; r rewrites one"
+        "Gogo reads the rest of Workday: 11 jingle(s) to write; 1 ready jingle(s) keep their reader; r rewrites one"
     ));
     let d = r.day();
     for id in ["20270108-1500-routine-time_check", "20270108-1530-news"] {
@@ -666,7 +666,7 @@ fn h_gives_the_unwritten_rest_to_the_next_host() {
     }
     let ready = d.get("20270108-1445-reminder-5e1f0a2b-after").unwrap();
     assert_eq!(ready.speaker.as_deref(), Some("kenta"), "written: keeps it");
-    assert!(r.screen(170, 60).contains("read by Kaede"));
+    assert!(r.screen(170, 60).contains("read by Gogo"));
     // A later + keeps the host on the new slots.
     r.key(KeyCode::Char('+'));
     let d = r.day();

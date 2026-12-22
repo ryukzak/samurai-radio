@@ -1096,7 +1096,7 @@ mod tests {
         assert_eq!(j.len(), 60_000);
     }
 
-    /// fx-014 (a 4-line Kenta/Kaede retro) through the whole pipeline with the stub voice:
+    /// fx-014 (a 4-line kenta/kaede retro) through the whole pipeline with the stub voice:
     /// each line in its speaker's reference, one audio file, line times in order and inside the
     /// audio, the joined transcript, speaker/voice/lines in the segment, validate.py passes.
     #[test]
@@ -1132,7 +1132,7 @@ mod tests {
                 "{lines:?}"
             );
             assert_eq!(l.voice.as_deref(), Some(if i % 2 == 0 { "C" } else { "G" }));
-            // each line at its speaker's speed: Kenta 1.08, Kaede 1.0
+            // each line at its speaker's speed: kenta (Hanzō) 1.08, kaede (Gogo) 1.0
             let spoken = l.text.chars().count() as f64 * 0.03
                 / if l.speaker == "kenta" { 1.08 } else { 1.0 };
             assert!(
@@ -1260,7 +1260,7 @@ mod tests {
                 "C",
                 1.05,
             ),
-            // An old script by the first default cast's "viola": Kaede's voice and speed, and
+            // An old script by the first default cast's "viola": kaede's voice and speed, and
             // the segment names kaede.
             (
                 raw.replace(

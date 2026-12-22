@@ -29,7 +29,7 @@ pub fn default_cast() -> Vec<Speaker> {
 }
 
 /// The ids of the first default cast (Buster Hale, Viola Brandt; renamed 2026-12-21) and the
-/// default ids that replaced them (Kenta Ikazuchi, Kaede Yūgure). Read, never written.
+/// default ids that replaced them (kenta, kaede: today Hattori Hanzō, Gogo Yubari). Read, never written.
 pub const LEGACY_IDS: [(&str, &str); 2] = [("buster", "kenta"), ("viola", "kaede")];
 
 /// The cast entry of `id`; an old default id the cast does not define reads as the new one

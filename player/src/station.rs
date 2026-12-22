@@ -89,10 +89,13 @@ pub struct JingleNow {
     pub duration: f64,
     /// When it went on air.
     pub started: Instant,
-    /// Who reads it (cast): "Kaede Yūgure"; a duet "Kaede Yūgure, with
-    /// Kenta", the one speaking now first. None: the segment names no
+    /// Who reads it (cast): "Gogo Yubari"; a duet "Hattori Hanzō, with
+    /// Gogo", the one speaking now first. None: the segment names no
     /// speaker.
     pub speaker: Option<String>,
+    /// The same by call names, for a narrow line: "Gogo"; a duet "Hanzō,
+    /// with Gogo".
+    pub speaker_short: Option<String>,
 }
 
 /// The headline of a jingle on air: the segment's `title`, else the
@@ -661,27 +664,33 @@ impl Station {
             .max(*position);
         let mut headline = headline(item);
         let mut speaker = None;
+        let mut speaker_short = None;
         if let Some(seg) = item.ready.as_ref().map(|r| &r.segment) {
             let cast = self.cast();
             let all = seg.speakers();
             if !all.is_empty() {
-                // The rolling line opens with who reads it: "KAEDE · ...".
+                // The rolling line opens with who reads it: "GOGO · ...".
                 let calls: Vec<String> =
                     all.iter().map(|id| cast.call(id).to_uppercase()).collect();
                 headline = format!("{} · {headline}", calls.join(" & "));
-                let names: Vec<&str> = all.iter().map(|id| cast.name(id)).collect();
                 // A duet: the one speaking now, with the others.
-                speaker = Some(match seg.speaker_at(*position) {
+                let who = |show: &dyn Fn(&str) -> String| match seg.speaker_at(*position) {
                     Some(now) if all.len() > 1 => {
                         let others: Vec<&str> = all
                             .iter()
                             .filter(|id| **id != now)
                             .map(|id| cast.call(id))
                             .collect();
-                        format!("{}, with {}", cast.name(now), others.join(" & "))
+                        format!("{}, with {}", show(now), others.join(" & "))
                     }
-                    _ => names.join(" & "),
-                });
+                    _ => all
+                        .iter()
+                        .map(|id| show(id))
+                        .collect::<Vec<_>>()
+                        .join(" & "),
+                };
+                speaker = Some(who(&|id| cast.name(id).to_string()));
+                speaker_short = Some(who(&|id| cast.call(id).to_string()));
             }
         }
         Some(JingleNow {
@@ -691,6 +700,7 @@ impl Station {
             duration,
             started: *started,
             speaker,
+            speaker_short,
         })
     }
 
