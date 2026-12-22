@@ -41,10 +41,10 @@ pub enum What {
     Played(usize),
     /// The mix on now.
     OnNow,
-    /// A mix still to come: its index in the playlist and when it starts.
-    Next {
-        index: usize,
-        ends: Option<DateTime<Utc>>,
+    /// Music still to come: a time interval (between jingles, after a meeting),
+    /// not a song; the songs are in DETAIL.
+    Music {
+        until: Option<DateTime<Utc>>,
     },
     Meeting(String),
     /// Merge news being written or voiced (no slot yet).
@@ -172,9 +172,11 @@ pub fn rows(station: &Station, studio: &Studio, utc: DateTime<Utc>) -> (Vec<Row>
                     started, number, ..
                 } => {
                     let started = started.with_timezone(&Utc);
-                    match runs.last() {
-                        Some(&(_, _, n)) if open && n == *number => {}
-                        _ => runs.push((i, started, *number)),
+                    // One row per stretch of music (until a jingle), whatever songs.
+                    if !open {
+                        runs.push((i, started, *number));
+                    } else if let Some(last) = runs.last_mut() {
+                        last.2 = *number;
                     }
                     open = true;
                 }
@@ -182,11 +184,7 @@ pub fn rows(station: &Station, studio: &Studio, utc: DateTime<Utc>) -> (Vec<Row>
                 Past::Pause { .. } => {}
             }
         }
-        let playing_now = open
-            && !station.app.episodes.is_empty()
-            && runs
-                .last()
-                .is_some_and(|&(_, _, n)| n == station.app.episode().number);
+        let playing_now = open && !station.app.episodes.is_empty();
         if playing_now {
             runs.pop();
         }
@@ -203,18 +201,16 @@ pub fn rows(station: &Station, studio: &Studio, utc: DateTime<Utc>) -> (Vec<Row>
     let app = &station.app;
     if !app.episodes.is_empty() {
         items.push((utc, 4, What::OnNow));
-        let left = app.duration.unwrap_or(app.position).max(app.position) - app.position;
-        let mut end = utc + TimeDelta::milliseconds((left.max(0.) * 1000.) as i64);
-        for index in app.upcoming(3) {
-            let start = end;
-            let ends = app.episodes[index]
-                .duration_seconds
-                .map(|d| start + TimeDelta::seconds(d as i64));
-            items.push((start, 0, What::Next { index, ends }));
-            match ends {
-                Some(e) => end = e,
-                None => break,
-            }
+        // After each jingle and meeting to come, music until the next one.
+        let (starts, _) = music_bounds(station, utc);
+        for t in starts {
+            items.push((
+                t,
+                6,
+                What::Music {
+                    until: music_until(station, utc, t),
+                },
+            ));
         }
     }
     items.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
@@ -227,7 +223,7 @@ pub fn rows(station: &Station, studio: &Studio, utc: DateTime<Utc>) -> (Vec<Row>
                 What::Slot(id) => Some(format!("slot:{id}")),
                 What::Played(i) => Some(format!("played:{i}")),
                 What::OnNow => Some("onnow".into()),
-                What::Next { index, .. } => Some(format!("next:{index}")),
+                What::Music { .. } => Some(format!("music:{}", at.timestamp())),
                 What::Meeting(id) => Some(format!("block:{id}")),
                 What::Merge(t) => Some(format!("merge:{t}")),
                 What::Airing(t) => Some(format!("airing:{t}")),
@@ -362,13 +358,10 @@ fn line(
         ),
         What::OnNow if station.silence().is_none() && !station.between_tracks() => {
             let glyph = if station.app.paused { "⏸" } else { "▶" };
-            tagged(
-                glyph,
-                music.add_modifier(BOLD),
-                "music",
-                music,
-                String::new(),
-            )
+            let until = music_until(station, utc, utc)
+                .map(|u| format!("until {}", hm(u)))
+                .unwrap_or_default();
+            tagged(glyph, music.add_modifier(BOLD), "music", music, until)
         }
         What::OnNow => {
             let what = if station.silence().is_some() {
@@ -380,7 +373,15 @@ fn line(
             };
             tagged("▶", music.add_modifier(BOLD), "music", music, what.into())
         }
-        What::Next { .. } => tagged("♪", music, "music", music, String::new()),
+        What::Music { until } => tagged(
+            "♪",
+            music,
+            "music",
+            music,
+            until
+                .map(|u| format!("until {}", hm(u)))
+                .unwrap_or_default(),
+        ),
         What::Merge(text) => tagged(
             "◐",
             Style::default().fg(Color::Yellow),
@@ -1149,36 +1150,90 @@ fn slot_detail(
     out
 }
 
-fn music_detail(
+/// Where music starts (after each jingle and meeting to come) and stops
+/// (at each jingle and meeting to come), after `utc`.
+fn music_bounds(station: &Station, utc: DateTime<Utc>) -> (Vec<DateTime<Utc>>, Vec<DateTime<Utc>>) {
+    let (mut starts, mut stops) = (vec![], vec![]);
+    if let Some(desk) = &station.slots {
+        for s in desk.slots() {
+            if s.at > utc && !s.state.closed() {
+                starts.push(s.at);
+                stops.push(s.at);
+            }
+        }
+        for b in desk.day.iter().flat_map(|d| &d.blocks) {
+            if b.silence() && b.ends_at > utc {
+                if b.starts_at > utc {
+                    stops.push(b.starts_at);
+                }
+                starts.push(b.ends_at);
+            }
+        }
+    }
+    starts.sort();
+    starts.dedup();
+    // Music between two meetings that touch, or under a meeting, is no interval.
+    starts.retain(|t| {
+        !station
+            .slots
+            .iter()
+            .flat_map(|d| d.day.iter())
+            .flat_map(|d| &d.blocks)
+            .any(|b| b.silence() && b.starts_at <= *t && *t < b.ends_at)
+    });
+    stops.sort();
+    (starts, stops)
+}
+
+/// Until when music that starts at `from` plays: the next jingle or meeting.
+pub fn music_until(
     station: &Station,
-    title: &str,
-    number: u32,
-    url: Option<&str>,
-    length: Option<f64>,
-    when: String,
-    head: &str,
-) -> Vec<Line<'static>> {
+    utc: DateTime<Utc>,
+    from: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    music_bounds(station, utc).1.into_iter().find(|t| *t > from)
+}
+
+/// A stretch of music that played (from history entry `i` to the next jingle):
+/// its songs.
+fn played_detail(station: &Station, i: usize) -> Vec<Line<'static>> {
     let mut out = vec![];
-    heading(&mut out, format!("MUSIC · {head}"), Color::Green);
-    let (artist, name) = match title.split_once(": ") {
-        Some((a, b)) => (Some(a.to_string()), b.to_string()),
-        None => (None, title.to_string()),
+    let mut songs: Vec<String> = vec![];
+    let (mut first, mut last) = (None, None);
+    for p in station.history.iter().skip(i) {
+        match p {
+            Past::Music {
+                number,
+                label,
+                from,
+                to,
+                started,
+            } => {
+                first.get_or_insert(*started);
+                last =
+                    Some(*started + TimeDelta::milliseconds(((to - from).max(0.) * 1000.) as i64));
+                let n = if *number > 0 {
+                    format!("#{number} ")
+                } else {
+                    String::new()
+                };
+                songs.push(format!(
+                    "{} {n}{label} · {}–{}",
+                    started.format("%H:%M"),
+                    clock(*from),
+                    clock(*to)
+                ));
+            }
+            Past::Jingle { .. } => break,
+            Past::Pause { .. } => {}
+        }
+    }
+    let span = match (first, last) {
+        (Some(a), Some(b)) => format!(" · {}–{}", a.format("%H:%M"), b.format("%H:%M")),
+        _ => String::new(),
     };
-    field(&mut out, "Artist", name);
-    if let Some(a) = artist {
-        field(&mut out, "Episode", a);
-    }
-    if number > 0 {
-        field(&mut out, "Number", format!("#{number}"));
-    }
-    field(&mut out, "When", when);
-    if let Some(l) = length {
-        field(&mut out, "Length", duration(l));
-    }
-    if let Some(u) = url {
-        field(&mut out, "Source", u.to_string());
-    }
-    let _ = station;
+    heading(&mut out, format!("MUSIC · played{span}"), Color::Green);
+    field(&mut out, "Songs", songs.join("\n"));
     out
 }
 
@@ -1241,7 +1296,9 @@ pub fn draw_detail(
         .and_then(|k| rows.iter().find(|r| r.key.as_ref() == Some(k)));
     let app = &station.app;
     // The music on now: the song list (day_music.rs).
-    if matches!(row.map(|r| &r.what), Some(What::OnNow)) && !app.episodes.is_empty() {
+    if matches!(row.map(|r| &r.what), Some(What::OnNow | What::Music { .. }))
+        && !app.episodes.is_empty()
+    {
         crate::day_music::draw(frame, station, studio, area, inner);
         return;
     }
@@ -1250,46 +1307,7 @@ pub fn draw_detail(
             Some(s) => slot_detail(station, studio, s, utc),
             None => vec![],
         },
-        Some(What::Next { index, ends }) => {
-            let e = &app.episodes[*index];
-            let at = row.map(|r| r.at).unwrap_or(utc);
-            let when = match ends {
-                Some(end) => format!("~{}–{} (estimate)", hm(at), hm(*end)),
-                None => format!("~{} (estimate)", hm(at)),
-            };
-            music_detail(
-                station,
-                &e.title,
-                e.number,
-                Some(&e.url),
-                e.duration_seconds.map(|d| d as f64),
-                when,
-                "coming up",
-            )
-        }
-        Some(What::Played(i)) => match station.history.get(*i) {
-            Some(Past::Music {
-                number,
-                label,
-                from,
-                to,
-                started,
-            }) => music_detail(
-                station,
-                label,
-                *number,
-                None,
-                None,
-                format!(
-                    "{} · played {}–{}",
-                    started.format("%H:%M"),
-                    clock(*from),
-                    clock(*to)
-                ),
-                "played",
-            ),
-            _ => vec![],
-        },
+        Some(What::Played(i)) => played_detail(station, *i),
         Some(What::Meeting(id)) => match block_of(station, id) {
             Some(b) => {
                 let mut out = vec![];

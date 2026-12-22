@@ -151,6 +151,8 @@ impl Rig {
 
     fn h_on(&mut self, id: &str) {
         self.ui.studio.slot_pick = Some(id.into());
+        // The pick of the rundown, as a click on the row makes it.
+        self.ui.studio.row_pick = Some(format!("slot:{id}"));
         self.key(KeyCode::Char('h'));
     }
 

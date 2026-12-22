@@ -365,7 +365,7 @@ fn tui_preview() {
     shot(&mut r, "start: the mix on now picked");
     let (rows, _) = crate::day_view::rows(&r.ui.station, &r.ui.studio, t(14, 12));
     let keys: Vec<String> = rows.iter().filter_map(|x| x.key.clone()).collect();
-    for want in ["slot:", "block:", "next:", "played:"] {
+    for want in ["slot:", "block:", "music:", "played:"] {
         if let Some(k) = keys.iter().find(|k| k.starts_with(want)) {
             r.ui.studio.row_pick = Some(k.clone());
             r.ui.studio.slot_pick = k.strip_prefix("slot:").map(str::to_string);

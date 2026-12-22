@@ -90,13 +90,12 @@ fn the_music_row_lists_the_songs_and_a_adds_to_the_kept_playlist() {
     let s = r.screen(170, 50);
     assert!(s.contains("1. #76 Artist 76"), "{s}");
     assert!(s.contains("⏎ play now") && s.contains("a add to playlist"));
-    // The rundown's next music is the playlist's.
+    // The rundown's music rows are time intervals, not songs.
     let rows = crate::day_view::rows(&r.ui.station, &r.ui.studio, t(14, 12)).0;
-    let next = rows.iter().find_map(|row| match row.what {
-        crate::day_view::What::Next { index, .. } => Some(index),
-        _ => None,
-    });
-    assert_eq!(next, Some(4));
+    assert!(
+        rows.iter()
+            .all(|row| !row.key.as_deref().unwrap_or("").starts_with("next:"))
+    );
     // d on the entry takes it off; esc leaves the list.
     r.key(KeyCode::Home);
     r.key(KeyCode::Char('d'));
@@ -182,4 +181,30 @@ fn enter_in_the_list_plays_the_song_and_a_click_picks_or_plays() {
     let to = seeks(&outs);
     assert!((to[0] - 1800.).abs() < 120., "{to:?}");
     std::fs::remove_dir_all(r.home).unwrap();
+}
+
+#[test]
+fn music_in_the_rundown_is_an_interval_between_jingles() {
+    let r = rig("music-intervals", t(14, 12), |_| {});
+    let (rows, _) = crate::day_view::rows(&r.ui.station, &r.ui.studio, t(14, 12));
+    let music: Vec<&crate::day_view::Row> = rows
+        .iter()
+        .filter(|x| x.key.as_deref().is_some_and(|k| k.starts_with("music:")))
+        .collect();
+    // Each music row starts at a jingle or a meeting's end and ends at the next one.
+    for m in &music {
+        let crate::day_view::What::Music { until } = m.what else {
+            panic!("a music row")
+        };
+        if let Some(u) = until {
+            assert!(u > m.at);
+        }
+    }
+    let s = {
+        let mut r = r;
+        let s = r.screen(170, 60);
+        std::fs::remove_dir_all(&r.home).unwrap();
+        s
+    };
+    assert!(!s.contains("next:"), "{s}");
 }
