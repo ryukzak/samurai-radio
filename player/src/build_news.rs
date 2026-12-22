@@ -75,11 +75,34 @@ pub fn brief(commit: &str, changes: &[String]) -> Option<String> {
     if changes.is_empty() {
         return None;
     }
+    let list: Vec<String> = changes.iter().map(|c| format!("- {c}")).collect();
     Some(format!(
-        "breaking news: Samurai Radio itself was just updated (build {}). What changed: {}.",
+        "breaking news: Samurai Radio itself was just updated (build {}). What changed:\n{}",
         crate::restart::short(commit),
-        changes.join("; ")
+        list.join("\n")
     ))
+}
+
+/// A build-news brief read back: the build and its changes (DETAIL's INPUT).
+pub fn parse(brief: &str) -> Option<(String, Vec<String>)> {
+    let rest = brief.split_once("was just updated (build ")?.1;
+    let (build, rest) = rest.split_once(')')?;
+    let rest = rest.split_once("What changed:")?.1;
+    let mut items: Vec<String> = rest
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("- ").map(str::to_string))
+        .collect();
+    if items.is_empty() {
+        // The first form: "a; b; c."
+        items = rest
+            .trim()
+            .trim_end_matches('.')
+            .split("; ")
+            .map(str::to_string)
+            .filter(|x| !x.is_empty())
+            .collect();
+    }
+    Some((build.to_string(), items))
 }
 
 #[cfg(test)]
@@ -95,7 +118,16 @@ mod tests {
         )
         .unwrap();
         assert!(b.contains("build abcdef0"), "{b}");
-        assert!(b.ends_with("player: one key map; writer: maybe."), "{b}");
+        assert!(
+            b.ends_with("\n- player: one key map\n- writer: maybe"),
+            "{b}"
+        );
+        let (build, items) = parse(&b).unwrap();
+        assert_eq!(build, "abcdef0");
+        assert_eq!(items, ["player: one key map", "writer: maybe"]);
+        let old = "breaking news: Samurai Radio itself was just updated (build ce0c575). What changed: a; b.";
+        assert_eq!(parse(old).unwrap().1, ["a", "b"]);
+        assert_eq!(parse("say hello"), None);
         assert_eq!(tidy("player WIP: x"), "player: x");
     }
 }

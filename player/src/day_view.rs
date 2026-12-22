@@ -866,7 +866,9 @@ fn slot_detail(
 
     // 1. INPUT: what the writer got, and when it was collected.
     let mut inputs: Vec<String> = vec![];
-    if let Some(b) = &s.brief {
+    // The station's own news of a new build: its commits are the input.
+    let build = s.brief.as_deref().and_then(crate::build_news::parse);
+    if let Some(b) = s.brief.as_ref().filter(|_| build.is_none()) {
         inputs.push(format!("brief: {b}"));
     }
     if let Some(p) = &s.program {
@@ -905,6 +907,10 @@ fn slot_detail(
         a
     };
     let head = match (sources.len() - problems, s.source_ids.len()) {
+        (0, 0) if let Some((b, items)) = &build => format!(
+            "the new build {b}: {} commit(s) since the last build told",
+            items.len()
+        ),
         (0, 0) => match s.routine.as_deref() {
             Some("station_id" | "time_check") => "the clock: station name + the time".to_string(),
             Some("weather") => "CI runs, pull requests and commits in the watched repos".into(),
@@ -935,6 +941,9 @@ fn slot_detail(
                 Style::default()
             },
         );
+    }
+    for c in build.iter().flat_map(|(_, items)| items) {
+        body(&mut out, format!("commit: {c}"), Style::default());
     }
     for i in &inputs {
         body(&mut out, i.clone(), dim());
