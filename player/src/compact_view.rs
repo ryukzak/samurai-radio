@@ -31,19 +31,14 @@ pub fn next_text(station: &Station, now: DateTime<Utc>) -> Option<String> {
     if let Some(desk) = &station.slots {
         // The program clock: the next slot that may still air.
         let s = crate::slots::next_up(desk, now)?;
-        let how = match s.state {
-            crate::slots::SlotState::Ready
-                if !crate::schedule_view::airs_by_itself(s, station.settings.air_mode) =>
-            {
-                "ready, waits for you".to_string()
-            }
-            st => st.word().to_string(),
-        };
-        return Some(format!(
-            "next: {} {} {how}",
-            crate::timefmt::hm(s.at.with_timezone(&chrono::Local)),
-            s.badge()
-        ));
+        let how = s.state.word();
+        let at = crate::timefmt::hm(s.at.with_timezone(&chrono::Local));
+        // Past its time (still inside its window): late, not next.
+        if s.at < now {
+            let m = (now - s.at).num_minutes().max(1);
+            return Some(format!("late: {at} {} {how} ({m} min late)", s.badge()));
+        }
+        return Some(format!("next: {at} {} {how}", s.badge()));
     }
     let app = &station.app;
     let left = app.duration.unwrap_or(app.position).max(app.position) - app.position;

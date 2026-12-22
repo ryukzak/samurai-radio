@@ -421,7 +421,8 @@ fn draw_header(
             Some(Target::Pane(Pane::Studio)),
         ));
     }
-    if let Some(next) = next_text(station, view.local.with_timezone(&Utc)) {
+    // The day view says the next slot on its own line (under the day bar).
+    if let Some(next) = next_text(station, view.local.with_timezone(&Utc)).filter(|_| !day) {
         left.push((Span::raw("   "), None));
         left.push((Span::styled(next, Style::default().fg(Color::Yellow)), None));
     }
