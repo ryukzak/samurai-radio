@@ -4,40 +4,62 @@
 > The soundtrack to life at Health Samurai.
 > Turn it up. Stay tuned.
 
-Built in one day at the [Health Samurai Hackathon 2026](https://www.health-samurai.io/hackathon) by one
-developer directing a team of Claude Code agents. The story is in [docs/HISTORY.md](docs/HISTORY.md); what comes next is in [docs/ROADMAP.md](docs/ROADMAP.md).
+**Your own radio station, running on your Mac.** Music plays all day. A few times an hour, two
+1930s-style radio hosts cut in with short news about *your* work: what was merged, which CI run went
+red, the meeting in ten minutes, how the day went. Everything is written and voiced on your machine:
+no cloud, no paid APIs, no account.
 
-A local radio station for your Mac. Music plays most of the time; between tracks, short news
-jingles are read by an original 1930s mid-Atlantic AM-radio announcer, with an old-time radio sound.
-The news is written by an LLM from sources you choose (your local git history, GitHub activity,
-a blog feed). Everything runs on your machine: the voice is rendered locally (Qwen3-TTS on
-Candle/Metal, in Rust), and the words by default come from a local model too (Qwen3-4B). The Claude
-Code CLI you are signed in to is optional; built-in templates work fully offline. No paid APIs.
+Built at the [Health Samurai Hackathon 2026](https://www.health-samurai.io/hackathon) by one developer
+directing a team of Claude Code agents. The story is in [docs/HISTORY.md](docs/HISTORY.md); what
+comes next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
-The announcer voice is original: it was designed from a text description, not cloned from a real
-person or a character. It greets the team in English, Russian and Spanish.
+## Why you'll like it
 
-## The station
+- **News about your day, read on air.** The station follows your git repos, GitHub pull requests
+  and CI, and your calendar. "PR #9177 merged", "main is still red: Smoke failed", "WG SDK in ten
+  minutes", "here is what happened today": each becomes a 15–20 second bulletin between tracks.
+- **Two hosts with a voice of their own.** Hattori Hanzō, an excited newsreel barker, and Gogo
+  Yubari, warm and dry-humored. They hand over to each other and banter. Their voices are
+  original: designed from a text description and generated locally, never cloned from a real
+  person or a character. They speak English, Russian and Spanish.
+- **It runs by itself.** Pick a program (a 2 h focus block, a half day, a 6 h stretch, a full
+  workday) and the station plans the rundown: sign-on, news every 15, 30 or 60 minutes, time checks,
+  a closing retro. Each jingle is written and voiced about ten minutes before it airs.
+- **It respects your meetings.** Before a meeting a reminder airs; during it the station goes quiet
+  and the music fades out; after it, the music comes back. "Maybe" meetings are only mentioned.
+- **Breaking news, when it matters.** One key airs the latest from the repo you are working in. When
+  the station itself is updated, it announces what changed.
+- **Old-time radio sound.** Band-limited AM tone, hiss, crackle, hum, tube saturation and a little
+  wow, tuned by ear while a jingle plays.
+- **Rewind the day.** Missed a bulletin? Drag the day bar back and hear what aired, music included.
+- **Private by design.** The words come from a local model (Qwen3-4B), the voice from a local TTS
+  (Qwen3-TTS on the Mac GPU, in Rust). The signed-in Claude Code CLI is optional; built-in templates
+  work fully offline.
 
-`make radio` opens one terminal UI, laid out for a 170 × 60 terminal (narrower terminals get a compact
-layout):
+## The day view
 
-- **Left: the timeline.** What played, what is playing (or paused), and what comes next: each jingle
-  at its time with its text and voice state, then the music resuming, then the next episodes.
-- **Right: the jingle studio.** Write a jingle from git news (`g`), an intro (`i`) or your own words
-  (`w`), edit it, voice it (`v`), play it now or put it on the timeline (`t`).
-- **Settings (`s`).** Tune the announcer (voice, speed, pauses, stings) and the radio sound (hiss,
-  crackle, hum, band, saturation, echo, wow) by ear; the radio sound changes live, even mid-jingle.
+`make station` opens one terminal UI (best at 170 × 60):
 
-The station is manual first: nothing airs unless you play or schedule it. The automatic station,
-where news airs by itself, comes once the manual flow sounds right. See [docs/ABOUT.md](docs/ABOUT.md).
+- **Header:** a rolling line of the day's headlines, the program's time bar from start to end (what
+  played, and the jingles and meetings still to come), and a small mixer (all, music, jingles, mute).
+- **Rundown:** the whole program at a glance: each jingle at its time with its state (empty,
+  writing, voicing, ready, aired, skipped and why), meetings, and the music in between with how long
+  it lasts.
+- **Detail:** pick any row to see the whole story of a jingle, from what the writer read (commits,
+  PRs, the calendar, any problem such as no calendar access) to the words, the voice and when it
+  aired. Play it again, write it again, edit it, move it, or drop it.
+- **Program editor:** extend the program by an hour, change how often the news airs, or hand the rest
+  of the day to the other host. A preview shows what will change before you apply it.
+- **Music:** pick the next episode, build a playlist, skip a minute ahead with `[` and `]`.
+- **One log:** the player, the writer and the voice in one list, kept for two days.
+- **`?` shows every key.**
 
 ## Live station
 
-`make station` is `make radio` that stays on air: it watches `master`, and when a merge lands it builds
-the new version in the background while the music plays, then restarts the player with a short pause. On
-the way back it airs the news about what was just merged. See
-[integration/README.md](integration/README.md#live-station-g3-make-station).
+`make station` stays on air. When a new build of the station lands, it rebuilds in the background
+while the music plays, restarts in a moment, and tells you what changed on air. It also manages
+memory on smaller Macs: the voice and writing models are unloaded when idle and never load at the
+same time on a 16 GB machine. See [integration/README.md](integration/README.md#live-station-g3-make-station).
 
 ## How it fits together
 
@@ -99,7 +121,8 @@ release is `scripts/release.sh 0.0.1` (the version is already set, so it only ta
 ## Run it (from a checkout)
 
 ```sh
-make radio                         # the station: one TUI; starts background workers, stops them on quit
+make station                       # the live station: one TUI, stays on air
+make radio                         # the same TUI without the live rebuilds
 make jingle                        # list the predefined jingles
 make jingle NAME=intro             # play one (NAME=all for all); SILENT=1 for no sound
 make jingle TEXT="Extra, extra!"   # the announcer reads any text

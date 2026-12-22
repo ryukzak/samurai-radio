@@ -20,9 +20,9 @@ voice is generated locally, and so is the crackle.
   Qwen3-TTS on the Mac GPU (Rust, Candle, Metal). It greets the team in English, Russian and Spanish.
 - **Radio sound:** band-limited AM tone, hiss, crackle, hum, tube saturation and wow, applied live, so
   you can tune it by ear while a jingle plays.
-- **One terminal UI** (170 × 60): a timeline of music and jingles on the left, a jingle studio on the
-  right. Write a jingle, voice it, play it now or put it on the schedule. Manual first; the automatic
-  station comes later.
+- **One terminal UI** (170 × 60): the day's rundown, a detail pane for every jingle, a program
+  editor, a music picker and one log. The station runs by itself: it plans the day from a program,
+  writes and voices each jingle before its time, and goes quiet during your meetings.
 
 ## GitHub "About" box
 
