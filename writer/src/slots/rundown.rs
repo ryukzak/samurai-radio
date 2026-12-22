@@ -455,8 +455,10 @@ fn meeting_blocks<Tz: TimeZone>(day: &mut DayFile, r: &Running, ctx: &Ctx<Tz>, d
     let mut want: BTreeMap<String, Block> = BTreeMap::new();
     // Only agreed meetings get a silence ("maybe" ones are only mentioned).
     for e in events.iter().filter(|e| !e.maybe) {
-        let (s, en) = (e.starts_at.max(r.started_at), e.ends_at.min(end));
-        if en <= s || ldate(tz, s) != date {
+        // A meeting that starts in the program keeps its real end (one running past the
+        // program's end is still a meeting: its silence and the rundown say until when).
+        let (s, en) = (e.starts_at.max(r.started_at), e.ends_at);
+        if en <= s || s >= end || ldate(tz, s) != date {
             continue;
         }
         let id = format!("{}-meeting-{}", lid(tz, s), key8(&e.uid, e.starts_at));

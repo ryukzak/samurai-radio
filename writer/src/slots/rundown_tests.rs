@@ -437,9 +437,9 @@ fn meeting_at_the_start_moves_the_sign_on_and_over_the_end_folds_the_sign_off() 
         state(&d, "20261214-1607-routine-sign_off"),
         ("skipped".into(), Some("meeting".into()))
     );
-    // The late block is clipped to the program's end.
+    // The late block keeps the meeting's real end (past the program's end).
     let b = d.block(&format!("20261214-1550-meeting-{kl}")).unwrap();
-    assert_eq!(b.ends_at, "2026-12-14T15:07:00Z");
+    assert_eq!(b.ends_at, "2026-12-14T15:30:00Z");
 }
 
 #[test]
