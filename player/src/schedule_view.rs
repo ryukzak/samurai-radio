@@ -121,11 +121,11 @@ pub fn how_it_airs(s: &Slot, station: &Station, studio: &Studio, utc: DateTime<U
             .pending_for_slot(&s.id)
             .is_some_and(|p| p.failed.is_some()) =>
         {
-            parts.push("F writes it again (the writer failed: the reason is above)".into());
+            parts.push("r writes it again (the writer failed: the reason is above)".into());
         }
         SlotState::Skipped | SlotState::Missed => {
             parts.push(s.summary());
-            parts.push("F fills it again".into());
+            parts.push("r fills it again".into());
         }
         _ => {
             if let Some(a) = &s.anchor {
@@ -218,7 +218,7 @@ pub struct Live {
 /// The live state of a slot being written or voiced: "writing… ⠋ 3 s"
 /// from the key press on (a studio write or fill runs for it, whatever
 /// the day file says yet), "voicing… ⠋ 12 s" / "voicing… queued #2",
-/// or "failed: <why>" (the picked row's second line: F writes it again).
+/// or "failed: <why>" (the picked row's second line: r writes it again).
 /// None: its state word says it all.
 pub fn live(s: &Slot, studio: &Studio, utc: DateTime<Utc>) -> Option<Live> {
     let writing = |text: String| Live {
@@ -237,7 +237,7 @@ pub fn live(s: &Slot, studio: &Studio, utc: DateTime<Utc>) -> Option<Live> {
     };
     if let Some(p) = studio.pending_for_slot(&s.id) {
         if let Some(why) = &p.failed {
-            // The picked row's second line says F writes it again.
+            // The picked row's second line says r writes it again.
             return Some(failed(why, ""));
         }
         if !matches!(s.state, SlotState::Voicing | SlotState::Aired) {

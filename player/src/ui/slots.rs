@@ -557,7 +557,7 @@ impl Ui {
         let utc = self.clock.utc();
         let Some(j) = self.slot_jingle(id) else {
             self.station
-                .say(format!("{id} has no text yet: F fills it"));
+                .say(format!("{id} has no text yet: r fills it"));
             return vec![];
         };
         if !j.editable() {
@@ -615,7 +615,10 @@ impl Ui {
                 Some(j) => format!("{id}: {} goes on air there", j.title),
                 None => format!("{id}: a news slot, the writer fills it now"),
             });
+            // The day view picks by row: the new slot is the picked row.
+            self.studio.row_pick = Some(format!("slot:{id}"));
             self.studio.slot_pick = Some(id.clone());
+            self.studio.detail_scroll = 0;
             self.studio.timeline_follow = true;
             self.station.slots_soon();
             // A new jingle: written now, its row says so from this frame.
