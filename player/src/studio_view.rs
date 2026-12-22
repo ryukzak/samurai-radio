@@ -561,8 +561,12 @@ fn draw_now_small(frame: &mut Frame, station: &Station, view: &View, area: Rect)
     let utc = view.local.with_timezone(&Utc);
     // The day scrubber: today from its first sound to now; the playhead is
     // where the listener is (live: the right end).
-    let start = crate::day_bar::bar_start(station, utc);
+    // With a program on air: the program, start to end (the part to come dim).
+    let (start, end) = crate::day_bar::range(station, utc);
     let left = format!("{} ", start.with_timezone(&chrono::Local).format("%H:%M"));
+    let end_label = crate::day_bar::program_span(station, utc)
+        .map(|_| format!(" {}", end.with_timezone(&chrono::Local).format("%H:%M")))
+        .unwrap_or_default();
     let at = station
         .replay
         .as_ref()
@@ -571,9 +575,11 @@ fn draw_now_small(frame: &mut Frame, station: &Station, view: &View, area: Rect)
         Some(_) => format!(" {} ⏭ LIVE ", view.local.format("%H:%M")),
         None => format!(" {} LIVE", view.local.format("%H:%M")),
     };
-    let width = (position.width as usize).saturating_sub(left.width() + right.width());
+    let width =
+        (position.width as usize).saturating_sub(left.width() + end_label.width() + right.width());
     let mut spans = vec![Span::styled(left.clone(), dim())];
     spans.extend(crate::day_bar::bar(station, utc, width, at));
+    spans.push(Span::styled(end_label.clone(), dim()));
     let live_style = match at {
         Some(_) => Style::default()
             .fg(Color::Black)
@@ -597,7 +603,7 @@ fn draw_now_small(frame: &mut Frame, station: &Station, view: &View, area: Rect)
     );
     crate::mouse::add(
         Rect {
-            x: bar_x + width as u16,
+            x: bar_x + (width + end_label.width()) as u16,
             width: right.width() as u16,
             ..position
         },

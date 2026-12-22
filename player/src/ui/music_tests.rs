@@ -208,3 +208,26 @@ fn music_in_the_rundown_is_an_interval_between_jingles() {
     };
     assert!(!s.contains("next:"), "{s}");
 }
+
+#[test]
+fn the_header_bar_spans_the_program_and_music_rows_say_how_long() {
+    let mut r = rig("program-bar", t(14, 12), |_| {});
+    let utc = t(14, 12);
+    if let Some((a, b)) = crate::day_bar::program_span(&r.ui.station, utc) {
+        assert_eq!(crate::day_bar::range(&r.ui.station, utc), (a, b));
+        assert!(a <= utc && utc <= b);
+        // A click at the far right is the end, but replay stops at now.
+        assert!(crate::day_bar::time_at(&r.ui.station, utc, 99, 100) <= utc);
+    }
+    let s = r.screen(170, 60);
+    let rows: Vec<&str> = s
+        .lines()
+        .filter(|l| l.contains("♪ music") || l.contains("▶ music"))
+        .collect();
+    for l in &rows {
+        if l.contains("until") {
+            assert!(l.contains(" min"), "{l}");
+        }
+    }
+    std::fs::remove_dir_all(r.home).unwrap();
+}

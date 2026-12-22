@@ -70,9 +70,28 @@ pub fn day_start(utc: DateTime<Utc>) -> DateTime<Utc> {
         .unwrap_or(utc)
 }
 
-/// Where the scrubber starts: the hour of today's first logged sound (else
-/// an hour ago).
+/// The program on air: its start and end (the scrubber spans it).
+pub fn program_span(
+    station: &Station,
+    utc: DateTime<Utc>,
+) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+    let p = station.slots.as_ref()?.program_on_air(utc)?;
+    Some((p.started_at.min(utc), p.ends_at.max(utc)))
+}
+
+/// The scrubber's span: the program on air, start to end; else today's
+/// first sound to now.
+pub fn range(station: &Station, utc: DateTime<Utc>) -> (DateTime<Utc>, DateTime<Utc>) {
+    program_span(station, utc).unwrap_or_else(|| (first_sound_hour(station, utc), utc))
+}
+
+/// Where the scrubber starts ([`range`]).
 pub fn bar_start(station: &Station, utc: DateTime<Utc>) -> DateTime<Utc> {
+    range(station, utc).0
+}
+
+/// The hour of today's first logged sound (else an hour ago).
+fn first_sound_hour(station: &Station, utc: DateTime<Utc>) -> DateTime<Utc> {
     let first = spans(station, utc)
         .first()
         .map(|x| x.0)
@@ -104,19 +123,39 @@ pub fn bar(
     width: usize,
     at: Option<DateTime<Utc>>,
 ) -> Vec<Span<'static>> {
-    let start = bar_start(station, utc);
-    let total = (utc - start).num_milliseconds().max(1) as f64;
+    let (start, end) = range(station, utc);
+    let total = (end - start).num_milliseconds().max(1) as f64;
     let spans = spans(station, utc);
+    let planned = planned(station, utc);
     let col_time =
         |i: usize| start + TimeDelta::milliseconds((total * i as f64 / width as f64) as i64);
-    let head = match at {
-        Some(t) => (((t - start).num_milliseconds() as f64 / total) * width as f64) as usize,
-        None => width.saturating_sub(1),
-    }
-    .min(width.saturating_sub(1));
+    let col_of =
+        |t: DateTime<Utc>| ((t - start).num_milliseconds() as f64 / total * width as f64) as usize;
+    let now_col = col_of(utc).min(width.saturating_sub(1));
+    let head = at.map_or(now_col, col_of).min(now_col);
     let mut out: Vec<Span<'static>> = vec![];
     for i in 0..width {
         let (a, b) = (col_time(i), col_time(i + 1));
+        if i > now_col {
+            // Still to come: the planned jingles and meetings, the music between.
+            let kind = planned
+                .iter()
+                .filter(|(f, t, _)| *f < b && *t >= a)
+                .map(|x| x.2)
+                .max();
+            out.push(match kind {
+                Some(Kind::Jingle) => Span::styled(
+                    "▮",
+                    Style::default().fg(Color::Red).add_modifier(Modifier::DIM),
+                ),
+                Some(_) => Span::styled(
+                    "┄",
+                    Style::default().fg(Color::Red).add_modifier(Modifier::DIM),
+                ),
+                None => Span::styled("─", dim()),
+            });
+            continue;
+        }
         let kind = spans
             .iter()
             .filter(|(f, t, _)| *f < b && *t > a)
@@ -141,6 +180,26 @@ pub fn bar(
     out
 }
 
+/// What is planned after `utc`: open jingle slots (Jingle) and meeting
+/// silences (Paused).
+fn planned(station: &Station, utc: DateTime<Utc>) -> Vec<(DateTime<Utc>, DateTime<Utc>, Kind)> {
+    let mut out = vec![];
+    let Some(desk) = &station.slots else {
+        return out;
+    };
+    for s in desk.slots() {
+        if s.at > utc && !s.state.closed() {
+            out.push((s.at, s.at, Kind::Jingle));
+        }
+    }
+    for b in desk.day.iter().flat_map(|d| &d.blocks) {
+        if b.silence() && b.ends_at > utc {
+            out.push((b.starts_at.max(utc), b.ends_at, Kind::Paused));
+        }
+    }
+    out
+}
+
 /// The time a column of the scrubber stands for (clicks, drags).
 pub fn time_at(
     station: &Station,
@@ -148,7 +207,7 @@ pub fn time_at(
     column: usize,
     width: usize,
 ) -> DateTime<Utc> {
-    let start = bar_start(station, utc);
-    let total = (utc - start).num_milliseconds().max(1) as f64;
+    let (start, end) = range(station, utc);
+    let total = (end - start).num_milliseconds().max(1) as f64;
     (start + TimeDelta::milliseconds((total * column as f64 / width.max(1) as f64) as i64)).min(utc)
 }

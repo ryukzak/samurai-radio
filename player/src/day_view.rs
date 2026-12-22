@@ -341,7 +341,15 @@ fn line(
                 Style::default().fg(Color::Green).add_modifier(BOLD),
             ))
         }
-        What::Played(_) => tagged("✓", dim(), "music", dim(), String::new()),
+        What::Played(i) => tagged(
+            "✓",
+            dim(),
+            "music",
+            dim(),
+            played_span(station, *i)
+                .map(|(a, b)| minutes(b - a))
+                .unwrap_or_default(),
+        ),
         What::Airing(title) => tagged(
             "▶",
             Style::default().fg(Color::Red).add_modifier(BOLD),
@@ -359,7 +367,7 @@ fn line(
         What::OnNow if station.silence().is_none() && !station.between_tracks() => {
             let glyph = if station.app.paused { "⏸" } else { "▶" };
             let until = music_until(station, utc, utc)
-                .map(|u| format!("until {}", hm(u)))
+                .map(|u| format!("{} more · until {}", minutes(u - utc), hm(u)))
                 .unwrap_or_default();
             tagged(glyph, music.add_modifier(BOLD), "music", music, until)
         }
@@ -379,7 +387,7 @@ fn line(
             "music",
             music,
             until
-                .map(|u| format!("until {}", hm(u)))
+                .map(|u| format!("{} · until {}", minutes(u - row.at), hm(u)))
                 .unwrap_or_default(),
         ),
         What::Merge(text) => tagged(
@@ -1185,6 +1193,16 @@ fn music_bounds(station: &Station, utc: DateTime<Utc>) -> (Vec<DateTime<Utc>>, V
     (starts, stops)
 }
 
+/// "8 min", "1 h 20 min": how long a stretch of music lasts.
+fn minutes(d: TimeDelta) -> String {
+    let m = (d.num_seconds().max(0) + 59) / 60;
+    match (m / 60, m % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
 /// Until when music that starts at `from` plays: the next jingle or meeting.
 pub fn music_until(
     station: &Station,
@@ -1192,6 +1210,25 @@ pub fn music_until(
     from: DateTime<Utc>,
 ) -> Option<DateTime<Utc>> {
     music_bounds(station, utc).1.into_iter().find(|t| *t > from)
+}
+
+/// When a stretch of music that played (history entry `i` to the next jingle) began and ended.
+fn played_span(station: &Station, i: usize) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+    let mut span: Option<(DateTime<Utc>, DateTime<Utc>)> = None;
+    for p in station.history.iter().skip(i) {
+        match p {
+            Past::Music {
+                from, to, started, ..
+            } => {
+                let a = started.with_timezone(&Utc);
+                let b = a + TimeDelta::milliseconds(((to - from).max(0.) * 1000.) as i64);
+                span = Some(span.map_or((a, b), |(x, y)| (x.min(a), y.max(b))));
+            }
+            Past::Jingle { .. } => break,
+            Past::Pause { .. } => {}
+        }
+    }
+    span
 }
 
 /// A stretch of music that played (from history entry `i` to the next jingle):
