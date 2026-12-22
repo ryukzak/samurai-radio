@@ -464,7 +464,11 @@ impl Ui {
         // Its row says "writing…" from this frame on (the RUNDOWN and the
         // studio list), whatever the writer has put in the day file yet.
         let kind = JobKind::Plan(id.to_string(), regenerate);
+        let aired = s.state == SlotState::Aired;
         let text = match self.studio.fill_slot(&s, regenerate) {
+            Ok(()) if aired => format!(
+                "{id}: getting it again: a new version to listen to (⏎ play again); it does not air again"
+            ),
             Ok(()) => format!("{}: the writer is on it", kind.name()),
             Err(e) => format!("{}: {e}", kind.name()),
         };

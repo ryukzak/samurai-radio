@@ -1384,7 +1384,11 @@ impl Planner<'_> {
                 s.headline = Some(crate::util::truncate(&title, 160));
                 s.source_ids = srcs.clone();
                 s.reason = None;
-                if s.state != day::READY {
+                if s.state == day::AIRED {
+                    // Got again after it aired: a new version to listen to; the slot stays
+                    // aired (it never airs a second time by itself).
+                    s.note = Some("written again after it aired".into());
+                } else if s.state != day::READY {
                     s.state = day::VOICING.into();
                     s.aired_at = None;
                 }
@@ -1486,7 +1490,11 @@ impl Planner<'_> {
         v["id"] = json!(id);
         v["created_at"] = json!(day::ts(real_now));
         // Never expire before the slot's window is over (the player never airs an expired one).
-        let min_exp = at + slot.window() + Duration::minutes(15);
+        let mut min_exp = at + slot.window() + Duration::minutes(15);
+        if self.opts.regenerate && slot.state == day::AIRED {
+            // Got again after it aired: voiced and kept to listen to.
+            min_exp = min_exp.max(real_now + Duration::hours(12));
+        }
         let exp = crate::util::parse_ts(Some(&v["expires_at"])).unwrap_or(min_exp);
         v["expires_at"] = json!(day::ts(exp.max(min_exp)));
         v["air_hint"] = json!({"mode": "at", "at": day::ts(at)});
