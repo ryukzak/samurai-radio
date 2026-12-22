@@ -526,9 +526,6 @@ pub struct Desk {
     pub config_path: Option<PathBuf>,
     /// The station's cast (`[station]`, else the default): names on screen.
     pub cast: crate::cast::Cast,
-    /// The user's news grid and host for the rest of the program on air
-    /// (the picker's n / h; `state/program-rest.json`).
-    pub rest: Option<rest::Rest>,
 }
 
 impl Desk {
@@ -545,7 +542,6 @@ impl Desk {
             programs: program::Catalog::builtin(),
             config_path: None,
             cast: crate::cast::Cast::builtin(),
-            rest: None,
         }
     }
 
@@ -574,7 +570,6 @@ impl Desk {
             self.path = path.clone();
             self.seen = None;
             self.day = None;
-            self.rest = rest::load(&self.dir);
         }
         if !path.exists() {
             let config = self.config.clone();

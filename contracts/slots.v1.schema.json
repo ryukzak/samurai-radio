@@ -1093,7 +1093,21 @@
         "host": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_-]{0,31}$",
-          "description": "Optional (cast): the resolved program host (speaker id)."
+          "description": "Optional (cast): the resolved program host (speaker id). The writer recomputes `hosts` / `host` from config.toml on every pass, so they never hold a user's choice: see `host_override`."
+        },
+        "news_every": {
+          "enum": [
+            0,
+            15,
+            30,
+            60
+          ],
+          "description": "Optional: the user's news grid for the rest of this program run (the player's program picker, `n`), overriding the program's own news_every / news_at in every part: news every 15 (:15 :30 :45), 30 (:15 :45) or 60 (:30) minutes, 0 = no news. The writer plans the program's clock slots by it and keeps it when it rewrites `program`; a new program run starts without it. Absent = the program's own grid."
+        },
+        "host_override": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+          "description": "Optional (cast): the user's host for the rest of this program run (the player's program picker, `h`), a speaker id. With it the writer resolves `hosts` = one and `host` = this id (an id the cast does not know: the station host) and gives it every talk slot whose speaker is not final yet; it keeps it when it rewrites `program`; a new program run starts without it. A separate field because `host` is the writer's resolved value."
         }
       },
       "description": "The active program of this day. One program at a time; absent = no program (the [schedule] clock, if enabled, as before)."

@@ -3,71 +3,23 @@
 //! 15, 30, 60 min or none) and its host, from now to its end. Only today's
 //! running program changes, never config.toml.
 //!
-//! The end is the day file's `ends_at` (the writer plans by it too). The
-//! news grid and the host have no field in the day file's `program` (the
-//! day_program schema is closed), so they are kept in the player's own
-//! `$RADIO_HOME/state/program-rest.json`: a later re-plan (another `+`)
-//! and a restart keep them. A re-plan expands the program again with
-//! these settings (same start, so the same slot ids) and merges only the
-//! part after now ([`DayFile::replan_program`]).
-
-use std::path::Path;
+//! All three live in the day file's `program` (slots v1 `day_program`):
+//! `ends_at`, `news_every`, `host_override`. The writer plans by them and
+//! keeps them; a restart reads them back. A re-plan expands the program
+//! again with these settings (same start, so the same slot ids) and merges
+//! only the part after now ([`DayFile::replan_program`]). The player's
+//! older `state/program-rest.json` (from before these fields) is ignored.
 
 use chrono::{DateTime, Local, TimeDelta, Utc};
-use serde::{Deserialize, Serialize};
 
-use super::program::{self, DayProgram, Expansion, Program, hm};
-use super::{DayFile, Desk, Origin, Reason, Slot, SlotState, utc_secs};
-
-/// The file, in `$RADIO_HOME/state`.
-pub const FILE: &str = "program-rest.json";
+use super::program::{self, Expansion, Program, hm};
+use super::{DayFile, Desk, Origin, Reason, Slot, SlotState};
 
 /// What `n` cycles through (minutes; 0: no news).
 pub const NEWS_STEPS: [u32; 4] = [15, 30, 60, 0];
 
 /// No end earlier than this many minutes from now.
 pub const MIN_AHEAD: i64 = 30;
-
-/// The user's settings for the rest of one program run (`program` started
-/// at `started_at`; another run ignores them).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Rest {
-    pub program: String,
-    #[serde(with = "utc_secs")]
-    pub started_at: DateTime<Utc>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub news_every: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub host: Option<String>,
-}
-
-impl Rest {
-    /// Nothing changed yet, for `p`.
-    pub fn of(p: &DayProgram) -> Rest {
-        Rest {
-            program: p.name.clone(),
-            started_at: p.started_at,
-            news_every: None,
-            host: None,
-        }
-    }
-
-    pub fn is_for(&self, p: &DayProgram) -> bool {
-        self.program == p.name && self.started_at == p.started_at
-    }
-}
-
-/// The kept settings (None: none, or the file does not parse).
-pub fn load(dir: &Path) -> Option<Rest> {
-    let bytes = std::fs::read(dir.join(FILE)).ok()?;
-    serde_json::from_slice(&bytes).ok()
-}
-
-pub fn save(dir: &Path, rest: &Rest) -> std::io::Result<()> {
-    let mut text = serde_json::to_string_pretty(rest).map_err(std::io::Error::other)?;
-    text.push('\n');
-    crate::home::write_atomically(&dir.join(FILE), text.as_bytes())
-}
 
 /// `p` as it runs from `started` to `ends`, with news every `news_every`
 /// minutes in every part (None: its own grid).
@@ -228,7 +180,8 @@ impl DayFile {
 
     /// `host` reads the rest of program `name` (after `utc`): its future
     /// slots not written yet get them, pinned so the writer keeps it (a
-    /// slot the user pinned to someone else than `old` keeps theirs).
+    /// slot the user pinned to someone else than `old` keeps theirs); the
+    /// program's `host_override` says so to the writer.
     /// (set, kept): the written ones (writing, voicing, ready) keep
     /// their reader.
     pub fn set_reader(
@@ -264,6 +217,7 @@ impl DayFile {
         if let Some(p) = self.program.as_mut().filter(|p| p.name == name) {
             p.hosts = Some("one".into());
             p.host = Some(host.to_string());
+            p.host_override = Some(host.to_string());
         }
         (set, kept)
     }
@@ -284,41 +238,28 @@ pub struct RestView {
 }
 
 impl Desk {
-    /// The kept settings of the program on air (empty for another run).
-    fn rest_of(&self, p: &DayProgram) -> Rest {
-        self.rest
-            .clone()
-            .filter(|r| r.is_for(p))
-            .unwrap_or_else(|| Rest::of(p))
-    }
-
     /// The user's news grid for the program on air, if they changed it.
     pub fn news_override(&self, utc: DateTime<Utc>) -> Option<u32> {
-        let p = self.program_on_air(utc)?;
-        self.rest_of(p).news_every
+        self.program_on_air(utc)?.news_every
     }
 
     /// Who announces at `utc`: the user's host for the program on air,
-    /// else the day file's (see [`DayProgram::hosts_at`]).
+    /// else the day file's (see [`program::DayProgram::hosts_at`]).
     pub fn hosts_at(&self, utc: DateTime<Utc>) -> Option<(String, Option<String>)> {
-        let p = self.program_on_air(utc)?;
-        if let Some(h) = self.rest_of(p).host {
-            return Some(("one".into(), Some(h)));
-        }
-        p.hosts_at(utc)
+        self.program_on_air(utc)?
+            .hosts_at(utc)
             .map(|(m, h)| (m.to_string(), h.map(str::to_string)))
     }
 
     /// The rest of the program on air, as it is now.
     pub fn rest_view(&self, utc: DateTime<Utc>) -> Option<RestView> {
         let p = self.program_on_air(utc)?;
-        let rest = self.rest_of(p);
         let part = self
             .running(utc)
             .map(|r| r.part(p.daypart_at(utc).map(|d| d.name.as_str())))
             .unwrap_or_default()
             .filled();
-        let (news_every, news_text) = match rest.news_every {
+        let (news_every, news_text) = match p.news_every {
             Some(n) => (Some(n), news_text(n)),
             None if part.news_at.is_some() => (None, part.news_text()),
             None => (part.news_every, part.news_text()),
@@ -334,13 +275,14 @@ impl Desk {
         })
     }
 
-    /// Re-plans the program on air to end at `ends` with `rest`'s news
-    /// grid (and reader), then keeps `rest`. (added, dropped).
+    /// Re-plans the program on air to end at `ends` with news every
+    /// `news_every` minutes (None: its own grid), kept in the day file's
+    /// program, and its host override, if any. (added, dropped).
     fn replan(
         &mut self,
         utc: DateTime<Utc>,
         ends: DateTime<Utc>,
-        rest: Rest,
+        news_every: Option<u32>,
         why: &str,
     ) -> Result<(usize, usize), String> {
         let p = self
@@ -351,13 +293,15 @@ impl Desk {
             .running(utc)
             .cloned()
             .ok_or_else(|| format!("{} is not in config.toml any more", p.name))?;
-        let exp =
-            shaped(&prog, p.started_at, ends, rest.news_every).expand(p.started_at, p.started_by);
+        let exp = shaped(&prog, p.started_at, ends, news_every).expand(p.started_at, p.started_by);
         let base = shaped(&prog, p.started_at, ends, None).expand(p.started_at, p.started_by);
-        let host = rest.host.clone();
+        let host = p.host_override.clone();
         let mut out = (0, 0);
         let ok = self.edit(|d| {
             out = d.replan_program(&exp, &base, utc, why);
+            if let Some(dp) = d.program.as_mut().filter(|x| x.name == p.name) {
+                dp.news_every = news_every;
+            }
             if let Some(h) = &host {
                 d.set_reader(&p.name, h, Some(h), utc);
             }
@@ -366,18 +310,7 @@ impl Desk {
         if !ok {
             return Err(self.error.clone().unwrap_or_else(|| "cannot write".into()));
         }
-        self.keep(rest)?;
         Ok(out)
-    }
-
-    fn keep(&mut self, rest: Rest) -> Result<(), String> {
-        let saved = if self.path.as_os_str().is_empty() {
-            Ok(())
-        } else {
-            save(&self.dir, &rest)
-        };
-        self.rest = Some(rest);
-        saved.map_err(|e| format!("cannot keep it: {e}"))
     }
 
     /// `+` / `-`: the program on air ends `hours` later (earlier when
@@ -404,9 +337,12 @@ impl Desk {
         if super::local_date(ends - TimeDelta::seconds(1)) != date {
             return Err(format!("{} cannot run past midnight", p.name));
         }
-        let rest = self.rest_of(&p);
-        let (added, dropped) =
-            self.replan(utc, ends, rest, &format!("{} ends at {}", p.name, hm(ends)))?;
+        let (added, dropped) = self.replan(
+            utc,
+            ends,
+            p.news_every,
+            &format!("{} ends at {}", p.name, hm(ends)),
+        )?;
         let delta = (ends - p.ends_at).num_minutes();
         let delta = if delta % 60 == 0 {
             format!("{:+} h", delta / 60)
@@ -430,14 +366,12 @@ impl Desk {
             .ok_or("no program on air")?;
         let now = self.rest_view(utc).and_then(|v| v.news_every).unwrap_or(30);
         let to = next_news(now);
-        let mut rest = self.rest_of(&p);
-        rest.news_every = Some(to);
         let what = if to == 0 {
             "no news".to_string()
         } else {
             format!("news every {to} min ({})", news_text(to))
         };
-        let (added, dropped) = self.replan(utc, p.ends_at, rest, &what)?;
+        let (added, dropped) = self.replan(utc, p.ends_at, Some(to), &what)?;
         Ok(format!(
             "{what} for the rest of {}{}",
             p.name,
@@ -455,11 +389,9 @@ impl Desk {
         if self.cast.speakers.len() < 2 {
             return Err("only one speaker in the cast: nobody else to read".into());
         }
-        let mut rest = self.rest_of(&p);
-        let old = rest
-            .host
-            .clone()
-            .or_else(|| self.hosts_at(utc).and_then(|(_, h)| h))
+        let old = self
+            .hosts_at(utc)
+            .and_then(|(_, h)| h)
             .or_else(|| self.cast.lead().map(str::to_string));
         let to = self
             .cast
@@ -474,8 +406,6 @@ impl Desk {
         if !ok {
             return Err(self.error.clone().unwrap_or_else(|| "cannot write".into()));
         }
-        rest.host = Some(to.clone());
-        self.keep(rest)?;
         let (set, kept) = out;
         let mut said = format!(
             "{} reads the rest of {}: {set} jingle(s) to write",

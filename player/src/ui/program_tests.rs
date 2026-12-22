@@ -637,8 +637,14 @@ fn n_moves_the_news_of_the_future_slots_only() {
         r.screen(170, 60)
             .contains("news every 30 min (:15 :45) · n: every 15, 30, 60 min, none")
     );
-    let kept = crate::slots::rest::load(&r.home.join("state")).unwrap();
-    assert_eq!(kept.news_every, Some(30));
+    // Kept in the day file's program, where the writer plans by it; a
+    // later + keeps it.
+    assert_eq!(r.day().program.unwrap().news_every, Some(30));
+    r.key(KeyCode::Char('+'));
+    let d = r.day();
+    assert_eq!(d.program.as_ref().unwrap().news_every, Some(30));
+    assert_eq!(state_of(&d, "20270108-1845-news"), Some(Empty));
+    assert!(!r.home.join("state/program-rest.json").exists());
     std::fs::remove_dir_all(r.home).unwrap();
 }
 
@@ -667,10 +673,31 @@ fn h_gives_the_unwritten_rest_to_the_next_host() {
     let ready = d.get("20270108-1445-reminder-5e1f0a2b-after").unwrap();
     assert_eq!(ready.speaker.as_deref(), Some("kenta"), "written: keeps it");
     assert!(r.screen(170, 60).contains("read by Gogo"));
+    let p = d.program.as_ref().unwrap();
+    assert_eq!(
+        (
+            p.host_override.as_deref(),
+            p.hosts.as_deref(),
+            p.host.as_deref()
+        ),
+        (Some("kaede"), Some("one"), Some("kaede")),
+        "kept in the day file's program for the writer"
+    );
     // A later + keeps the host on the new slots.
     r.key(KeyCode::Char('+'));
     let d = r.day();
     let off = d.get("20270108-1900-routine-sign_off").unwrap();
     assert_eq!(off.speaker.as_deref(), Some("kaede"));
+    assert_eq!(
+        d.program.as_ref().unwrap().host_override.as_deref(),
+        Some("kaede")
+    );
+    // A restart reads it back from the day file.
+    let mut desk = Desk::new(r.home.join("state"), ClockConfig::default());
+    desk.refresh(t(14, 13));
+    assert_eq!(
+        desk.hosts_at(t(15, 0)),
+        Some(("one".to_string(), Some("kaede".to_string())))
+    );
     std::fs::remove_dir_all(r.home).unwrap();
 }

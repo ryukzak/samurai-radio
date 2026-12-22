@@ -48,7 +48,8 @@ pub fn occasion(s: &Slot, roundup: bool) -> Option<&'static str> {
     }
 }
 
-/// The day file's `program` gets the resolved `hosts` / `host` and each daypart's `hosts`.
+/// The day file's `program` gets the resolved `hosts` / `host` and each daypart's `hosts`
+/// (`host_override`, the user's host for this run: hosts = one with it).
 pub fn resolve_program(d: &mut DayFile, r: &Running) {
     let Some(p) = d.program.as_mut() else { return };
     if p.name != r.prog.name {
@@ -65,6 +66,11 @@ pub fn resolve_program(d: &mut DayFile, r: &Running) {
                 None
             };
         }
+    }
+    // The user's host for the rest of the run (the player's picker): one host, theirs.
+    if let Some(h) = p.host_override.clone() {
+        p.hosts = Some("one".into());
+        p.host = Some(h);
     }
 }
 

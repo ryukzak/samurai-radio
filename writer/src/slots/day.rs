@@ -224,6 +224,12 @@ pub struct DayProgram {
     pub hosts: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    /// The user's news grid for the rest of this run (0: no news), over every part's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub news_every: Option<u32>,
+    /// The user's host for the rest of this run (hosts = one with it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_override: Option<String>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }

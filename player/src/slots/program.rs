@@ -91,6 +91,14 @@ pub struct DayProgram {
     /// The resolved program host (speaker id).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    /// The user's news grid for the rest of this run (the picker's `n`;
+    /// minutes, 0: none), over every part's own. The writer plans by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub news_every: Option<u32>,
+    /// The user's host for the rest of this run (the picker's `h`): hosts
+    /// one with this speaker. The writer plans by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_override: Option<String>,
     #[serde(flatten, default, skip_serializing_if = "Extra::is_empty")]
     pub extra: Extra,
 }
@@ -109,7 +117,11 @@ impl DayProgram {
     /// Who announces at `utc` (cast): the mode (one | alternate) and the
     /// host, from the resolved `hosts` (None: the file has none, an older
     /// day file). With by_daypart: the daypart's, else the program's one.
+    /// The user's `host_override` comes first: one host, theirs.
     pub fn hosts_at(&self, utc: DateTime<Utc>) -> Option<(&str, Option<&str>)> {
+        if let Some(h) = self.host_override.as_deref() {
+            return Some(("one", Some(h)));
+        }
         let hosts = self.hosts.as_deref()?;
         if hosts == "by_daypart" {
             return Some(match self.daypart_at(utc).filter(|d| d.host.is_some()) {
@@ -866,6 +878,8 @@ impl Program {
                 dayparts,
                 hosts: Some(self.hosts().to_string()),
                 host: self.cfg.part.host.clone(),
+                news_every: None,
+                host_override: None,
                 extra: Extra::new(),
             },
             slots,
