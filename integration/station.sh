@@ -10,8 +10,8 @@
 #     between (git-news --since-commit ... --air-asap); radio-voice watch voices it, the player airs it asap.
 #   - every helper (watcher, voice loop) exits by itself when the station's shell is gone (kill -9), and the
 #     lock's pid files carry each process's start time, so a reused pid is never taken for a leftover.
-# Env: RADIO_HOME, VOICE=<name> (the station voice for the jingle library; default radio-voice's, C; the
-#   choices: `radio-voice voices`), NO_RENDER=1 (skip jingle rendering), NO_VOICE=1 (no voice worker), OFFLINE=1
+# Env: RADIO_HOME, VOICE=<name> (the station voice of the jingle library: C (default), B, D, G, any
+#   voice/ref/station-<name>.wav), NO_RENDER=1 (skip jingle rendering), NO_VOICE=1 (no voice worker), OFFLINE=1
 #   (writer templates, no LLM), STATION_ROOT (repo to watch and build; default: the main checkout),
 #   STATION_BRANCH (default: the branch checked out in STATION_ROOT at start, master when detached),
 #   STATION_POLL (default 10 s), RESTART_MODE=file|kill (default file: ask

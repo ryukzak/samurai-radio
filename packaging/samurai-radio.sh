@@ -10,8 +10,9 @@
 #   samurai-radio --version
 #
 # Env: RADIO_HOME (default ~/.samurai-radio), RADIO_VOICE_MODELS (default $RADIO_HOME/models),
-# RADIO_VOICE_REF (default <share>/ref), VOICE=B|D, SILENT=1 (no sound: mpv --ao=null),
-# FRESH=1 (re-render jingles), NO_RENDER=1 (radio: skip the jingle library), TEMPO=1.05.
+# RADIO_VOICE_REF (default <share>/ref), VOICE=<name> (station voice of the jingles: C (default), B, D,
+# G, any station-<name>.wav in the ref folder), SILENT=1 (no sound: mpv --ao=null), FRESH=1 (re-render jingles),
+# NO_RENDER=1 (radio: skip the jingle library), AUTO_VOICE=0 (radio: no voice worker), TEMPO=1.05.
 set -eu
 VERSION="@VERSION@"
 
@@ -66,7 +67,31 @@ play_wav() {
 }
 
 usage() {
-  sed -n '2,15p' "$self" | sed 's/^# \{0,1\}//'
+  sed -n '2,16p' "$self" | sed 's/^# \{0,1\}//'
+}
+
+# voice_loop OWNER (in the background): the voice worker, supervised like station.sh's. `radio-voice watch`
+# voices every script the writer or the studio drops into scripts/; when it exits it is started again after a
+# backoff (5 s, doubling to 60 s; back to 5 s after a run of a minute or more). When OWNER (this shell) is
+# gone, the loop stops its worker and exits, so no worker is left behind.
+voice_loop() {
+  trap - EXIT INT TERM
+  _back=5
+  while kill -0 "$1" 2>/dev/null; do
+    _t0=$(date +%s)
+    "$VOICE_BIN" watch >>"$RADIO_HOME/logs/voice-watch.log" 2>&1 &
+    _vp=$!
+    while kill -0 "$_vp" 2>/dev/null; do
+      if ! kill -0 "$1" 2>/dev/null; then kill "$_vp" 2>/dev/null; exit 0; fi
+      sleep 1
+    done
+    _vc=0; wait "$_vp" || _vc=$?
+    [ $(($(date +%s) - _t0)) -lt 60 ] || _back=5
+    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) samurai-radio: voice worker exited $_vc, restarting in ${_back}s" \
+      >>"$RADIO_HOME/logs/voice-watch.log" 2>/dev/null || true
+    sleep "$_back"
+    _back=$((_back * 2)); [ "$_back" -le 60 ] || _back=60
+  done
 }
 
 cmd_radio() {
@@ -74,7 +99,14 @@ cmd_radio() {
   mkdir -p "$RADIO_HOME/scripts" "$RADIO_HOME/segments/library" "$RADIO_HOME/aired" \
     "$RADIO_HOME/config" "$RADIO_HOME/logs"
   pids=""
-  cleanup() { for p in $pids; do kill "$p" 2>/dev/null || true; done; }
+  # Each worker and what it started (the loop's radio-voice): the children first, while they are still its.
+  cleanup() {
+    for p in $pids; do
+      kids=$(pgrep -P "$p" 2>/dev/null || true)
+      kill "$p" 2>/dev/null || true
+      for k in $kids; do kill "$k" 2>/dev/null || true; done
+    done
+  }
   trap cleanup EXIT INT TERM
   # Background worker: the predefined jingles, rendered into segments/library/.
   if [ "${NO_RENDER:-0}" != 1 ]; then
@@ -87,6 +119,11 @@ cmd_radio() {
       echo "voice model missing in $RADIO_VOICE_MODELS: jingles are not rendered (run: samurai-radio models)" >&2
       sleep 1
     fi
+  fi
+  # Background worker: the voice, so the writer's news and the studio's scripts get voiced and go on air.
+  if [ "${AUTO_VOICE:-1}" != 0 ] && models_present; then
+    voice_loop "$$" &
+    pids="$pids $!"
   fi
   "$PLAYER_BIN" "$@"
 }
@@ -166,11 +203,20 @@ cmd_doctor() {
   for t in mpv ffmpeg ffprobe; do
     if p=$(command -v "$t"); then ok "$t" "$p"; else fail "$t" "missing: brew install mpv ffmpeg"; fi
   done
+  # The writer's words: its local model by default ([writer.llm] backend = "local"); the signed-in Claude
+  # Code CLI is optional (a choice, and the fallback while the local model is missing); else templates.
+  llm=$(find "$RADIO_HOME/models/llm" -name '*.gguf' 2>/dev/null | head -n 1)
+  if [ -n "$llm" ]; then ok "writer model" "$llm (the writer's default, local)"
+  else warn "writer model" "missing: radio-writer models download qwen3-4b (~2.3 GB; until then Claude CLI if signed in, else templates)"; fi
   c=${RADIO_WRITER_CLAUDE:-claude}
-  if p=$(command -v "$c"); then ok "claude" "$p (the writer needs it signed in: run 'claude' once)"
-  else warn "claude" "Claude Code CLI not found: the writer cannot write news (jingles still work)"; fi
+  if p=$(command -v "$c"); then ok "claude" "$p (optional: run 'claude' once to sign in)"
+  else ok "claude" "not installed (optional: the writer uses its local model)"; fi
   if [ -d "$SHARE/jingles" ] && [ -d "$SHARE/ref" ]; then ok "data" "$SHARE"; else fail "data" "missing: $SHARE"; fi
-  if [ -f "$RADIO_VOICE_REF/station-B.wav" ]; then ok "station voice" "$RADIO_VOICE_REF"; else fail "station voice" "missing: $RADIO_VOICE_REF/station-B.wav"; fi
+  if [ -f "$RADIO_VOICE_REF/station-$V.wav" ] && [ -f "$RADIO_VOICE_REF/station-$V.txt" ]; then
+    ok "station voice" "$V in $RADIO_VOICE_REF"
+  else
+    fail "station voice" "missing: $RADIO_VOICE_REF/station-$V.wav + .txt"
+  fi
   if models_present; then ok "voice model" "$("$VOICE_BIN" model-dir)"
   else warn "voice model" "missing in $RADIO_VOICE_MODELS: run 'samurai-radio models' (~2.5 GB)"; fi
   ok "RADIO_HOME" "$RADIO_HOME"

@@ -27,9 +27,11 @@ class SamuraiRadio < Formula
       from Hugging Face; refuses if less than 5 GB would remain free):
         samurai-radio models
 
-      The news writer uses the Claude Code CLI you are signed in to (no paid API):
-        brew install --cask claude-code   # if you do not have `claude` yet
-        claude                            # sign in once
+      The news writer runs a local model (Qwen3-4B, ~2.3 GB; refuses if less than 12 GB would
+      remain free). Download it once:
+        radio-writer models download qwen3-4b
+      Until then it uses the Claude Code CLI if you are signed in to it (optional, no paid API),
+      else its offline templates.
 
       Then check and start the station (best in a 170x60 terminal):
         samurai-radio doctor
