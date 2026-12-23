@@ -288,24 +288,49 @@ pub fn single_host(desk: &Desk, utc: DateTime<Utc>) -> Option<String> {
     }
 }
 
+/// The Host field's value now: the single host's id, or `random` when the
+/// writer draws the readers (else None: turns, by daypart).
+pub fn host_choice(desk: &Desk, utc: DateTime<Utc>) -> Option<String> {
+    match hosts_now(desk, utc) {
+        (m, _) if m == program::RANDOM => Some(m),
+        _ => single_host(desk, utc),
+    }
+}
+
+/// The Host field's choices: every speaker, then `random` (2+ speakers).
+pub fn host_choices(desk: &Desk) -> Vec<String> {
+    let mut ids: Vec<String> = desk.cast.speakers.iter().map(|s| s.id.clone()).collect();
+    if ids.len() > 1 {
+        ids.push(program::RANDOM.into());
+    }
+    ids
+}
+
 /// The host value as the form shows it.
 fn host_value(desk: &Desk, pending: Option<&str>, utc: DateTime<Utc>) -> String {
     if let Some(h) = pending {
+        if h == program::RANDOM {
+            return "at random".into();
+        }
         return desk.cast.name(h).to_string();
     }
     match single_host(desk, utc) {
         Some(h) => desk.cast.name(&h).to_string(),
-        None => {
-            let (m, h) = hosts_now(desk, utc);
-            desk.cast.hosts_text(&m, h.as_deref())
-        }
+        None => match hosts_now(desk, utc) {
+            (m, _) if m == program::RANDOM => "at random".into(),
+            (m, h) => desk.cast.hosts_text(&m, h.as_deref()),
+        },
     }
 }
 
-/// "turns", "by part", "Hanzō": a program's hosts.
+/// "turns", "by part", "Hanzō/Gogo · random", "Hanzō": a program's hosts.
 fn hosts_cell(p: &program::Program, cast: &Cast) -> String {
     match p.hosts() {
         "alternate" => "turns".into(),
+        program::RANDOM => {
+            let calls: Vec<&str> = cast.speakers.iter().map(|s| s.call()).collect();
+            format!("{} · random", calls.join("/"))
+        }
         "by_daypart" => "by part".into(),
         _ => cast
             .call(p.cfg.part.host.as_deref().or(cast.lead()).unwrap_or(""))

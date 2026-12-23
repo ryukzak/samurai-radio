@@ -1105,7 +1105,7 @@ impl Desk {
     }
 
     /// H in the picker: program `name`'s hosts mode moves on (one ->
-    /// alternate -> by_daypart), saved in config.toml (a preset is copied
+    /// alternate -> random -> by_daypart), saved in config.toml (a preset is copied
     /// into a new `[[program]]`). It applies from the next start.
     pub fn cycle_hosts(&mut self, name: &str) -> Result<String, String> {
         let p = self

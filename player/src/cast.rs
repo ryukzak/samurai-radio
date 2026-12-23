@@ -230,22 +230,23 @@ impl Cast {
             .join(" & ")
     }
 
-    /// The header's hosts: "Hanzō & Gogo" (alternate), "Gogo" (one).
+    /// The header's hosts: "Hanzō & Gogo" (alternate, random), "Gogo" (one).
     pub fn on_air_text(&self, hosts: &str, host: Option<&str>) -> String {
         match hosts {
-            "alternate" if self.speakers.len() > 1 => self.pair(),
+            "alternate" | "random" if self.speakers.len() > 1 => self.pair(),
             _ => self.call(host.or(self.lead()).unwrap_or("")).to_string(),
         }
     }
 
     /// Who speaks under a hosts mode: "Hanzō", "Hanzō & Gogo take
-    /// turns, Hanzō first", "by daypart".
+    /// turns, Hanzō first", "Hanzō & Gogo at random", "by daypart".
     pub fn hosts_text(&self, hosts: &str, host: Option<&str>) -> String {
         let host = host.or(self.lead()).unwrap_or("");
         match hosts {
             "alternate" if self.speakers.len() > 1 => {
                 format!("{} take turns, {} first", self.pair(), self.call(host))
             }
+            "random" if self.speakers.len() > 1 => format!("{} at random", self.pair()),
             "by_daypart" => "by daypart".into(),
             _ => self.call(host).to_string(),
         }

@@ -885,3 +885,92 @@ fn q_closes_the_help_list_instead_of_quitting() {
     );
     std::fs::remove_dir_all(r.home).unwrap();
 }
+
+/// The Host field cycles Hanzō → Gogo → random → Hanzō; random applied:
+/// `host_override` = random (the writer draws), the slots the user's host
+/// before was pinned to lose that pin, an H pin to someone else stays; the
+/// PROGRAMS list shows a random program's hosts.
+#[test]
+fn the_host_field_offers_random() {
+    let mut r = rig("form-random", t(14, 12), |_| {});
+    r.key(KeyCode::Char('p'));
+    r.key(KeyCode::Down);
+    r.key(KeyCode::Down);
+    assert_eq!(r.ui.studio.program_form.cursor, Some(Field::Host));
+    // Gogo for the rest first: her pins.
+    r.key(KeyCode::Right);
+    r.key(KeyCode::Enter);
+    let d = r.day();
+    assert_eq!(
+        d.program.as_ref().unwrap().host_override.as_deref(),
+        Some("kaede")
+    );
+    let gogo: Vec<String> = d
+        .slots
+        .iter()
+        .filter(|s| s.at > t(14, 12) && s.speaker_pinned == Some(true))
+        .map(|s| s.id.clone())
+        .collect();
+    assert!(gogo.len() > 2, "{gogo:?}");
+    // One the user pins to Hanzō with H (by hand, as H does).
+    let users = gogo[0].clone();
+    assert!(r.ui.station.slots.as_mut().unwrap().edit(|d| {
+        let s = d.slots.iter_mut().find(|s| s.id == users).unwrap();
+        s.speaker = Some("kenta".into());
+        true
+    }));
+    // Gogo now → random → Hanzō: the cycle; back to random.
+    r.key(KeyCode::Right);
+    let s = r.screen(170, 60);
+    assert!(s.contains("Host      ◀     at random     ▶"), "{s}");
+    assert!(s.contains("readers drawn at random for the rest →"), "{s}");
+    assert!(s.contains("to draw at random"), "{s}");
+    r.key(KeyCode::Right);
+    assert!(r.screen(170, 60).contains("Hattori Hanzō"));
+    r.key(KeyCode::Left);
+    assert_eq!(
+        r.ui.studio.program_form.change.host.as_deref(),
+        Some("random")
+    );
+    r.key(KeyCode::Enter);
+    let d = r.day();
+    let p = d.program.as_ref().unwrap();
+    assert_eq!(
+        (p.host_override.as_deref(), p.hosts.as_deref()),
+        (Some("random"), Some("random"))
+    );
+    for id in &gogo {
+        let s = d.get(id).unwrap();
+        if *id == users {
+            assert_eq!(
+                (s.speaker.as_deref(), s.speaker_pinned),
+                (Some("kenta"), Some(true))
+            );
+        } else {
+            assert_eq!(s.speaker_pinned, None, "{id}: the writer may draw it");
+        }
+    }
+    assert!(logged(&r, "Workday: readers drawn at random for the rest:"));
+    // On air now: the Host field says random; ▶ goes on to Hanzō.
+    let s = r.screen(170, 60);
+    assert!(s.contains("Host      ◀     at random     ▶"), "{s}");
+    assert!(s.contains("PROGRAM  Workday · Hanzō & Gogo ·"), "{s}");
+    r.key(KeyCode::Right);
+    assert_eq!(
+        r.ui.studio.program_form.change.host.as_deref(),
+        Some("kenta")
+    );
+    // The PROGRAMS list: a program with hosts = random in config.toml.
+    let cfg = r.home.join("config.toml");
+    std::fs::write(
+        &cfg,
+        "[[program]]\nname = \"Lucky\"\npreset = \"focus-2h\"\nhosts = \"random\"\n",
+    )
+    .unwrap();
+    let desk = r.ui.station.slots.as_mut().unwrap();
+    desk.programs = crate::slots::program::Catalog::load(&cfg);
+    assert_eq!(desk.programs.find("Lucky").unwrap().hosts(), "random");
+    let s = r.screen(170, 60);
+    assert!(s.contains("Hanzō/Gogo · random"), "{s}");
+    std::fs::remove_dir_all(r.home).unwrap();
+}

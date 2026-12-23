@@ -127,10 +127,13 @@ impl DayProgram {
     /// Who announces at `utc` (cast): the mode (one | alternate) and the
     /// host, from the resolved `hosts` (None: the file has none, an older
     /// day file). With by_daypart: the daypart's, else the program's one.
-    /// The user's `host_override` comes first: one host, theirs.
+    /// The user's `host_override` comes first: one host, theirs (or
+    /// `random`: the writer's random draw).
     pub fn hosts_at(&self, utc: DateTime<Utc>) -> Option<(&str, Option<&str>)> {
-        if let Some(h) = self.host_override.as_deref() {
-            return Some(("one", Some(h)));
+        match self.host_override.as_deref() {
+            Some(RANDOM) => return Some((RANDOM, self.host.as_deref())),
+            Some(h) => return Some(("one", Some(h))),
+            None => {}
         }
         let hosts = self.hosts.as_deref()?;
         if hosts == "by_daypart" {
@@ -1492,12 +1495,18 @@ pub fn set_hosts(
     Ok(doc.to_string())
 }
 
+/// The hosts mode of the writer's random draw (a program's `hosts`, a
+/// daypart's, and the day file's `host_override`): each single-voice
+/// jingle's reader drawn at random, fixed for the run.
+pub const RANDOM: &str = "random";
+
 /// The hosts mode after `now` for a program (by_daypart only when it has
-/// dayparts): one -> alternate -> by_daypart -> one.
+/// dayparts): one -> alternate -> random -> by_daypart -> one.
 pub fn next_hosts(now: &str, has_dayparts: bool) -> &'static str {
     match now {
         "one" => "alternate",
-        "alternate" if has_dayparts => "by_daypart",
+        "alternate" => RANDOM,
+        RANDOM if has_dayparts => "by_daypart",
         _ => "one",
     }
 }

@@ -205,8 +205,9 @@ impl Ui {
                 Ok(())
             }
             Field::Host => {
-                let ids: Vec<String> = desk.cast.speakers.iter().map(|s| s.id.clone()).collect();
-                let single = program_form::single_host(desk, utc);
+                // Each speaker, then random (the writer's draw).
+                let ids = program_form::host_choices(desk);
+                let single = program_form::host_choice(desk, utc);
                 if ids.len() < 2 {
                     Err("only one speaker in the cast: nobody else to read".into())
                 } else {
