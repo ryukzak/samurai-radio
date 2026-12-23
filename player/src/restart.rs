@@ -121,6 +121,9 @@ pub struct Marker {
     /// The listener had paused: start paused again (AIR-4).
     #[serde(default)]
     pub paused: bool,
+    /// The listener had muted: start muted again.
+    #[serde(default)]
+    pub muted: bool,
 }
 
 fn unix_now() -> u64 {
@@ -141,6 +144,7 @@ impl Marker {
             position_seconds: (position.max(0.) * 10.).round() / 10.,
             saved_at_unix: unix_now(),
             paused: false,
+            muted: false,
         }
     }
 
@@ -201,6 +205,7 @@ pub fn begin(
         position.unwrap_or(app.position),
     );
     m.paused = station.is_paused();
+    m.muted = station.muted;
     let saved = save_marker(marker, &m);
     let mut outs = station.fade_out_for_restart(&request.commit, now, FADE_OUT);
     if let Err(e) = saved {
@@ -283,6 +288,23 @@ mod tests {
         assert_eq!(take_marker(&path), None, "stale");
         std::fs::write(&path, "junk").unwrap();
         assert_eq!(take_marker(&path), None, "broken");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn mute_survives_the_update() {
+        let dir = temp_dir("restart-muted");
+        let path = dir.join("state").join("player-restart.json");
+        let mut m = Marker::new(&Request::default(), "/tmp/tone.wav", None, 3.);
+        m.muted = true;
+        save_marker(&path, &m).unwrap();
+        assert!(take_marker(&path).expect("fresh").muted);
+        // A marker from an older build has no "muted": not muted.
+        let mut v: serde_json::Value = serde_json::to_value(&m).unwrap();
+        v.as_object_mut().unwrap().remove("muted");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, v.to_string()).unwrap();
+        assert!(!take_marker(&path).expect("fresh").muted);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -95,6 +95,38 @@ fn a_restart_while_paused_starts_paused() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
+/// A restart while muted starts muted again.
+#[test]
+fn a_restart_while_muted_starts_muted() {
+    let home = home("muted");
+    let mut tui = Tui::start(&home);
+    assert!(tui.wait_for(0, b"JINGLE", 10), "the wide screen is drawn");
+    assert!(tui.wait_screen("● ON AIR", 20), "{}", tui.screen().text());
+    tui.input.write_all(b"m").unwrap();
+    assert!(tui.wait_screen("muted:", 10), "{}", tui.screen().text());
+    std::fs::write(
+        home.join("control/restart.json"),
+        r#"{"v":1,"reason":"merge","commit":"feed1234beef"}"#,
+    )
+    .unwrap();
+    let status = tui.exited(6).expect("the player answered the request");
+    assert_eq!(status.code(), Some(75));
+    let marker = std::fs::read_to_string(home.join("state/player-restart.json")).unwrap();
+    assert!(marker.contains(r#""muted":true"#), "{marker}");
+    drop(tui);
+
+    let mut tui = Tui::start(&home);
+    assert!(
+        tui.wait_screen("muted, as you left it", 10),
+        "started again, muted: {}",
+        tui.screen().text()
+    );
+    tui.input.write_all(b"q").unwrap();
+    assert!(tui.exited(10).expect("q quits").success());
+    drop(tui);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
 /// AIR-2: SIGTERM leaves the way q does: the terminal is restored (the
 /// alternate screen left) and the timeline history is saved.
 #[test]
