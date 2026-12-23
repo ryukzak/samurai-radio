@@ -1,18 +1,22 @@
 //! The PROGRAM row's keys (the top of the day view's RUNDOWN; its DETAIL
 //! is the form in program_form.rs). `p` picks the row with the keys in its
 //! form; ⏎ on the row enters it too. ↑/↓ choose a field (Ends, News, Host,
-//! [apply], [cancel], then each program), ←/→ change the PENDING end
-//! (an hour on / back), news (as planned, every 15, 30, 60 min, none) or
-//! host (each speaker of the cast); nothing is written until ⏎ (or a
-//! click) on [apply]; [cancel] / esc drops them. On a program: ⏎ starts it
-//! (a second ⏎ confirms a switch when one is on air), S makes it start by
+//! [apply], [cancel], then each program, then the picked one's Starts,
+//! Length, [start]), ←/→ change the PENDING end (an hour on / back), news
+//! (as planned, every 15, 30, 60 min, none) or host (each speaker of the
+//! cast); nothing is written until ⏎ (or a click) on [apply]; [cancel] /
+//! esc drops them. Starts (now, or later today by 15 min) and Length (1 h
+//! to 12 h by 30 min; its own by default) are pending too. On a program,
+//! Starts, Length or [start]: ⏎ starts it so (a second ⏎ confirms a switch
+//! when one is on air, or started for later), S makes it start by
 //! itself at its start on its days, H moves its hosts mode on (both in
-//! config.toml); x stops the program on air.
+//! config.toml); x stops the program on air (or calls off a later one).
 //! And the meeting keys: E ends the meeting now, > extends it by 5
 //! minutes, C cancels its silence.
 
 use super::*;
 use crate::program_form::{self, Field, Hit, ROW};
+use crate::slots::program;
 use crate::slots::rest::{self, NEWS_STEPS};
 
 impl Ui {
@@ -28,8 +32,10 @@ impl Ui {
             self.station.say("the program clock is off (RADIO_SLOTS=0)");
             return vec![];
         };
-        let first = program_form::fields(desk, utc).first().copied();
-        let on = desk.program_on_air(utc).map(|p| p.name.clone());
+        let on = desk
+            .program_on_air(utc)
+            .or_else(|| desk.program_pending(utc))
+            .map(|p| p.name.clone());
         let pick = desk
             .programs
             .all()
@@ -48,7 +54,7 @@ impl Ui {
             f.said = None;
             f.pick = pick;
         }
-        f.cursor = first;
+        f.cursor = program_form::fields(desk, utc, f.pick).first().copied();
         vec![]
     }
 
@@ -70,7 +76,8 @@ impl Ui {
             return None;
         }
         let utc = self.clock.utc();
-        let fields = program_form::fields(self.station.slots.as_ref()?, utc);
+        let pick = self.studio.program_form.pick;
+        let fields = program_form::fields(self.station.slots.as_ref()?, utc, pick);
         let Some(at) = self.studio.program_form.cursor else {
             if code != KeyCode::Enter {
                 return None;
@@ -88,8 +95,7 @@ impl Ui {
         let to = |f: Field, me: &mut Self| {
             me.studio.program_form.cursor = Some(f);
             if let Field::Program(p) = f {
-                me.studio.program_form.pick = p;
-                me.studio.program_form.confirm = None;
+                me.studio.program_form.pick(p);
             }
         };
         Some(match code {
@@ -105,6 +111,8 @@ impl Ui {
                 let more = code == KeyCode::Right;
                 match at {
                     Field::Ends | Field::News | Field::Host => self.form_step(at, more),
+                    Field::Starts | Field::Length => self.plan_step(at, more),
+                    Field::Go => vec![],
                     Field::Apply | Field::Cancel => {
                         to(if more { Field::Cancel } else { Field::Apply }, self);
                         vec![]
@@ -115,9 +123,10 @@ impl Ui {
             KeyCode::Enter => match at {
                 Field::Cancel => self.form_cancel(),
                 Field::Program(p) => {
-                    self.studio.program_form.pick = p;
+                    self.studio.program_form.pick(p);
                     self.form_start()
                 }
+                Field::Starts | Field::Length | Field::Go => self.form_start(),
                 _ => self.form_apply(),
             },
             KeyCode::Esc => {
@@ -142,10 +151,13 @@ impl Ui {
             Hit::Pick(field) => {
                 f.cursor = Some(field);
                 if let Field::Program(p) = field {
-                    f.pick = p;
-                    f.confirm = None;
+                    f.pick(p);
                 }
                 vec![]
+            }
+            Hit::Step(field @ (Field::Starts | Field::Length), more) => {
+                f.cursor = Some(field);
+                self.plan_step(field, more)
             }
             Hit::Step(field, more) => {
                 f.cursor = Some(field);
@@ -226,6 +238,36 @@ impl Ui {
         vec![]
     }
 
+    /// ◀ ▶ on Starts / Length: the picked program's pending start (now,
+    /// or later today by 15 min) or length (1 h to 12 h by 30 min).
+    fn plan_step(&mut self, field: Field, more: bool) -> Vec<Out> {
+        let utc = self.clock.utc();
+        let Some(desk) = self.station.slots.as_ref() else {
+            return vec![];
+        };
+        let f = &self.studio.program_form;
+        let Some(p) = program_form::to_start(desk, f.pick, utc) else {
+            return vec![];
+        };
+        let mut plan = f.plan.clone();
+        let done = match field {
+            Field::Starts => program_form::step_start(plan.at, more, utc).map(|at| plan.at = at),
+            _ => program_form::step_length(plan.length(p, utc), more).map(|m| {
+                plan.minutes = Some(m);
+            }),
+        };
+        let f = &mut self.studio.program_form;
+        f.confirm = None;
+        match done {
+            Ok(()) => {
+                f.plan = plan;
+                f.said = None;
+            }
+            Err(e) => f.said = Some(e),
+        }
+        vec![]
+    }
+
     /// [apply]: the pending values go into the day file; the LOG says
     /// what changed.
     fn form_apply(&mut self) -> Vec<Out> {
@@ -278,25 +320,33 @@ impl Ui {
             .map(|p| p.name().to_string())
     }
 
-    /// ⏎ on a program / [start]: starts it now; when one is on air, the
-    /// first asks, the second switches.
+    /// ⏎ on a program / [start]: starts it at its Starts for its Length
+    /// (by default now, for its own); when one is on air (or started for
+    /// later), the first asks, the second switches.
     fn form_start(&mut self) -> Vec<Out> {
         let utc = self.clock.utc();
         let Some(name) = self.form_picked() else {
             return vec![];
         };
-        let on = self
-            .station
-            .slots
-            .as_ref()
-            .and_then(|d| d.program_on_air(utc))
+        let Some(desk) = self.station.slots.as_ref() else {
+            return vec![];
+        };
+        let on = desk
+            .program_on_air(utc)
+            .or_else(|| desk.program_pending(utc))
             .map(|p| p.name.clone());
+        let f = &self.studio.program_form;
+        // The on-air program itself restarts now for its own length.
+        let (starts, ends) = match program_form::to_start(desk, f.pick, utc) {
+            Some(p) => (f.plan.starts(utc), f.plan.ends_override(p, utc)),
+            None => (utc, None),
+        };
         let f = &mut self.studio.program_form;
         if on.is_some() && f.confirm.as_deref() != Some(name.as_str()) {
             f.confirm = Some(name);
             return vec![];
         }
-        let outs = self.station.start_program(&name, utc);
+        let outs = self.station.start_program_at(&name, starts, ends, utc);
         let date = crate::slots::local_date(utc);
         let mut said = None;
         if let Some(p) = self
@@ -310,16 +360,41 @@ impl Ui {
             self.station.say(text.clone());
             said = Some(text);
         }
+        let pick = self.studio.program_form.pick;
         let first = self
             .station
             .slots
             .as_ref()
-            .and_then(|d| program_form::fields(d, utc).first().copied());
+            .and_then(|d| program_form::fields(d, utc, pick).first().copied());
+        let later = starts > utc;
+        if later
+            && let Some(n) = self
+                .station
+                .slots
+                .as_ref()
+                .and_then(|d| d.program_pending(utc))
+        {
+            let text = format!(
+                "{} starts at {}, until {} · x calls it off",
+                n.name,
+                program::hm(n.started_at),
+                program::hm(n.ends_at)
+            );
+            said = Some(match said {
+                Some(s) => format!("{s} · {text}"),
+                None => text,
+            });
+        }
         let f = &mut self.studio.program_form;
         f.drop_pending();
         f.said = said;
         if f.cursor.is_some() {
-            f.cursor = first;
+            // Started for later: the keys stay on it (x calls it off).
+            f.cursor = if later {
+                Some(Field::Program(pick))
+            } else {
+                first
+            };
         }
         self.station.slots_soon();
         outs

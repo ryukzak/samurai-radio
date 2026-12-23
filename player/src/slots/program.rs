@@ -109,6 +109,16 @@ impl DayProgram {
         self.stopped_at.is_none() && self.started_at <= utc && utc < self.ends_at
     }
 
+    /// Started for later (the PROGRAM form's Starts): not on air yet.
+    pub fn pending(&self, utc: DateTime<Utc>) -> bool {
+        self.stopped_at.is_none() && utc < self.started_at
+    }
+
+    /// On air, or coming later today: a start replaces it, x stops it.
+    pub fn live(&self, utc: DateTime<Utc>) -> bool {
+        self.on_air(utc) || self.pending(utc)
+    }
+
     /// The daypart at `utc`, if any.
     pub fn daypart_at(&self, utc: DateTime<Utc>) -> Option<&DayPart> {
         self.dayparts.iter().find(|d| d.from <= utc && utc < d.to)
@@ -1119,13 +1129,14 @@ impl DayFile {
             .sort_by(|a, b| a.starts_at.cmp(&b.starts_at).then_with(|| a.id.cmp(&b.id)));
     }
 
-    /// Starts the expansion's program (P6.2): a program on air is stopped
-    /// first (a switch); the [schedule] clock's future slots inside the
+    /// Starts the expansion's program (P6.2): a program on air (or one
+    /// started for later) is stopped first (a switch); the [schedule]
+    /// clock's future slots inside the
     /// span go (empty) or are superseded; the program's slots of this
     /// date join (an open slot with the same id becomes the program's);
     /// its quiet blocks are added.
     pub fn start_program(&mut self, exp: &Expansion, clock: &DayFile, utc: DateTime<Utc>) {
-        if self.program.as_ref().is_some_and(|p| p.on_air(utc)) {
+        if self.program.as_ref().is_some_and(|p| p.live(utc)) {
             self.stop_program(clock, utc);
         }
         let p = &exp.program;
@@ -1237,12 +1248,14 @@ impl DayFile {
     /// slots go (empty) or are superseded; future meeting blocks are
     /// cancelled with their welcome backs; a future meeting_before turns
     /// back into a plain calendar reminder; quiet blocks end; the
-    /// [schedule] clock (`clock`) fills the rest of the day again.
+    /// [schedule] clock (`clock`) fills the rest of the day again. One
+    /// started for later stops at its start (as the writer's `program
+    /// stop`): it never airs.
     pub fn stop_program(&mut self, clock: &DayFile, utc: DateTime<Utc>) -> bool {
-        let Some(p) = self.program.as_mut().filter(|p| p.on_air(utc)) else {
+        let Some(p) = self.program.as_mut().filter(|p| p.live(utc)) else {
             return false;
         };
-        p.stopped_at = Some(utc);
+        p.stopped_at = Some(utc.max(p.started_at));
         let name = p.name.clone();
         self.slots.retain_mut(|s| {
             // Future slots, and open ones not written yet (an empty

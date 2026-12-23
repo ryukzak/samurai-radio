@@ -30,6 +30,10 @@ use crate::slots::{AnchorKind, Desk, Hardness, Origin, Reason, Slot, SlotState};
 
 use super::blocks;
 
+/// Two slots ticks further apart than this: the station was off air in
+/// between (the Mac slept, or the player hung).
+const OFFLINE_GAP: TimeDelta = TimeDelta::seconds(90);
+
 /// How long before a soft slot's window closes it stops waiting for a
 /// track end and airs over the music: room for the break-in to start
 /// (the next due check, the duck) before the slot could go missed.
@@ -127,7 +131,7 @@ impl Station {
             .collect();
         desk.refresh(utc);
         if let Some(p) = desk.auto_start(utc) {
-            self.program_started(&p, out);
+            self.program_started(&p, utc, out);
         }
         self.blocks_tick(&mut desk, utc, now, out);
         let list = jingles::list(&self.dirs);
@@ -153,6 +157,13 @@ impl Station {
                 .and_then(|j| j.ready.as_ref())
                 .and_then(|r| DateTime::parse_from_rfc3339(&r.segment.expires_at).ok())
                 .is_some_and(|e| e.with_timezone(&Utc) <= utc)
+        };
+        // The station was off air (not running, or the Mac slept) before
+        // the first tick of this run, and between two ticks far apart.
+        let first = *self.slots_first_tick.get_or_insert(utc);
+        let last = self.slots_last_tick.replace(utc);
+        let offline_at = |t: DateTime<Utc>| {
+            t < first || last.is_some_and(|l| utc - l > OFFLINE_GAP && t > l)
         };
         desk.edit(|d| {
             let mut changed = false;
@@ -209,6 +220,9 @@ impl Station {
                         None => {
                             s.state = SlotState::Missed;
                             s.reason = Some(Reason::Late);
+                            if offline_at(blocks::deadline(s, &blocks_now)) {
+                                s.note = Some(crate::slots::OFFLINE_NOTE.into());
+                            }
                         }
                     }
                 }
@@ -658,11 +672,21 @@ fn may_air(s: &Slot, auto: bool, soon: bool) -> bool {
 impl Station {
     /// A program started (the picker, or its auto start): its air mode,
     /// the LOG.
-    pub fn program_started(&mut self, p: &program::DayProgram, out: &mut Vec<Out>) {
+    pub fn program_started(
+        &mut self,
+        p: &program::DayProgram,
+        utc: DateTime<Utc>,
+        out: &mut Vec<Out>,
+    ) {
         // A program's old `mode` is ignored: the station always airs at the time.
         let _ = p.mode;
+        let when = if p.started_at > utc {
+            format!("starts at {}, until", program::hm(p.started_at))
+        } else {
+            "on air until".into()
+        };
         let text = format!(
-            "program {} on air until {} ({})",
+            "program {} {when} {} ({})",
             p.name,
             program::hm(p.ends_at),
             match p.started_by {
@@ -673,24 +697,35 @@ impl Station {
         self.log(
             out,
             text,
-            json!({"event": "program_start", "name": p.name, "ends_at": crate::slots::utc_secs::text(&p.ends_at), "by": p.started_by}),
+            json!({"event": "program_start", "name": p.name, "started_at": crate::slots::utc_secs::text(&p.started_at), "ends_at": crate::slots::utc_secs::text(&p.ends_at), "by": p.started_by}),
         );
         self.next_asap = Instant::now();
     }
 
-    /// The program on air stops (the picker's x).
+    /// The program on air stops (the picker's x); one started for later
+    /// is called off.
     pub fn stop_program(&mut self, utc: DateTime<Utc>) -> Vec<Out> {
         let mut out = vec![];
+        let later = self
+            .slots
+            .as_ref()
+            .and_then(|d| d.program_pending(utc))
+            .map(|p| program::hm(p.started_at));
         let Some(name) = self.slots.as_mut().and_then(|d| d.stop_program(utc)) else {
             self.say("no program on air");
             return out;
         };
+        let called_off = later.is_some();
+        let text = match later {
+            Some(at) => format!("program {name} at {at} called off: the [schedule] clock runs on"),
+            None => format!("program {name} stopped: the [schedule] clock is back"),
+        };
         self.log(
             &mut out,
-            format!("program {name} stopped: the [schedule] clock is back"),
+            text,
             json!({"event": "program_stop", "name": name}),
         );
-        if self.silence.is_some() {
+        if self.silence.is_some() && !called_off {
             self.silence_off("program stopped", 2, Instant::now(), &mut out);
         }
         self.next_asap = Instant::now();
@@ -699,13 +734,25 @@ impl Station {
 
     /// Starts a program now (the picker's Enter).
     pub fn start_program(&mut self, name: &str, utc: DateTime<Utc>) -> Vec<Out> {
+        self.start_program_at(name, utc, None, utc)
+    }
+
+    /// Starts a program at `starts` (now or later today) until `ends`
+    /// (None: its own end): the PROGRAM form's Starts and Length.
+    pub fn start_program_at(
+        &mut self,
+        name: &str,
+        starts: DateTime<Utc>,
+        ends: Option<DateTime<Utc>>,
+        utc: DateTime<Utc>,
+    ) -> Vec<Out> {
         let mut out = vec![];
         let Some(desk) = self.slots.as_mut() else {
             self.say("the program clock is off (RADIO_SLOTS=0)");
             return out;
         };
-        match desk.start_program(name, program::StartedBy::User, utc) {
-            Ok(p) => self.program_started(&p, &mut out),
+        match desk.start_program_at(name, program::StartedBy::User, starts, ends, utc) {
+            Ok(p) => self.program_started(&p, utc, &mut out),
             Err(e) => self.say(format!("cannot start {name}: {e}")),
         }
         out

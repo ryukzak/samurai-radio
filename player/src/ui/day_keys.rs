@@ -58,22 +58,32 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
         "THE PROGRAM ROW (p, the top of the RUNDOWN)",
         &[
             ("p", "pick it, the keys in its form (⏎ on the row too)"),
-            ("↑ ↓", "a field: Ends, News, Host, apply, cancel, a program"),
+            (
+                "↑ ↓",
+                "a field: Ends, News, Host, apply, cancel, a program, Starts, Length",
+            ),
             (
                 "← → · click ◀ ▶",
                 "the end ±1 h, the news, the host: pending, not written yet",
+            ),
+            (
+                "← → (Starts, Length)",
+                "the picked program: now or later today ±15 min, 1–12 h ±30 min",
             ),
             ("⏎ (on a value or apply)", "apply: the rest of today's run"),
             ("esc · cancel", "drop the pending changes"),
             (
                 "⏎ / start (on a program)",
-                "start it now (⏎ again to switch)",
+                "start it at Starts for Length (⏎ again to switch)",
             ),
             (
                 "S / H (on a program)",
                 "start by itself on its days / its hosts (config)",
             ),
-            ("x · stop", "stop the program on air"),
+            (
+                "x · stop",
+                "stop the program on air (or call off a later one)",
+            ),
         ],
     ),
     (

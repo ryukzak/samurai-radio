@@ -1,6 +1,8 @@
 //! The day view's PROGRAM row (the top of the RUNDOWN, `p`) and its DETAIL:
 //! a small form for the rest of the program on air (its end, its news, its
-//! host) and the programs to start or stop.
+//! host) and the programs to start or stop: the picked one (not on air)
+//! with its Starts (now, or later today in 15-min steps) and Length (1 h to
+//! 12 h in 30-min steps; its own by default), pending until [start].
 //!
 //! ◀ ▶ (a click, or ←/→ on the field chosen with ↑/↓ once ⏎ entered the
 //! form) change PENDING values only; "Changes" previews what apply would do
@@ -8,7 +10,7 @@
 //! nothing is written until [apply]. [cancel] / esc drops them. The keys
 //! are in ui/programs.rs.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -19,7 +21,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::cast::Cast;
 use crate::mouse::{self, Target};
 use crate::slots::Desk;
-use crate::slots::program::{self, BlockKind, hm};
+use crate::slots::program::{self, BlockKind, floor_minute, hm};
 use crate::slots::rest::{self, RestChange};
 use crate::station::Station;
 use crate::studio::Studio;
@@ -38,6 +40,114 @@ pub enum Field {
     Cancel,
     /// A program of the list (its place in `programs.all()`).
     Program(usize),
+    /// The picked program's start (now, or later today).
+    Starts,
+    /// The picked program's length.
+    Length,
+    /// [start] under them.
+    Go,
+}
+
+/// The pending start of the picked program (nothing is written until
+/// [start]); the default is today's: now, for its own length.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StartPlan {
+    /// A later start today (None: now).
+    pub at: Option<DateTime<Utc>>,
+    /// Its length in minutes (None: its own, from the start).
+    pub minutes: Option<i64>,
+}
+
+/// Starts: a later start moves by this many minutes.
+pub const START_STEP: i64 = 15;
+/// Length: 30-min steps, from 1 h to 12 h.
+pub const LENGTH_STEP: i64 = 30;
+pub const LENGTH_MIN: i64 = 60;
+pub const LENGTH_MAX: i64 = 12 * 60;
+
+impl StartPlan {
+    /// When it starts: the planned time, or now (a planned time that has
+    /// come is now).
+    pub fn starts(&self, utc: DateTime<Utc>) -> DateTime<Utc> {
+        floor_minute(self.at.filter(|a| *a > utc).unwrap_or(utc))
+    }
+
+    /// When `p` ends started so: the start plus the length, or its own end.
+    pub fn ends(&self, p: &program::Program, utc: DateTime<Utc>) -> DateTime<Utc> {
+        let s = self.starts(utc);
+        match self.minutes {
+            Some(m) => s + TimeDelta::minutes(m),
+            None => p.ends(s),
+        }
+    }
+
+    /// Its length in minutes for `p`.
+    pub fn length(&self, p: &program::Program, utc: DateTime<Utc>) -> i64 {
+        (self.ends(p, utc) - self.starts(utc)).num_minutes()
+    }
+
+    /// The end to start with: None when it is `p`'s own.
+    pub fn ends_override(&self, p: &program::Program, utc: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        self.minutes.map(|_| self.ends(p, utc))
+    }
+}
+
+/// ◀ ▶ on Starts: now → the next quarter hour → … the last of today.
+pub fn step_start(
+    at: Option<DateTime<Utc>>,
+    more: bool,
+    utc: DateTime<Utc>,
+) -> Result<Option<DateTime<Utc>>, String> {
+    let step = START_STEP * 60;
+    let to = match (at.filter(|a| *a > utc), more) {
+        (None, false) => return Err("not earlier than now".into()),
+        (None, true) => {
+            let q = (utc.timestamp().div_euclid(step) + 1) * step;
+            DateTime::from_timestamp(q, 0).unwrap_or(utc)
+        }
+        (Some(t), true) => t + TimeDelta::minutes(START_STEP),
+        (Some(t), false) => t - TimeDelta::minutes(START_STEP),
+    };
+    if to <= utc {
+        return Ok(None);
+    }
+    if crate::slots::local_date(to) != crate::slots::local_date(utc) {
+        return Err(format!(
+            "today only: {} is the last start",
+            hm(to - TimeDelta::minutes(START_STEP))
+        ));
+    }
+    Ok(Some(to))
+}
+
+/// ◀ ▶ on Length: to the next 30 minutes, 1 h to 12 h.
+pub fn step_length(minutes: i64, more: bool) -> Result<i64, String> {
+    let to = if more {
+        (minutes.div_euclid(LENGTH_STEP) + 1) * LENGTH_STEP
+    } else {
+        ((minutes - 1).div_euclid(LENGTH_STEP) * LENGTH_STEP).min(LENGTH_MAX)
+    };
+    if more && to > LENGTH_MAX {
+        Err("12 h at most".into())
+    } else if !more && to < LENGTH_MIN {
+        Err("1 h at least".into())
+    } else {
+        Ok(to.max(LENGTH_MIN))
+    }
+}
+
+/// "8 h", "3 h 53".
+pub fn length_text(minutes: i64) -> String {
+    match minutes % 60 {
+        0 => format!("{} h", minutes / 60),
+        m => format!("{} h {m:02}", minutes / 60),
+    }
+}
+
+/// "22:30", "02:30 tomorrow": an end as the form shows it.
+fn end_text(ends: DateTime<Utc>, utc: DateTime<Utc>) -> String {
+    let later = crate::slots::local_date(ends) > crate::slots::local_date(utc);
+    format!("{}{}", hm(ends), if later { " tomorrow" } else { "" })
 }
 
 /// A click in the form.
@@ -64,6 +174,8 @@ pub struct ProgramForm {
     pub of: Option<(String, DateTime<Utc>)>,
     /// The program [start] starts (its place in `programs.all()`).
     pub pick: usize,
+    /// Its pending Starts and Length.
+    pub plan: StartPlan,
     /// ⏎ / [start] once on this program while another is on air: the
     /// next one switches.
     pub confirm: Option<String>,
@@ -76,6 +188,16 @@ impl ProgramForm {
     pub fn drop_pending(&mut self) {
         self.change = RestChange::default();
         self.of = None;
+        self.confirm = None;
+        self.plan = StartPlan::default();
+    }
+
+    /// Picks program `i` (another one: its start plan is the default).
+    pub fn pick(&mut self, i: usize) {
+        if self.pick != i {
+            self.plan = StartPlan::default();
+        }
+        self.pick = i;
         self.confirm = None;
     }
 
@@ -93,9 +215,21 @@ impl ProgramForm {
     }
 }
 
+/// The picked program when it is not the one on air (Starts and Length
+/// are for it).
+pub fn to_start(desk: &Desk, pick: usize, utc: DateTime<Utc>) -> Option<&program::Program> {
+    let on = desk.program_on_air(utc).map(|p| p.name.as_str());
+    desk.programs
+        .all()
+        .get(pick)
+        .copied()
+        .filter(|p| Some(p.name()) != on)
+}
+
 /// The form's fields in ↑/↓ order: the rest of the program on air (if
-/// any), then every program.
-pub fn fields(desk: &Desk, utc: DateTime<Utc>) -> Vec<Field> {
+/// any), then every program, the picked one followed by its Starts,
+/// Length and [start] (when it is not on air).
+pub fn fields(desk: &Desk, utc: DateTime<Utc>, pick: usize) -> Vec<Field> {
     let mut out = vec![];
     if desk.program_on_air(utc).is_some() {
         out.extend([
@@ -106,7 +240,13 @@ pub fn fields(desk: &Desk, utc: DateTime<Utc>) -> Vec<Field> {
             Field::Cancel,
         ]);
     }
-    out.extend((0..desk.programs.all().len()).map(Field::Program));
+    let plan = to_start(desk, pick, utc).is_some();
+    for i in 0..desk.programs.all().len() {
+        out.push(Field::Program(i));
+        if plan && i == pick {
+            out.extend([Field::Starts, Field::Length, Field::Go]);
+        }
+    }
     out
 }
 
@@ -188,7 +328,15 @@ pub fn program_news_text(p: &program::Program) -> String {
 /// "6h · Hanzō · until 14:08 · 2 h 55 min left": the PROGRAM row's text.
 pub fn row_text(desk: &Desk, utc: DateTime<Utc>) -> String {
     let Some(p) = desk.program_on_air(utc) else {
-        return "none on air · p to start one".into();
+        return match desk.program_pending(utc) {
+            Some(n) => format!(
+                "none on air · {} at {}–{}",
+                n.name,
+                hm(n.started_at),
+                hm(n.ends_at)
+            ),
+            None => "none on air · p to start one".into(),
+        };
     };
     let left = (p.ends_at - utc).num_minutes().max(0);
     let (m, h) = hosts_now(desk, utc);
@@ -261,6 +409,104 @@ fn seg(text: impl Into<String>, style: Style, hit: Option<Hit>) -> Seg {
     }
 }
 
+/// A field line: label, ◀ value ▶, note.
+fn field_line(
+    cursor: Option<Field>,
+    f: Field,
+    label: &str,
+    value: String,
+    pending: bool,
+    note: String,
+) -> Vec<Seg> {
+    let style = if cursor == Some(f) {
+        on_style()
+    } else if pending {
+        Style::default().fg(Color::Yellow).add_modifier(BOLD)
+    } else {
+        Style::default()
+    };
+    vec![
+        seg(
+            format!("  {label:<10}"),
+            Style::default().fg(Color::Yellow),
+            Some(Hit::Pick(f)),
+        ),
+        seg("◀", key_style(), Some(Hit::Step(f, false))),
+        seg(
+            format!(" {} ", centered(&value, 17)),
+            style,
+            Some(Hit::Pick(f)),
+        ),
+        seg("▶", key_style(), Some(Hit::Step(f, true))),
+        seg(format!("   {note}"), dim(), None),
+    ]
+}
+
+/// The picked program's Starts, Length and [start] (not on air).
+fn start_lines(desk: &Desk, form: &ProgramForm, utc: DateTime<Utc>, width: usize) -> Vec<Vec<Seg>> {
+    let Some(p) = to_start(desk, form.pick, utc) else {
+        return vec![];
+    };
+    let cursor = form.cursor;
+    let plan = &form.plan;
+    let starts = plan.starts(utc);
+    let ends = plan.ends(p, utc);
+    let later = plan.at.is_some_and(|a| a > utc);
+    let rule = format!("── start {} ", p.name());
+    let room = width.saturating_sub(4).min(40);
+    let mut out = vec![vec![seg(
+        format!("  {rule}{}", "─".repeat(room.saturating_sub(rule.width()))),
+        dim(),
+        None,
+    )]];
+    let start_note = if later {
+        let m = (starts - floor_minute(utc)).num_minutes();
+        match (m / 60, m % 60) {
+            (0, m) => format!("in {m} min"),
+            (h, 0) => format!("in {h} h"),
+            (h, m) => format!("in {h} h {m} min"),
+        }
+    } else {
+        hm(starts)
+    };
+    out.push(field_line(
+        cursor,
+        Field::Starts,
+        "Starts",
+        if later { hm(starts) } else { "now".into() },
+        later,
+        start_note,
+    ));
+    let mut note = vec![format!("ends {}", end_text(ends, utc))];
+    if plan.minutes.is_none() {
+        note.push("its own length".into());
+    }
+    if let Some(m) = meetings_past(desk, ends) {
+        note.push(m);
+    }
+    out.push(field_line(
+        cursor,
+        Field::Length,
+        "Length",
+        length_text(plan.length(p, utc)),
+        plan.minutes.is_some(),
+        note.join(" · "),
+    ));
+    let style = if cursor == Some(Field::Go) {
+        on_style().add_modifier(Modifier::UNDERLINED)
+    } else {
+        Style::default()
+            .fg(Color::Black)
+            .bg(Color::Red)
+            .add_modifier(BOLD)
+    };
+    out.push(vec![
+        seg(" ".repeat(12), Style::default(), None),
+        seg(" start ", style, Some(Hit::Start)),
+    ]);
+    out
+}
+
 fn key_style() -> Style {
     Style::default().fg(Color::Black).bg(Color::Gray)
 }
@@ -323,27 +569,8 @@ pub fn draw(
                 None,
             )]);
             lines.push(vec![]);
-            // A field line: label, ◀ value ▶, note.
-            let field_line = |f: Field, label: &str, value: String, pending: bool, note: String| {
-                let picked = cursor == Some(f);
-                let style = if picked {
-                    on_style()
-                } else if pending {
-                    changed
-                } else {
-                    Style::default()
-                };
-                vec![
-                    seg(format!("  {label:<10}"), yellow, Some(Hit::Pick(f))),
-                    seg("◀", key_style(), Some(Hit::Step(f, false))),
-                    seg(
-                        format!(" {} ", centered(&value, 17)),
-                        style,
-                        Some(Hit::Pick(f)),
-                    ),
-                    seg("▶", key_style(), Some(Hit::Step(f, true))),
-                    seg(format!("   {note}"), dim(), None),
-                ]
+            let field_line = |f, label: &str, value, pending, note| {
+                field_line(cursor, f, label, value, pending, note)
             };
             let ends = change.ends.unwrap_or(p.ends_at);
             let mut note = vec![];
@@ -432,17 +659,36 @@ pub fn draw(
         }
         None => {
             lines.push(vec![seg("PROGRAM · none on air", magenta, None)]);
-            lines.push(vec![seg(
-                "  the [schedule] clock runs the day · pick a program below and start it",
-                dim(),
-                None,
-            )]);
+            let text = match desk.program_pending(utc) {
+                Some(n) => format!(
+                    "  the [schedule] clock runs until {} starts at {} (until {}) · x calls it off",
+                    n.name,
+                    hm(n.started_at),
+                    end_text(n.ends_at, utc)
+                ),
+                None => {
+                    "  the [schedule] clock runs the day · pick a program below and start it".into()
+                }
+            };
+            lines.push(vec![seg(text, dim(), None)]);
         }
     }
     if let Some(c) = &form.confirm {
-        let on = on_air.map(|p| p.name.as_str()).unwrap_or("it");
+        let stop = match (on_air, desk.program_pending(utc)) {
+            (Some(p), _) => format!("stop {}", p.name),
+            (None, Some(n)) => format!("call off {} at {}", n.name, hm(n.started_at)),
+            (None, None) => "stop it".into(),
+        };
+        let when = form
+            .plan
+            .at
+            .filter(|a| *a > utc)
+            .map(|a| format!(" at {}", hm(a)));
         lines.push(vec![seg(
-            format!("  ⏎ / start again: stop {on} and start {c}"),
+            format!(
+                "  ⏎ / start again: {stop} and start {c}{}",
+                when.unwrap_or_default()
+            ),
             on_style(),
             None,
         )]);
@@ -485,6 +731,9 @@ pub fn draw(
         if on_air.is_some_and(|o| o.name == p.name()) {
             tail.push("on air".into());
         }
+        if let Some(n) = desk.program_pending(utc).filter(|n| n.name == p.name()) {
+            tail.push(format!("starts at {}", hm(n.started_at)));
+        }
         let tail = if tail.is_empty() {
             String::new()
         } else {
@@ -505,12 +754,21 @@ pub fn draw(
             Style::default()
         };
         lines.push(vec![seg(fit(&text, width), style, Some(Hit::Pick(f)))]);
+        if picked {
+            if let Some(j) = [Field::Starts, Field::Length, Field::Go]
+                .iter()
+                .position(|f| cursor == Some(*f))
+            {
+                cursor_line = Some(lines.len() + 1 + j);
+            }
+            lines.extend(start_lines(desk, form, utc, width));
+        }
     }
     if let Some(e) = &desk.programs.error {
         lines.push(vec![seg(format!("  {e}"), crate::style::red(), None)]);
     }
     lines.push(vec![seg(
-        "  ⏎ start · S starts by itself on its days · H its hosts (config.toml) · x stop",
+        "  ⏎ start · ◀ ▶ its Starts / Length · S starts by itself on its days · H its hosts (config.toml) · x stop",
         dim(),
         None,
     )]);
