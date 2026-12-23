@@ -278,6 +278,14 @@ impl Repo {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
+    /// What the events of this clone are made of, in short: every ref with its commit, and the
+    /// worktrees. Unchanged = the same events (`watch` skips the rescan).
+    pub fn fingerprint(&self) -> Result<String> {
+        let refs = self.git(&["for-each-ref", "--format=%(refname) %(objectname)"])?;
+        let wt = self.git(&["worktree", "list", "--porcelain"])?;
+        Ok(format!("{refs}\n{wt}"))
+    }
+
     /// `master`, else `main`, else whatever HEAD points at.
     pub fn default_branch(&self) -> Result<String> {
         for b in ["master", "main"] {

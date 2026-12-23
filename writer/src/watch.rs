@@ -381,6 +381,57 @@ pub struct WatchArgs {
     pub plan: bool,
 }
 
+/// A watched clone and what its last scan found.
+struct ScannedClone {
+    repo: Repo,
+    fingerprint: String,
+    events: Vec<GitEvent>,
+    at: DateTime<Utc>,
+}
+
+/// A full rescan at least this often, so the time window (`since_days`) moves on.
+const RESCAN_MINUTES: i64 = 10;
+
+/// The events of the clone at `path`: the last scan's when its refs and worktrees are the same
+/// (one `for-each-ref` and one `worktree list` instead of the whole history walk), else a
+/// fresh scan. The [`Repo`] (and its names cache) is kept while its history is unchanged.
+fn scan_clone(
+    clones: &mut std::collections::HashMap<PathBuf, ScannedClone>,
+    path: &Path,
+    since: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<Vec<GitEvent>> {
+    if let Some(c) = clones.get_mut(path) {
+        match c.repo.fingerprint() {
+            Ok(fp) if fp == c.fingerprint => {
+                if now - c.at < Duration::minutes(RESCAN_MINUTES) {
+                    return Ok(c.events.clone());
+                }
+                let ev = c.repo.events(since, now)?;
+                c.events = ev.clone();
+                c.at = now;
+                return Ok(ev);
+            }
+            _ => {
+                clones.remove(path);
+            }
+        }
+    }
+    let repo = Repo::open(path)?;
+    let fingerprint = repo.fingerprint()?;
+    let events = repo.events(since, now)?;
+    clones.insert(
+        path.to_path_buf(),
+        ScannedClone {
+            repo,
+            fingerprint,
+            events: events.clone(),
+            at: now,
+        },
+    );
+    Ok(events)
+}
+
 struct Worker {
     home: PathBuf,
     offline: bool,
@@ -412,6 +463,9 @@ struct Worker {
     plan_note: Option<String>,
     /// `[writer.breaking]`.
     breaking: crate::focus::BreakingCfg,
+    /// One [`Repo`] per watched path, with its last scan: an unchanged clone is not rescanned
+    /// (and its names cache survives).
+    clones: std::collections::HashMap<PathBuf, ScannedClone>,
     /// Where breaking news may come from, as of the last scan ([`crate::focus`]).
     focus: Option<Arc<crate::focus::Focus>>,
 }
@@ -470,6 +524,7 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
         cal_note: None,
         plan_note: None,
         breaking: wcfg.breaking.clone(),
+        clones: Default::default(),
         focus: None,
     };
     w.refresh_focus(Utc::now());
@@ -822,8 +877,9 @@ impl Worker {
         if repos.is_empty() {
             errors.push("no repo to watch: add [[writer.repos]] paths in config.toml".to_string());
         }
+        self.clones.retain(|p, _| repos.contains(p));
         for r in &repos {
-            match Repo::open(r).and_then(|repo| repo.events(since, now)) {
+            match scan_clone(&mut self.clones, r, since, now) {
                 Ok(ev) => all.extend(ev),
                 Err(e) => errors.push(format!("{}: {e:#}", r.display())),
             }
@@ -1140,6 +1196,51 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review fix: an unchanged clone is not rescanned (its Repo and names cache stay); a new
+    /// commit is seen at the next scan.
+    #[test]
+    fn an_unchanged_clone_is_not_rescanned() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = d.path().join("r");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "Ann")
+                .env("GIT_AUTHOR_EMAIL", "ann@example.invalid")
+                .env("GIT_COMMITTER_NAME", "Ann")
+                .env("GIT_COMMITTER_EMAIL", "ann@example.invalid")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .unwrap();
+            assert!(ok.success(), "{args:?}");
+        };
+        git(&["init", "-q", "-b", "master"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+        let repo = Repo::open(&repo).unwrap().path;
+        let mut clones = std::collections::HashMap::new();
+        let now = Utc::now();
+        let since = now - Duration::days(7);
+        scan_clone(&mut clones, &repo, since, now).unwrap();
+        let fp = clones[&repo].fingerprint.clone();
+        // A minute later, nothing changed: the last scan, not a new one.
+        scan_clone(&mut clones, &repo, since, now + Duration::minutes(1)).unwrap();
+        assert_eq!(clones[&repo].at, now);
+        // A new commit: scanned again.
+        git(&["commit", "-q", "--allow-empty", "-m", "second"]);
+        let later = now + Duration::minutes(2);
+        scan_clone(&mut clones, &repo, since, later).unwrap();
+        assert_eq!(clones[&repo].at, later);
+        assert_ne!(clones[&repo].fingerprint, fp);
+        // Unchanged but RESCAN_MINUTES on: scanned again (the window moves).
+        let much_later = later + Duration::minutes(RESCAN_MINUTES);
+        scan_clone(&mut clones, &repo, since, much_later).unwrap();
+        assert_eq!(clones[&repo].at, much_later);
+    }
 
     fn ev(id: &str, kind: GitKind, score: u32) -> GitEvent {
         GitEvent {
