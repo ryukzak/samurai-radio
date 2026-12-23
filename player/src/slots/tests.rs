@@ -116,24 +116,34 @@ fn concurrent_writers_keep_every_change() {
         let c = c.clone();
         handles.push(std::thread::spawn(move || {
             for i in 0..50 {
-                store::update(
-                    &path,
-                    || c.expand(friday()),
-                    |d| {
-                        let at = d.slots[0].at;
-                        let mut s = Slot::new(
-                            format!("20261218-0900-user-{t}_{i}"),
-                            at,
-                            "news",
-                            Hardness::Soft,
-                            Origin::User,
-                        );
-                        s.window_minutes = Some(15);
-                        d.slots.push(s);
-                        true
-                    },
-                )
-                .unwrap();
+                // A write gives up after a short wait ("busy") and the
+                // station tries again on its next tick: so does this test
+                // (on a loaded machine one writer can wait past it).
+                let mut tries = 0;
+                loop {
+                    let r = store::update(
+                        &path,
+                        || c.expand(friday()),
+                        |d| {
+                            let at = d.slots[0].at;
+                            let mut s = Slot::new(
+                                format!("20261218-0900-user-{t}_{i}"),
+                                at,
+                                "news",
+                                Hardness::Soft,
+                                Origin::User,
+                            );
+                            s.window_minutes = Some(15);
+                            d.slots.push(s);
+                            true
+                        },
+                    );
+                    match r {
+                        Ok(_) => break,
+                        Err(e) if e.to_string().contains("is busy") && tries < 100 => tries += 1,
+                        Err(e) => panic!("{e:#}"),
+                    }
+                }
             }
         }));
     }
