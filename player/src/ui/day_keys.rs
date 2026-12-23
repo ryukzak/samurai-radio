@@ -110,8 +110,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
     (
         "STATION",
         &[
-            ("b", "breaking news now"),
-            ("B", "where breaking news comes from"),
+            ("b", "breaking: air now (b again) · set up its source"),
             ("p", "the program: its end, news, host; start / stop"),
             ("s", "settings"),
             ("?", "this list"),
@@ -260,8 +259,8 @@ impl Ui {
             KeyCode::Char('a') => row(self, 'a'),
             KeyCode::Char('k') => self.station.skip_jingle(Instant::now()),
             // The station.
-            KeyCode::Char('b') => self.breaking_now(),
-            KeyCode::Char('B') => self.toggle_breaking_src(),
+            // The breaking panel (B: the same).
+            KeyCode::Char('b' | 'B') => self.toggle_breaking_src(),
             KeyCode::Char('p' | 'P') => self.pick_program_row(),
             KeyCode::Char('s') => {
                 self.form.rediscover_missing();

@@ -797,6 +797,30 @@ fn a_replay_shows_its_timeline_and_esc_or_enter_cancels_it() {
     // The line spoken now (Gogo, from 0:08), picked out.
     assert!(has("▶  0:08  GOGO    Not one, Kenta-san?"), "{s}");
     assert!(has("   0:00  HANZŌ   Well, Kaede"), "{s}");
+    // The RUNDOWN: no "… preview · on air" row under now; the slot
+    // itself is marked in its place, and the music is under the replay.
+    let rundown: Vec<&str> = s
+        .lines()
+        .filter_map(|l| l.split('┃').nth(1).or_else(|| l.split('│').next()))
+        .collect();
+    let marked: Vec<&&str> = rundown.iter().filter(|l| l.contains("replaying")).collect();
+    assert_eq!(marked.len(), 1, "{s}");
+    assert!(
+        marked[0].contains("17:30 ▶ RETRO") && marked[0].contains("replaying · "),
+        "{s}"
+    );
+    assert!(!s.contains("preview · on air"), "{s}");
+    assert!(
+        s.contains("music    under the replay, back after it"),
+        "{s}"
+    );
+    println!("RUNDOWN during the fx-014 duet replay:");
+    for l in rundown
+        .iter()
+        .filter(|l| l.contains("17:") || l.contains("now"))
+    {
+        println!("  {}", l.trim_end());
+    }
     println!("DETAIL during the fx-014 duet replay at 0:09:");
     for l in d.iter().take(16) {
         println!("  {l}");
@@ -826,6 +850,9 @@ fn a_replay_shows_its_timeline_and_esc_or_enter_cancels_it() {
             .any(|(_, l)| l.contains("replay of") && l.contains("cancelled · back to the radio"))
     };
     assert!(said(&r), "{:?}", r.ui.station.log_lines);
+    let s = r.screen(170, 60);
+    assert!(!s.contains("replaying"), "the mark goes: {s}");
+    assert!(!s.contains("under the replay"), "{s}");
     let back = Instant::now() + Duration::from_secs(30);
     r.ui.station.tick(back, t(17, 50));
     assert_eq!(

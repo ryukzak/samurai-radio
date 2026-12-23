@@ -130,6 +130,9 @@ pub enum Target {
     LogNewest,
     /// The PROGRAM row's form: a field, ◀ ▶, a button.
     ProgramForm(crate::program_form::Hit),
+    /// A line of the breaking panel: its top line (None: air breaking
+    /// news now) or a source row.
+    BreakingRow(Option<usize>),
 }
 
 /// The mixer's own channels (the listener's volume is "ALL").

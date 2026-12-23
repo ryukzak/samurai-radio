@@ -56,5 +56,5 @@
 ┃ 17:00 ♪ music    15 min · until 17:15                                ││                                                                                                │
 ┃ 17:15 · NEWS     news, if there is any                               ││                                                                                                │
 ┃ 17:15 ♪ music    15 min · until 17:30                                ▼│                                                                                                │
-┗━ b breaking news now ━ p program ━ B breaking from: … ━━━━━━━━━━━━━━━┛╰────────────────────────────────────────────────────────────────────────────────────────────────╯
-space pause  ←/→ time-shift  l live  [/] ±1 min  n next song  m mute  +/- vol  ↑/↓ pick  b breaking  B source  p program  s settings  ? keys  q quit
+┗━ b breaking ━ p program ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛╰────────────────────────────────────────────────────────────────────────────────────────────────╯
+space pause  ←/→ time-shift  l live  [/] ±1 min  n next song  m mute  +/- vol  ↑/↓ pick  b breaking  p program  s settings  ? keys  q quit

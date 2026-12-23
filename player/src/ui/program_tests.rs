@@ -374,6 +374,7 @@ fn tui_preview() {
                 path: None,
             },
         ],
+        action: true,
         cursor: 1,
         duration: 2,
         info: Some(
@@ -381,24 +382,135 @@ fn tui_preview() {
         ),
         error: None,
     });
-    shot(&mut r, "W: breaking news source");
+    shot(&mut r, "b: the breaking panel (air now picked)");
+    r.key(KeyCode::Down);
+    shot(&mut r, "b ↓: a breaking news source");
     std::fs::write(&out, text).unwrap();
 }
 
+fn breaking_slots(r: &Rig) -> Vec<crate::slots::Slot> {
+    r.day()
+        .slots
+        .into_iter()
+        .filter(|s| s.kind == "breaking" && s.origin == crate::slots::Origin::User)
+        .collect()
+}
+
+/// The breaking panel as the writer would fill it: auto, two repos (one
+/// GitHub only, so applying it fails before running the writer).
+fn breaking_panel() -> crate::breaking_src::Picker {
+    crate::breaking_src::Picker {
+        choices: vec![
+            crate::breaking_src::Choice::Auto,
+            crate::breaking_src::Choice::Repo {
+                name: "aidbox-docs".into(),
+                path: None,
+            },
+        ],
+        action: true,
+        cursor: 0,
+        duration: 0,
+        info: Some(
+            serde_json::json!({"line": "breaking news: samurai-radio (auto)", "how": "auto", "repo": "samurai-radio", "window_minutes": 30}),
+        ),
+        error: None,
+    }
+}
+
 #[test]
-fn b_adds_a_hard_breaking_slot_three_minutes_ahead_and_writes_it() {
+fn b_opens_the_breaking_panel_and_b_again_adds_a_hard_breaking_slot() {
     let mut r = rig("breaking-b", t(14, 50), |_| {});
     r.ui.studio.focus = crate::studio::Focus::Timeline;
+    // One b: the panel, its top line picked; nothing airs yet.
     r.key(KeyCode::Char('b'));
-    let day = r.day();
-    let s = day
-        .slots
-        .iter()
-        .find(|s| s.kind == "breaking" && s.origin == crate::slots::Origin::User)
-        .expect("a breaking slot");
-    assert_eq!(s.at, t(14, 52));
-    assert_eq!(s.hardness, crate::slots::Hardness::Hard);
-    assert_eq!(r.ui.studio.slot_pick.as_deref(), Some(s.id.as_str()));
+    let p = r.ui.breaking_src.as_ref().expect("the breaking panel");
+    assert!(p.action, "the top line is picked");
+    assert!(breaking_slots(&r).is_empty(), "one b airs nothing");
+    r.ui.breaking_src = Some(breaking_panel());
+    let s = r.screen(170, 60);
+    assert!(
+        s.contains("▸ ⏎ / b  air breaking news now · from samurai-radio (auto), last 30 min"),
+        "{s}"
+    );
+    // b again: the slot, two minutes ahead, hard; the panel closes.
+    r.key(KeyCode::Char('b'));
+    assert!(r.ui.breaking_src.is_none());
+    let made = breaking_slots(&r);
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].at, t(14, 52));
+    assert_eq!(made[0].hardness, crate::slots::Hardness::Hard);
+    assert_eq!(r.ui.studio.slot_pick.as_deref(), Some(made[0].id.as_str()));
+}
+
+#[test]
+fn the_breaking_panel_enter_airs_esc_closes_and_a_source_row_applies() {
+    let mut r = rig("breaking-panel", t(14, 50), |_| {});
+    // Enter on the top line airs it.
+    r.ui.breaking_src = Some(breaking_panel());
+    r.key(KeyCode::Enter);
+    assert!(r.ui.breaking_src.is_none());
+    assert_eq!(breaking_slots(&r).len(), 1);
+    // Esc (and B) close it, nothing made.
+    for close in [KeyCode::Esc, KeyCode::Char('B')] {
+        r.ui.breaking_src = Some(breaking_panel());
+        r.key(close);
+        assert!(r.ui.breaking_src.is_none(), "{close:?} closes it");
+    }
+    assert_eq!(breaking_slots(&r).len(), 1);
+    // ↓ goes to the sources (←/→ the pin there), Enter applies the one picked.
+    r.ui.breaking_src = Some(breaking_panel());
+    r.key(KeyCode::Right);
+    assert_eq!(
+        r.ui.breaking_src.as_ref().unwrap().duration,
+        0,
+        "no pin on the top line"
+    );
+    r.key(KeyCode::Down);
+    r.key(KeyCode::Down);
+    r.key(KeyCode::Right);
+    let p = r.ui.breaking_src.as_ref().unwrap();
+    assert!(!p.action);
+    assert_eq!((p.cursor, p.duration), (1, 1));
+    r.key(KeyCode::Enter);
+    let p =
+        r.ui.breaking_src
+            .as_ref()
+            .expect("a failed apply keeps it open");
+    assert!(
+        p.error.as_deref().unwrap_or("").contains("no local clone"),
+        "{:?}",
+        p.error
+    );
+    assert_eq!(breaking_slots(&r).len(), 1, "a source is not a slot");
+    // ↑↑: back to the top line.
+    r.key(KeyCode::Up);
+    r.key(KeyCode::Up);
+    assert!(r.ui.breaking_src.as_ref().unwrap().action);
+}
+
+#[test]
+fn one_b_breaking_button_opens_the_panel_and_its_lines_click() {
+    let mut r = rig("breaking-click", t(14, 50), |_| {});
+    let s = r.screen(170, 60);
+    assert!(s.contains(" b breaking "), "{s}");
+    assert!(!s.contains("breaking news now"), "the old button is gone");
+    assert!(!s.contains("breaking from"), "the source button is gone");
+    // The button opens the panel; again, it closes it.
+    r.click(Target::ScheduleKey(KeyCode::Char('b')));
+    assert!(r.ui.breaking_src.is_some());
+    r.click(Target::ScheduleKey(KeyCode::Char('b')));
+    assert!(r.ui.breaking_src.is_none());
+    assert!(breaking_slots(&r).is_empty());
+    // A source row: picked (a second click applies it); the top line airs.
+    r.ui.breaking_src = Some(breaking_panel());
+    r.click(Target::BreakingRow(Some(1)));
+    let p = r.ui.breaking_src.as_ref().unwrap();
+    assert!(!p.action && p.cursor == 1 && p.error.is_none());
+    r.click(Target::BreakingRow(Some(1)));
+    assert!(r.ui.breaking_src.as_ref().unwrap().error.is_some());
+    r.click(Target::BreakingRow(None));
+    assert!(r.ui.breaking_src.is_none());
+    assert_eq!(breaking_slots(&r).len(), 1);
 }
 
 #[test]

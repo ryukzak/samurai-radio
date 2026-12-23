@@ -907,7 +907,6 @@ fn draw_keys(frame: &mut Frame, area: Rect, slots: bool) {
         ("+/-", "vol"),
         ("↑/↓", "pick"),
         ("b", "breaking"),
-        ("B", "source"),
         ("p", "program"),
         ("s", "settings"),
         ("?", "keys"),

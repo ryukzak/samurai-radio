@@ -113,17 +113,13 @@ pub struct Ui {
     /// Hand-off targets already rewritten because their source did not
     /// air (docs/cast-design.md 6.3), so each is asked for once.
     pub retaken: std::collections::HashSet<String>,
-    /// The breaking-news source panel (`W`), while it is open.
+    /// The breaking panel (`b`), while it is open.
     pub breaking_src: Option<crate::breaking_src::Picker>,
     /// The `?` list of keys is up.
     pub help: bool,
     /// Slots the station started preparing by itself (each once), and when it last looked.
     prepared: std::collections::HashSet<String>,
     prepare_seen: Option<Instant>,
-    /// When the breaking chip was last read from the writer.
-    chip_read: Option<Instant>,
-    /// The breaking-news chip being asked of the writer (a thread).
-    chip_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
 }
 
 impl Ui {
@@ -155,8 +151,6 @@ impl Ui {
             help: false,
             prepared: Default::default(),
             prepare_seen: None,
-            chip_read: None,
-            chip_rx: None,
         }
     }
 
@@ -175,29 +169,6 @@ impl Ui {
     pub fn sense(&mut self, home: &Path) {
         self.status = Status::read(home, self.clock.utc());
         self.station.read_voice_log();
-        // Where breaking news comes from: asked of the writer every 30 s.
-        if self.station.slots_on()
-            && self
-                .chip_read
-                .is_none_or(|t| t.elapsed() > Duration::from_secs(30))
-        {
-            self.chip_read = Some(Instant::now());
-            // Off the UI thread: the writer may take a while to answer.
-            let (tx, rx) = std::sync::mpsc::channel();
-            let home = home.to_path_buf();
-            std::thread::spawn(move || {
-                let _ = tx.send(
-                    crate::breaking_src::focus_json(&home)
-                        .ok()
-                        .map(|v| crate::breaking_src::chip(&v)),
-                );
-            });
-            self.chip_rx = Some(rx);
-        }
-        if let Some(chip) = self.chip_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            self.studio.breaking_chip = chip;
-            self.chip_rx = None;
-        }
     }
 
     /// The spool root (config, state).
@@ -308,7 +279,8 @@ impl Ui {
             .unwrap_or_else(crate::home::radio_home)
     }
 
-    /// W: opens (or closes) the breaking-news source panel.
+    /// b / B / W: opens (or closes) the breaking panel, its top line
+    /// (air breaking news now) picked.
     pub fn toggle_breaking_src(&mut self) -> Vec<Out> {
         if self.breaking_src.take().is_some() {
             return vec![];
@@ -331,11 +303,14 @@ impl Ui {
         match code {
             KeyCode::Up => p.up(),
             KeyCode::Down => p.down(),
+            KeyCode::Left | KeyCode::Right if p.action => {}
             KeyCode::Left => p.longer(-1),
             KeyCode::Right => p.longer(1),
+            // b again (from any line), or Enter on the top line: air it.
+            KeyCode::Char('b') => return self.air_breaking(),
+            KeyCode::Enter if p.action => return self.air_breaking(),
             KeyCode::Enter => match p.apply(&home) {
                 Ok(line) => {
-                    self.studio.breaking_chip = p.info.as_ref().map(crate::breaking_src::chip);
                     self.station.say(line);
                     self.breaking_src = None;
                 }
@@ -344,8 +319,28 @@ impl Ui {
                     self.station.say(format!("breaking news source: {e}"));
                 }
             },
-            KeyCode::Esc | KeyCode::Char('W') | KeyCode::Char('q') => self.breaking_src = None,
+            KeyCode::Esc | KeyCode::Char('B' | 'W' | 'q') => self.breaking_src = None,
             _ => {}
+        }
+        vec![]
+    }
+
+    /// The panel's top line: breaking news now, and the panel closes.
+    fn air_breaking(&mut self) -> Vec<Out> {
+        self.breaking_src = None;
+        self.breaking_now()
+    }
+
+    /// A click on the panel: the top line airs, a source row is picked
+    /// (a click on the picked one uses it, as Enter).
+    pub(crate) fn click_breaking_row(&mut self, row: Option<usize>) -> Vec<Out> {
+        let Some(p) = self.breaking_src.as_mut() else {
+            return vec![];
+        };
+        let again = row.is_some() && !p.action && row == Some(p.cursor);
+        p.pick(row);
+        if row.is_none() || again {
+            return self.breaking_src_key(KeyCode::Enter);
         }
         vec![]
     }
