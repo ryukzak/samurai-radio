@@ -73,7 +73,9 @@ while the music plays, restarts in a moment, and tells you what changed on air. 
 memory on smaller Macs: both models load only when needed and let go again. The voice unloads its
 model after an idle time, or at once when a render leaves it over its memory limit; on a 16 GB Mac the
 writer's local model leaves right after each reply, and its process quits at once when memory runs
-low (for example while the voice renders). They can still overlap for a moment. See [integration/README.md](integration/README.md#live-station-g3-make-station).
+low (for example while the voice renders). The player holds writer jobs while the voice is recording
+or still has its model loaded (breaking news never waits), and only one writer model runs on the
+machine at a time. They can still overlap for a moment. See [integration/README.md](integration/README.md#live-station-g3-make-station).
 
 ## How it fits together
 
