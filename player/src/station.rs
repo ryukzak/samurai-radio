@@ -242,7 +242,7 @@ pub struct Station {
     between: Option<Break>,
     next_due_check: Instant,
     /// The episode on now: since when, from where.
-    music_since: Option<(DateTime<Local>, f64)>,
+    pub(crate) music_since: Option<(DateTime<Local>, f64)>,
     paused_since: Option<DateTime<Local>>,
     /// What happened (oldest first), for the timeline; earlier runs too
     /// when `history_path` is set.

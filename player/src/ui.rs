@@ -247,6 +247,22 @@ impl Ui {
         {
             return self.go_live();
         }
+        // Past the moment the plan was read: read the log again (what aired
+        // since); with nothing more to hear, live (no endless silence).
+        if self
+            .station
+            .replay
+            .as_ref()
+            .is_some_and(|r| r.past_plan(now))
+            && let Some(mut r) = self.station.replay.take()
+        {
+            r.replan(&self.station, utc);
+            let still = r.nothing_ahead(now);
+            self.station.replay = Some(r);
+            if still {
+                return self.go_live();
+            }
+        }
         let (music, jingle, duck) = self.station.replay_levels();
         let graph = crate::station::jingle_graph(
             Some(self.station.settings.radio.graph()),
