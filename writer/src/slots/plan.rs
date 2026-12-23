@@ -1691,6 +1691,13 @@ impl Planner<'_> {
                 .and_then(|d| d.slot(b))
                 .and_then(|x| cast::handoff_what(&x.kind, x.routine.as_deref()));
             last.text = with_handoff(&last.text, to, what, template, b);
+        } else if let Some(nr) = t.next_reader.as_ref().filter(|_| template)
+            && speakers::names_next_reader(&slot.id)
+        {
+            // Design 6.1a: a template names the next reader about one time in two.
+            let line = speakers::next_reader_en(nr, &speakers::spoken_at(&Local, nr.at));
+            let last = lines.last_mut().expect("a line");
+            last.text = with_line_before_music(&last.text, &line);
         }
         if t.cohost.is_some() && lines.len() >= 2 {
             v["text"] = json!(crate::duet::joined(&lines));
@@ -2232,6 +2239,33 @@ pub fn with_handoff(
         } else {
             format!("{body} {line}")
         }
+    };
+    match phrase {
+        Some(p) => format!("{body}\n\n{p}"),
+        None => body,
+    }
+}
+
+/// The words with `line` as the last spoken sentence before a closing "Now, back to the
+/// music!" (else the last), before a team-language phrase paragraph.
+pub fn with_line_before_music(text: &str, line: &str) -> String {
+    let (body, phrase) = match text.rsplit_once("\n\n") {
+        Some((b, p)) if is_phrase(p) => (b.trim_end().to_string(), Some(p.trim().to_string())),
+        _ => (text.trim_end().to_string(), None),
+    };
+    let mut sents = crate::duet::sentences(&body);
+    let music = sents
+        .last()
+        .filter(|x| x.to_lowercase().contains("back to the music"))
+        .cloned();
+    let body = match music {
+        Some(m) => {
+            sents.pop();
+            let b = sents.join(" ");
+            let b = b.trim_end().trim_end_matches("...").trim_end().to_string();
+            format!("{b} ... {line} {m}")
+        }
+        None => format!("{body} {line}"),
     };
     match phrase {
         Some(p) => format!("{body}\n\n{p}"),

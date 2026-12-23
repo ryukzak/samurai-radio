@@ -1,0 +1,8 @@
+RUNDOWN (local times):
+  10:00  station id + time Gogo Yubari     voicing  "Thanks, Kenta: ten o'clock"  <- previous talk
+> 10:15  news              Hattori Hanzo   (you)    soft, airs 10:15-10:30
+  10:45  news              Gogo Yubari     planned  <- next talk, in 30 min
+HAND-OFF IN: none. Do not thank anyone for the microphone.
+HAND-OFF OUT: none (the next talk is not soon). Do not pass the microphone.
+NEXT READER: The news at 10:45 is read by your colleague Gogo Yubari. If it fits, you may add one short sentence near the end saying so ("My colleague Gogo brings you the news at a quarter to eleven."); often leave it out. It is not a hand-off: do not pass the microphone.
+NAMING: you spoke within the hour; no need to say your name.
