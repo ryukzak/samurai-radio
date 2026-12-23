@@ -124,7 +124,7 @@ env -u CARGO_TARGET_DIR PATH="$T/bin:$PATH" STATION_ROOT="$R" RADIO_HOME="$H" ST
 SPID=$!
 wait_for 20 "player started" has_event started
 wait_for 10 "station state" has "$C1" "$H/state/station.json"
-step "on air" "station up, master $(printf '%.7s' "$C1"), player pid $(cat "$H/state/station.player.pid"), manual mode"
+step "on air" "station up, master $(printf '%.7s' "$C1"), player pid $(sed -n 1p "$H/state/station.player.pid"), manual mode"
 # The tune-in that covered the build at start handed over to the player (its pid + its mpv) and stopped.
 if command -v mpv >/dev/null; then
   wait_for 15 "tune-in handed over" has "tune-in: stopped" "$H/logs/tune-in.log"
