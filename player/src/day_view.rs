@@ -1186,7 +1186,13 @@ fn slot_detail(
             "AIR",
             Color::Red,
             match s.reason {
-                Some(r) if s.state.closed() => format!("{} · {}", s.state.word(), r.text()),
+                Some(_) if s.state.closed() => {
+                    format!(
+                        "{} · {}",
+                        s.state.word(),
+                        s.reason_text().unwrap_or_default()
+                    )
+                }
                 _ => how,
             },
             !s.state.closed(),
@@ -1399,9 +1405,28 @@ pub fn draw_detail(
         crate::day_music::draw(frame, station, studio, area, inner);
         return;
     }
+    // The picked slot's own jingle playing (a replay, a listen, or on
+    // air): its timeline on top. The loop draws every tick (<= 200 ms),
+    // so the playhead moves without a faster wake-up.
+    let timeline = match row.map(|r| &r.what) {
+        Some(What::Slot(id)) => station
+            .slots
+            .as_ref()
+            .and_then(|d| d.slot(id))
+            .and_then(|s| {
+                let j = crate::slots::migrate::jingle_for(s, &studio.list)?;
+                crate::jingle_timeline::of(station, j, s.state, inner.width as usize)
+            }),
+        _ => None,
+    };
+    let cancel = timeline.as_ref().is_some_and(|t| t.cancel);
     let lines = match row.map(|r| &r.what) {
         Some(What::Slot(id)) => match station.slots.as_ref().and_then(|d| d.slot(id)) {
-            Some(s) => slot_detail(station, studio, s, utc),
+            Some(s) => {
+                let mut lines = timeline.map(|t| t.lines).unwrap_or_default();
+                lines.extend(slot_detail(station, studio, s, utc));
+                lines
+            }
             None => vec![],
         },
         Some(What::Played(i)) => played_detail(station, *i),
@@ -1449,7 +1474,7 @@ pub fn draw_detail(
     {
         use ratatui::crossterm::event::KeyCode;
         let voiced = crate::slots::migrate::jingle_for(s, &studio.list).is_some_and(|j| j.voiced());
-        let buttons: Vec<(&str, KeyCode, Color)> = if s.state == SlotState::Aired {
+        let mut buttons: Vec<(&str, KeyCode, Color)> = if s.state == SlotState::Aired {
             vec![
                 (" ⏎ play again ", KeyCode::Enter, Color::Red),
                 (" r get again ", KeyCode::Char('r'), Color::Gray),
@@ -1478,6 +1503,11 @@ pub fn draw_detail(
             ]);
             b
         };
+        if cancel {
+            // Its replay (or listen) plays: ⏎, esc, o and the button stop it.
+            buttons.retain(|b| b.1 != KeyCode::Char('o'));
+            buttons[0] = (" ⏎/esc cancel ", KeyCode::Esc, Color::Yellow);
+        }
         border_buttons(frame, area, &buttons);
     }
     // The wheel scrolls it; never past its end. "▼ more" when it goes on.

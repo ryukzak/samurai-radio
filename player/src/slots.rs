@@ -137,6 +137,9 @@ pub enum Reason {
     TalkCap,
 }
 
+/// The note on a slot missed while the station was off air.
+pub const OFFLINE_NOTE: &str = "station offline";
+
 impl Reason {
     pub fn text(self) -> &'static str {
         match self {
@@ -389,6 +392,21 @@ impl Slot {
         }
     }
 
+    /// Missed because the station was off air (not running, or asleep).
+    pub fn offline(&self) -> bool {
+        self.state == SlotState::Missed
+            && self.reason == Some(Reason::Late)
+            && self.note.as_deref() == Some(OFFLINE_NOTE)
+    }
+
+    /// Why it closed, in a few words ("late", "station offline", ...).
+    pub fn reason_text(&self) -> Option<&'static str> {
+        if self.offline() {
+            return Some(OFFLINE_NOTE);
+        }
+        self.reason.map(Reason::text)
+    }
+
     /// What the row says after the badge: the headline, a label, the
     /// reason.
     pub fn summary(&self) -> String {
@@ -400,6 +418,9 @@ impl Slot {
                 Reason::Meeting | Reason::Quiet => "held",
                 _ => self.state.word(),
             };
+            if self.offline() {
+                return format!("{word}: {OFFLINE_NOTE}");
+            }
             let mut s = format!("{word}: {}", r.text());
             if let Some(n) = &self.note {
                 s.push_str(&format!(" ({n})"));
@@ -956,6 +977,15 @@ impl Desk {
         Some(self.running(utc)?.part(dp.as_deref()))
     }
 
+    /// The program started for later today (not on air yet), if any.
+    pub fn program_pending(&self, utc: DateTime<Utc>) -> Option<&program::DayProgram> {
+        self.day
+            .as_ref()?
+            .program
+            .as_ref()
+            .filter(|p| p.pending(utc))
+    }
+
     /// Starts program `name` now (a switch when one is on air). Returns
     /// the day program, or why not.
     pub fn start_program(
@@ -964,12 +994,44 @@ impl Desk {
         by: program::StartedBy,
         utc: DateTime<Utc>,
     ) -> Result<program::DayProgram, String> {
+        self.start_program_at(name, by, utc, None, utc)
+    }
+
+    /// Starts program `name` at `starts` (now, or later: the day file has
+    /// it with that `started_at`, as the writer's `program start --at`)
+    /// until `ends` (None: its own end from there; else it runs as
+    /// [`rest::shaped`] to `ends`, which may be after midnight). A program
+    /// on air, or one started for later, is replaced. Returns the day
+    /// program, or why not.
+    pub fn start_program_at(
+        &mut self,
+        name: &str,
+        by: program::StartedBy,
+        starts: DateTime<Utc>,
+        ends: Option<DateTime<Utc>>,
+        utc: DateTime<Utc>,
+    ) -> Result<program::DayProgram, String> {
         let p = self
             .programs
             .find(name)
             .cloned()
             .ok_or_else(|| format!("no program called {name}"))?;
-        let exp = p.expand(utc, by);
+        let starts = program::floor_minute(starts.max(utc));
+        if local_date(starts) != local_date(utc) {
+            return Err("a program starts today: pick an earlier start".into());
+        }
+        let shape = match ends {
+            Some(e) if e <= starts => {
+                return Err(format!(
+                    "{name} would end at {} before it starts",
+                    program::hm(e)
+                ));
+            }
+            Some(e) if e != p.ends(starts) => rest::shaped(&p, starts, e, None),
+            _ => p.clone(),
+        };
+        let mut exp = shape.expand(starts, by);
+        exp.program.hash = p.hash(exp.program.started_at);
         let date = local_date(utc);
         let clock = self.config.expand(date);
         if self.path.as_os_str().is_empty() {
@@ -985,9 +1047,14 @@ impl Desk {
         Ok(exp.program)
     }
 
-    /// Stops the program on air. Its name, if one was.
+    /// Stops the program on air (or the one started for later: it never
+    /// airs). Its name, if one was.
     pub fn stop_program(&mut self, utc: DateTime<Utc>) -> Option<String> {
-        let name = self.program_on_air(utc)?.name.clone();
+        let name = self
+            .program_on_air(utc)
+            .or_else(|| self.program_pending(utc))?
+            .name
+            .clone();
         let clock = self.config.expand(local_date(utc));
         self.edit(|d| d.stop_program(&clock, utc)).then_some(name)
     }
@@ -1038,7 +1105,7 @@ impl Desk {
     }
 
     /// H in the picker: program `name`'s hosts mode moves on (one ->
-    /// alternate -> by_daypart), saved in config.toml (a preset is copied
+    /// alternate -> random -> by_daypart), saved in config.toml (a preset is copied
     /// into a new `[[program]]`). It applies from the next start.
     pub fn cycle_hosts(&mut self, name: &str) -> Result<String, String> {
         let p = self

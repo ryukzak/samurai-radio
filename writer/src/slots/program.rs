@@ -391,7 +391,11 @@ impl ProgramCfg {
             0,
             60,
         )?;
-        check_enum("hosts", &self.hosts, &["one", "alternate", "by_daypart"])?;
+        check_enum(
+            "hosts",
+            &self.hosts,
+            &["one", "alternate", "by_daypart", "random"],
+        )?;
         check_part(
             self.news_every,
             &self.news_at,
@@ -434,7 +438,8 @@ impl ProgramCfg {
                 &d.host,
             )
             .with_context(ctx)?;
-            check_enum("daypart hosts", &d.hosts, &["one", "alternate"]).with_context(ctx)?;
+            check_enum("daypart hosts", &d.hosts, &["one", "alternate", "random"])
+                .with_context(ctx)?;
             // Order and overlap, when both ends are wall times (the schema's check).
             if let (Spec::Wall(f), Spec::Wall(t)) = (f, t) {
                 if let Some((prev_to, prev)) = &last
@@ -1413,7 +1418,7 @@ pub const KEY_DOCS: &[(&str, &str)] = &[
     ),
     (
         "hosts",
-        "one, alternate or by_daypart: who reads the jingles ([station] speakers; a daypart may set hosts = one or alternate)",
+        "one, alternate, by_daypart or random: who reads the jingles ([station] speakers; a daypart may set hosts = one, alternate or random)",
     ),
     (
         "host",
@@ -1667,6 +1672,7 @@ mod tests {
         assert_eq!(&same, w);
         let deep = ps.find("Deep work").unwrap();
         assert_eq!(deep.length_minutes, Some(90));
+        assert_eq!(deep.hosts, "random");
         assert!(deep.base.news_minutes.is_empty());
         assert_eq!(deep.meetings, "remind");
         assert_eq!(ps.auto().unwrap().name, "My workday");

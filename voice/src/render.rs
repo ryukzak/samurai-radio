@@ -15,6 +15,8 @@ use std::time::Instant;
 
 /// Sampling seed and split of the jingles the user approved.
 pub const SEED: u64 = 7;
+/// Sampling temperature of the voice model (Qwen3-TTS).
+pub const TEMPERATURE: f64 = 0.8;
 pub const LOUDNORM_TP: f64 = -1.5;
 pub const LOUDNORM_LRA: f64 = 7.0;
 
@@ -106,7 +108,9 @@ impl Engine {
         };
         let knobs = tts::Knobs {
             seed: SEED,
-            temperature: 1.0,
+            // 1.0 gave an odd mumble or swallowed syllable now and then; 0.8 keeps the
+            // delivery lively with fewer of them.
+            temperature: TEMPERATURE,
             top_p: 0.95,
         };
         let mut stats = tts::Stats {

@@ -18,6 +18,7 @@ pub mod feed;
 pub mod form;
 pub mod headless;
 pub mod home;
+pub mod jingle_timeline;
 pub mod jingles;
 pub mod jobs;
 pub mod keys;

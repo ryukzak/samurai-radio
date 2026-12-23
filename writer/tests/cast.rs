@@ -840,3 +840,84 @@ fn rundown_block_golden() {
     let t = speakers::turn(&d, &st, &s, &hour).unwrap();
     golden("rundown-1000", &speakers::context(&d, &st, &s, &t, &tz));
 }
+
+/// The rundown block of the fixture's 10:15 news when 10:45 is Gogo's planned news, 30 min
+/// away (no hand-off: too far): the NEXT READER line (design 6.1a).
+#[test]
+fn rundown_next_reader_golden() {
+    let st = Station::default();
+    let mut d: DayFile =
+        serde_json::from_str(&fixture("pending/state/slots-2027-01-11.json")).unwrap();
+    let id = "20270111-1015-news";
+    d.slot_mut(id).unwrap().state = "writing".into();
+    {
+        let b = d.slot_mut("20270111-1045-news").unwrap();
+        b.speaker = Some("kaede".into());
+        b.source_ids = vec!["gh:HealthSamurai/codegen:pr:640".into()];
+    }
+    let s = d.slot(id).unwrap().clone();
+    let tz = chrono::FixedOffset::east_opt(3600).unwrap();
+    let hour = |t| radio_writer::slots::rundown::hour_of(&tz, t);
+    let t = speakers::turn(&d, &st, &s, &hour).unwrap();
+    let got = speakers::context(&d, &st, &s, &t, &tz);
+    assert!(got.contains("NEXT READER: The news at 10:45"), "{got}");
+    golden("rundown-1015-next-reader", &got);
+}
+
+/// hosts = random through the binary: a template day of a random program without clock news
+/// (hourly time checks: never soon enough for a hand-off); the day file says random, and a
+/// template that names the next reader names the other host, never with a hand-off.
+#[test]
+fn a_random_day_names_the_next_reader() {
+    let h = home("random", true);
+    let cfg = std::fs::read_to_string(h.join("config.toml")).unwrap();
+    std::fs::write(
+        h.join("config.toml"),
+        format!(
+            "{cfg}\n[[program]]\nname = \"Lucky day\"\npreset = \"long-6h\"\nlength = \"8h\"\nhosts = \"random\"\n\
+             news_at = []\nweather_every = 0\ntease_at = []\n"
+        ),
+    )
+    .unwrap();
+    ok(&mut rw(
+        &h,
+        &["program", "start", "Lucky day", "--now", &at(0)],
+    ));
+    for m in (0..=540).step_by(5) {
+        let now = at(m);
+        air(&h, &now);
+        ok(&mut rw(
+            &h,
+            &["plan", "--no-llm", "--no-refresh", "--now", &now],
+        ));
+    }
+    let d = day(&h);
+    assert_eq!(d["program"]["hosts"], "random");
+    let mut named = 0;
+    for s in d["slots"].as_array().unwrap() {
+        let Some(sid) = s["script_id"].as_str() else {
+            continue;
+        };
+        let sc: Value = serde_json::from_str(
+            &std::fs::read_to_string(h.join(format!("scripts/{sid}.script.json"))).unwrap(),
+        )
+        .unwrap();
+        let text = sc["text"].as_str().unwrap();
+        if let Some(i) = text.find("My colleague ") {
+            named += 1;
+            eprintln!("{sid}: {}", &text[i..]);
+            assert!(s["handoff_to"].is_null(), "{sid}: {text}");
+            let me = if s["speaker"] == "kenta" {
+                "Hanzo"
+            } else {
+                "Gogo"
+            };
+            assert!(
+                !text[i..].starts_with(&format!("My colleague {me}")),
+                "{sid}: {text}"
+            );
+        }
+    }
+    assert!(named > 0, "no template named the next reader");
+    validate(&[h.join("state"), h.join("scripts")]);
+}

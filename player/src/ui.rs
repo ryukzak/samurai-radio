@@ -714,6 +714,8 @@ mod music_tests;
 #[cfg(test)]
 mod placeholder_tests;
 #[cfg(test)]
+mod program_start_tests;
+#[cfg(test)]
 mod program_tests;
 #[cfg(test)]
 mod screenshots;

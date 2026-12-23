@@ -739,3 +739,122 @@ fn h_in_the_program_form_moves_the_hosts_mode_on() {
     assert!(row(&s).contains("turns"), "{s}");
     r.done();
 }
+
+/// ⏎ on an aired duet: its replay shows a timeline on top of DETAIL
+/// (elapsed / total, the speakers' spans, the line spoken now) and the
+/// button reads "⏎/esc cancel"; esc stops it at once, the music comes
+/// back, nothing is written to aired/, the LOG says so. ⏎ again on the
+/// row cancels too; with another row picked, esc leaves it playing.
+#[test]
+fn a_replay_shows_its_timeline_and_esc_or_enter_cancels_it() {
+    let mut r = rig("replay", t(17, 50), |d| {
+        let s = d.get_mut(RETRO).unwrap();
+        s.state = SlotState::Aired;
+        s.aired_at = Some(t(17, 31));
+        s.segment_id = Some("fx-014-retro-duet".into());
+        s.script_id = None;
+    });
+    let segs = r.ui.studio.dirs.segments.clone();
+    for f in ["fx-014-retro-duet.segment.json", "fx-011-desk-v2.m4a"] {
+        std::fs::copy(pending(&format!("segments/{f}")), segs.join(f)).unwrap();
+    }
+    r.ui.studio.refresh();
+    let aired_dir = r.ui.station.spool.aired.clone();
+    let full = r.ui.station.music_volume(Instant::now());
+    let play = |r: &mut Rig, pos: f64| {
+        r.ui.studio.slot_pick = Some(RETRO.into());
+        r.ui.studio.row_pick = Some(format!("slot:{RETRO}"));
+        r.ui.key(KeyCode::Enter, KeyModifiers::NONE, None);
+        // The duck, then the voice.
+        let later = Instant::now() + Duration::from_secs(5);
+        r.ui.station.tick(later, t(17, 50));
+        assert!(
+            matches!(r.ui.station.air, crate::station::Air::Airing { .. }),
+            "{:?}",
+            r.ui.station.log_lines
+        );
+        r.ui.station
+            .segment_event(&crate::mpv::Event::Duration(25.1), later);
+        r.ui.station
+            .segment_event(&crate::mpv::Event::Position(pos), later);
+    };
+    play(&mut r, 9.0);
+    let s = r.screen(170, 60);
+    let detail = |s: &str| -> Vec<String> {
+        s.lines()
+            .filter_map(|l| l.split('│').nth(1).map(|x| x.trim_end().to_string()))
+            .collect()
+    };
+    let d = detail(&s);
+    let has = |needle: &str| d.iter().any(|l| l.contains(needle));
+    assert!(s.contains("⏎/esc cancel"), "{s}");
+    assert!(!s.contains("⏎ play again"), "{s}");
+    assert!(has("▶ REPLAY · only you hear it, not aired"), "{s}");
+    assert!(has("0:09 / 0:25"), "{s}");
+    assert!(has("●"), "the playhead: {s}");
+    assert!(has("▏HANZŌ") && has("▏GOGO"), "the spans: {s}");
+    assert!(has("STATIC IN") || has("VOICE"), "{s}");
+    // The line spoken now (Gogo, from 0:08), picked out.
+    assert!(has("▶  0:08  GOGO    Not one, Kenta-san?"), "{s}");
+    assert!(has("   0:00  HANZŌ   Well, Kaede"), "{s}");
+    println!("DETAIL during the fx-014 duet replay at 0:09:");
+    for l in d.iter().take(16) {
+        println!("  {l}");
+    }
+    // Another row picked: esc does nothing to it.
+    r.ui.studio.slot_pick = Some(NEWS_1015.into());
+    r.ui.studio.row_pick = Some(format!("slot:{NEWS_1015}"));
+    let outs = r.ui.key(KeyCode::Esc, KeyModifiers::NONE, None);
+    assert!(outs.is_empty());
+    assert!(matches!(
+        r.ui.station.air,
+        crate::station::Air::Airing { .. }
+    ));
+    // Back on it: esc cancels, at once.
+    r.ui.studio.slot_pick = Some(RETRO.into());
+    r.ui.studio.row_pick = Some(format!("slot:{RETRO}"));
+    let outs = r.ui.key(KeyCode::Esc, KeyModifiers::NONE, None);
+    assert!(outs.contains(&Out::SegmentStop), "{outs:?}");
+    assert!(!matches!(
+        r.ui.station.air,
+        crate::station::Air::Airing { .. }
+    ));
+    let said = |r: &Rig| {
+        r.ui.station
+            .log_lines
+            .iter()
+            .any(|(_, l)| l.contains("replay of") && l.contains("cancelled · back to the radio"))
+    };
+    assert!(said(&r), "{:?}", r.ui.station.log_lines);
+    let back = Instant::now() + Duration::from_secs(30);
+    r.ui.station.tick(back, t(17, 50));
+    assert_eq!(
+        r.ui.station.music_volume(back),
+        full,
+        "the music is back up"
+    );
+    assert!(
+        std::fs::read_dir(&aired_dir).map_or(true, |d| d.count() == 0),
+        "no aired record"
+    );
+    assert_eq!(
+        r.slot(RETRO).state,
+        SlotState::Aired,
+        "the RUNDOWN unchanged"
+    );
+    let s = r.screen(170, 60);
+    assert!(s.contains("⏎ play again"), "{s}");
+    // ⏎ again on the row while it plays: cancelled too.
+    r.ui.station.log_lines.clear();
+    r.ui.station.tick(back + Duration::from_secs(30), t(17, 50));
+    play(&mut r, 17.0);
+    let s = r.screen(170, 60);
+    assert!(
+        detail(&s).iter().any(|l| l.contains("▶  0:16  HANZŌ")),
+        "{s}"
+    );
+    let outs = r.ui.key(KeyCode::Enter, KeyModifiers::NONE, None);
+    assert!(outs.contains(&Out::SegmentStop), "{outs:?}");
+    assert!(said(&r));
+    r.done();
+}

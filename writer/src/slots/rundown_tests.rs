@@ -959,3 +959,119 @@ fn an_empty_program_span_is_not_running() {
         let _ = crate::slots::view::render(&d, None, at("2026-12-14T09:10:00Z"), &cet());
     }
 }
+
+fn random_programs() -> Programs {
+    let doc: toml::Table = toml::from_str(
+        "[[program]]\nname = \"Lucky day\"\npreset = \"workday\"\nhosts = \"random\"\n",
+    )
+    .unwrap();
+    Programs::from_doc(&doc).unwrap()
+}
+
+/// hosts = random, run start `now`: the day after the pass, and its talk slots' readers.
+fn random_day(ps: &Programs, now: &str) -> DayFile {
+    let st = crate::cast::Station::default();
+    let (mut d, r) = started(ps, "Lucky day", "2026-12-14", now, Some(&[]));
+    crate::slots::speakers::resolve_program(&mut d, &r);
+    crate::slots::speakers::assign(&mut d, &st, &|_| false);
+    d
+}
+
+fn readers(d: &DayFile) -> Vec<(String, String)> {
+    d.slots
+        .iter()
+        .filter(|s| s.program.is_some() && crate::slots::speakers::is_talk(s))
+        .filter_map(|s| Some((s.id.clone(), s.speaker.clone()?)))
+        .collect()
+}
+
+/// hosts = random: a whole Workday drawn at random (both hosts, repeats allowed), the same
+/// for the same run on every pass, another for another run; pins and the user's host win, and
+/// `host_override = random` brings the run's draw back.
+#[test]
+fn random_hosts_are_drawn_once_per_run() {
+    use crate::slots::speakers;
+    let st = crate::cast::Station::default();
+    let ps = random_programs();
+    let d = random_day(&ps, "2026-12-14T08:00:00Z");
+    assert_eq!(d.program.as_ref().unwrap().hosts.as_deref(), Some("random"));
+    let seq = readers(&d);
+    assert!(seq.len() >= 16, "a 9 h day has many talk slots: {seq:?}");
+    eprintln!(
+        "random Workday: {}",
+        seq.iter()
+            .map(|(id, sp)| format!("{} {sp}", &id[9..13]))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let who: Vec<&str> = seq.iter().map(|x| x.1.as_str()).collect();
+    assert!(who.contains(&"kenta") && who.contains(&"kaede"), "{who:?}");
+    assert!(
+        who.windows(2).any(|w| w[0] == w[1]),
+        "fully random: someone reads two in a row: {who:?}"
+    );
+    assert!(
+        who.windows(2).any(|w| w[0] != w[1]),
+        "and they do change: {who:?}"
+    );
+    // The same run: the same draw, whenever planned.
+    assert_eq!(readers(&random_day(&ps, "2026-12-14T08:00:00Z")), seq);
+    // Re-planning later in the run never reshuffles.
+    let mut d2 = d.clone();
+    for now in ["2026-12-14T10:12:00Z", "2026-12-14T13:40:00Z"] {
+        let sched = Schedule::default();
+        let ctx = Ctx {
+            sched: &sched,
+            programs: &ps,
+            tz: &cet(),
+            now: at(now),
+            events: Some(&[]),
+        };
+        refresh(&mut d2, &ctx);
+        let r = running_of(&d2, &ps, &cet()).unwrap();
+        speakers::resolve_program(&mut d2, &r);
+        speakers::assign(&mut d2, &st, &|_| false);
+        for (id, sp) in readers(&d2) {
+            if let Some((_, was)) = seq.iter().find(|x| x.0 == id) {
+                assert_eq!(&sp, was, "{id} at {now}");
+            }
+        }
+    }
+    // Another run (a different start) draws another sequence.
+    let other = readers(&random_day(&ps, "2026-12-14T08:20:00Z"));
+    let differs = other
+        .iter()
+        .filter(|(id, sp)| seq.iter().any(|x| &x.0 == id && &x.1 != sp))
+        .count();
+    assert!(differs > 0, "{other:?} vs {seq:?}");
+    // A pinned slot keeps its reader; the user's host takes every other one.
+    let mut d3 = d.clone();
+    let (pin_id, pin_was) = seq[3].clone();
+    let flip = if pin_was == "kenta" { "kaede" } else { "kenta" };
+    {
+        let s = d3.slot_mut(&pin_id).unwrap();
+        s.speaker = Some(flip.into());
+        s.speaker_pinned = Some(true);
+    }
+    d3.program.as_mut().unwrap().host_override = Some("kenta".into());
+    let r = running_of(&d3, &ps, &cet()).unwrap();
+    speakers::resolve_program(&mut d3, &r);
+    speakers::assign(&mut d3, &st, &|_| false);
+    for (id, sp) in readers(&d3) {
+        let want = if id == pin_id { flip } else { "kenta" };
+        assert_eq!(sp, want, "{id}");
+    }
+    // host_override = random: the run's own draw again (the pin still wins).
+    d3.program.as_mut().unwrap().host_override = Some("random".into());
+    speakers::resolve_program(&mut d3, &r);
+    assert_eq!(
+        d3.program.as_ref().unwrap().hosts.as_deref(),
+        Some("random")
+    );
+    speakers::assign(&mut d3, &st, &|_| false);
+    for (id, sp) in readers(&d3) {
+        let was = &seq.iter().find(|x| x.0 == id).unwrap().1;
+        let want = if id == pin_id { flip } else { was.as_str() };
+        assert_eq!(sp, want, "{id}");
+    }
+}

@@ -15,3 +15,4 @@ preset = "focus-2h"
 length = "1h30m"
 news_every = 0               # no clock news; merge news still airs
 meetings = "remind"          # only the 5-minute reminder, the music plays on
+hosts = "random"             # each jingle's reader drawn at random for the run

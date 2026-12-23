@@ -541,6 +541,73 @@ impl Station {
         out
     }
 
+    /// The airing of `audio`, if it is the one coming or on air (a
+    /// preview of it, or it airing for real).
+    pub fn playing(&self, audio: &std::path::Path) -> Option<Playing> {
+        let (item, coming, position, length) = match &self.air {
+            Air::Ducking { item, .. } => (item, true, 0., None),
+            Air::Airing {
+                item,
+                position,
+                length,
+                ..
+            } => (item, false, *position, *length),
+            _ => return None,
+        };
+        (item.audio == audio).then_some(Playing {
+            how: item.how,
+            coming,
+            break_in: self.noise_on && self.settings.transition.on,
+            position,
+            length,
+        })
+    }
+
+    /// Stops a preview of `audio` at once (esc on its DETAIL): the music
+    /// comes back up as after a skip. Nothing is written to aired/, the
+    /// history and the RUNDOWN stay as they are. `text` is the LOG line.
+    /// Anything else on air is left alone (empty outs).
+    pub fn cancel_preview(
+        &mut self,
+        audio: &std::path::Path,
+        text: &str,
+        now: Instant,
+    ) -> Vec<Out> {
+        let mut out = vec![];
+        if self.playing(audio).is_none_or(|p| p.how != How::Preview) {
+            return out;
+        }
+        let item = match std::mem::replace(&mut self.air, Air::Idle) {
+            Air::Ducking { item, .. } => {
+                // Not on yet: the duck and the static go back.
+                self.duck = Ramp::new(self.duck.at(now), 1., now, MIN_DUCK).into();
+                self.noise = Ramp::new(self.noise.at(now), 0., now, MIN_DUCK).into();
+                self.sweep = Curve::hold(0., now);
+                self.log(
+                    &mut out,
+                    text,
+                    json!({"event": "preview_cancelled", "id": item.id, "at": 0.}),
+                );
+                return out;
+            }
+            Air::Airing { item, position, .. } => {
+                out.push(Out::SegmentStop);
+                self.log(
+                    &mut out,
+                    text,
+                    json!({"event": "preview_cancelled", "id": item.id, "at": position}),
+                );
+                item
+            }
+            other => {
+                self.air = other;
+                return out;
+            }
+        };
+        self.bring_music_back(item.between(), now, &mut out);
+        out
+    }
+
     /// An event from the segment mpv.
     pub fn segment_event(&mut self, event: &Event, now: Instant) -> Vec<Out> {
         let mut out = vec![];

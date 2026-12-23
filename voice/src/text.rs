@@ -72,6 +72,87 @@ pub fn normalize(text: &str) -> String {
         .join("\n")
 }
 
+/// What the model is given for one chunk: the text made easy to speak. Glitches cluster on
+/// text a person would not read out as written, so: a leading speaker label ("Hattori Hanzo:")
+/// is dropped, `...` inside a chunk becomes a comma and at its end a full stop (the chunk's
+/// pause already stands for it), a dash a comma, and file names and web addresses are spelled
+/// out ("health-samurai.io" -> "health samurai dot io", "playlist.json" -> "playlist dot json").
+pub fn speakable(chunk: &str) -> String {
+    let mut t = drop_label(chunk.trim()).to_string();
+    t = t.replace('\u{2026}', "...");
+    while t.contains("....") {
+        t = t.replace("....", "...");
+    }
+    // A trailing ellipsis (before closing quotes) is a full stop; inside, a comma.
+    let body = t.trim_end_matches(['"', '\'', ')', ']']);
+    let tail = t[body.len()..].to_string();
+    let body = match body.strip_suffix("...") {
+        Some(b) => format!("{}.", b.trim_end().trim_end_matches([',', ';'])),
+        None => body.to_string(),
+    };
+    t = body
+        .replace(" ... ", ", ")
+        .replace("... ", ", ")
+        .replace(" ...", ",")
+        .replace("...", ", ")
+        + &tail;
+    t = t
+        .replace(" \u{2014} ", ", ")
+        .replace('\u{2014}', ", ")
+        .replace(" -- ", ", ");
+    let words: Vec<String> = t
+        .split(' ')
+        .filter(|w| !w.is_empty())
+        .map(spell_address)
+        .collect();
+    words.join(" ").replace(" ,", ",").replace(",,", ",")
+}
+
+/// "Hattori Hanzo: Samurai Radio..." -> "Samurai Radio...": two or three capitalized words
+/// and a colon at the very start, followed by more text.
+fn drop_label(t: &str) -> &str {
+    let Some((label, rest)) = t.split_once(':') else {
+        return t;
+    };
+    let words: Vec<&str> = label.split_whitespace().collect();
+    let named = (2..=3).contains(&words.len())
+        && words.iter().all(|w| {
+            w.chars().next().is_some_and(char::is_uppercase)
+                && w.chars()
+                    .all(|c| c.is_alphabetic() || c == '-' || c == '\'')
+        });
+    let rest = rest.trim_start();
+    if named && !rest.is_empty() && label.len() == label.trim_start().len() {
+        rest
+    } else {
+        t
+    }
+}
+
+/// One word: a file name or web address spelled out ("dot"; hyphens and underscores as
+/// spaces). Numbers ("2.14") and abbreviations ("e.g.") stay as they are.
+fn spell_address(w: &str) -> String {
+    let lead = w.len() - w.trim_start_matches(['(', '"', '\'']).len();
+    let core = w[lead..].trim_end_matches(['.', ',', '!', '?', ';', ':', ')', '"', '\'']);
+    let tail = &w[lead + core.len()..];
+    let parts: Vec<&str> = core.split('.').collect();
+    let wordy = |p: &str| p.chars().filter(|c| c.is_alphabetic()).count() >= 2;
+    let last = parts.last().copied().unwrap_or_default();
+    let address = parts.len() >= 2
+        && parts.iter().all(|p| !p.is_empty() && wordy(p))
+        && (2..=6).contains(&last.len())
+        && last.chars().all(|c| c.is_ascii_lowercase());
+    if !address {
+        return w.replace('_', " ");
+    }
+    let spoken = parts
+        .iter()
+        .map(|p| p.replace(['-', '_'], " "))
+        .collect::<Vec<_>>()
+        .join(" dot ");
+    format!("{}{spoken}{tail}", &w[..lead])
+}
+
 /// Split into paragraphs on blank lines. Single newlines are treated as spaces.
 pub fn paragraphs(text: &str) -> Vec<String> {
     let norm = normalize(text);
@@ -404,5 +485,37 @@ mod tests {
         assert_eq!(max_frames_for(&"x".repeat(100_000)), 2048);
         // 150 chars ~ 10 s of speech -> cap must allow at least 20 s.
         assert!(max_frames_for(&"x".repeat(150)) as f64 / 12.5 >= 20.0);
+    }
+
+    #[test]
+    fn speakable_text_for_the_model() {
+        assert_eq!(
+            speakable("Hattori Hanzo: Samurai Radio just updated! Music follows."),
+            "Samurai Radio just updated! Music follows."
+        );
+        assert_eq!(
+            speakable("Flash: the build is green."),
+            "Flash: the build is green."
+        );
+        assert_eq!(
+            speakable("Contracts now randomize hosts per run ... fair, fresh, no repeats."),
+            "Contracts now randomize hosts per run, fair, fresh, no repeats."
+        );
+        assert_eq!(speakable("And then the crew..."), "And then the crew.");
+        assert_eq!(speakable("Wait for it...\""), "Wait for it.\"");
+        assert_eq!(
+            speakable("The portal links shifted to health-samurai.io. Thanks to Ivan."),
+            "The portal links shifted to health samurai dot io. Thanks to Ivan."
+        );
+        assert_eq!(
+            speakable("Playlist details live in playlist.json, see?"),
+            "Playlist details live in playlist dot json, see?"
+        );
+        assert_eq!(
+            speakable("Version 2.14 ships, e.g. today."),
+            "Version 2.14 ships, e.g. today."
+        );
+        assert_eq!(speakable("the new_flag is on"), "the new flag is on");
+        assert_eq!(speakable("Hold on \u{2014} news!"), "Hold on, news!");
     }
 }

@@ -218,6 +218,46 @@ impl DayFile {
     }
 }
 
+impl DayFile {
+    /// `random` reads the rest of program `name` (after `utc`): the
+    /// writer draws each slot's reader. The slots the user's host before
+    /// (`old`, a `host_override`) was pinned to lose that pin, so the
+    /// writer may draw them; a slot the user pinned with H to someone
+    /// else keeps its reader, and so do the written ones. The program's
+    /// `host_override` = random says so to the writer.
+    /// (to draw, kept): kept = written ones with a reader.
+    pub fn set_random(
+        &mut self,
+        name: &str,
+        old: Option<&str>,
+        utc: DateTime<Utc>,
+    ) -> (usize, usize) {
+        let (mut set, mut kept) = (0, 0);
+        for s in self.slots.iter_mut() {
+            if s.program.as_deref() != Some(name) || s.at <= utc || s.state.closed() {
+                continue;
+            }
+            if !unwritten(s) {
+                kept += usize::from(s.speaker.is_some());
+                continue;
+            }
+            if s.speaker_pinned == Some(true) {
+                if old.is_none() || s.speaker.as_deref() != old {
+                    continue;
+                }
+                s.speaker_pinned = None;
+                s.updated_at = Some(utc);
+            }
+            set += 1;
+        }
+        if let Some(p) = self.program.as_mut().filter(|p| p.name == name) {
+            p.hosts = Some(program::RANDOM.into());
+            p.host_override = Some(program::RANDOM.into());
+        }
+        (set, kept)
+    }
+}
+
 /// The rest of the program on air, as it runs now (the form's values).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RestView {
@@ -326,7 +366,11 @@ impl RestOutcome {
             parts.push(format!("sign-off moves to {}", hm(b)));
         }
         if let Some(h) = host {
-            parts.push(format!("{} to write for {h}", self.host_set));
+            if h == program::RANDOM {
+                parts.push(format!("{} to draw at random", self.host_set));
+            } else {
+                parts.push(format!("{} to write for {h}", self.host_set));
+            }
             if self.host_kept > 0 {
                 parts.push(format!("{} ready keep their reader", self.host_kept));
             }
@@ -383,14 +427,19 @@ impl RestJob {
             if let Some(dp) = d.program.as_mut().filter(|x| x.name == name) {
                 dp.news_every = *news;
             }
+            // Random: the writer draws the new slots' readers.
             if self.host.is_none()
-                && let Some(h) = &self.keep_host
+                && let Some(h) = self.keep_host.as_ref().filter(|h| *h != program::RANDOM)
             {
                 d.set_reader(name, h, Some(h), utc);
             }
         }
         if let Some((to, old)) = &self.host {
-            (out.host_set, out.host_kept) = d.set_reader(name, to, old.as_deref(), utc);
+            (out.host_set, out.host_kept) = if to == program::RANDOM {
+                d.set_random(name, old.as_deref(), utc)
+            } else {
+                d.set_reader(name, to, old.as_deref(), utc)
+            };
         }
         out.written_dropped = written
             .iter()
@@ -506,6 +555,14 @@ impl Desk {
             Some((exp, base, why.join(", "), news))
         };
         let host = match c.host.as_deref() {
+            Some(program::RANDOM) if self.cast.speakers.len() < 2 => {
+                return Err("only one speaker in the cast: nobody to draw from".into());
+            }
+            Some(program::RANDOM) if p.host_override.as_deref() != Some(program::RANDOM) => {
+                // The user's host before (their pins to undo), if any.
+                Some((program::RANDOM.to_string(), p.host_override.clone()))
+            }
+            Some(program::RANDOM) => None,
             Some(h) if self.cast.get(h).is_none() => {
                 return Err(format!("{h} is not in the cast"));
             }
@@ -565,8 +622,10 @@ impl Desk {
         if let Some(n) = c.news_every.filter(|n| *n != p.news_every) {
             parts.push(news_word(n));
         }
-        if let Some(h) = &c.host {
-            parts.push(format!("{} reads the rest", self.cast.call(h)));
+        match c.host.as_deref() {
+            Some(program::RANDOM) => parts.push("readers drawn at random for the rest".into()),
+            Some(h) => parts.push(format!("{} reads the rest", self.cast.call(h))),
+            None => {}
         }
         parts.join(", ")
     }

@@ -382,6 +382,11 @@ fn run(mut args: Args) -> Result<ExitCode> {
     // A new build: the station tells what changed, at once (breaking news).
     if let Some(m) = &marker {
         station.after_update = Some(m.commit.clone());
+        // Muted stays muted across the update.
+        station.muted = m.muted;
+        if m.muted {
+            station.say("muted, as you left it (m unmutes)");
+        }
     }
     match &marker {
         Some(m) if m.paused => {

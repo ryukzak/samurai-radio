@@ -27,7 +27,7 @@ in the RUNDOWN rows and in NOW, and **`H` swaps the speaker** of the selected sl
 |---|---|
 | speaker | One `[[station.speakers]]` entry: `id`, `name`, `call`, `voice`, `gender`, `style`. |
 | host | The speaker a program or daypart gives the single-voice jingles to (`host`). |
-| hosts mode | `one`, `alternate`, `by_daypart` (program); `one`, `alternate` (daypart, station). |
+| hosts mode | `one`, `alternate`, `by_daypart`, `random` (program); `one`, `alternate`, `random` (daypart); `one`, `alternate` (station). |
 | talk slot | A slot that will air talk: state not `skipped` / `missed`, not held by a block. |
 | duet | A two-voice jingle: `lines` (2 to 4), the slot has `speaker` (lead) + `cohost`. |
 | hand-off | The last sentence of a jingle passes the microphone to the next talk slot's speaker by `call` name; the slot gets `handoff_to`. |
@@ -108,8 +108,8 @@ Already in slots v1 (stored since the programs step); now they act. `host` is a 
 
 | Key | Where | Values (default) | Meaning |
 |---|---|---|---|
-| `hosts` | program | one, alternate, by_daypart (one) | one: `host` reads every single-voice jingle. alternate: they take turns in rundown order. by_daypart: each daypart's own `host` / `hosts`. |
-| `hosts` | daypart | one, alternate (one) | Only with program `hosts = by_daypart`: one = the daypart's `host`; alternate = turns inside the daypart, starting with its `host`. |
+| `hosts` | program | one, alternate, by_daypart (one) | one: `host` reads every single-voice jingle. alternate: they take turns in rundown order. by_daypart: each daypart's own `host` / `hosts`. random: each single-voice slot's speaker drawn at random (any order, repeats allowed), seeded by program name + `started_at` and the slot id: the same run always gives the same sequence (a re-plan never reshuffles), a new run another. |
+| `hosts` | daypart | one, alternate, random (one) | Only with program `hosts = by_daypart`: one = the daypart's `host`; alternate = turns inside the daypart, starting with its `host`; random = drawn as above. |
 | `host` | program, daypart | speaker id (station `host`, else the first speaker) | The one host, or the one who starts the turns. |
 
 Time outside every daypart, and dayparts with no `host`, use the program's `host` and mode (`one`). The day
@@ -230,6 +230,15 @@ Then the writer writes A's last sentence as the hand-off ("And now, over to Gogo
 теперь слово Гого!"; es: "¡Y ahora, con ustedes, Gogo!") and sets A's `handoff_to = B.id`. B's speaker
 becomes final at that moment (the writer pins nothing, but treats B as final in later passes because A's
 text names B's speaker; only a user swap changes it, section 9.3).
+
+### 6.1a The next reader (no hand-off)
+
+When A gets no hand-off because B is not due soon (rule 3's gap) or the hour has its hand-offs (rule 6), and
+rules 1, 2 (another speaker), 4 and 5 hold, and B is the news, a time check or the weather within two hours,
+the prompt's RUNDOWN gets a NEXT READER line: B's time, what it is, and its reader's call name. The model may
+add one short sentence ("My colleague Gogo-san brings you the news at half past three."), often not; a
+template adds it about one time in two (fixed per slot). Nothing is recorded: B's speaker is not made final
+(in random mode the sequence is fixed for the run anyway); a later swap of B may leave A's mention stale.
 
 ### 6.2 The take
 

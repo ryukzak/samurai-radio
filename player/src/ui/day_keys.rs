@@ -35,6 +35,10 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("↑ ↓ PgUp PgDn Home End", "pick a row"),
             ("⏎", "air now · play again · end a meeting's silence"),
             ("o", "listen (not aired)"),
+            (
+                "esc · ⏎ · o (while it plays)",
+                "stop the replay / listen, back to the radio",
+            ),
             ("r", "write it · write again · get again"),
             ("e", "edit the text"),
             ("t", "change its time · a meeting: 5 more minutes"),
@@ -58,22 +62,32 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
         "THE PROGRAM ROW (p, the top of the RUNDOWN)",
         &[
             ("p", "pick it, the keys in its form (⏎ on the row too)"),
-            ("↑ ↓", "a field: Ends, News, Host, apply, cancel, a program"),
+            (
+                "↑ ↓",
+                "a field: Ends, News, Host, apply, cancel, a program, Starts, Length",
+            ),
             (
                 "← → · click ◀ ▶",
                 "the end ±1 h, the news, the host: pending, not written yet",
+            ),
+            (
+                "← → (Starts, Length)",
+                "the picked program: now or later today ±15 min, 1–12 h ±30 min",
             ),
             ("⏎ (on a value or apply)", "apply: the rest of today's run"),
             ("esc · cancel", "drop the pending changes"),
             (
                 "⏎ / start (on a program)",
-                "start it now (⏎ again to switch)",
+                "start it at Starts for Length (⏎ again to switch)",
             ),
             (
                 "S / H (on a program)",
                 "start by itself on its days / its hosts (config)",
             ),
-            ("x · stop", "stop the program on air"),
+            (
+                "x · stop",
+                "stop the program on air (or call off a later one)",
+            ),
         ],
     ),
     (
@@ -181,6 +195,14 @@ impl Ui {
         }
         // The music: [ ] n, and the music row's song list.
         if let Some(outs) = self.music_key(code) {
+            return Some(outs);
+        }
+        // The picked row's own replay (or listen) on: esc, ⏎ or o stops
+        // it, back to the radio.
+        if matches!(code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('o'))
+            && !self.meeting_picked()
+            && let Some(outs) = self.cancel_picked_replay()
+        {
             return Some(outs);
         }
         let row =

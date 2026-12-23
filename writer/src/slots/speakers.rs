@@ -3,7 +3,7 @@
 //!
 //! - [`assign`]: the assignment pass over a day file (every `plan` run, no LLM): `speaker`
 //!   (and `cohost` for duets) on every talk slot whose speaker is not final. Modes `one`,
-//!   `alternate`, `by_daypart` from the day file's `program` (resolved by [`resolve_program`]),
+//!   `alternate`, `by_daypart`, `random` ([`drawn`]) from the day file's `program` (resolved by [`resolve_program`]),
 //!   else the station's `[station] hosts`.
 //! - [`handoff`]: the six rules of 6.1 for "slot A ends by passing to slot B".
 //! - [`take_from`]: B opens by thanking A (6.2).
@@ -67,14 +67,32 @@ pub fn resolve_program(d: &mut DayFile, r: &Running) {
             };
         }
     }
-    // The user's host for the rest of the run (the player's picker): one host, theirs.
-    if let Some(h) = p.host_override.clone() {
-        p.hosts = Some("one".into());
-        p.host = Some(h);
+    // The user's host for the rest of the run (the player's picker): one host, theirs; or
+    // `random`: the run's random draw (the host stays the program's).
+    match p.host_override.clone() {
+        Some(h) if h == RANDOM => p.hosts = Some(RANDOM.into()),
+        Some(h) => {
+            p.hosts = Some("one".into());
+            p.host = Some(h);
+        }
+        None => {}
     }
 }
 
-/// (hosts mode, host id, the run key: a new key resets the turns).
+/// The hosts mode (and `host_override` value) of the random draw.
+pub const RANDOM: &str = "random";
+
+/// hosts = random: the speaker of slot `id` in the run `run` (program name + started_at, and
+/// the daypart): a hash, so the same run always draws the same sequence and a re-plan never
+/// reshuffles it, while another run draws anew. Any order: one host may read many in a row.
+pub fn drawn<'a>(st: &'a Station, run: &str, id: &str) -> &'a Speaker {
+    use sha2::{Digest, Sha256};
+    let h = Sha256::digest(format!("random-host:{run}:{id}").as_bytes());
+    let n = u64::from_be_bytes(h[..8].try_into().expect("8 bytes"));
+    &st.speakers[(n % st.speakers.len() as u64) as usize]
+}
+
+/// (hosts mode, host id, the run key: a new key resets the turns and seeds the random draw).
 fn mode_at(d: &DayFile, st: &Station, s: &Slot) -> (String, String, String) {
     let known = |h: &Option<String>| {
         h.as_deref()
@@ -87,6 +105,8 @@ fn mode_at(d: &DayFile, st: &Station, s: &Slot) -> (String, String, String) {
         && p.effective_end().is_some_and(|e| at <= e)
     {
         let ph = known(&p.host).unwrap_or_else(|| st.host().id.clone());
+        // The run: a restarted program draws its random hosts anew.
+        let run = format!("program:{}@{}", p.name, p.started_at);
         return match p.hosts.as_deref().unwrap_or("one") {
             "by_daypart" => {
                 let dp = p.dayparts.iter().find(|x| {
@@ -97,14 +117,14 @@ fn mode_at(d: &DayFile, st: &Station, s: &Slot) -> (String, String, String) {
                     Some(x) if known(&x.host).is_some() => (
                         x.hosts.clone().unwrap_or_else(|| "one".into()),
                         known(&x.host).unwrap_or_default(),
-                        format!("program:{}:{}", p.name, x.name),
+                        format!("{run}:{}", x.name),
                     ),
-                    Some(x) => ("one".into(), ph, format!("program:{}:{}", p.name, x.name)),
-                    None => ("one".into(), ph, format!("program:{}", p.name)),
+                    Some(x) => ("one".into(), ph, format!("{run}:{}", x.name)),
+                    None => ("one".into(), ph, run),
                 }
             }
-            "alternate" => ("alternate".into(), ph, format!("program:{}", p.name)),
-            _ => ("one".into(), ph, format!("program:{}", p.name)),
+            m @ ("alternate" | RANDOM) => (m.into(), ph, run),
+            _ => ("one".into(), ph, run),
         };
     }
     (st.hosts.clone(), st.host().id.clone(), "station".into())
@@ -163,6 +183,9 @@ pub fn assign(d: &mut DayFile, st: &Station, roundup: &dyn Fn(&Slot) -> bool) ->
         }
         let sp = match (hosts.as_str(), &prev) {
             ("alternate", Some(p)) => st.next_after(p).id.clone(),
+            (RANDOM, _) => drawn(st, key.as_deref().unwrap_or_default(), &s.id)
+                .id
+                .clone(),
             _ => host,
         };
         let duet = occasion(s, roundup(s)).is_some_and(|o| st.duet_on(o));
@@ -422,6 +445,83 @@ pub struct Turn {
     pub names_self: bool,
     /// Why there is no hand-off out (for the prompt).
     pub no_handoff: Option<NoHandoff>,
+    /// No hand-off, but the next talk is another host's news, time or weather ([`next_reader`]).
+    pub next_reader: Option<NextReader>,
+}
+
+/// Design 6.1a: who reads the next talk, for "my colleague Gogo-san brings you the news at
+/// half past three" (a fact the jingle may mention; nothing is recorded).
+#[derive(Debug, Clone, PartialEq)]
+pub struct NextReader {
+    pub slot: String,
+    pub at: DateTime<Utc>,
+    /// "the news", "the time", "the repo weather".
+    pub what: &'static str,
+    pub speaker: Speaker,
+}
+
+/// How far ahead the next reader may be named.
+const NEXT_READER_MAX: i64 = 120;
+
+/// Design 6.1a: when A gets no hand-off only because B is not due soon or the hour has its
+/// hand-offs (`why`), B is another host's news, time check or weather within two hours that
+/// will likely air, with no meeting or quiet block first: B's reader, to name.
+pub fn next_reader(d: &DayFile, st: &Station, a: &Slot, why: NoHandoff) -> Option<NextReader> {
+    if !matches!(why, NoHandoff::TooFar | NoHandoff::HourFull) {
+        return None;
+    }
+    let a_sp = a.speaker.as_deref()?;
+    let a_at = a.at_utc()?;
+    let b = next_talk(d, a)?;
+    let b_sp = st.speaker(b.speaker.as_deref()?)?;
+    let b_at = b.at_utc()?;
+    if b_sp.id == a_sp || b_at <= a_at || b_at - a_at > Duration::minutes(NEXT_READER_MAX) {
+        return None;
+    }
+    let what = match (b.kind.as_str(), b.routine.as_deref()) {
+        ("news", _) | ("routine", Some("time_check" | "weather")) => {
+            crate::cast::handoff_what(&b.kind, b.routine.as_deref())?
+        }
+        _ => return None,
+    };
+    let likely = b.policy() == "always"
+        || b.hardness == "hard"
+        || written(b)
+        || (b.state == day::PLANNED && !b.source_ids.is_empty());
+    let block = d
+        .blocks
+        .iter()
+        .any(|x| x.state != "cancelled" && x.start().is_some_and(|bs| bs > a_at && bs <= b_at));
+    (likely && !block).then(|| NextReader {
+        slot: b.id.clone(),
+        at: b_at,
+        what,
+        speaker: b_sp.clone(),
+    })
+}
+
+/// The next-reader sentence ("My colleague Gogo-san brings you the news at half past three.",
+/// before a time check "My colleague Hanzō will be with you at four o'clock."),
+/// English on air; `when` is the spoken local time. The honorific as in a hand-off to that slot.
+pub fn next_reader_en(nr: &NextReader, when: &str) -> String {
+    let who = crate::cast::address(&nr.speaker, &nr.slot);
+    match nr.what {
+        "the time" => format!("My colleague {who} will be with you at {when}."),
+        w => format!("My colleague {who} brings you {w} at {when}."),
+    }
+}
+
+/// A template names the next reader for about one slot in two (fixed per slot id).
+pub fn names_next_reader(id: &str) -> bool {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(format!("next-reader:{id}").as_bytes())[0] % 2 == 0
+}
+
+/// The spoken local time of `at` ("half past three").
+pub fn spoken_at<Tz: TimeZone>(tz: &Tz, at: DateTime<Utc>) -> String {
+    use chrono::Timelike;
+    let l = at.with_timezone(tz).naive_local();
+    crate::routine::spoken_time(l.hour(), l.minute())
 }
 
 /// The cast's plan for slot `s` of `d`: speaker, duet partner, hand-off out, take in. `None`
@@ -446,6 +546,7 @@ pub fn turn(
         Some((b, sp.clone()))
     });
     let take = take_from(d, st, s).and_then(|a| st.speaker(&a).cloned());
+    let next_reader = no_handoff.and_then(|why| next_reader(d, st, s, why));
     Some(Turn {
         speaker,
         cohost,
@@ -453,6 +554,7 @@ pub fn turn(
         take,
         names_self: names_self(d, s),
         no_handoff,
+        next_reader,
     })
 }
 
@@ -561,6 +663,17 @@ pub fn context<Tz: TimeZone>(d: &DayFile, st: &Station, s: &Slot, t: &Turn, tz: 
                 "HAND-OFF OUT: none ({why}). Do not pass the microphone.\n"
             ));
         }
+    }
+    if let Some(nr) = &t.next_reader {
+        o.push_str(&format!(
+            "NEXT READER: {} at {} is read by your colleague {}. If it fits, you may add one short \
+             sentence near the end saying so (\"{}\"); often leave it out. It is not a hand-off: \
+             do not pass the microphone.\n",
+            crate::speak::capital(nr.what),
+            hm(tz, nr.at),
+            nr.speaker.spoken(),
+            next_reader_en(nr, &spoken_at(tz, nr.at))
+        ));
     }
     if t.names_self {
         o.push_str(&format!(
@@ -899,5 +1012,77 @@ HAND-OFF OUT: none (the next talk may not air). Do not pass the microphone.
 NAMING: say your name once (\"This is Gogo Yubari\").
 ";
         assert_eq!(c, want, "\n{c}");
+    }
+
+    /// hosts = random over an 8 h run of 15-min slots: both hosts, repeats allowed, the same
+    /// draw on every pass, another for a restarted run.
+    #[test]
+    fn random_draws_per_run() {
+        let st = Station::default();
+        let mut d = morning(32);
+        d.program.as_mut().unwrap().hosts = o(RANDOM);
+        assign(&mut d, &st, &|_| false);
+        let a = speakers(&d);
+        assert!(a.contains(&o("kenta").unwrap()) && a.contains(&o("kaede").unwrap()));
+        assert!(
+            !assign(&mut d, &st, &|_| false),
+            "a second pass changes nothing"
+        );
+        let mut again = morning(32);
+        again.program.as_mut().unwrap().hosts = o(RANDOM);
+        assign(&mut again, &st, &|_| false);
+        assert_eq!(speakers(&again), a);
+        let mut other = morning(32);
+        other.program.as_mut().unwrap().hosts = o(RANDOM);
+        other.program.as_mut().unwrap().started_at = "2027-01-11T07:59:00Z".into();
+        assign(&mut other, &st, &|_| false);
+        assert_ne!(speakers(&other), a, "another run, another draw");
+    }
+
+    /// Design 6.1a: no hand-off (the next talk is 30 min away), another host's news next: the
+    /// RUNDOWN names the next reader; the same host or a retro next: no line.
+    #[test]
+    fn the_next_reader_line() {
+        let st = Station::default();
+        let tz = chrono::FixedOffset::east_opt(3600).unwrap();
+        let mut d = morning(3);
+        d.slots.remove(1);
+        d.slots[0].speaker = o("kenta");
+        d.slots[1].speaker = o("kaede");
+        d.slots[1].speaker_pinned = Some(true);
+        let s = d.slots[0].clone();
+        let t = turn(&d, &st, &s, &hour).unwrap();
+        assert_eq!(t.handoff, None);
+        let nr = t.next_reader.clone().expect("a next reader");
+        assert_eq!((nr.slot.as_str(), nr.what), ("s02", "the news"));
+        let c = context(&d, &st, &s, &t, &tz);
+        let line = c.lines().find(|l| l.starts_with("NEXT READER")).unwrap();
+        assert!(
+            line.starts_with(
+                "NEXT READER: The news at 09:30 is read by your colleague Gogo Yubari."
+            ),
+            "{line}"
+        );
+        assert!(
+            line.contains("brings you the news at half past nine.") && line.contains("may"),
+            "{line}"
+        );
+        // The same host next: nothing to say.
+        d.slots[1].speaker = o("kenta");
+        let t = turn(&d, &st, &s, &hour).unwrap();
+        assert_eq!(t.next_reader, None);
+        assert!(!context(&d, &st, &s, &t, &tz).contains("NEXT READER"));
+        // A retro next: not news, time or weather.
+        d.slots[1].speaker = o("kaede");
+        d.slots[1].kind = "retro".into();
+        let t = turn(&d, &st, &s, &hour).unwrap();
+        assert_eq!(t.next_reader, None);
+        // Soon enough for a hand-off: the hand-off says it, no next-reader line.
+        let mut d = morning(2);
+        d.slots[0].speaker = o("kenta");
+        d.slots[1].speaker = o("kaede");
+        let s = d.slots[0].clone();
+        let t = turn(&d, &st, &s, &hour).unwrap();
+        assert!(t.handoff.is_some() && t.next_reader.is_none());
     }
 }

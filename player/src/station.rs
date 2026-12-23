@@ -30,7 +30,7 @@ mod airing;
 pub mod blocks;
 pub mod music;
 mod slotting;
-pub use air::{Air, Break, How, OnAir};
+pub use air::{Air, Break, How, OnAir, Playing};
 
 /// How often `segments/` is read while nothing airs.
 pub const SCAN_EVERY: Duration = Duration::from_secs(1);
@@ -253,6 +253,11 @@ pub struct Station {
     /// When this player started (the day scrubber: before it, the station
     /// was off unless the log says otherwise).
     pub booted: DateTime<Utc>,
+    /// The first and the last slots tick of this run (UTC): a slot whose
+    /// window closed before the first, or inside a long gap, was missed
+    /// because the station was off air.
+    pub(crate) slots_first_tick: Option<DateTime<Utc>>,
+    pub(crate) slots_last_tick: Option<DateTime<Utc>>,
     /// Time-shift: the listener hears the day again from a past moment
     /// (the station runs on, silent for them).
     pub replay: Option<crate::replay::Replay>,
@@ -349,6 +354,8 @@ impl Station {
             history: vec![],
             muted: false,
             booted: Utc::now(),
+            slots_first_tick: None,
+            slots_last_tick: None,
             replay: None,
             after_update: None,
             history_path: None,
@@ -675,6 +682,7 @@ impl Station {
         let mut out = vec![];
         self.volume_out(now, true, &mut out);
         out.push(Out::SegmentVolume(self.jingle_volume()));
+        self.static_out(now, true, &mut out);
         out
     }
 
@@ -688,6 +696,7 @@ impl Station {
         let mut out = vec![];
         self.volume_out(now, true, &mut out);
         out.push(Out::SegmentVolume(self.jingle_volume()));
+        self.static_out(now, true, &mut out);
         self.say(if self.muted {
             "muted: the station stays on air, you hear nothing (m unmutes)"
         } else {
@@ -827,6 +836,9 @@ impl Station {
     /// The static's mpv volume now: scaled like the music by the
     /// listener's volume and the pause fades.
     pub fn static_volume(&self, now: Instant) -> f64 {
+        if self.silent() {
+            return 0.;
+        }
         f64::from(self.app.volume) * self.noise.at(now) * self.fade.at(now)
     }
 

@@ -214,6 +214,7 @@ fn a_user_program_overrides_its_preset_only_where_it_says() {
     let deep = c.find("Deep work").unwrap();
     assert_eq!(deep.span_text(), "1h30m");
     assert_eq!(deep.meetings(), "remind");
+    assert_eq!(deep.hosts(), RANDOM, "the writer draws its readers");
     assert!(deep.base().news_minutes().is_empty());
     // The auto program is due inside its span on its days.
     assert_eq!(
@@ -335,4 +336,16 @@ fn talk_estimates_and_priorities() {
         "13:31 news + 13:55 reminder: {t}"
     );
     assert_eq!(mmss(240.), "4:00");
+}
+
+/// H in the picker: one -> alternate -> random -> by_daypart (with
+/// dayparts) -> one.
+#[test]
+fn hosts_cycle_through_random() {
+    let mut seen = vec!["one"];
+    for _ in 0..4 {
+        seen.push(next_hosts(seen.last().unwrap(), true));
+    }
+    assert_eq!(seen, ["one", "alternate", "random", "by_daypart", "one"]);
+    assert_eq!(next_hosts("random", false), "one");
 }

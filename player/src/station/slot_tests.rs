@@ -633,3 +633,47 @@ fn a_slot_armed_for_the_track_end_airs_at_once_when_the_player_ends_without_a_br
     assert_eq!(r.state(NEWS_1415).0, SlotState::Aired);
     std::fs::remove_dir_all(r.dir).unwrap();
 }
+
+#[test]
+fn slots_missed_while_the_station_was_off_say_station_offline() {
+    let mut r = rig("offline", AirMode::Auto, |d| {
+        ready(d, "20261218-1430-routine-weather");
+    });
+    let slot = |r: &Rig, id: &str| {
+        r.s.slots
+            .as_ref()
+            .unwrap()
+            .slots()
+            .iter()
+            .find(|s| s.id == id)
+            .unwrap()
+            .clone()
+    };
+    // The player starts at 14:11: the morning passed with no station.
+    r.tick(t(14, 11));
+    let morning = slot(&r, "20261218-1000-routine-time_check");
+    assert_eq!(morning.state, SlotState::Missed);
+    assert!(morning.offline(), "{morning:?}");
+    assert_eq!(morning.summary(), "missed: station offline");
+    // On air, paused through the 15:00 time check's window: it is late, not offline.
+    r.tick(t(14, 12));
+    r.s.app.paused = true;
+    for m in 13..=59 {
+        r.tick(t(14, m));
+    }
+    for m in 0..=20 {
+        r.tick(t(15, m));
+    }
+    let late = slot(&r, "20261218-1500-routine-time_check");
+    assert_eq!(
+        (late.state, late.reason),
+        (SlotState::Missed, Some(Reason::Late))
+    );
+    assert!(!late.offline(), "{late:?}");
+    assert_eq!(late.summary(), "missed: late");
+    // The Mac sleeps 15:20-16:40: the 16:00 slot passed while off air.
+    r.tick(t(16, 40));
+    let asleep = slot(&r, "20261218-1600-routine-time_check");
+    assert!(asleep.offline(), "{asleep:?}");
+    std::fs::remove_dir_all(r.dir).unwrap();
+}
