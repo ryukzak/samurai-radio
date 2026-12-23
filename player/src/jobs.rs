@@ -419,10 +419,12 @@ impl Jobs {
                 &args,
                 &log_path,
                 &k,
-                probe_render,
+                Limits {
+                    probe_render,
+                    deadline,
+                },
                 &children,
                 progress,
-                deadline,
             );
             let _ = tx.send((k, ok, line, no_render));
         });
@@ -516,16 +518,26 @@ impl Drop for Jobs {
 /// Runs one job to its end. Returns (succeeded, one line, render missing).
 /// With `progress`, its stdout is read line by line (still copied to the
 /// log) and every JSON object line is sent there.
+/// How a job is checked: the voice's `render` is probed first; the job is
+/// stopped past its deadline.
+struct Limits {
+    probe_render: bool,
+    deadline: Duration,
+}
+
 fn run_one(
     bin: &Path,
     args: &[String],
     log_path: &Path,
     kind: &JobKind,
-    probe_render: bool,
+    limits: Limits,
     children: &Mutex<Children>,
     progress: Option<Sender<serde_json::Value>>,
-    deadline: Duration,
 ) -> (bool, String, bool) {
+    let Limits {
+        probe_render,
+        deadline,
+    } = limits;
     let open_log = || {
         std::fs::OpenOptions::new()
             .create(true)

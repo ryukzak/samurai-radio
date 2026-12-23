@@ -106,6 +106,25 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
     ),
 ];
 
+/// [`HELP`] as plain text (for `--help`): a heading per group, then
+/// "key  what it does" lines.
+pub fn help_text() -> String {
+    let mut out = String::new();
+    for (group, keys) in HELP {
+        out.push_str(&format!("  {group}\n"));
+        let w = keys
+            .iter()
+            .map(|(k, _)| k.chars().count())
+            .max()
+            .unwrap_or(0);
+        for (k, what) in *keys {
+            let pad = w - k.chars().count();
+            out.push_str(&format!("      {k}{}  {what}\n", " ".repeat(pad)));
+        }
+    }
+    out
+}
+
 impl Ui {
     /// The day view is on screen (wide, the program clock).
     pub(super) fn day_mode(&self) -> bool {
@@ -129,8 +148,8 @@ impl Ui {
     /// keys take it (space, volume, quit).
     pub(super) fn day_key(&mut self, code: KeyCode, mods: KeyModifiers) -> Option<Vec<Out>> {
         let shift = mods.contains(KeyModifiers::SHIFT);
-        if self.help && !matches!(code, KeyCode::Char('q')) {
-            // The list is up: any key closes it.
+        if self.help {
+            // The list is up: any key (q too) closes it.
             self.help = false;
             return Some(vec![]);
         }

@@ -33,6 +33,11 @@ use crate::timeline::Plan;
 
 mod click;
 mod day_keys;
+
+/// The day view's keys as plain text: the `?` panel's list, for `--help`.
+pub fn keys_help() -> String {
+    day_keys::help_text()
+}
 mod keys;
 mod music;
 mod programs;
@@ -233,6 +238,7 @@ impl Ui {
         let mut outs = vec![
             Out::Replay(crate::replay::ROut::MusicStop),
             Out::Replay(crate::replay::ROut::JingleStop),
+            Out::Replay(crate::replay::ROut::Close),
         ];
         outs.extend(self.station.volumes_out(Instant::now()));
         outs

@@ -24,8 +24,14 @@ pub struct Deck {
     /// if that comes sooner), so three mpvs never boot at once.
     noise: Arc<Mutex<Option<Player>>>,
     noise_options: Options,
-    /// The time-shift's music and jingle mpvs, started at the first replay.
+    /// The time-shift's music and jingle mpvs, started at the first replay
+    /// (and quit when the listener is live again).
     replay: Mutex<Option<(Player, Player)>>,
+    /// The segment mpv's filter verdicts are waited for (headless runs and
+    /// tests: their logs keep order). False in the TUI: the commands go
+    /// out at once and their verdicts are logged when they come, so the
+    /// screen never waits for mpv.
+    pub wait_verdicts: bool,
 }
 
 /// When the static mpv starts on its own.
@@ -83,6 +89,7 @@ impl Deck {
                 noise,
                 noise_options,
                 replay: Mutex::new(None),
+                wait_verdicts: true,
             },
             Events {
                 music: music_events,
@@ -123,6 +130,17 @@ impl Deck {
     /// Carries out `out`. Returns false for Quit. Filter verdicts and
     /// errors are added to `logs` as JSON lines.
     pub fn run(&self, out: &Out, logs: &mut Vec<Value>) -> Result<bool> {
+        let r = self.run_one(out, logs);
+        logs.extend(self.segment.late_verdicts());
+        for (name, p) in [("music", &self.music), ("segment", &self.segment)] {
+            if p.take_restarted() {
+                logs.push(json!({"event": "mpv_restarted", "mpv": "restarted", "which": name}));
+            }
+        }
+        r
+    }
+
+    fn run_one(&self, out: &Out, logs: &mut Vec<Value>) -> Result<bool> {
         match out {
             Out::Music(Command::Quit) => return Ok(false),
             Out::Music(c) => run_music(&self.music, c)?,
@@ -132,31 +150,47 @@ impl Deck {
                 graph,
                 volume,
             } => {
-                let verdict = self.segment.set_filter(graph.as_deref())?;
-                logs.push(json!({
+                let what = json!({
                     "event": "filter",
                     "op": if graph.is_some() { "set" } else { "clear" },
-                    "mpv": verdict,
-                }));
+                });
+                if self.wait_verdicts {
+                    let mut v = what;
+                    v["mpv"] = json!(self.segment.set_filter(graph.as_deref())?);
+                    logs.push(v);
+                } else {
+                    self.segment.set_filter_later(graph.as_deref(), what)?;
+                }
                 self.segment.set_volume_f(*volume)?;
                 self.segment.play(&path.display().to_string())?;
             }
             Out::SegmentFilter(commands) => {
                 for c in commands {
-                    let verdict = self.segment.filter_command(c)?;
-                    logs.push(json!({
+                    let what = json!({
                         "event": "filter",
                         "op": "command",
                         "target": c.target,
                         "command": c.command,
                         "argument": c.argument,
-                        "mpv": verdict,
-                    }));
+                    });
+                    if self.wait_verdicts {
+                        let mut v = what;
+                        v["mpv"] = json!(self.segment.filter_command(c)?);
+                        logs.push(v);
+                    } else {
+                        self.segment.filter_command_later(c, what)?;
+                    }
                 }
             }
             Out::SegmentGraph(graph) => {
-                let verdict = self.segment.set_filter(Some(graph))?;
-                logs.push(json!({"event": "filter", "op": "rebuild", "mpv": verdict}));
+                let what = json!({"event": "filter", "op": "rebuild"});
+                if self.wait_verdicts {
+                    let mut v = what;
+                    v["mpv"] = json!(self.segment.set_filter(Some(graph))?);
+                    logs.push(v);
+                } else {
+                    self.segment.set_filter_later(Some(graph), what)?;
+                }
             }
             Out::SegmentPause(p) => self.segment.set_paused(*p)?,
             Out::SegmentVolume(v) => self.segment.set_volume_f(*v)?,
@@ -193,6 +227,13 @@ impl Deck {
     fn run_replay(&self, r: &crate::replay::ROut) -> Result<()> {
         use crate::replay::ROut;
         let mut slot = self.replay.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(r, ROut::Close) {
+            // Quitting waits for each mpv to go: not on the UI thread.
+            if let Some(pair) = slot.take() {
+                std::thread::spawn(move || drop(pair));
+            }
+            return Ok(());
+        }
         if slot.is_none() {
             if matches!(r, ROut::MusicStop | ROut::JingleStop | ROut::MusicVolume(_)) {
                 return Ok(());
@@ -224,6 +265,7 @@ impl Deck {
                 jingle.play_from(&path.display().to_string(), *start)?;
             }
             ROut::JingleStop => jingle.stop()?,
+            ROut::Close => {}
         }
         Ok(())
     }

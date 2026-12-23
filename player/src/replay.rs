@@ -47,6 +47,8 @@ pub enum ROut {
         volume: f64,
     },
     JingleStop,
+    /// Live again: the replay mpvs quit (started again at the next replay).
+    Close,
 }
 
 /// Shorter gaps are played as they were (silence); longer ones are skipped.

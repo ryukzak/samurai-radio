@@ -29,17 +29,28 @@ pub fn cache_dir() -> PathBuf {
     radio_home().join("cache")
 }
 
-/// Writes `bytes` to `<path>.tmp`, then renames it over `path`, so a reader
+/// Writes `bytes` to `<path>.<pid>.<n>.tmp` (a name no other writer, thread
+/// or process, uses at once), then renames it over `path`, so a reader
 /// never sees a half-written file. Creates the parent folder.
 pub fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
+    tmp.push(format!(
+        ".{}.{}.tmp",
+        std::process::id(),
+        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)
+    if let Err(e) = std::fs::write(&tmp, bytes) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 /// The git top level of the folder the player was started in (asked once;
