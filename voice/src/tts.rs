@@ -192,13 +192,14 @@ pub fn render(
     for (i, (c, l)) in chunks.iter().enumerate() {
         let t = Instant::now();
         let language = qwen_language(*l);
-        let opts = Some(knobs.options(&c.text));
+        let say = text::speakable(&c.text);
+        let opts = Some(knobs.options(&say));
         let buf = match voice {
             Voice::Design { description } => {
-                model.synthesize_voice_design(&c.text, description, language, opts)?
+                model.synthesize_voice_design(&say, description, language, opts)?
             }
             Voice::Clone { prompt } => {
-                model.synthesize_voice_clone(&c.text, prompt, language, opts)?
+                model.synthesize_voice_clone(&say, prompt, language, opts)?
             }
         };
         rate = buf.sample_rate;
@@ -220,7 +221,7 @@ pub fn render(
             raw_s,
             wall,
             wall / raw_s.max(0.01) as f64,
-            preview(&c.text),
+            preview(&say),
             warn
         );
         parts.push((s, c.pause_ms));
