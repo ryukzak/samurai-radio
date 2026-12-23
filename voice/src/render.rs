@@ -18,6 +18,33 @@ pub const SEED: u64 = 7;
 pub const LOUDNORM_TP: f64 = -1.5;
 pub const LOUDNORM_LRA: f64 = 7.0;
 
+/// A failure that comes from the script itself (nothing to say, no sound): voicing the same
+/// text again cannot help, so the worker skips the script until its file changes. Every other
+/// failure (ffmpeg, disk, the model, a panic) is retried after a pause (`watch`).
+#[derive(Debug)]
+pub struct ScriptFault(pub String);
+
+impl std::fmt::Display for ScriptFault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ScriptFault {}
+
+/// Whether `e` (or anything it wraps) is a [`ScriptFault`].
+pub fn is_script_fault(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.is::<ScriptFault>())
+}
+
+/// Fail with a [`ScriptFault`] when `voice` holds no sound above the trim threshold.
+fn check_sound(voice: &[f32], rate: u32, what: &str) -> Result<()> {
+    if audio::trim_silence(voice, rate, 0.01, 30).is_empty() {
+        return Err(ScriptFault(format!("{what}: no sound")).into());
+    }
+    Ok(())
+}
+
 /// Station references: `$RADIO_VOICE_REF`, else `voice/ref/` next to Cargo.toml.
 pub fn ref_dir() -> PathBuf {
     std::env::var_os("RADIO_VOICE_REF")
@@ -428,9 +455,11 @@ fn finish_inner(
     let out = signals::run(Command::new("ffmpeg").args(&args))?;
     let _ = std::fs::remove_file(&work);
     signals::check(&out, "ffmpeg")?;
-    std::fs::rename(&tmp, &audio_path)?;
-    let duration = audio::wav_duration(&audio_path)?;
-    let lufs = match measure_lufs(&audio_path) {
+    // Everything is measured on the tmp file and the segment is built first; then the audio and
+    // the segment JSON are renamed into place back to back, so a failure never leaves a final
+    // audio file without its segment (the tmp is removed by the caller's `remove_tmp`).
+    let duration = audio::wav_duration(&tmp)?;
+    let lufs = match measure_lufs(&tmp) {
         Ok(l) => (l * 10.0).round() / 10.0,
         Err(e) => {
             crate::log(&format!(
@@ -478,7 +507,11 @@ fn finish_inner(
         lines,
         desk: s.desk.clone(),
     };
-    script::write_json_atomic(&script::segment_path(out_dir, &s.id), &seg)?;
+    std::fs::rename(&tmp, &audio_path).with_context(|| format!("renaming {}", tmp.display()))?;
+    if let Err(e) = script::write_json_atomic(&script::segment_path(out_dir, &s.id), &seg) {
+        let _ = std::fs::remove_file(&audio_path);
+        return Err(e);
+    }
     Ok(seg)
 }
 
@@ -507,6 +540,7 @@ pub fn render_script<T: Tts + ?Sized>(
     let segment = match &s.lines {
         None if s.speaker.is_none() && s.voice.is_none() => {
             let (voice, rate) = tts.speak_in(&s.text, &cfg.voice, cfg)?;
+            check_sound(&voice, rate, "the voice")?;
             finish(s, &voice, rate, cfg, out_dir)?
         }
         None => {
@@ -519,6 +553,7 @@ pub fn render_script<T: Tts + ?Sized>(
                 &mut notes,
             );
             let (voice, rate) = tts.speak_in(&s.text, &who.voice, cfg)?;
+            check_sound(&voice, rate, "the voice")?;
             let c = Config {
                 speed: who.speed,
                 ..cfg.clone()
@@ -595,7 +630,7 @@ fn render_lines<T: Tts + ?Sized>(
         rate = r;
         let v = audio::trim_silence(&v, r, 0.01, 30);
         if v.is_empty() {
-            bail!("{}: no sound", what());
+            return Err(ScriptFault(format!("{}: no sound", what())).into());
         }
         let mut v = tempo(&v, r, who.speed, out_dir, &s.id).with_context(what)?;
         level_line(&mut v, r, cfg.bake_effect, out_dir, &s.id).with_context(what)?;
@@ -763,14 +798,17 @@ mod tests {
         .unwrap()
     }
 
-    /// Run contracts/validate.py on `dir` when python3 + jsonschema are there.
+    /// Run contracts/validate.py on `dir` when python3 + jsonschema are there. In CI (`CI` set)
+    /// a missing python3 or jsonschema fails the test instead of skipping the check.
     fn validate(dir: &Path) {
+        let ci = std::env::var_os("CI").is_some_and(|v| !v.is_empty());
         let v = Command::new("python3")
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../contracts/validate.py"))
             .arg(dir)
             .output();
         match v {
             Ok(v) if String::from_utf8_lossy(&v.stderr).contains("No module named") => {
+                assert!(!ci, "validate.py could not run in CI: no jsonschema");
                 eprintln!("validate.py not run: no jsonschema")
             }
             Ok(v) => {
@@ -778,7 +816,10 @@ mod tests {
                 eprintln!("validate.py: {}", text.trim());
                 assert!(v.status.success(), "validate.py failed:\n{text}");
             }
-            Err(e) => eprintln!("validate.py not run: {e}"),
+            Err(e) => {
+                assert!(!ci, "validate.py could not run in CI: {e}");
+                eprintln!("validate.py not run: {e}")
+            }
         }
     }
 

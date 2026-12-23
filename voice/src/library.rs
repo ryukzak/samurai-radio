@@ -222,6 +222,12 @@ pub fn run_library(o: &LibraryOpts) -> Result<()> {
             },
             |sig| 128 + sig,
         );
+        // One voice model per RADIO_HOME: wait while the voice worker holds its model (it lets
+        // go when idle), and keep the worker waiting while the library renders (`lock`).
+        let _model = crate::lock::lock_logged(
+            &crate::lock::model_path(&crate::cfgfile::radio_home()),
+            "the voice worker",
+        )?;
         let mut engine = Engine::load(&o.device)?;
         let mut failed = Vec::new();
         for (f, id) in &todo {

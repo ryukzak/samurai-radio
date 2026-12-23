@@ -182,7 +182,7 @@ pub fn render(
         }
     }
     if chunks.is_empty() {
-        bail!("nothing to say: text is empty");
+        return Err(crate::render::ScriptFault("nothing to say: text is empty".into()).into());
     }
     stats.chunks = chunks.len();
     stats.chars = chunks.iter().map(|(c, _)| c.text.chars().count()).sum();
