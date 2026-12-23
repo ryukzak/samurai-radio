@@ -3,7 +3,9 @@
 //! a reminder already written, voiced or aired is never written again), and retracts the
 //! reminders of meetings that were moved, cancelled or declined since:
 //!
-//! - not voiced yet (no `segments/<id>.segment.json`): the script is deleted;
+//! - not voiced yet (no `segments/<id>.segment.json`): the script is rewritten with
+//!   `expires_at` = now ("withdrawn": the voice skips an expired script; never deleted, so a
+//!   voice that already read it never makes a segment of a file that is gone);
 //! - voiced but not aired: the script is rewritten with `expires_at` = now ("expired"); the
 //!   segment the voice already made keeps the old `expires_at` (the meeting's old start), see
 //!   writer/CHECKPOINT.md for the contract proposal;
@@ -77,8 +79,8 @@ impl CalState {
 /// What happened to a retracted reminder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Retract {
-    /// Not voiced yet: the script was deleted.
-    Deleted,
+    /// Not voiced yet: the script now has `expires_at` = now (the voice skips it).
+    Withdrawn,
     /// Voiced, not aired: the script now has `expires_at` = now.
     Expired,
     /// Already aired, or nothing left in the spool.
@@ -98,16 +100,16 @@ pub fn retract(home: &Path, id: &str, now: DateTime<Utc>) -> Result<Retract> {
     if !script.exists() {
         return Ok(Retract::Nothing);
     }
-    if !voiced {
-        std::fs::remove_file(&script).with_context(|| format!("delete {}", script.display()))?;
-        return Ok(Retract::Deleted);
-    }
     let mut j: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(&script).with_context(|| format!("read {}", script.display()))?,
     )?;
     j["expires_at"] = crate::news::ts(now).into();
     crate::script::write_json(&home.join("scripts"), id, &j)?;
-    Ok(Retract::Expired)
+    Ok(if voiced {
+        Retract::Expired
+    } else {
+        Retract::Withdrawn
+    })
 }
 
 fn home_has_aired(home: &Path, id: &str) -> bool {
@@ -341,12 +343,17 @@ mod tests {
         let r = run(&mut p, home, at("2026-12-18T10:16:00Z"));
         let old = r.due[0].id.clone();
         assert!(home.join(format!("scripts/{old}.script.json")).exists());
-        // Moved 20 minutes later, to 10:50: the old script is deleted (it was not voiced).
+        // Moved 20 minutes later, to 10:50: the old script expires now (it was not voiced;
+        // review fix: never deleted).
         p.src = src(&[ev("standup", start + Duration::minutes(20))]);
         let r = run(&mut p, home, at("2026-12-18T10:17:00Z"));
-        assert_eq!(r.retracted, [(old.clone(), Retract::Deleted)]);
+        assert_eq!(r.retracted, [(old.clone(), Retract::Withdrawn)]);
         assert!(r.due.is_empty(), "the new time is not due yet");
-        assert!(!home.join(format!("scripts/{old}.script.json")).exists());
+        let j: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(home.join(format!("scripts/{old}.script.json"))).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(j["expires_at"], "2026-12-18T10:17:00Z");
         // At 10:35 the moved one is due, with a new id.
         let r = run(&mut p, home, at("2026-12-18T10:35:00Z"));
         assert_eq!(r.due.len(), 1);
@@ -363,11 +370,11 @@ mod tests {
         let r = run(&mut p, home, at("2026-12-18T10:18:00Z"));
         let id = r.due[0].id.clone();
         let script = home.join(format!("scripts/{id}.script.json"));
-        // Moved to 11:08: the unvoiced script is deleted.
+        // Moved to 11:08: the unvoiced script expires now.
         p.src = src(&[ev("m1", start + Duration::minutes(38))]);
         let r = run(&mut p, home, at("2026-12-18T10:19:00Z"));
-        assert_eq!(r.retracted, [(id.clone(), Retract::Deleted)]);
-        assert!(!script.exists());
+        assert_eq!(r.retracted, [(id.clone(), Retract::Withdrawn)]);
+        assert!(script.exists());
         // Moved back to 10:30 (or a sync blip ended): the same reminder is written again, once.
         p.src = src(&[ev("m1", start)]);
         let r = run(&mut p, home, at("2026-12-18T10:20:00Z"));

@@ -538,6 +538,50 @@ fn a_broken_config_does_not_stop_planning() {
     }
 }
 
+/// Review fix: a slot the user locks while its words are written gets no script: the slot is
+/// re-checked under the day lock right before the script reaches the spool (it used to be
+/// written, then deleted, racing the voice).
+#[test]
+fn a_slot_locked_while_its_words_are_written_gets_no_script() {
+    // Not under test-programs/: a locked slot stuck in `writing` is this test's own state.
+    let h = out_dir("test-review", "locked-meanwhile");
+    calendar(&h, &[]);
+    let day_file = h.join("state/slots-2027-01-08.json");
+    let reply = serde_json::json!({"type": "result", "is_error": false,
+        "result": serde_json::json!({"text": "Good morning, folks, the station is on the air.",
+                                      "title": "x"}).to_string()});
+    // The stub "user": locks the slot being written, then answers.
+    let claude = script(
+        &h.join("bin/claude"),
+        &format!(
+            "#!/bin/sh\nperl -0pi -e 's/(\"state\": \"writing\",(?:\\n[^\\n{{}}]*?)*?\\n\\s*\"locked\": )false/${{1}}true/g' '{}'\ncat <<'EOF'\n{reply}\nEOF\n",
+            day_file.display()
+        ),
+    );
+    start(&h, "Workday", "2027-01-08T08:00:00Z");
+    ok(rw(
+        &h,
+        &["plan", "--no-refresh", "--now", "2027-01-08T08:00:00Z"],
+    )
+    .env("RADIO_WRITER_CLAUDE", &claude)
+    .env("RADIO_WRITER_BACKEND", "claude"));
+    let d = day(&h, "2027-01-08");
+    let s = slot(&d, "20270108-0900-routine-sign_on");
+    assert_eq!(s["locked"], true, "the stub locked it: {s}");
+    assert!(s.get("script_id").is_none_or(|x| x.is_null()), "{s}");
+    let scripts: Vec<String> = std::fs::read_dir(h.join("scripts"))
+        .map(|r| {
+            r.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(
+        !scripts.iter().any(|f| f.contains("0900-routine-sign_on")),
+        "{scripts:?}"
+    );
+}
+
 #[test]
 fn programs_list_and_documented_toml() {
     let h = home("list");

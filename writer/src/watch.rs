@@ -987,7 +987,7 @@ impl Worker {
             log(&format!(
                 "calendar: the meeting of {id} moved or was cancelled: reminder {}",
                 match what {
-                    crate::calendar::poller::Retract::Deleted => "deleted (not voiced yet)",
+                    crate::calendar::poller::Retract::Withdrawn => "withdrawn (not voiced yet)",
                     crate::calendar::poller::Retract::Expired => "expired (already voiced)",
                     crate::calendar::poller::Retract::Nothing => "already aired or gone",
                 }

@@ -160,6 +160,35 @@ impl Ledger {
     }
 }
 
+/// The slot changed while its words were written (skipped, locked, edited): no script.
+#[derive(Debug)]
+struct Changed;
+
+impl std::fmt::Display for Changed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the slot changed meanwhile")
+    }
+}
+
+impl std::error::Error for Changed {}
+
+/// Withdraw a script already in the spool: `expires_at` = now (the voice skips an expired
+/// script, the player never airs one).
+fn withdraw(path: &Path, now: DateTime<Utc>) {
+    let Ok(t) = std::fs::read_to_string(path) else {
+        return;
+    };
+    let Ok(mut v) = serde_json::from_str::<Value>(&t) else {
+        return;
+    };
+    v["expires_at"] = json!(day::ts(now));
+    let mut j = serde_json::to_string_pretty(&v).unwrap_or_default();
+    j.push('\n');
+    if let Err(e) = crate::util::write_atomic(path, j.as_bytes()) {
+        eprintln!("plan: withdraw {}: {e:#}", path.display());
+    }
+}
+
 pub fn lock_path(home: &Path) -> PathBuf {
     crate::watch::state_dir(home).join("plan.lock")
 }
@@ -1365,9 +1394,19 @@ impl Planner<'_> {
             &json!({"v": 1, "event": "slot", "id": id, "state": day::WRITING, "headline": headline}),
         );
         self.last_handoff = None;
-        let made = self.write_script(slot, &items);
+        let made = self.write_script(date, slot, &items);
         let made = match made {
             Ok(m) => m,
+            Err(e) if e.is::<Changed>() => {
+                // The user skipped, locked or edited it while we wrote: theirs wins, and no
+                // script reached the spool.
+                self.sum.unchanged += 1;
+                let (d, _) = self.update(date, |_| {})?;
+                sink(&json!({"v": 1, "event": "slot", "id": id,
+                             "state": d.slot(&id).map(|s| s.state.clone()),
+                             "note": "changed meanwhile; the new script was discarded"}));
+                return Ok(d);
+            }
             Err(e) => {
                 let msg = crate::util::truncate(&format!("{e:#}"), 300);
                 self.sum.errors += 1;
@@ -1453,8 +1492,10 @@ impl Planner<'_> {
                              "hand-off to {t} dropped: same speaker now; the kept text may still name the other speaker"))}),
             );
         } else {
-            // The user skipped, locked or edited it while we wrote: theirs wins.
-            let _ = std::fs::remove_file(&made.path);
+            // The user skipped, locked or edited it while we wrote: theirs wins. The script
+            // is withdrawn by expiring it now (the voice skips it), never deleted: a voice that
+            // already read it must not make a segment of a file that is gone.
+            withdraw(&made.path, self.now());
             self.sum.unchanged += 1;
             sink(&json!({"v": 1, "event": "slot", "id": id,
                          "state": d.slot(&id).map(|s| s.state.clone()),
@@ -1479,7 +1520,7 @@ impl Planner<'_> {
         unreachable!()
     }
 
-    fn write_script(&mut self, slot: &Slot, items: &[Item]) -> Result<news::Made> {
+    fn write_script(&mut self, date: NaiveDate, slot: &Slot, items: &[Item]) -> Result<news::Made> {
         let at = slot.at_utc().context("slot without a valid at")?;
         let real_now = self.now();
         let turn = self.cast_turn(slot)?;
@@ -1538,13 +1579,23 @@ impl Planner<'_> {
         if let Some(o) = v.as_object_mut() {
             o.remove("air_asap");
         }
-        crate::compose::write(
-            &self.home.join("scripts"),
-            &self.home,
-            v,
-            by.origin,
-            by.fallback,
-        )
+        let home = self.home.clone();
+        let write =
+            move || crate::compose::write(&home.join("scripts"), &home, v, by.origin, by.fallback);
+        if self.opts.dry_run {
+            return write();
+        }
+        // Re-checked under the day lock right before the script reaches the spool: a slot the
+        // user skipped, locked or edited meanwhile gets none ([`Changed`]).
+        let regen = self.opts.regenerate;
+        let mut out: Option<Result<news::Made>> = None;
+        self.update(date, |d| {
+            let still = d
+                .slot(&slot.id)
+                .is_some_and(|s| regen || (s.state == day::WRITING && !s.locked));
+            out = Some(if still { write() } else { Err(Changed.into()) });
+        })?;
+        out.unwrap_or_else(|| Err(Changed.into()))
     }
 
     /// Cast: who reads `slot` and how (speaker, duet, hand-off, take), from the day file as it

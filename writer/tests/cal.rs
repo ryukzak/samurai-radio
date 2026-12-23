@@ -110,6 +110,23 @@ fn scripts(home: &Path) -> Vec<Value> {
     v
 }
 
+/// The scripts not withdrawn (`expires_at` still ahead).
+fn live_scripts(home: &Path) -> Vec<Value> {
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    scripts(home)
+        .into_iter()
+        .filter(|j| j["expires_at"].as_str().is_some_and(|e| e > now.as_str()))
+        .collect()
+}
+
+fn expires_at(p: &Path) -> String {
+    std::fs::read_to_string(p)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|j| j["expires_at"].as_str().map(String::from))
+        .unwrap_or_default()
+}
+
 fn validate(dir: &Path) {
     let v = Path::new(env!("CARGO_MANIFEST_DIR")).join("../contracts/validate.py");
     let has = Command::new("python3")
@@ -342,23 +359,27 @@ fn watch_writes_each_reminder_once_and_retracts_a_moved_meeting() {
         .as_str()
         .unwrap()
         .to_string();
-    // The stand-up moves 40 minutes later: its old (not voiced) script is deleted, the new
-    // time is not due yet.
+    // The stand-up moves 40 minutes later: its old (not voiced) script expires now (withdrawn,
+    // never deleted: the voice skips it), the new time is not due yet.
+    let gone = home.join("scripts").join(format!("{old}.script.json"));
+    let first = expires_at(&gone);
     doc["events"][0]["starts_in_minutes"] = 52.into();
     std::fs::write(&f, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
-    let gone = home.join("scripts").join(format!("{old}.script.json"));
-    wait_for("old reminder retracted", 20, || !gone.exists());
+    wait_for("old reminder retracted", 20, || expires_at(&gone) < first);
     wait_for("its slot superseded", 20, || {
         reminder_slots(&home).iter().any(|s| {
             s["script_id"] == old && s["state"] == "skipped" && s["reason"] == "superseded"
         })
     });
     two_more_polls(&f, &mut doc, &home, 2, 2);
-    assert_eq!(scripts(&home).len(), 1);
+    assert_eq!(live_scripts(&home).len(), 1);
     // ... and moves back: the same reminder (same id) is written again, once.
+    let withdrawn = expires_at(&gone);
     doc["events"][0]["starts_in_minutes"] = 12.into();
     std::fs::write(&f, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
-    wait_for("reminder back after the move back", 20, || gone.exists());
+    wait_for("reminder back after the move back", 20, || {
+        expires_at(&gone) > withdrawn
+    });
     wait_for("its slot back", 20, || {
         reminder_slots(&home)
             .iter()
