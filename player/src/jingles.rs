@@ -322,7 +322,18 @@ pub fn find_in<'a>(list: &'a [Jingle], key: &str) -> Option<&'a Jingle> {
 
 /// Everything the studio lists: scripts (newest first), segments without
 /// a script, then the library.
+///
+/// Read again only when one of the folders changed
+/// ([`crate::spool_cache`]).
 pub fn list(dirs: &Dirs) -> Vec<Jingle> {
+    static LISTS: crate::spool_cache::DirCache<Vec<Jingle>> = crate::spool_cache::DirCache::new();
+    LISTS.get(&[&dirs.scripts, &dirs.segments, &dirs.library], || {
+        list_fresh(dirs)
+    })
+}
+
+/// [`list`], read from the folders now.
+pub fn list_fresh(dirs: &Dirs) -> Vec<Jingle> {
     // Segments in segments/ by script id (a newer file wins).
     let mut by_script: HashMap<String, (PathBuf, Option<Ready>)> = HashMap::new();
     let mut loose = vec![];

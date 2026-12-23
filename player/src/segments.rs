@@ -247,8 +247,14 @@ struct AiredFile {
     played_seconds: f64,
 }
 
-/// Reads `aired/` (any file that does not parse is skipped).
+/// Reads `aired/` (any file that does not parse is skipped); read again
+/// only when the folder changed ([`crate::spool_cache`]).
 pub fn read_aired(dir: &Path) -> AiredLog {
+    static LOGS: crate::spool_cache::DirCache<AiredLog> = crate::spool_cache::DirCache::new();
+    LOGS.get(&[dir], || read_aired_fresh(dir))
+}
+
+fn read_aired_fresh(dir: &Path) -> AiredLog {
     let mut log = AiredLog::default();
     let Ok(entries) = std::fs::read_dir(dir) else {
         return log;
@@ -313,41 +319,77 @@ fn yes() -> bool {
 /// Every airing in `aired/` since `since`, oldest first (files that do
 /// not parse are skipped), at most the newest `keep`.
 pub fn aired_records(dir: &Path, since: DateTime<Utc>, keep: usize) -> Vec<AiredRec> {
+    static ALL: crate::spool_cache::DirCache<std::sync::Arc<Vec<AiredRec>>> =
+        crate::spool_cache::DirCache::new();
+    let all = ALL.get(&[dir], || std::sync::Arc::new(aired_all(dir)));
+    let mut out: Vec<AiredRec> = all
+        .iter()
+        .filter(|r| r.aired_at >= since)
+        .cloned()
+        .collect();
+    if out.len() > keep {
+        out.drain(..out.len() - keep);
+    }
+    out
+}
+
+/// Every airing in `aired/`, oldest first. An airing file is written once:
+/// each is parsed once per run (again only if its mtime moves), later
+/// reads only list the folder (incremental).
+fn aired_all(dir: &Path) -> Vec<AiredRec> {
+    type Parsed = std::collections::HashMap<PathBuf, (Option<std::time::SystemTime>, AiredRec)>;
+    static PARSED: std::sync::Mutex<Option<Parsed>> = std::sync::Mutex::new(None);
     let Ok(entries) = std::fs::read_dir(dir) else {
         return vec![];
     };
-    let mut out: Vec<AiredRec> = entries
+    let paths: Vec<PathBuf> = entries
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
                 .is_some_and(|n| n.ends_with(AIRED_SUFFIX))
         })
+        .collect();
+    let mut guard = PARSED.lock().unwrap_or_else(|e| e.into_inner());
+    let parsed = guard.get_or_insert_with(Default::default);
+    // Gone files are forgotten (only this folder's: others stay).
+    parsed.retain(|p, _| p.parent() != Some(dir) || paths.contains(p));
+    let mut out: Vec<AiredRec> = paths
+        .into_iter()
         .filter_map(|p| {
-            let f: AiredFull = serde_json::from_slice(&std::fs::read(&p).ok()?).ok()?;
-            let at = DateTime::parse_from_rfc3339(&f.aired_at)
-                .ok()?
-                .with_timezone(&Utc);
-            (at >= since).then(|| AiredRec {
-                script_id: if f.script_id.is_empty() {
-                    f.id.clone()
-                } else {
-                    f.script_id
-                },
-                id: f.id,
-                kind: f.kind,
-                aired_at: at,
-                played: f.played_seconds.max(0.),
-                completed: f.completed,
-                transcript: f.transcript,
-            })
+            let mtime = std::fs::metadata(&p).and_then(|m| m.modified()).ok();
+            if let Some((m, r)) = parsed.get(&p)
+                && *m == mtime
+            {
+                return Some(r.clone());
+            }
+            let r = parse_aired(&p)?;
+            parsed.insert(p, (mtime, r.clone()));
+            Some(r)
         })
         .collect();
     out.sort_by(|a, b| a.aired_at.cmp(&b.aired_at).then(a.id.cmp(&b.id)));
-    if out.len() > keep {
-        out.drain(..out.len() - keep);
-    }
     out
+}
+
+fn parse_aired(p: &Path) -> Option<AiredRec> {
+    let f: AiredFull = serde_json::from_slice(&std::fs::read(p).ok()?).ok()?;
+    let at = DateTime::parse_from_rfc3339(&f.aired_at)
+        .ok()?
+        .with_timezone(&Utc);
+    Some(AiredRec {
+        script_id: if f.script_id.is_empty() {
+            f.id.clone()
+        } else {
+            f.script_id
+        },
+        id: f.id,
+        kind: f.kind,
+        aired_at: at,
+        played: f.played_seconds.max(0.),
+        completed: f.completed,
+        transcript: f.transcript,
+    })
 }
 
 /// The air policy from the player's settings.
