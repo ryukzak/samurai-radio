@@ -1983,7 +1983,6 @@ impl Planner<'_> {
                                 )
                             })
                         }),
-                    local(end),
                 );
                 let w = pw::SignOn {
                     id: &slot.id,
