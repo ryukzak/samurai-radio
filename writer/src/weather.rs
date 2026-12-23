@@ -36,15 +36,16 @@ pub trait CiSource {
 pub struct GhCi;
 
 fn gh_json(args: &[&str]) -> Result<Value> {
-    let out = Command::new(crate::sources::github::gh_bin())
-        .args(args)
-        .output()
-        .context("run `gh` (is the GitHub CLI installed?)")?;
+    let out = crate::subproc::output(
+        Command::new(crate::sources::github::gh_bin()).args(args),
+        crate::subproc::GH,
+    )
+    .context("run `gh` (is the GitHub CLI installed?)")?;
     if !out.status.success() {
         bail!(
             "gh {}: {}",
             args.first().unwrap_or(&""),
-            crate::util::one_line(&String::from_utf8_lossy(&out.stderr))
+            crate::subproc::stderr_line(&out)
         );
     }
     serde_json::from_slice(&out.stdout).context("gh: bad JSON")
@@ -244,24 +245,24 @@ pub fn local_stats(
     let mut errors = vec![];
     let mut seen = BTreeSet::new();
     for p in paths {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(p)
-            .args([
+        let out = crate::subproc::output(
+            Command::new("git").arg("-C").arg(p).args([
                 "log",
                 "--all",
                 &format!("--since={}", from.to_rfc3339()),
                 &format!("--until={}", to.to_rfc3339()),
                 "--format=%H%x1f%P%x1f%an%x1f%s%x1f%b%x1e",
-            ])
-            .output();
+                "--",
+            ]),
+            crate::subproc::GIT,
+        );
         let out = match out {
             Ok(o) if o.status.success() => o,
             Ok(o) => {
                 errors.push(format!(
                     "{}: {}",
                     p.display(),
-                    crate::util::one_line(&String::from_utf8_lossy(&o.stderr))
+                    crate::subproc::stderr_line(&o)
                 ));
                 continue;
             }
@@ -583,10 +584,11 @@ pub fn gather(
 
 /// Is the `gh` CLI there at all?
 pub fn gh_available() -> bool {
-    Command::new(crate::sources::github::gh_bin())
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
+    crate::subproc::output(
+        Command::new(crate::sources::github::gh_bin()).arg("--version"),
+        crate::subproc::GH,
+    )
+    .is_ok_and(|o| o.status.success())
 }
 
 /// T3e: the template headline, from the stormiest repo (`ws` is sorted storms first):

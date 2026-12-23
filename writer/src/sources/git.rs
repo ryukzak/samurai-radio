@@ -13,18 +13,20 @@ use std::process::Command;
 const FS: char = '\x1f';
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_PAGER", "cat")
-        .output()
-        .context("run git")?;
+    let out = crate::subproc::output(
+        Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_PAGER", "cat"),
+        crate::subproc::GIT,
+    )
+    .context("run git")?;
     if !out.status.success() {
         bail!(
             "git {}: {}",
             args.first().unwrap_or(&""),
-            crate::util::one_line(&String::from_utf8_lossy(&out.stderr))
+            crate::subproc::stderr_line(&out)
         );
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
@@ -65,6 +67,7 @@ fn merges(dir: &Path, since: DateTime<Utc>, now: DateTime<Utc>) -> Result<Vec<Me
                 &format!("--since={}", since.to_rfc3339()),
                 &format!("--until={}", now.to_rfc3339()),
                 "--format=%H%x1f%P%x1f%cI%x1f%s",
+                "--",
             ],
         )?;
         for l in log.lines() {
@@ -78,12 +81,24 @@ fn merges(dir: &Path, since: DateTime<Utc>, now: DateTime<Utc>) -> Result<Vec<Me
                 continue;
             }
             let range = format!("{}..{}", parents[0], parents[1]);
-            let merged = git(dir, &["log", "--no-merges", "--format=%aN%x1f%s", &range])
-                .unwrap_or_default()
-                .lines()
-                .filter_map(|l| l.split_once(FS))
-                .map(|(a, s)| (a.to_string(), s.to_string()))
-                .collect();
+            // At most 31: a roundup names a few (a merge of a long-lived branch is not 5000).
+            let merged = git(
+                dir,
+                &[
+                    "log",
+                    "--no-merges",
+                    "-n",
+                    "31",
+                    "--format=%aN%x1f%s",
+                    &range,
+                    "--",
+                ],
+            )
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| l.split_once(FS))
+            .map(|(a, s)| (a.to_string(), s.to_string()))
+            .collect();
             out.push(Merge {
                 sha: f[0].to_string(),
                 at,

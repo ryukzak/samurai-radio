@@ -259,18 +259,20 @@ impl Repo {
     }
 
     fn git(&self, args: &[&str]) -> Result<String> {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(&self.path)
-            .args(args)
-            .env("GIT_PAGER", "cat")
-            .output()
-            .context("run git (is it installed?)")?;
+        let out = crate::subproc::output(
+            Command::new("git")
+                .arg("-C")
+                .arg(&self.path)
+                .args(args)
+                .env("GIT_PAGER", "cat"),
+            crate::subproc::GIT,
+        )
+        .context("run git (is it installed?)")?;
         if !out.status.success() {
             bail!(
                 "git {}: {}",
                 args.join(" "),
-                String::from_utf8_lossy(&out.stderr).trim()
+                crate::subproc::stderr_line(&out)
             );
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
@@ -317,6 +319,8 @@ impl Repo {
             "--format=%H%x1f%P%x1f%aI%x1f%aN%x1f%aE%x1f%(trailers:key=Co-authored-by,valueonly,separator=%x1e)%x1f%s",
         ];
         a.extend_from_slice(args);
+        // Revisions only, never paths: `--` keeps a branch named like a file a revision.
+        a.push("--");
         let out = self.git(&a)?;
         let mut v = Vec::new();
         for l in out.lines() {

@@ -15,16 +15,14 @@ pub fn gh_bin() -> String {
 
 /// Run `gh <args>` and parse its JSON stdout.
 pub fn gh_json(args: &[&str]) -> Result<Value> {
-    let out = Command::new(gh_bin())
-        .args(args)
-        .output()
+    let out = crate::subproc::output(Command::new(gh_bin()).args(args), crate::subproc::GH)
         .context("run gh")?;
     if !out.status.success() {
         bail!(
             "gh {} {}: {}",
             args.first().unwrap_or(&""),
             args.get(1).unwrap_or(&""),
-            crate::util::one_line(&String::from_utf8_lossy(&out.stderr))
+            crate::subproc::stderr_line(&out)
         );
     }
     serde_json::from_slice(&out.stdout).context("gh: bad JSON")

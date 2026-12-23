@@ -18,20 +18,20 @@ pub struct GhCli;
 
 impl GhApi for GhCli {
     fn get(&self, path: &str) -> Result<Value> {
-        let out = Command::new(crate::sources::github::gh_bin())
-            .args([
+        let out = crate::subproc::output(
+            Command::new(crate::sources::github::gh_bin()).args([
                 "api",
                 "-H",
                 "Accept: application/vnd.github+json",
                 "--method",
                 "GET",
                 path,
-            ])
-            .output()
-            .context("run `gh` (is the GitHub CLI installed?)")?;
+            ]),
+            crate::subproc::GH,
+        )
+        .context("run `gh` (is the GitHub CLI installed?)")?;
         if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
-            bail!("gh api {path}: {}", redact(err.trim()));
+            bail!("gh api {path}: {}", crate::subproc::stderr_line(&out));
         }
         serde_json::from_slice(&out.stdout).with_context(|| format!("gh api {path}: bad JSON"))
     }
@@ -40,10 +40,16 @@ impl GhApi for GhCli {
 /// `gh auth status`: Ok(login) if signed in to github.com. Only the account name is
 /// extracted; the rest of gh's output (which mentions the token) is never printed.
 pub fn auth_status() -> Result<String> {
-    let out = Command::new(crate::sources::github::gh_bin())
-        .args(["auth", "status", "--hostname", "github.com"])
-        .output()
-        .context("run `gh` (is the GitHub CLI installed? https://cli.github.com)")?;
+    let out = crate::subproc::output(
+        Command::new(crate::sources::github::gh_bin()).args([
+            "auth",
+            "status",
+            "--hostname",
+            "github.com",
+        ]),
+        crate::subproc::GH,
+    )
+    .context("run `gh` (is the GitHub CLI installed? https://cli.github.com)")?;
     let text = format!(
         "{}\n{}",
         String::from_utf8_lossy(&out.stdout),

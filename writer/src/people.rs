@@ -12,9 +12,9 @@
 use crate::gitlog::GitEvent;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// `[writer.people]` in config.toml.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -523,30 +523,15 @@ impl Namer {
             .gh_bin
             .clone()
             .unwrap_or_else(|| PathBuf::from(crate::sources::github::gh_bin()));
-        let mut child = Command::new(bin)
-            .args(["api", path, "--jq", jq])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
-        let start = Instant::now();
-        loop {
-            match child.try_wait().ok()? {
-                Some(st) if st.success() => break,
-                Some(_) => return None,
-                None if start.elapsed() > Duration::from_secs(8) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return None;
-                }
-                None => std::thread::sleep(Duration::from_millis(30)),
-            }
+        let o = crate::subproc::output(
+            Command::new(bin).args(["api", path, "--jq", jq]),
+            Duration::from_secs(8),
+        )
+        .ok()?;
+        if !o.status.success() {
+            return None;
         }
-        let mut out = String::new();
-        use std::io::Read;
-        child.stdout.take()?.read_to_string(&mut out).ok()?;
-        let out = out.trim().to_string();
+        let out = String::from_utf8_lossy(&o.stdout).trim().to_string();
         (!out.is_empty()).then_some(out)
     }
 }

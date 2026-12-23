@@ -68,6 +68,7 @@ pub mod sources;
 pub mod speak;
 pub mod status;
 pub mod store;
+pub mod subproc;
 pub mod util;
 pub mod watch;
 pub mod weather;
