@@ -238,7 +238,11 @@ fn help_lists_the_day_views_keys() {
         assert!(text.contains(&keys), "{text}");
         text.clone()
     });
-    for k in ["THE PICKED ROW", "breaking news now", "back to live"] {
+    for k in [
+        "THE PICKED ROW",
+        "breaking: air now (b again)",
+        "back to live",
+    ] {
         assert!(text.contains(k), "{k} not in --help:\n{text}");
     }
     assert!(!text.contains("Jingle studio (j focuses"), "{text}");

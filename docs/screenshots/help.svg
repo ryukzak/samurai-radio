@@ -9,9 +9,8 @@
 <rect x="257.6" y="61.0" width="84.4" height="17" fill="#e06c75"/>
 <rect x="123.2" y="95.0" width="50.8" height="17" fill="#56b6c2"/>
 <rect x="22.4" y="435.0" width="580.0" height="17" fill="#d5d8de"/>
-<rect x="30.8" y="1030.0" width="176.8" height="17" fill="#e06c75"/>
-<rect x="215.6" y="1030.0" width="92.8" height="17" fill="#abb2bf"/>
-<rect x="316.4" y="1030.0" width="168.4" height="17" fill="#e5c07b"/>
+<rect x="30.8" y="1030.0" width="101.2" height="17" fill="#e06c75"/>
+<rect x="140.0" y="1030.0" width="92.8" height="17" fill="#abb2bf"/>
 <rect x="14.0" y="1047.0" width="42.4" height="17" fill="#abb2bf"/>
 <rect x="123.2" y="1047.0" width="25.6" height="17" fill="#abb2bf"/>
 <rect x="257.6" y="1047.0" width="8.8" height="17" fill="#abb2bf"/>
@@ -22,10 +21,9 @@
 <rect x="677.6" y="1047.0" width="25.6" height="17" fill="#abb2bf"/>
 <rect x="761.6" y="1047.0" width="8.8" height="17" fill="#abb2bf"/>
 <rect x="862.4" y="1047.0" width="8.8" height="17" fill="#abb2bf"/>
-<rect x="946.4" y="1047.0" width="8.8" height="17" fill="#abb2bf"/>
-<rect x="1038.8" y="1047.0" width="8.8" height="17" fill="#abb2bf"/>
-<rect x="1139.6" y="1047.0" width="8.8" height="17" fill="#abb2bf"/>
-<rect x="1206.8" y="1047.0" width="8.8" height="17" fill="#abb2bf"/>
+<rect x="954.8" y="1047.0" width="8.8" height="17" fill="#abb2bf"/>
+<rect x="1055.6" y="1047.0" width="8.8" height="17" fill="#abb2bf"/>
+<rect x="1122.8" y="1047.0" width="8.8" height="17" fill="#abb2bf"/>
 </g>
 <g font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" font-size="14" fill="#d5d8de" xml:space="preserve" style="white-space:pre">
 <text x="14.0" y="56.9" textLength="1428.0" fill="#e06c75">╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗</text>
@@ -195,8 +193,8 @@
 <text x="173.6" y="379.9" textLength="428.4" fill="#6f7785">Welcome back from the Sprint review; merge news ne…</text>
 <text x="610.4" y="379.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="379.9" textLength="8.4">│</text>
-<text x="644.0" y="379.9" textLength="8.4" fill="#e5c07b">r</text>
-<text x="904.4" y="379.9" textLength="285.6">write it · write again · get again</text>
+<text x="644.0" y="379.9" textLength="235.2" fill="#e5c07b">esc · ⏎ · o (while it plays)</text>
+<text x="904.4" y="379.9" textLength="361.2">stop the replay / listen, back to the radio</text>
 <text x="1433.6" y="379.9" textLength="8.4">│</text>
 <text x="14.0" y="396.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="396.9" textLength="58.8" fill="#6f7785">15:00 ✓</text>
@@ -204,8 +202,8 @@
 <text x="173.6" y="396.9" textLength="252.0" fill="#6f7785">Three o'clock on Samurai Radio</text>
 <text x="610.4" y="396.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="396.9" textLength="8.4">│</text>
-<text x="644.0" y="396.9" textLength="8.4" fill="#e5c07b">e</text>
-<text x="904.4" y="396.9" textLength="109.2">edit the text</text>
+<text x="644.0" y="396.9" textLength="8.4" fill="#e5c07b">r</text>
+<text x="904.4" y="396.9" textLength="285.6">write it · write again · get again</text>
 <text x="1433.6" y="396.9" textLength="8.4">│</text>
 <text x="14.0" y="413.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="413.9" textLength="58.8" fill="#6f7785">15:00 ✓</text>
@@ -213,15 +211,15 @@
 <text x="173.6" y="413.9" textLength="428.4" fill="#6f7785">CI weather: clear on main, a light drizzle of flak…</text>
 <text x="610.4" y="413.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="413.9" textLength="8.4">│</text>
-<text x="644.0" y="413.9" textLength="8.4" fill="#e5c07b">t</text>
-<text x="904.4" y="413.9" textLength="361.2">change its time · a meeting: 5 more minutes</text>
+<text x="644.0" y="413.9" textLength="8.4" fill="#e5c07b">e</text>
+<text x="904.4" y="413.9" textLength="109.2">edit the text</text>
 <text x="1433.6" y="413.9" textLength="8.4">│</text>
 <text x="14.0" y="430.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="430.9" textLength="571.2" fill="#98c379" font-weight="700">── now 15:12 ───────────────────────────────────────────────────────</text>
 <text x="610.4" y="430.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="430.9" textLength="8.4">│</text>
-<text x="644.0" y="430.9" textLength="8.4" fill="#e5c07b">d</text>
-<text x="904.4" y="430.9" textLength="260.4">drop it · a meeting: no silence</text>
+<text x="644.0" y="430.9" textLength="8.4" fill="#e5c07b">t</text>
+<text x="904.4" y="430.9" textLength="361.2">change its time · a meeting: 5 more minutes</text>
 <text x="1433.6" y="430.9" textLength="8.4">│</text>
 <text x="14.0" y="447.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="22.4" y="447.9" textLength="67.2" fill="#1e2229">▸15:12 ▶</text>
@@ -229,8 +227,8 @@
 <text x="173.6" y="447.9" textLength="210.0" fill="#1e2229">18 min more · until 15:30</text>
 <text x="610.4" y="447.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="447.9" textLength="8.4">│</text>
-<text x="644.0" y="447.9" textLength="8.4" fill="#e5c07b">h</text>
-<text x="904.4" y="447.9" textLength="193.2">the other host reads it</text>
+<text x="644.0" y="447.9" textLength="8.4" fill="#e5c07b">d</text>
+<text x="904.4" y="447.9" textLength="260.4">drop it · a meeting: no silence</text>
 <text x="1433.6" y="447.9" textLength="8.4">│</text>
 <text x="14.0" y="464.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="464.9" textLength="42.0" fill="#56b6c2">15:30</text>
@@ -239,8 +237,8 @@
 <text x="173.6" y="464.9" textLength="294.0">tidewater v1.4 "Night Shift" tagged</text>
 <text x="610.4" y="464.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="464.9" textLength="8.4">│</text>
-<text x="644.0" y="464.9" textLength="8.4" fill="#e5c07b">a</text>
-<text x="904.4" y="464.9" textLength="176.4">add a jingle after it</text>
+<text x="644.0" y="464.9" textLength="8.4" fill="#e5c07b">h</text>
+<text x="904.4" y="464.9" textLength="193.2">the other host reads it</text>
 <text x="1433.6" y="464.9" textLength="8.4">│</text>
 <text x="14.0" y="481.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="481.9" textLength="42.0" fill="#56b6c2">15:30</text>
@@ -248,8 +246,8 @@
 <text x="173.6" y="481.9" textLength="168.0">30 min · until 16:00</text>
 <text x="610.4" y="481.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="481.9" textLength="8.4">│</text>
-<text x="644.0" y="481.9" textLength="8.4" fill="#e5c07b">k</text>
-<text x="904.4" y="481.9" textLength="184.8">skip the jingle on air</text>
+<text x="644.0" y="481.9" textLength="8.4" fill="#e5c07b">a</text>
+<text x="904.4" y="481.9" textLength="176.4">add a jingle after it</text>
 <text x="1433.6" y="481.9" textLength="8.4">│</text>
 <text x="14.0" y="498.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="498.9" textLength="42.0" fill="#56b6c2">16:00</text>
@@ -258,6 +256,8 @@
 <text x="173.6" y="498.9" textLength="310.8">Four o'clock: station id and the time</text>
 <text x="610.4" y="498.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="498.9" textLength="8.4">│</text>
+<text x="644.0" y="498.9" textLength="8.4" fill="#e5c07b">k</text>
+<text x="904.4" y="498.9" textLength="184.8">skip the jingle on air</text>
 <text x="1433.6" y="498.9" textLength="8.4">│</text>
 <text x="14.0" y="515.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="515.9" textLength="42.0" fill="#56b6c2">16:00</text>
@@ -265,7 +265,6 @@
 <text x="173.6" y="515.9" textLength="168.0">25 min · until 16:25</text>
 <text x="610.4" y="515.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="515.9" textLength="8.4">│</text>
-<text x="627.2" y="515.9" textLength="193.2" font-weight="700">THE MUSIC ROW (▶ music)</text>
 <text x="1433.6" y="515.9" textLength="8.4">│</text>
 <text x="14.0" y="532.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="532.9" textLength="42.0" fill="#56b6c2">16:25</text>
@@ -274,8 +273,7 @@
 <text x="173.6" y="532.9" textLength="134.4">meeting reminder</text>
 <text x="610.4" y="532.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="532.9" textLength="8.4">│</text>
-<text x="644.0" y="532.9" textLength="8.4" fill="#e5c07b">⏎</text>
-<text x="904.4" y="532.9" textLength="394.8">choose a song: the playlist, then every episode</text>
+<text x="627.2" y="532.9" textLength="193.2" font-weight="700">THE MUSIC ROW (▶ music)</text>
 <text x="1433.6" y="532.9" textLength="8.4">│</text>
 <text x="14.0" y="549.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="549.9" textLength="42.0" fill="#56b6c2">16:25</text>
@@ -283,8 +281,8 @@
 <text x="173.6" y="549.9" textLength="159.6">5 min · until 16:30</text>
 <text x="610.4" y="549.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="549.9" textLength="8.4">│</text>
-<text x="644.0" y="549.9" textLength="184.8" fill="#e5c07b">↑ ↓ PgUp PgDn Home End</text>
-<text x="904.4" y="549.9" textLength="142.8">move in the songs</text>
+<text x="644.0" y="549.9" textLength="8.4" fill="#e5c07b">⏎</text>
+<text x="904.4" y="549.9" textLength="394.8">choose a song: the playlist, then every episode</text>
 <text x="1433.6" y="549.9" textLength="8.4">│</text>
 <text x="14.0" y="566.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="566.9" textLength="42.0" fill="#56b6c2">16:30</text>
@@ -293,8 +291,8 @@
 <text x="173.6" y="566.9" textLength="210.0">Design sync · until 16:50</text>
 <text x="610.4" y="566.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="566.9" textLength="8.4">│</text>
-<text x="644.0" y="566.9" textLength="134.4" fill="#e5c07b">⏎ (in the songs)</text>
-<text x="904.4" y="566.9" textLength="92.4">play it now</text>
+<text x="644.0" y="566.9" textLength="184.8" fill="#e5c07b">↑ ↓ PgUp PgDn Home End</text>
+<text x="904.4" y="566.9" textLength="142.8">move in the songs</text>
 <text x="1433.6" y="566.9" textLength="8.4">│</text>
 <text x="14.0" y="583.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="583.9" textLength="42.0" fill="#56b6c2">16:30</text>
@@ -303,8 +301,8 @@
 <text x="173.6" y="583.9" textLength="109.2">held: meeting</text>
 <text x="610.4" y="583.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="583.9" textLength="8.4">│</text>
-<text x="644.0" y="583.9" textLength="42.0" fill="#e5c07b">a / d</text>
-<text x="904.4" y="583.9" textLength="252.0">add to / take off the playlist</text>
+<text x="644.0" y="583.9" textLength="134.4" fill="#e5c07b">⏎ (in the songs)</text>
+<text x="904.4" y="583.9" textLength="92.4">play it now</text>
 <text x="1433.6" y="583.9" textLength="8.4">│</text>
 <text x="14.0" y="600.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="600.9" textLength="42.0" fill="#56b6c2">16:50</text>
@@ -313,8 +311,8 @@
 <text x="173.6" y="600.9" textLength="100.8">welcome back</text>
 <text x="610.4" y="600.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="600.9" textLength="8.4">│</text>
-<text x="644.0" y="600.9" textLength="25.2" fill="#e5c07b">esc</text>
-<text x="904.4" y="600.9" textLength="134.4">back to the rows</text>
+<text x="644.0" y="600.9" textLength="42.0" fill="#e5c07b">a / d</text>
+<text x="904.4" y="600.9" textLength="252.0">add to / take off the playlist</text>
 <text x="1433.6" y="600.9" textLength="8.4">│</text>
 <text x="14.0" y="617.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="617.9" textLength="42.0" fill="#56b6c2">16:50</text>
@@ -322,6 +320,8 @@
 <text x="173.6" y="617.9" textLength="168.0">10 min · until 17:00</text>
 <text x="610.4" y="617.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="617.9" textLength="8.4">│</text>
+<text x="644.0" y="617.9" textLength="25.2" fill="#e5c07b">esc</text>
+<text x="904.4" y="617.9" textLength="134.4">back to the rows</text>
 <text x="1433.6" y="617.9" textLength="8.4">│</text>
 <text x="14.0" y="634.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="634.9" textLength="42.0" fill="#56b6c2">17:00</text>
@@ -330,7 +330,6 @@
 <text x="173.6" y="634.9" textLength="142.8">station id + time</text>
 <text x="610.4" y="634.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="634.9" textLength="8.4">│</text>
-<text x="627.2" y="634.9" textLength="361.2" font-weight="700">THE PROGRAM ROW (p, the top of the RUNDOWN)</text>
 <text x="1433.6" y="634.9" textLength="8.4">│</text>
 <text x="14.0" y="651.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="651.9" textLength="42.0" fill="#56b6c2">17:00</text>
@@ -338,8 +337,7 @@
 <text x="173.6" y="651.9" textLength="168.0">15 min · until 17:15</text>
 <text x="610.4" y="651.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="651.9" textLength="8.4">│</text>
-<text x="644.0" y="651.9" textLength="8.4" fill="#e5c07b">p</text>
-<text x="904.4" y="651.9" textLength="403.2">pick it, the keys in its form (⏎ on the row too)</text>
+<text x="627.2" y="651.9" textLength="361.2" font-weight="700">THE PROGRAM ROW (p, the top of the RUNDOWN)</text>
 <text x="1433.6" y="651.9" textLength="8.4">│</text>
 <text x="14.0" y="668.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="668.9" textLength="42.0" fill="#56b6c2">17:15</text>
@@ -348,8 +346,8 @@
 <text x="173.6" y="668.9" textLength="176.4">news, if there is any</text>
 <text x="610.4" y="668.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="668.9" textLength="8.4">│</text>
-<text x="644.0" y="668.9" textLength="25.2" fill="#e5c07b">↑ ↓</text>
-<text x="904.4" y="668.9" textLength="428.4">a field: Ends, News, Host, apply, cancel, a program</text>
+<text x="644.0" y="668.9" textLength="8.4" fill="#e5c07b">p</text>
+<text x="904.4" y="668.9" textLength="403.2">pick it, the keys in its form (⏎ on the row too)</text>
 <text x="1433.6" y="668.9" textLength="8.4">│</text>
 <text x="14.0" y="685.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="685.9" textLength="42.0" fill="#56b6c2">17:15</text>
@@ -357,9 +355,8 @@
 <text x="173.6" y="685.9" textLength="168.0">15 min · until 17:30</text>
 <text x="610.4" y="685.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="685.9" textLength="8.4">│</text>
-<text x="644.0" y="685.9" textLength="126.0" fill="#e5c07b">← → · click ◀ ▶</text>
-<text x="904.4" y="685.9" textLength="487.2">the end ±1 h, the news, the host: pending, not written yet</text>
-<text x="1433.6" y="685.9" textLength="8.4">│</text>
+<text x="644.0" y="685.9" textLength="25.2" fill="#e5c07b">↑ ↓</text>
+<text x="904.4" y="685.9" textLength="537.6">a field: Ends, News, Host, apply, cancel, a program, Starts, Le│</text>
 <text x="14.0" y="702.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="702.9" textLength="42.0" fill="#56b6c2">17:30</text>
 <text x="81.2" y="702.9" textLength="8.4" fill="#6f7785">·</text>
@@ -367,8 +364,8 @@
 <text x="173.6" y="702.9" textLength="92.4">end of week</text>
 <text x="610.4" y="702.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="702.9" textLength="8.4">│</text>
-<text x="644.0" y="702.9" textLength="193.2" fill="#e5c07b">⏎ (on a value or apply)</text>
-<text x="904.4" y="702.9" textLength="252.0">apply: the rest of today's run</text>
+<text x="644.0" y="702.9" textLength="126.0" fill="#e5c07b">← → · click ◀ ▶</text>
+<text x="904.4" y="702.9" textLength="487.2">the end ±1 h, the news, the host: pending, not written yet</text>
 <text x="1433.6" y="702.9" textLength="8.4">│</text>
 <text x="14.0" y="719.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="719.9" textLength="42.0" fill="#56b6c2">17:30</text>
@@ -376,9 +373,8 @@
 <text x="173.6" y="719.9" textLength="168.0">15 min · until 17:45</text>
 <text x="610.4" y="719.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="719.9" textLength="8.4">│</text>
-<text x="644.0" y="719.9" textLength="100.8" fill="#e5c07b">esc · cancel</text>
-<text x="904.4" y="719.9" textLength="201.6">drop the pending changes</text>
-<text x="1433.6" y="719.9" textLength="8.4">│</text>
+<text x="644.0" y="719.9" textLength="168.0" fill="#e5c07b">← → (Starts, Length)</text>
+<text x="904.4" y="719.9" textLength="537.6">the picked program: now or later today ±15 min, 1–12 h ±30 min │</text>
 <text x="14.0" y="736.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="736.9" textLength="42.0" fill="#56b6c2">17:45</text>
 <text x="81.2" y="736.9" textLength="8.4" fill="#6f7785">·</text>
@@ -386,8 +382,8 @@
 <text x="173.6" y="736.9" textLength="176.4">news, if there is any</text>
 <text x="610.4" y="736.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="736.9" textLength="8.4">│</text>
-<text x="644.0" y="736.9" textLength="201.6" fill="#e5c07b">⏎ / start (on a program)</text>
-<text x="904.4" y="736.9" textLength="268.8">start it now (⏎ again to switch)</text>
+<text x="644.0" y="736.9" textLength="193.2" fill="#e5c07b">⏎ (on a value or apply)</text>
+<text x="904.4" y="736.9" textLength="252.0">apply: the rest of today's run</text>
 <text x="1433.6" y="736.9" textLength="8.4">│</text>
 <text x="14.0" y="753.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="753.9" textLength="42.0" fill="#56b6c2">17:45</text>
@@ -395,8 +391,8 @@
 <text x="173.6" y="753.9" textLength="168.0">15 min · until 18:00</text>
 <text x="610.4" y="753.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="753.9" textLength="8.4">│</text>
-<text x="644.0" y="753.9" textLength="168.0" fill="#e5c07b">S / H (on a program)</text>
-<text x="904.4" y="753.9" textLength="403.2">start by itself on its days / its hosts (config)</text>
+<text x="644.0" y="753.9" textLength="100.8" fill="#e5c07b">esc · cancel</text>
+<text x="904.4" y="753.9" textLength="201.6">drop the pending changes</text>
 <text x="1433.6" y="753.9" textLength="8.4">│</text>
 <text x="14.0" y="770.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="770.9" textLength="42.0" fill="#56b6c2">18:00</text>
@@ -405,99 +401,98 @@
 <text x="173.6" y="770.9" textLength="67.2">sign-off</text>
 <text x="610.4" y="770.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="770.9" textLength="8.4">│</text>
-<text x="644.0" y="770.9" textLength="67.2" fill="#e5c07b">x · stop</text>
-<text x="904.4" y="770.9" textLength="193.2">stop the program on air</text>
+<text x="644.0" y="770.9" textLength="201.6" fill="#e5c07b">⏎ / start (on a program)</text>
+<text x="904.4" y="770.9" textLength="411.6">start it at Starts for Length (⏎ again to switch)</text>
 <text x="1433.6" y="770.9" textLength="8.4">│</text>
 <text x="14.0" y="787.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="787.9" textLength="42.0" fill="#56b6c2">18:00</text>
 <text x="81.2" y="787.9" textLength="58.8" fill="#98c379">♪ music</text>
 <text x="610.4" y="787.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="787.9" textLength="8.4">│</text>
+<text x="644.0" y="787.9" textLength="168.0" fill="#e5c07b">S / H (on a program)</text>
+<text x="904.4" y="787.9" textLength="403.2">start by itself on its days / its hosts (config)</text>
 <text x="1433.6" y="787.9" textLength="8.4">│</text>
 <text x="14.0" y="804.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="610.4" y="804.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="804.9" textLength="8.4">│</text>
-<text x="627.2" y="804.9" textLength="109.2" font-weight="700">THE LOG PANEL</text>
+<text x="644.0" y="804.9" textLength="67.2" fill="#e5c07b">x · stop</text>
+<text x="904.4" y="804.9" textLength="411.6">stop the program on air (or call off a later one)</text>
 <text x="1433.6" y="804.9" textLength="8.4">│</text>
 <text x="14.0" y="821.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="610.4" y="821.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="821.9" textLength="8.4">│</text>
-<text x="644.0" y="821.9" textLength="243.6" fill="#e5c07b">all · player · writer · voice</text>
-<text x="904.4" y="821.9" textLength="504.0">click: whose lines it shows (one list, newest at the bottom)</text>
 <text x="1433.6" y="821.9" textLength="8.4">│</text>
 <text x="14.0" y="838.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="610.4" y="838.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="838.9" textLength="8.4">│</text>
-<text x="644.0" y="838.9" textLength="142.8" fill="#e5c07b">wheel · PgUp PgDn</text>
-<text x="904.4" y="838.9" textLength="386.4">scroll the log (the keys: after a click on it)</text>
+<text x="627.2" y="838.9" textLength="109.2" font-weight="700">THE LOG PANEL</text>
 <text x="1433.6" y="838.9" textLength="8.4">│</text>
 <text x="14.0" y="855.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="610.4" y="855.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="855.9" textLength="8.4">│</text>
-<text x="644.0" y="855.9" textLength="134.4" fill="#e5c07b">End · [↓ newest]</text>
-<text x="904.4" y="855.9" textLength="352.8">back to the newest line (Home: the oldest)</text>
+<text x="644.0" y="855.9" textLength="243.6" fill="#e5c07b">all · player · writer · voice</text>
+<text x="904.4" y="855.9" textLength="504.0">click: whose lines it shows (one list, newest at the bottom)</text>
 <text x="1433.6" y="855.9" textLength="8.4">│</text>
 <text x="14.0" y="872.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="610.4" y="872.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="872.9" textLength="8.4">│</text>
+<text x="644.0" y="872.9" textLength="142.8" fill="#e5c07b">wheel · PgUp PgDn</text>
+<text x="904.4" y="872.9" textLength="386.4">scroll the log (the keys: after a click on it)</text>
 <text x="1433.6" y="872.9" textLength="8.4">│</text>
 <text x="14.0" y="889.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="610.4" y="889.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="889.9" textLength="8.4">│</text>
-<text x="627.2" y="889.9" textLength="58.8" font-weight="700">STATION</text>
+<text x="644.0" y="889.9" textLength="134.4" fill="#e5c07b">End · [↓ newest]</text>
+<text x="904.4" y="889.9" textLength="352.8">back to the newest line (Home: the oldest)</text>
 <text x="1433.6" y="889.9" textLength="8.4">│</text>
 <text x="14.0" y="906.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="610.4" y="906.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="906.9" textLength="8.4">│</text>
-<text x="644.0" y="906.9" textLength="8.4" fill="#e5c07b">b</text>
-<text x="904.4" y="906.9" textLength="142.8">breaking news now</text>
 <text x="1433.6" y="906.9" textLength="8.4">│</text>
 <text x="14.0" y="923.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="610.4" y="923.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="923.9" textLength="8.4">│</text>
-<text x="644.0" y="923.9" textLength="8.4" fill="#e5c07b">B</text>
-<text x="904.4" y="923.9" textLength="252.0">where breaking news comes from</text>
+<text x="627.2" y="923.9" textLength="58.8" font-weight="700">STATION</text>
 <text x="1433.6" y="923.9" textLength="8.4">│</text>
 <text x="14.0" y="940.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="610.4" y="940.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="940.9" textLength="8.4">│</text>
-<text x="644.0" y="940.9" textLength="8.4" fill="#e5c07b">p</text>
-<text x="904.4" y="940.9" textLength="386.4">the program: its end, news, host; start / stop</text>
+<text x="644.0" y="940.9" textLength="8.4" fill="#e5c07b">b</text>
+<text x="904.4" y="940.9" textLength="394.8">breaking: air now (b again) · set up its source</text>
 <text x="1433.6" y="940.9" textLength="8.4">│</text>
 <text x="14.0" y="957.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="610.4" y="957.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="957.9" textLength="8.4">│</text>
-<text x="644.0" y="957.9" textLength="8.4" fill="#e5c07b">s</text>
-<text x="904.4" y="957.9" textLength="67.2">settings</text>
+<text x="644.0" y="957.9" textLength="8.4" fill="#e5c07b">p</text>
+<text x="904.4" y="957.9" textLength="386.4">the program: its end, news, host; start / stop</text>
 <text x="1433.6" y="957.9" textLength="8.4">│</text>
 <text x="14.0" y="974.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="610.4" y="974.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="974.9" textLength="8.4">│</text>
-<text x="644.0" y="974.9" textLength="8.4" fill="#e5c07b">?</text>
-<text x="904.4" y="974.9" textLength="75.6">this list</text>
+<text x="644.0" y="974.9" textLength="8.4" fill="#e5c07b">s</text>
+<text x="904.4" y="974.9" textLength="67.2">settings</text>
 <text x="1433.6" y="974.9" textLength="8.4">│</text>
 <text x="14.0" y="991.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="610.4" y="991.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="991.9" textLength="8.4">│</text>
-<text x="644.0" y="991.9" textLength="8.4" fill="#e5c07b">q</text>
-<text x="904.4" y="991.9" textLength="33.6">quit</text>
+<text x="644.0" y="991.9" textLength="8.4" fill="#e5c07b">?</text>
+<text x="904.4" y="991.9" textLength="75.6">this list</text>
 <text x="1433.6" y="991.9" textLength="8.4">│</text>
 <text x="14.0" y="1008.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="610.4" y="1008.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="1008.9" textLength="8.4">│</text>
+<text x="644.0" y="1008.9" textLength="8.4" fill="#e5c07b">q</text>
+<text x="904.4" y="1008.9" textLength="33.6">quit</text>
 <text x="1433.6" y="1008.9" textLength="8.4">│</text>
 <text x="14.0" y="1025.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="610.4" y="1025.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="1025.9" textLength="8.4">│</text>
-<text x="627.2" y="1025.9" textLength="159.6" opacity="0.6">any key closes this</text>
 <text x="1433.6" y="1025.9" textLength="8.4">│</text>
 <text x="14.0" y="1042.9" textLength="16.8" fill="#e5c07b">┗━</text>
-<text x="39.2" y="1042.9" textLength="159.6" fill="#16191f" font-weight="700">b breaking news now</text>
-<text x="207.2" y="1042.9" textLength="8.4" fill="#e5c07b">━</text>
-<text x="224.0" y="1042.9" textLength="75.6" fill="#16191f" font-weight="700">p program</text>
-<text x="308.0" y="1042.9" textLength="8.4" fill="#e5c07b">━</text>
-<text x="324.8" y="1042.9" textLength="151.2" fill="#16191f" font-weight="700">B breaking from: …</text>
-<text x="484.4" y="1042.9" textLength="134.4" fill="#e5c07b">━━━━━━━━━━━━━━━┛</text>
+<text x="39.2" y="1042.9" textLength="84.0" fill="#16191f" font-weight="700">b breaking</text>
+<text x="131.6" y="1042.9" textLength="8.4" fill="#e5c07b">━</text>
+<text x="148.4" y="1042.9" textLength="75.6" fill="#16191f" font-weight="700">p program</text>
+<text x="232.4" y="1042.9" textLength="386.4" fill="#e5c07b">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛</text>
 <text x="618.8" y="1042.9" textLength="823.2">╰────────────────────────────────────────────────────────────────────────────────────────────────╯</text>
 <text x="14.0" y="1059.9" textLength="42.0" fill="#16191f">space</text>
 <text x="64.4" y="1059.9" textLength="42.0">pause</text>
@@ -517,15 +512,13 @@
 <text x="711.2" y="1059.9" textLength="33.6">pick</text>
 <text x="761.6" y="1059.9" textLength="8.4" fill="#16191f">b</text>
 <text x="778.4" y="1059.9" textLength="67.2">breaking</text>
-<text x="862.4" y="1059.9" textLength="8.4" fill="#16191f">B</text>
-<text x="879.2" y="1059.9" textLength="50.4">source</text>
-<text x="946.4" y="1059.9" textLength="8.4" fill="#16191f">p</text>
-<text x="963.2" y="1059.9" textLength="58.8">program</text>
-<text x="1038.8" y="1059.9" textLength="8.4" fill="#16191f">s</text>
-<text x="1055.6" y="1059.9" textLength="67.2">settings</text>
-<text x="1139.6" y="1059.9" textLength="8.4" fill="#16191f">?</text>
-<text x="1156.4" y="1059.9" textLength="33.6">keys</text>
-<text x="1206.8" y="1059.9" textLength="8.4" fill="#16191f">q</text>
-<text x="1223.6" y="1059.9" textLength="33.6">quit</text>
+<text x="862.4" y="1059.9" textLength="8.4" fill="#16191f">p</text>
+<text x="879.2" y="1059.9" textLength="58.8">program</text>
+<text x="954.8" y="1059.9" textLength="8.4" fill="#16191f">s</text>
+<text x="971.6" y="1059.9" textLength="67.2">settings</text>
+<text x="1055.6" y="1059.9" textLength="8.4" fill="#16191f">?</text>
+<text x="1072.4" y="1059.9" textLength="33.6">keys</text>
+<text x="1122.8" y="1059.9" textLength="8.4" fill="#16191f">q</text>
+<text x="1139.6" y="1059.9" textLength="33.6">quit</text>
 </g>
 </svg>

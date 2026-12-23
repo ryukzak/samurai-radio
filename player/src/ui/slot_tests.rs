@@ -298,7 +298,7 @@ fn the_schedule_panel_shows_slots_music_and_now() {
         "MUSIC · on air now",
         "next 14:15  NEWS  ready",
         "writer: writing 14:30 WEATHER",
-        "↑/↓ pick  b breaking  B source  p program",
+        "↑/↓ pick  b breaking  p program",
     ] {
         assert!(s.contains(part), "missing `{part}`");
     }

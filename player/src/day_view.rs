@@ -539,8 +539,9 @@ pub fn draw_rundown(
     if inner.height < 2 || inner.width < 20 {
         return;
     }
-    // The button on the bottom border: B, breaking news now.
-    let label = " b breaking news now ";
+    // The button on the bottom border: b, the breaking panel (air now,
+    // where it comes from).
+    let label = " b breaking ";
     let button = Rect {
         x: area.x + 2,
         y: area.y + area.height - 1,
@@ -582,32 +583,6 @@ pub fn draw_rundown(
     mouse::add(
         prog,
         Target::ScheduleKey(ratatui::crossterm::event::KeyCode::Char('p')),
-    );
-    // W: where breaking news comes from, with the source now.
-    let label = format!(
-        " B breaking from: {} ",
-        studio.breaking_chip.as_deref().unwrap_or("…")
-    );
-    let used = prog.x + prog.width + 1;
-    let src = Rect {
-        x: used,
-        y: button.y,
-        width: (label.width() as u16).min((area.x + area.width).saturating_sub(used + 2)),
-        height: 1,
-    };
-    frame.render_widget(
-        Paragraph::new(Span::styled(
-            label,
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Yellow)
-                .add_modifier(BOLD),
-        )),
-        src,
-    );
-    mouse::add(
-        src,
-        Target::ScheduleKey(ratatui::crossterm::event::KeyCode::Char('B')),
     );
     // One column for the scrollbar.
     let width = inner.width.saturating_sub(1) as usize;

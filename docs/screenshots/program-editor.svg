@@ -25,9 +25,8 @@
 <rect x="778.4" y="316.0" width="50.8" height="17" fill="#abb2bf"/>
 <rect x="627.2" y="384.0" width="806.8" height="17" fill="#d5d8de"/>
 <rect x="677.6" y="809.0" width="42.4" height="17" fill="#e06c75"/>
-<rect x="30.8" y="1030.0" width="176.8" height="17" fill="#e06c75"/>
-<rect x="215.6" y="1030.0" width="92.8" height="17" fill="#abb2bf"/>
-<rect x="316.4" y="1030.0" width="168.4" height="17" fill="#e5c07b"/>
+<rect x="30.8" y="1030.0" width="101.2" height="17" fill="#e06c75"/>
+<rect x="140.0" y="1030.0" width="92.8" height="17" fill="#abb2bf"/>
 <rect x="14.0" y="1047.0" width="42.4" height="17" fill="#abb2bf"/>
 <rect x="123.2" y="1047.0" width="25.6" height="17" fill="#abb2bf"/>
 <rect x="257.6" y="1047.0" width="8.8" height="17" fill="#abb2bf"/>
@@ -38,10 +37,9 @@
 <rect x="677.6" y="1047.0" width="25.6" height="17" fill="#abb2bf"/>
 <rect x="761.6" y="1047.0" width="8.8" height="17" fill="#abb2bf"/>
 <rect x="862.4" y="1047.0" width="8.8" height="17" fill="#abb2bf"/>
-<rect x="946.4" y="1047.0" width="8.8" height="17" fill="#abb2bf"/>
-<rect x="1038.8" y="1047.0" width="8.8" height="17" fill="#abb2bf"/>
-<rect x="1139.6" y="1047.0" width="8.8" height="17" fill="#abb2bf"/>
-<rect x="1206.8" y="1047.0" width="8.8" height="17" fill="#abb2bf"/>
+<rect x="954.8" y="1047.0" width="8.8" height="17" fill="#abb2bf"/>
+<rect x="1055.6" y="1047.0" width="8.8" height="17" fill="#abb2bf"/>
+<rect x="1122.8" y="1047.0" width="8.8" height="17" fill="#abb2bf"/>
 </g>
 <g font-family="SF Mono, Menlo, Consolas, DejaVu Sans Mono, Liberation Mono, monospace" font-size="14" fill="#d5d8de" xml:space="preserve" style="white-space:pre">
 <text x="14.0" y="56.9" textLength="1428.0" fill="#e06c75">╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗</text>
@@ -252,8 +250,7 @@
 <text x="173.6" y="413.9" textLength="428.4" fill="#6f7785">CI weather: clear on main, a light drizzle of flak…</text>
 <text x="610.4" y="413.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="413.9" textLength="8.4" fill="#6f7785">│</text>
-<text x="644.0" y="413.9" textLength="646.8" fill="#6f7785">⏎ start · S starts by itself on its days · H its hosts (config.toml) · x stop</text>
-<text x="1433.6" y="413.9" textLength="8.4" fill="#6f7785">│</text>
+<text x="644.0" y="413.9" textLength="798.0" fill="#6f7785">⏎ start · ◀ ▶ its Starts / Length · S starts by itself on its days · H its hosts (config.toml…│</text>
 <text x="14.0" y="430.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="30.8" y="430.9" textLength="571.2" fill="#98c379" font-weight="700">── now 15:12 ───────────────────────────────────────────────────────</text>
 <text x="610.4" y="430.9" textLength="8.4" fill="#e5c07b">┃</text>
@@ -438,20 +435,15 @@
 <text x="635.6" y="838.9" textLength="378.0">writer: idle · last: 15:30 NEWS written 15:09</text>
 <text x="1022.0" y="838.9" textLength="8.4" fill="#6f7785">·</text>
 <text x="1038.8" y="838.9" textLength="344.4">voice: idle · 7 jingles today · 1 waiting</text>
-<text x="1391.6" y="838.9" textLength="8.4" fill="#6f7785">·</text>
-<text x="1408.4" y="838.9" textLength="16.8">pl</text>
 <text x="1433.6" y="838.9" textLength="8.4" fill="#6f7785">│</text>
 <text x="14.0" y="855.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="610.4" y="855.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="855.9" textLength="8.4" fill="#6f7785">│</text>
-<text x="635.6" y="855.9" textLength="67.2" fill="#6f7785">14:50:00</text>
-<text x="719.6" y="855.9" textLength="50.4" fill="#c678dd">writer</text>
-<text x="786.8" y="855.9" textLength="621.6">15:00 WEATHER: written (local model) · "CI weather: clear on main, a light</text>
+<text x="635.6" y="855.9" textLength="344.4">player: music · next 15:30 NEWS (voicing)</text>
 <text x="1433.6" y="855.9" textLength="8.4" fill="#6f7785">│</text>
 <text x="14.0" y="872.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="610.4" y="872.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="618.8" y="872.9" textLength="8.4" fill="#6f7785">│</text>
-<text x="635.6" y="872.9" textLength="193.2">drizzle of flaky tests"</text>
 <text x="1433.6" y="872.9" textLength="8.4" fill="#6f7785">│</text>
 <text x="14.0" y="889.9" textLength="8.4" fill="#e5c07b">┃</text>
 <text x="610.4" y="889.9" textLength="8.4" fill="#e5c07b">┃</text>
@@ -517,12 +509,10 @@
 <text x="786.8" y="1025.9" textLength="453.6">16:00 ID: written (template) · voiced from the library</text>
 <text x="1433.6" y="1025.9" textLength="8.4" fill="#6f7785">│</text>
 <text x="14.0" y="1042.9" textLength="16.8" fill="#e5c07b">┗━</text>
-<text x="39.2" y="1042.9" textLength="159.6" fill="#16191f" font-weight="700">b breaking news now</text>
-<text x="207.2" y="1042.9" textLength="8.4" fill="#e5c07b">━</text>
-<text x="224.0" y="1042.9" textLength="75.6" fill="#16191f" font-weight="700">p program</text>
-<text x="308.0" y="1042.9" textLength="8.4" fill="#e5c07b">━</text>
-<text x="324.8" y="1042.9" textLength="151.2" fill="#16191f" font-weight="700">B breaking from: …</text>
-<text x="484.4" y="1042.9" textLength="134.4" fill="#e5c07b">━━━━━━━━━━━━━━━┛</text>
+<text x="39.2" y="1042.9" textLength="84.0" fill="#16191f" font-weight="700">b breaking</text>
+<text x="131.6" y="1042.9" textLength="8.4" fill="#e5c07b">━</text>
+<text x="148.4" y="1042.9" textLength="75.6" fill="#16191f" font-weight="700">p program</text>
+<text x="232.4" y="1042.9" textLength="386.4" fill="#e5c07b">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛</text>
 <text x="618.8" y="1042.9" textLength="823.2" fill="#6f7785">╰────────────────────────────────────────────────────────────────────────────────────────────────╯</text>
 <text x="14.0" y="1059.9" textLength="42.0" fill="#16191f">space</text>
 <text x="64.4" y="1059.9" textLength="42.0">pause</text>
@@ -542,15 +532,13 @@
 <text x="711.2" y="1059.9" textLength="33.6">pick</text>
 <text x="761.6" y="1059.9" textLength="8.4" fill="#16191f">b</text>
 <text x="778.4" y="1059.9" textLength="67.2">breaking</text>
-<text x="862.4" y="1059.9" textLength="8.4" fill="#16191f">B</text>
-<text x="879.2" y="1059.9" textLength="50.4">source</text>
-<text x="946.4" y="1059.9" textLength="8.4" fill="#16191f">p</text>
-<text x="963.2" y="1059.9" textLength="58.8">program</text>
-<text x="1038.8" y="1059.9" textLength="8.4" fill="#16191f">s</text>
-<text x="1055.6" y="1059.9" textLength="67.2">settings</text>
-<text x="1139.6" y="1059.9" textLength="8.4" fill="#16191f">?</text>
-<text x="1156.4" y="1059.9" textLength="33.6">keys</text>
-<text x="1206.8" y="1059.9" textLength="8.4" fill="#16191f">q</text>
-<text x="1223.6" y="1059.9" textLength="33.6">quit</text>
+<text x="862.4" y="1059.9" textLength="8.4" fill="#16191f">p</text>
+<text x="879.2" y="1059.9" textLength="58.8">program</text>
+<text x="954.8" y="1059.9" textLength="8.4" fill="#16191f">s</text>
+<text x="971.6" y="1059.9" textLength="67.2">settings</text>
+<text x="1055.6" y="1059.9" textLength="8.4" fill="#16191f">?</text>
+<text x="1072.4" y="1059.9" textLength="33.6">keys</text>
+<text x="1122.8" y="1059.9" textLength="8.4" fill="#16191f">q</text>
+<text x="1139.6" y="1059.9" textLength="33.6">quit</text>
 </g>
 </svg>

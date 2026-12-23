@@ -112,7 +112,7 @@ impl Ui {
     fn key_inner(&mut self, code: KeyCode, mods: KeyModifiers, time_pos: Option<f64>) -> Vec<Out> {
         let wide = self.wide();
         let ctrl_c = code == KeyCode::Char('c') && mods.contains(KeyModifiers::CONTROL);
-        // So does the breaking-news source panel.
+        // So does the breaking panel.
         if self.breaking_src.is_some() && !ctrl_c {
             return self.breaking_src_key(code);
         }
@@ -215,13 +215,14 @@ impl Ui {
             let at = self.listening_at() + by;
             return Step::Done(self.replay_to(at));
         }
-        // W: where breaking news comes from.
-        if code == KeyCode::Char('W') && self.studio.dialog.is_none() && self.station.slots_on() {
+        // B (or W): the breaking panel, from anywhere on the program clock
+        // (b is the previous track here): b or Enter on its top line airs
+        // breaking news now.
+        if matches!(code, KeyCode::Char('B' | 'W'))
+            && self.studio.dialog.is_none()
+            && self.station.slots_on()
+        {
             return Step::Done(self.toggle_breaking_src());
-        }
-        // B: breaking news now, from anywhere on the program clock.
-        if code == KeyCode::Char('B') && self.studio.dialog.is_none() && self.station.slots_on() {
-            return Step::Done(self.breaking_now());
         }
         // E / > / C during a meeting's silence act from anywhere.
         if let KeyCode::Char(c @ ('E' | '>' | 'C')) = code

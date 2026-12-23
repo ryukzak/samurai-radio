@@ -1,5 +1,6 @@
-//! Where breaking news comes from (`W`, or the RUNDOWN's "breaking:" chip):
-//! auto (the repo the user works in now) or one repo of config.toml
+//! The breaking panel (`b`, `B` or `W`, or the RUNDOWN's " b breaking "
+//! button): its top line airs breaking news now (`b` again or Enter), the
+//! rows below say where breaking news comes from: auto (the repo the user works in now) or one repo of config.toml
 //! [[writer.repos]], pinned for a while or until changed. The writer owns it
 //! (`radio-writer focus`, state/focus.json); this panel only runs that command.
 
@@ -36,6 +37,9 @@ pub enum Choice {
 #[derive(Clone, Debug, Default)]
 pub struct Picker {
     pub choices: Vec<Choice>,
+    /// The top line (air breaking news now) is picked, not a source row.
+    pub action: bool,
+    /// The source row picked (or that ↓ from the top line goes to).
     pub cursor: usize,
     pub duration: usize,
     /// `radio-writer focus --json` when the panel opened (or after a change).
@@ -127,6 +131,7 @@ impl Picker {
             .unwrap_or(0);
         Self {
             choices,
+            action: true,
             cursor,
             duration: 0,
             info,
@@ -136,16 +141,16 @@ impl Picker {
 
     /// Runs the writer for the picked choice; the new focus, or why not.
     pub fn apply(&mut self, home: &Path) -> Result<String, String> {
+        if let Choice::Repo { name, path: None } = &self.choices[self.cursor] {
+            return Err(format!(
+                "{name} has no local clone in config.toml (paths): only a folder can be pinned"
+            ));
+        }
         let mut cmd = Command::new(writer()?);
         cmd.arg("focus").arg("--home").arg(home);
         match &self.choices[self.cursor] {
-            Choice::Auto => {
+            Choice::Auto | Choice::Repo { path: None, .. } => {
                 cmd.arg("--clear");
-            }
-            Choice::Repo { name, path: None } => {
-                return Err(format!(
-                    "{name} has no local clone in config.toml (paths): only a folder can be pinned"
-                ));
             }
             Choice::Repo { path: Some(p), .. } => {
                 cmd.arg(expand(p));
@@ -170,12 +175,51 @@ impl Picker {
         Ok(line)
     }
 
+    /// ↑: the source row above, from the first one the top line.
     pub fn up(&mut self) {
-        self.cursor = self.cursor.saturating_sub(1);
+        if self.cursor == 0 {
+            self.action = true;
+        } else if !self.action {
+            self.cursor -= 1;
+        }
     }
 
+    /// ↓: from the top line to the source in force (where the panel
+    /// opened it), else the row below.
     pub fn down(&mut self) {
-        self.cursor = (self.cursor + 1).min(self.choices.len().saturating_sub(1));
+        if self.action {
+            self.action = self.choices.is_empty();
+        } else {
+            self.cursor = (self.cursor + 1).min(self.choices.len().saturating_sub(1));
+        }
+    }
+
+    /// A click on row `row` (None: the top line).
+    pub fn pick(&mut self, row: Option<usize>) {
+        match row {
+            Some(i) if i < self.choices.len() => {
+                self.action = false;
+                self.cursor = i;
+            }
+            _ => self.action = true,
+        }
+    }
+
+    /// The top line: "⏎ / b  air breaking news now · from samurai-radio (auto), last 30 min".
+    pub fn action_line(&self) -> String {
+        let from = self.info.as_ref().map(chip).unwrap_or_else(|| "…".into());
+        format!(
+            "⏎ / b  air breaking news now · from {from}, last {} min",
+            self.window()
+        )
+    }
+
+    /// The auto window (minutes of git activity).
+    fn window(&self) -> u64 {
+        self.info
+            .as_ref()
+            .and_then(|i| i["window_minutes"].as_u64())
+            .unwrap_or(30)
     }
 
     /// ←/→: how long a pin lasts.
@@ -193,12 +237,34 @@ pub fn draw(frame: &mut Frame, p: &Picker, area: Rect) {
         .border_type(BorderType::Thick)
         .border_style(Style::default().fg(Color::Yellow))
         .title(Span::styled(
-            " BREAKING NEWS SOURCE ",
+            " BREAKING NEWS ",
             Style::default().fg(Color::Red).add_modifier(BOLD),
         ));
     let inner = block.inner(area);
     frame.render_widget(block, area);
+    // Clicks on the panel stay in it (its lines say what they do).
+    crate::mouse::add(area, crate::mouse::Target::Pane(crate::mouse::Pane::Dialog));
     let mut out: Vec<Line> = vec![];
+    // The top line: the action (row 0).
+    let picked = p.action;
+    let action = if picked {
+        Style::default()
+            .fg(Color::Black)
+            .bg(Color::Red)
+            .add_modifier(BOLD)
+    } else {
+        Style::default().fg(Color::Red).add_modifier(BOLD)
+    };
+    out.push(Line::from(vec![
+        Span::styled(if picked { "▸ " } else { "  " }, action),
+        Span::styled(p.action_line(), action),
+    ]));
+    let mut hits: Vec<(usize, Option<usize>)> = vec![(0, None)];
+    out.push(Line::default());
+    out.push(Line::from(Span::styled(
+        "Where breaking news comes from",
+        Style::default().fg(Color::Yellow).add_modifier(BOLD),
+    )));
     match (&p.info, &p.error) {
         (Some(i), _) => {
             out.push(Line::from(vec![
@@ -224,13 +290,10 @@ pub fn draw(frame: &mut Frame, p: &Picker, area: Rect) {
         dim(),
     )));
     out.push(Line::default());
-    let window = p
-        .info
-        .as_ref()
-        .and_then(|i| i["window_minutes"].as_u64())
-        .unwrap_or(30);
+    let window = p.window();
     for (i, c) in p.choices.iter().enumerate() {
-        let picked = i == p.cursor;
+        let picked = !p.action && i == p.cursor;
+        hits.push((out.len(), Some(i)));
         let base = if picked {
             Style::default().add_modifier(Modifier::REVERSED)
         } else {
@@ -256,7 +319,7 @@ pub fn draw(frame: &mut Frame, p: &Picker, area: Rect) {
         ]));
     }
     out.push(Line::default());
-    if matches!(p.choices.get(p.cursor), Some(Choice::Repo { .. })) {
+    if !p.action && matches!(p.choices.get(p.cursor), Some(Choice::Repo { .. })) {
         out.push(Line::from(vec![
             Span::styled("Pin  ", Style::default().fg(Color::Yellow)),
             Span::styled(
@@ -267,8 +330,31 @@ pub fn draw(frame: &mut Frame, p: &Picker, area: Rect) {
         out.push(Line::default());
     }
     out.push(Line::from(Span::styled(
-        "↑/↓ choose · ←/→ how long · Enter use it · Esc close",
+        if p.action {
+            "b or Enter air it now · ↓ the source · Esc close"
+        } else {
+            "↑/↓ choose · ←/→ how long · Enter use it · b air now · Esc close"
+        },
         dim(),
     )));
+    // Each row's screen line: the lines above it, wrapped to the width.
+    let width = inner.width.max(1) as usize;
+    let top = |n: usize| -> usize {
+        out[..n]
+            .iter()
+            .map(|l| l.width().max(1).div_ceil(width))
+            .sum()
+    };
+    for (line, row) in hits {
+        let y = top(line);
+        if y < inner.height as usize {
+            let r = Rect {
+                y: inner.y + y as u16,
+                height: 1,
+                ..inner
+            };
+            crate::mouse::add(r, crate::mouse::Target::BreakingRow(row));
+        }
+    }
     frame.render_widget(Paragraph::new(out).wrap(Wrap { trim: false }), inner);
 }

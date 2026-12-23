@@ -160,9 +160,6 @@ pub struct Studio {
     pub music_cursor: Option<usize>,
     /// The PROGRAM row's form (its cursor and pending values).
     pub program_form: crate::program_form::ProgramForm,
-    /// Where breaking news comes from now ("samurai-radio (auto)"), for the
-    /// RUNDOWN's chip; refreshed by the UI now and then.
-    pub breaking_chip: Option<String>,
     /// `h` in the RUNDOWN: past slots and mixes are hidden.
     pub slot_hide_past: bool,
     /// `m`: the slot being moved, and where it was (esc puts it back).
@@ -218,7 +215,6 @@ impl Studio {
             detail_scroll: 0,
             music_cursor: None,
             program_form: Default::default(),
-            breaking_chip: None,
             slot_hide_past: false,
             slot_move: None,
         };

@@ -294,10 +294,16 @@ impl Ui {
                     }
                 }
             }
+            // The " b breaking " button again: closes the open panel.
+            Target::ScheduleKey(KeyCode::Char('b')) if self.breaking_src.is_some() => {
+                self.breaking_src = None;
+                vec![]
+            }
             Target::ScheduleKey(code) => {
                 self.focus(Focus::Timeline);
                 self.key(code, none, time_pos)
             }
+            Target::BreakingRow(row) => self.click_breaking_row(row),
             Target::ProgramForm(h) => {
                 self.focus(Focus::Timeline);
                 self.form_hit(h)

@@ -12,7 +12,7 @@ use std::io::Write as _;
 use std::path::PathBuf;
 
 /// The day view's key bar (its last row), on the program clock.
-const BAR: &str = "space pause  ←/→ time-shift  l live  [/] ±1 min  n next song  m mute  +/- vol  ↑/↓ pick  b breaking  B source  p program  s settings  ? keys  q quit";
+const BAR: &str = "space pause  ←/→ time-shift  l live  [/] ±1 min  n next song  m mute  +/- vol  ↑/↓ pick  b breaking  p program  s settings  ? keys  q quit";
 
 /// 1-based column of `word` in the key bar (every character is one column).
 fn column(word: &str) -> usize {
