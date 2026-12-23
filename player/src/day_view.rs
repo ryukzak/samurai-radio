@@ -20,7 +20,7 @@ use crate::mouse::{self, Target};
 use crate::schedule_view::{glyph_style, handoff_source, how_it_airs, kind_color, live};
 use crate::slots::program::Block as RBlock;
 use crate::slots::{Slot, SlotState};
-use crate::station::{Past, Station};
+use crate::station::{How, Past, Station};
 use crate::studio::{Focus, Studio};
 use crate::style::{BOLD, dim, fit};
 use crate::timefmt::clock;
@@ -119,17 +119,33 @@ pub fn airing_slot(station: &Station) -> Option<String> {
     })
 }
 
+/// The slot whose own recording plays now as a preview (a replay of an
+/// aired slot, a listen to one not aired yet), matched by its audio file:
+/// its row is marked in place, nothing goes under the "now" line.
+pub fn previewing_slot(station: &Station, studio: &Studio) -> Option<String> {
+    let item = station.on_air()?;
+    if item.how != How::Preview {
+        return None;
+    }
+    station.slots.as_ref()?.slots().iter().find_map(|s| {
+        let j = crate::slots::migrate::jingle_for(s, &studio.list)?;
+        (j.ready.as_ref()?.audio_path == item.audio).then(|| s.id.clone())
+    })
+}
+
 /// The day's rows in time order, and the index of the "now" rule.
 pub fn rows(station: &Station, studio: &Studio, utc: DateTime<Utc>) -> (Vec<Row>, usize) {
     let mut items: Vec<(DateTime<Utc>, u8, What)> = vec![];
     let hide = studio.slot_hide_past;
     let local = utc.with_timezone(&Local);
-    // The jingle on air now sits under the "now" line, whatever its time.
+    // The jingle on air now sits under the "now" line, whatever its time
+    // (a slot's own replay or listen: marked in its place instead).
     let on_air = station.on_air();
     let airing_slot = airing_slot(station);
+    let previewing = previewing_slot(station, studio).is_some();
     match (&airing_slot, on_air) {
         (Some(id), _) => items.push((utc, 3, What::Slot(id.clone()))),
-        (None, Some(item)) => items.push((utc, 3, What::Airing(item.title.clone()))),
+        (None, Some(item)) if !previewing => items.push((utc, 3, What::Airing(item.title.clone()))),
         _ => {}
     }
     if let Some(desk) = &station.slots {
@@ -296,7 +312,10 @@ fn line(
     utc: DateTime<Utc>,
     width: usize,
 ) -> Line<'static> {
+    // A slot replayed (or listened to) now: marked in its place.
+    let previewing = previewing_slot(station, studio);
     let past = match &row.what {
+        What::Slot(id) if previewing.as_ref() == Some(id) => false,
         What::Slot(id) => station
             .slots
             .as_ref()
@@ -388,13 +407,17 @@ fn line(
             Style::default().fg(Color::Red).add_modifier(BOLD),
             format!("{title} · on air"),
         ),
-        What::OnNow if station.on_air().is_some() => tagged(
-            "♪",
-            music,
-            "music",
-            music,
-            "under the jingle, back after it".into(),
-        ),
+        What::OnNow if station.on_air().is_some() => {
+            let what = match previewing
+                .as_deref()
+                .and_then(|id| station.slots.as_ref()?.slot(id))
+            {
+                Some(s) if s.state == SlotState::Aired => "under the replay, back after it",
+                Some(_) => "under the listen, back after it",
+                None => "under the jingle, back after it",
+            };
+            tagged("♪", music, "music", music, what.into())
+        }
         What::OnNow if station.silence().is_none() && !station.between_tracks() => {
             let glyph = if station.app.paused { "⏸" } else { "▶" };
             let until = music_until(station, utc, utc)
@@ -444,7 +467,20 @@ fn line(
             let Some(s) = station.slots.as_ref().and_then(|d| d.slot(id)) else {
                 return Line::default();
             };
-            let lv = live(s, studio, utc).or_else(|| {
+            let replay = (previewing.as_deref() == Some(s.id.as_str())).then(|| {
+                if s.state == SlotState::Aired {
+                    "replaying"
+                } else {
+                    "listening"
+                }
+            });
+            let red = Style::default().fg(Color::Red).add_modifier(BOLD);
+            let lv = replay.map(|text| crate::schedule_view::Live {
+                glyph: "▶",
+                text: text.into(),
+                style: red,
+            });
+            let lv = lv.or_else(|| live(s, studio, utc)).or_else(|| {
                 (airing_slot(station).as_deref() == Some(s.id.as_str())).then(|| {
                     crate::schedule_view::Live {
                         glyph: "▶",
@@ -461,9 +497,11 @@ fn line(
             // An open slot past its time: late, and how late.
             let late = (!s.state.closed() && s.at < utc && lv.is_none())
                 .then(|| (utc - s.at).num_minutes().max(1));
-            let rest = match late {
-                Some(m) => format!("late {m} min · {}", title(s)),
-                None => title(s),
+            let rest = match (late, replay) {
+                // First, so a long title never cuts it off (as "late").
+                (_, Some(how)) => format!("{how} · {}", title(s)),
+                (Some(m), None) => format!("late {m} min · {}", title(s)),
+                (None, None) => title(s),
             };
             // The reader's chip (docs/cast-design.md 9.1): the call name
             // ("Hanzō"), a duet "Han+Gog", "•" when pinned, hand-off arrows.
