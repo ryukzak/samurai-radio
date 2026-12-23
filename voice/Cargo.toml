@@ -2,6 +2,8 @@
 name = "radio-voice"
 version = "0.0.1"
 edition = "2024"
+# let-chains (`if let ... && ...`): 1.88. CI and the release build use rust-toolchain.toml.
+rust-version = "1.88"
 description = "Samurai Radio voice track: local Qwen3-TTS (Candle/Metal) + 1930s AM radio chain"
 license = "BSD-3-Clause"
 publish = false

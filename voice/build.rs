@@ -1,23 +1,16 @@
-//! Sets `cfg(models_absent)` when the clone model is not on disk, so the real-model integration
-//! test is marked #[ignore] instead of failing on a machine without the weights.
-use std::path::PathBuf;
+//! The real-model integration test (tests/render_fixture.rs) loads the TTS model: ~2 GB of RAM
+//! and a minute of GPU. It runs only when asked for with `RADIO_VOICE_REAL_TESTS=1`
+//! (`make -C voice test-real`); otherwise this sets `cfg(real_tests_off)` and the test is
+//! marked #[ignore], also on a machine that has the weights (`make ci`, scripts/release.sh).
+//! The test itself checks that the weights are there (`radio-voice model-dir`).
 
 fn main() {
-    println!("cargo::rustc-check-cfg=cfg(models_absent)");
-    println!("cargo::rerun-if-env-changed=RADIO_VOICE_MODELS");
-    let models = std::env::var_os("RADIO_VOICE_MODELS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("models")
-        });
-    let needed = [
-        models.join("0.6b-base/model.safetensors"),
-        models.join("speech_tokenizer/model.safetensors"),
-    ];
-    for p in &needed {
-        println!("cargo::rerun-if-changed={}", p.display());
-    }
-    if !needed.iter().all(|p| p.exists()) {
-        println!("cargo::rustc-cfg=models_absent");
+    println!("cargo::rustc-check-cfg=cfg(real_tests_off)");
+    println!("cargo::rerun-if-env-changed=RADIO_VOICE_REAL_TESTS");
+    // Only the env var decides: no file is watched but this script (a nonexistent watched path
+    // would rerun the build script on every build).
+    println!("cargo::rerun-if-changed=build.rs");
+    if std::env::var("RADIO_VOICE_REAL_TESTS").as_deref() != Ok("1") {
+        println!("cargo::rustc-cfg=real_tests_off");
     }
 }

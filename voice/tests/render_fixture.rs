@@ -1,5 +1,7 @@
 //! Real-model render of contracts/fixtures/scripts/fx-003-station-id.script.json.
-//! Marked #[ignore] at build time when the model weights are absent (see build.rs).
+//! These tests load the TTS model, so they run only with `RADIO_VOICE_REAL_TESTS=1`
+//! (`make -C voice test-real`); otherwise build.rs marks them #[ignore]. Asked for, they fail
+//! when the weights are missing (`make models-base`).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,14 +10,30 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
+/// The weights must be there when the real tests are asked for: `radio-voice model-dir` (the
+/// binary's own lookup) with the test's RADIO_HOME.
+fn require_models(home: &Path) {
+    let r = Command::new(env!("CARGO_BIN_EXE_radio-voice"))
+        .arg("model-dir")
+        .env("RADIO_HOME", home)
+        .output()
+        .unwrap();
+    assert!(
+        r.status.success(),
+        "RADIO_VOICE_REAL_TESTS=1 but no voice model (make models-base): {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+}
+
 #[test]
 #[cfg_attr(
-    models_absent,
-    ignore = "Qwen3-TTS 0.6B Base not in voice/models (make models-base)"
+    real_tests_off,
+    ignore = "loads the TTS model: RADIO_VOICE_REAL_TESTS=1 (make -C voice test-real)"
 )]
 fn renders_station_id_fixture_with_the_real_model() {
     let home = std::env::temp_dir().join(format!("rv-it-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
+    require_models(&home);
     let out = home.join("segments");
     std::fs::create_dir_all(&out).unwrap();
     let script = repo().join("contracts/fixtures/scripts/fx-003-station-id.script.json");
@@ -88,12 +106,13 @@ fn renders_station_id_fixture_with_the_real_model() {
 /// the am_1930s chain always baked in.
 #[test]
 #[cfg_attr(
-    models_absent,
-    ignore = "Qwen3-TTS 0.6B Base not in voice/models (make models-base)"
+    real_tests_off,
+    ignore = "loads the TTS model: RADIO_VOICE_REAL_TESTS=1 (make -C voice test-real)"
 )]
 fn renders_a_three_language_line_with_the_real_model() {
     let home = std::env::temp_dir().join(format!("rv-it3-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
+    require_models(&home);
     std::fs::create_dir_all(home.join("config")).unwrap();
     // bake_effect = false in the settings: the preview bakes the chain anyway.
     std::fs::write(home.join("config/voice.toml"), "bake_effect = false\n").unwrap();
