@@ -377,7 +377,7 @@ extend / cancel (`locked`). Program start / stop: the Programs picker (player); 
 
 **The rest of the running program** (v1 additive): the picker changes today's run only, never config.toml:
 `ends_at` (+ / -), `news_every` (0 | 15 | 30 | 60, overriding the news grid of every part) and `host_override`
-(a speaker id: hosts = one with that host). The player writes them into the day file's `program`; the writer
+(a speaker id: hosts = one with that host; or `random`: hosts = random for the rest of the run). The player writes them into the day file's `program`; the writer
 plans the clock slots and speakers by them and keeps them when it rewrites `program`. A new run starts without
 them.
 
@@ -426,7 +426,10 @@ only the new ids. `validate.py` accepts both.
 
 **Programs** (slots v1): `hosts` (one | alternate | by_daypart) and `host` existed; `host` is now a speaker id
 (pattern), dayparts gain `hosts` (one | alternate, with program `hosts = by_daypart`), the day file's `program`
-gains resolved `hosts` and `host`, and its `dayparts[]` gain `hosts`.
+gains resolved `hosts` and `host`, and its `dayparts[]` gain `hosts`. Later (additive): `hosts = "random"`
+(program, daypart and the resolved values): the writer draws each single-voice slot's speaker at random, any
+order, seeded by the run (program name + `started_at`), so one run's sequence is fixed and a re-plan never
+reshuffles it; pinned speakers and `host_override` win; duets as before.
 
 **Slots** (day file): `speaker?` (who reads it; the lead of a duet), `cohost?` (the second voice of a duet,
 needs `speaker`, differs from it), `speaker_pinned?` (the user chose it with `H`; the writer never changes

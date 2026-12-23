@@ -748,9 +748,10 @@
         "hosts": {
           "enum": [
             "one",
-            "alternate"
+            "alternate",
+            "random"
           ],
-          "description": "For a program with hosts = by_daypart: one = this daypart's `host` speaks; alternate = the speakers alternate inside this daypart. Default one."
+          "description": "For a program with hosts = by_daypart: one = this daypart's `host` speaks; alternate = the speakers alternate inside this daypart; random = each single-voice jingle inside this daypart gets a speaker drawn at random (as program hosts = random). Default one."
         }
       },
       "description": "A part of the program with its own settings (any program setting may be overridden). Dayparts do not overlap; time outside every daypart uses the program's settings."
@@ -872,9 +873,10 @@
           "enum": [
             "one",
             "alternate",
-            "by_daypart"
+            "by_daypart",
+            "random"
           ],
-          "description": "Who announces (cast, docs/cast-design.md). one: `host` speaks every single-voice jingle. alternate: single-voice jingles alternate between the speakers in rundown order. by_daypart: each daypart's `host` (or its own `hosts = alternate`); time outside dayparts and dayparts without a host use the program's `host`. Default one."
+          "description": "Who announces (cast, docs/cast-design.md). one: `host` speaks every single-voice jingle. alternate: single-voice jingles alternate between the speakers in rundown order. by_daypart: each daypart's `host` (or its own `hosts = alternate | random`); time outside dayparts and dayparts without a host use the program's `host`. random: the writer draws each single-voice slot's speaker at random (any order; one host may read several in a row), seeded by the program run (name + started_at), so the sequence is fixed for the run when a slot is first assigned and re-planning never reshuffles it; another run draws anew; pinned speakers and `host_override` win; duets keep their lead / co-host rule. Default one."
         },
         "quiet": {
           "type": "array",
@@ -1074,7 +1076,8 @@
               "hosts": {
                 "enum": [
                   "one",
-                  "alternate"
+                  "alternate",
+                  "random"
                 ],
                 "description": "Optional (cast): the daypart's resolved hosts mode."
               }
@@ -1086,7 +1089,8 @@
           "enum": [
             "one",
             "alternate",
-            "by_daypart"
+            "by_daypart",
+            "random"
           ],
           "description": "Optional (cast): the resolved hosts mode, for the header."
         },
@@ -1107,7 +1111,7 @@
         "host_override": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_-]{0,31}$",
-          "description": "Optional (cast): the user's host for the rest of this program run (the player's program picker, `h`), a speaker id. With it the writer resolves `hosts` = one and `host` = this id (an id the cast does not know: the station host) and gives it every talk slot whose speaker is not final yet; it keeps it when it rewrites `program`; a new program run starts without it. A separate field because `host` is the writer's resolved value."
+          "description": "Optional (cast): the user's host for the rest of this program run (the player's program picker, `h`), a speaker id, or the word `random` (so no speaker may have the id `random`). With a speaker id the writer resolves `hosts` = one and `host` = this id (an id the cast does not know: the station host) and gives it every talk slot whose speaker is not final yet; with `random` it resolves `hosts` = random (see the program's `hosts`) for those slots; it keeps it when it rewrites `program`; a new program run starts without it. A separate field because `host` is the writer's resolved value."
         }
       },
       "description": "The active program of this day. One program at a time; absent = no program (the [schedule] clock, if enabled, as before)."
