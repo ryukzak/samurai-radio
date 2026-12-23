@@ -162,9 +162,8 @@ impl Station {
         // the first tick of this run, and between two ticks far apart.
         let first = *self.slots_first_tick.get_or_insert(utc);
         let last = self.slots_last_tick.replace(utc);
-        let offline_at = |t: DateTime<Utc>| {
-            t < first || last.is_some_and(|l| utc - l > OFFLINE_GAP && t > l)
-        };
+        let offline_at =
+            |t: DateTime<Utc>| t < first || last.is_some_and(|l| utc - l > OFFLINE_GAP && t > l);
         desk.edit(|d| {
             let mut changed = false;
             for s in d.slots.iter_mut().filter(|s| !s.state.closed()) {

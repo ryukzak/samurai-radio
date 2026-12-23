@@ -253,6 +253,11 @@ pub struct Station {
     /// When this player started (the day scrubber: before it, the station
     /// was off unless the log says otherwise).
     pub booted: DateTime<Utc>,
+    /// The first and the last slots tick of this run (UTC): a slot whose
+    /// window closed before the first, or inside a long gap, was missed
+    /// because the station was off air.
+    pub(crate) slots_first_tick: Option<DateTime<Utc>>,
+    pub(crate) slots_last_tick: Option<DateTime<Utc>>,
     /// Time-shift: the listener hears the day again from a past moment
     /// (the station runs on, silent for them).
     pub replay: Option<crate::replay::Replay>,
@@ -349,6 +354,8 @@ impl Station {
             history: vec![],
             muted: false,
             booted: Utc::now(),
+            slots_first_tick: None,
+            slots_last_tick: None,
             replay: None,
             after_update: None,
             history_path: None,

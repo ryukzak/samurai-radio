@@ -1186,7 +1186,13 @@ fn slot_detail(
             "AIR",
             Color::Red,
             match s.reason {
-                Some(r) if s.state.closed() => format!("{} · {}", s.state.word(), r.text()),
+                Some(_) if s.state.closed() => {
+                    format!(
+                        "{} · {}",
+                        s.state.word(),
+                        s.reason_text().unwrap_or_default()
+                    )
+                }
                 _ => how,
             },
             !s.state.closed(),
