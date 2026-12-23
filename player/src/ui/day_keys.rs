@@ -42,7 +42,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("r", "write it · write again · get again"),
             ("e", "edit the text"),
             ("t", "change its time · a meeting: 5 more minutes"),
-            ("d", "drop it · a meeting: no silence"),
+            ("d", "drop it · a meeting: remove it, the program goes on"),
             ("h", "the other host reads it"),
             ("a", "add a jingle after it"),
             ("k", "skip the jingle on air"),

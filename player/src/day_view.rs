@@ -1458,7 +1458,7 @@ pub fn draw_detail(
                     &mut out,
                     "Keys",
                     // The day view's keys on a meeting row (ui/day_keys.rs).
-                    "⏎ end now · t 5 more minutes · d no silence",
+                    "⏎ end now (welcome back) · t 5 more minutes · d remove it: the program goes on from now",
                 );
                 out
             }
@@ -1480,6 +1480,21 @@ pub fn draw_detail(
             dim(),
         ))],
     };
+    // A meeting's actions, as buttons on the top border.
+    if let Some(What::Meeting(id)) = row.map(|r| &r.what)
+        && block_of(station, id).is_some_and(|b| b.silence() && b.ends_at > utc)
+    {
+        use ratatui::crossterm::event::KeyCode;
+        border_buttons(
+            frame,
+            area,
+            &[
+                (" ⏎ end now ", KeyCode::Enter, Color::Red),
+                (" t +5 min ", KeyCode::Char('t'), Color::Gray),
+                (" d remove ", KeyCode::Char('d'), Color::Gray),
+            ],
+        );
+    }
     // A slot's actions, as buttons on the top border.
     if let Some(What::Slot(id)) = row.map(|r| &r.what)
         && let Some(s) = station.slots.as_ref().and_then(|d| d.slot(id))
