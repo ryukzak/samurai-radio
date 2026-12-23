@@ -1,6 +1,6 @@
 [package]
 name = "radio-voice"
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
 # let-chains (`if let ... && ...`): 1.88. CI and the release build use rust-toolchain.toml.
 rust-version = "1.88"
