@@ -394,6 +394,7 @@ fn run(mut args: Args) -> Result<ExitCode> {
         choice.start,
         state_path.as_deref(),
     );
+    radio_player::music_cache::stop();
     drop(deck); // quits both mpvs before we return
     result.map(restarted)
 }
