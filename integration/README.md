@@ -4,7 +4,7 @@ Shell glue that joins the tracks through their CLIs and spool files. Not part of
 
 - `make jingle`: list predefined jingles (`jingles/*.txt`, first line `# sting: chime|flash|none`).
 - `make jingle NAME=intro` / `NAME=all` / `TEXT="..." [STING=flash]`: render with the station voice
-  (VOICE=B|D), add the original stings and the 1930s AM sound, and play (SILENT=1 for no sound).
+  (VOICE=C|B|D|G, default C), add the original stings and the 1930s AM sound, and play (SILENT=1 for no sound).
   Renders are cached in `out/jingles/`; FRESH=1 re-renders.
 - `make demo-news` (after the writer merge): local git history -> writer scripts -> voice -> radio news.
 
@@ -21,20 +21,29 @@ symlink, else `$RADIO_HOME/models`, else `~/.samurai-radio/models`). No python i
 
 - Starts like `make radio` (same env, shared through `lib_env.sh`: `RADIO_HOME`, `VOICE`, `NO_RENDER`,
   the jingle library through `radio-voice library`), plus `radio-voice watch` in the background, so scripts get voiced.
-  `radio-writer watch` is not started (the station is manual first).
+  `radio-writer watch` is not started by the station: the player runs `radio-writer` itself when it needs a
+  script (the studio, the news slots of the day view).
 - The player TUI runs in a loop: exit code 75 = restart with the new build; any other code stops the station
   and its workers (voice worker, watcher, a running build, merge news).
-- Every 10 s (`STATION_POLL`) it checks `master` in the main checkout (`STATION_ROOT`, default: the main
-  checkout of this repo, also when run from a worktree). When master moves, it builds the three crates in the
+- Every 10 s (`STATION_POLL`) it checks the branch on air in the main checkout (`STATION_ROOT`, default: the
+  main checkout of this repo, also when run from a worktree). The branch on air is the one checked out there
+  when the station starts (`master` when detached; `STATION_BRANCH` overrides it); the status line names it.
+  When it moves, it builds the three crates in the
   background (`nice -n 10 cargo build --release --locked`, log `$RADIO_HOME/logs/station-build.log`) while the
   music plays. Build fails: no restart, the error goes to `$RADIO_HOME/status/station.status.json`. Build
   succeeds: it writes `control/restart.json`; the player saves its place, fades out, deletes the file and
   exits 75.
-- Until the player supports `control/restart.json`, the request is not obeyed: if the file is still there
-  after `RESTART_WAIT` s (default 10), the supervisor removes it, sends SIGTERM to the player and relaunches
-  it (the player resumes its position from its state). `RESTART_MODE=kill` does that at once.
+- A player that does not take the request (hung, or a build from before `control/restart.json`): if the file
+  is still there after `RESTART_WAIT` s (default 10), the supervisor removes it, sends SIGTERM to the player
+  and relaunches it (the player resumes its position from its state). `RESTART_MODE=kill` does that at once.
+- One station per `RADIO_HOME`: `state/station.lock/` holds the pids of the station and its workers, each with
+  its process start time. After a kill -9 the watcher and the voice loop exit by themselves (the loop stops its
+  worker); the next start stops whatever else is left (the player, a jingle render, the tune-in), but only a
+  process with the recorded start time and the expected command, never a pid reused by something else.
+  `radio-voice` adds its own guard: one `radio-voice watch` per `RADIO_HOME` (`state/voice.lock`), and the
+  jingle library waits while the worker holds the voice model (`state/voice.model.lock`).
 - Merge news: `$RADIO_HOME/state/station.json` keeps `last_commit` and `last_start`. On every start where
-  master moved since `last_commit` (a restart after a merge, or merges while the station was off), it runs
+  the branch on air moved since `last_commit` (a restart after a merge, or merges while the station was off), it runs
   `radio-writer git-news --since-commit <last_commit> --air-asap-if-focus` in the background; the voice
   worker voices the script. It breaks in (air_asap, aired as soon as it is ready) only when the station's repo
   is the writer's breaking-news focus (the repo you work in now, or the pinned one: `radio-writer focus`;

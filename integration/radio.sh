@@ -1,7 +1,7 @@
 #!/bin/sh
 # The single entrance: `make radio`. Starts the station's background workers, then opens the one TUI
 # (the player). Quitting the TUI stops everything it started.
-#   RADIO_HOME (default ~/.samurai-radio), VOICE=B|D, NO_RENDER=1 (skip jingle rendering), TUNE_IN=0 (no
+#   RADIO_HOME (default ~/.samurai-radio), VOICE=C|B|D|G (default C), NO_RENDER=1 (skip jingle rendering), TUNE_IN=0 (no
 #   tune-in sound during the build; the other TUNE_* knobs: lib_tune.sh)
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(dirname "$HERE")

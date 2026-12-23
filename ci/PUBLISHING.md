@@ -41,10 +41,11 @@ repository is made public. Facts were checked on master at e262f4e (2026-12-18).
 
 ## 3. The voice
 
-- [ ] **Voice reference clips are our own generated voice**: `voice/ref/station-B.wav` (438 KB,
-      the station voice) and `voice/ref/station-D.wav` (520 KB, alternative) are tracked since V2.
-      Per `voice/ref/README.md` both are unprocessed takes designed from a trait-only text
-      description with Qwen3-TTS 1.7B VoiceDesign (`voice/texts/v1.desc`); every broadcast is
+- [ ] **Voice reference clips are our own generated voice**: `voice/ref/station-C.wav` (762 KB,
+      the default station voice, Kenta), `station-G.wav` (653 KB, the second host, Kaede),
+      `station-B.wav` (439 KB, the station voice until VM1) and `station-D.wav` (520 KB,
+      alternative). Per `voice/ref/README.md` all are unprocessed takes designed from trait-only
+      text descriptions with Qwen3-TTS 1.7B VoiceDesign (`voice/texts/`); every broadcast is
       cloned from them. No real person's or character's voice was used. Confirm you are fine
       publishing them (they are what makes `make radio` speak from a fresh clone), and under which
       license (the repo's, or e.g. CC-BY for the audio).

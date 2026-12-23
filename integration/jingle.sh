@@ -3,7 +3,7 @@
 #   integration/jingle.sh                 list the jingles
 #   integration/jingle.sh NAME [NAME...]  render (cached) and play; "all" plays every one
 #   integration/jingle.sh --text "..." [--sting chime|flash|none]
-# Env: VOICE=B|D (station voice take), SILENT=1 (no sound), FRESH=1 (re-render), TEMPO=1.05
+# Env: VOICE=C|B|D|G (station voice, default C), SILENT=1 (no sound), FRESH=1 (re-render), TEMPO=1.05
 set -eu
 # shellcheck source=integration/lib_audio.sh
 . "$(cd "$(dirname "$0")" && pwd)/lib_audio.sh"
