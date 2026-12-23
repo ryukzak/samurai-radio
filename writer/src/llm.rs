@@ -283,8 +283,9 @@ impl Llm for Fake {
 
 /// The backends of `[writer.llm]` in the order they are tried, before any is checked: `primary`,
 /// then each `fallback` (no repeats; a `template` ends the list). With no fallback set, the
-/// local model falls back to Claude; the flag marks such an implicit entry (used only when a
-/// signed-in Claude CLI is there).
+/// local model falls back to Claude; the flag marks such an implicit entry, used only when the
+/// local model is MISSING and a signed-in Claude CLI is there (a local model that fails at run
+/// time goes to the templates: repo text leaves the Mac only when the config says so).
 pub fn order(primary: Backend, cfg: &LlmCfg) -> Vec<(Backend, bool)> {
     let mut order = vec![(primary, false)];
     if cfg.fallback.is_empty() && primary == Backend::Local {
@@ -342,15 +343,14 @@ pub fn chain_with(
                 }
             },
             // The implicit fallback after a local model that is out: ask now, so the note can
-            // say who writes; after a local model that is in: only if it fails, on that call.
+            // say who writes. After a local model that is in: none (a run-time failure of the
+            // local model goes to the templates unless `fallback` names claude).
             Backend::Claude if implicit && skipped.is_some() => {
                 if claude_ready() {
                     chain.push(Arc::new(ClaudeCli::from_env(cfg.timeout())));
                 }
             }
-            Backend::Claude if implicit => {
-                chain.push(Arc::new(ClaudeIfReady(ClaudeCli::from_env(cfg.timeout()))));
-            }
+            Backend::Claude if implicit => {}
             Backend::Claude => chain.push(Arc::new(ClaudeCli::from_env(cfg.timeout()))),
             Backend::Template => break,
         }
@@ -367,29 +367,6 @@ pub fn chain_with(
         format!("{why}; {who}")
     });
     (chain, note)
-}
-
-/// The implicit Claude fallback of the local model: a [`ClaudeCli`] that first checks, once per
-/// process, that the CLI is there and signed in ([`avail::claude_ready_cached`]); if not, it
-/// fails at once and the templates write.
-pub struct ClaudeIfReady(pub ClaudeCli);
-
-impl Llm for ClaudeIfReady {
-    fn name(&self) -> &str {
-        "claude"
-    }
-    fn origin(&self) -> Origin {
-        Origin::Claude
-    }
-    fn timeout(&self) -> Duration {
-        self.0.timeout
-    }
-    fn complete(&self, system: &str, prompt: &str, cancel: Option<&AtomicBool>) -> Result<String> {
-        if !avail::claude_ready_cached(&self.0.bin) {
-            bail!("no signed-in Claude CLI ({}) to fall back to", self.0.bin);
-        }
-        self.0.complete(system, prompt, cancel)
-    }
 }
 
 /// The house style and the system prompt live in [`crate::prompts`].
@@ -723,9 +700,10 @@ mod tests {
         let yes = || true;
         let no = || false;
         let never = || -> bool { panic!("claude asked while the local model is there") };
-        // The model is there: local, then a Claude that checks itself only if it is needed.
+        // The model is there: local only (review fix: a run-time failure of the local model
+        // goes to the templates, never to an implicit Claude).
         let (c, note) = chain_with(&o, &cfg, None, &never);
-        assert_eq!(names(&c), ["local", "claude"]);
+        assert_eq!(names(&c), ["local"]);
         assert_eq!(note, None);
         // Missing, Claude signed in.
         let why = "local model missing: ~/.samurai-radio/models/llm/Qwen3-4B-Instruct-2507-Q4_K_M.gguf (get it, 2.33 GiB: radio-writer models download qwen3-4b)";

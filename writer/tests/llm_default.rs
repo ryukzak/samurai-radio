@@ -197,7 +197,7 @@ fn doctor_shows_the_default_chain() {
         .unwrap();
     let s = String::from_utf8_lossy(&o.stdout);
     assert!(
-        s.contains("words by       local, claude (if signed in) (then the templates)"),
+        s.contains("words by       local, claude (if the local model is missing and it is signed in) (then the templates)"),
         "{s}"
     );
     assert!(fallbacks(&s) > 0, "{s}");
