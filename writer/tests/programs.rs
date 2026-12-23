@@ -476,6 +476,68 @@ fn a_program_across_midnight_writes_both_days() {
     assert!(has(&b, "20261215-0030-news") && has(&b, "20261215-0200-routine-sign_off"));
 }
 
+/// Review fix: an auto program across midnight signs on once (it used to sign on again after
+/// midnight: the day after had no program on air, so the auto start fired a second time).
+#[test]
+fn an_auto_program_across_midnight_signs_on_once() {
+    let sign_ons = |d: &Value| -> Vec<String> {
+        d["slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|s| s["id"].as_str())
+            .filter(|id| id.ends_with("routine-sign_on"))
+            .map(String::from)
+            .collect()
+    };
+    let cfg = "[[program]]\nname = \"Night shift\"\nstart = \"22:00\"\nend = \"02:00\"\nauto = true\nnews_every = 60\n";
+    // Started by itself at 22:00: both dates carry it; at 00:30 no second sign-on.
+    let h = home("auto-midnight");
+    std::fs::write(h.join("config.toml"), cfg).unwrap();
+    plan(&h, "2026-12-23T21:00:30Z");
+    plan(&h, "2026-12-23T23:30:00Z");
+    let (a, b) = (day(&h, "2026-12-23"), day(&h, "2026-12-24"));
+    assert_eq!(a["program"]["started_at"], "2026-12-23T21:00:00Z");
+    assert_eq!(b["program"]["started_at"], "2026-12-23T21:00:00Z");
+    assert_eq!(sign_ons(&a), ["20261223-2200-routine-sign_on"]);
+    assert!(sign_ons(&b).is_empty(), "{:?}", sign_ons(&b));
+    assert!(has(&b, "20261224-0200-routine-sign_off"));
+    // Only the first date written (a run before the fix): the day after takes it over.
+    let h = home("auto-midnight-old");
+    std::fs::write(h.join("config.toml"), cfg).unwrap();
+    plan(&h, "2026-12-23T21:00:30Z");
+    std::fs::remove_file(h.join("state/slots-2026-12-24.json")).unwrap();
+    plan(&h, "2026-12-23T23:30:00Z");
+    let b = day(&h, "2026-12-24");
+    assert_eq!(b["program"]["started_at"], "2026-12-23T21:00:00Z");
+    assert!(sign_ons(&b).is_empty(), "{:?}", sign_ons(&b));
+}
+
+/// Review fix: a config.toml that does not parse (or a bad [schedule]) never stops planning:
+/// one line, then the default clock.
+#[test]
+fn a_broken_config_does_not_stop_planning() {
+    for (name, cfg) in [
+        ("broken-toml", "[schedule\nenabled = tru"),
+        ("broken-schedule", "[schedule]\nhours = \"25-99\"\n"),
+    ] {
+        let h = home(name);
+        std::fs::write(h.join("config.toml"), cfg).unwrap();
+        let out = plan(&h, "2026-12-14T08:00:30Z");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("using the default [schedule]"),
+            "{name}: {err}"
+        );
+        assert_eq!(
+            err.matches("using the default [schedule]").count(),
+            1,
+            "{name}: {err}"
+        );
+        assert!(h.join("state/slots-2026-12-14.json").exists(), "{name}");
+    }
+}
+
 #[test]
 fn programs_list_and_documented_toml() {
     let h = home("list");

@@ -694,20 +694,20 @@ fn auto_start_once() {
     let ps = Programs::from_doc(&t.parse().unwrap()).unwrap();
     let sched = Schedule::default();
     let d = sched.new_day(date("2026-12-14"), &cet());
-    assert!(auto_start(&d, &ps, at("2026-12-14T07:59:00Z"), &cet()).is_none());
-    let r = auto_start(&d, &ps, at("2026-12-14T08:00:30Z"), &cet()).unwrap();
+    assert!(auto_start(&d, None, &ps, at("2026-12-14T07:59:00Z"), &cet()).is_none());
+    let r = auto_start(&d, None, &ps, at("2026-12-14T08:00:30Z"), &cet()).unwrap();
     assert_eq!(r.started_at, at("2026-12-14T08:00:00Z"));
     // Seen at 09:40: from then.
-    let r = auto_start(&d, &ps, at("2026-12-14T08:40:00Z"), &cet()).unwrap();
+    let r = auto_start(&d, None, &ps, at("2026-12-14T08:40:00Z"), &cet()).unwrap();
     assert_eq!(r.started_at, at("2026-12-14T08:40:00Z"));
     // Saturday: no.
     let sat = sched.new_day(date("2026-12-19"), &cet());
-    assert!(auto_start(&sat, &ps, at("2026-12-19T08:30:00Z"), &cet()).is_none());
+    assert!(auto_start(&sat, None, &ps, at("2026-12-19T08:30:00Z"), &cet()).is_none());
     // Stopped by the user: not again.
     let mut d2 = d.clone();
     d2.program = Some(r.day_program("auto"));
     d2.program.as_mut().unwrap().stopped_at = Some("2026-12-14T09:00:00Z".into());
-    assert!(auto_start(&d2, &ps, at("2026-12-14T10:00:00Z"), &cet()).is_none());
+    assert!(auto_start(&d2, None, &ps, at("2026-12-14T10:00:00Z"), &cet()).is_none());
 }
 
 #[test]
@@ -935,5 +935,27 @@ fn the_users_host_sticks_across_a_plan_pass() {
             Some("kenta"),
             "written: keeps its reader"
         );
+    }
+}
+
+/// Review fix: a day file whose program ends at (or before) its start is no running program
+/// (it used to panic in `part_at`, killing `watch`).
+#[test]
+fn an_empty_program_span_is_not_running() {
+    let ps = presets();
+    let (mut d, _) = started(&ps, "2h focus", "2026-12-14", "2026-12-14T09:00:00Z", None);
+    for end in ["2026-12-14T09:00:00Z", "2026-12-14T08:00:00Z"] {
+        d.program.as_mut().unwrap().ends_at = end.into();
+        assert!(running_of(&d, &ps, &cet()).is_none(), "{end}");
+        let sched = Schedule::default();
+        let ctx = Ctx {
+            sched: &sched,
+            programs: &ps,
+            tz: &cet(),
+            now: at("2026-12-14T09:10:00Z"),
+            events: Some(&[]),
+        };
+        refresh(&mut d, &ctx);
+        let _ = crate::slots::view::render(&d, None, at("2026-12-14T09:10:00Z"), &cet());
     }
 }

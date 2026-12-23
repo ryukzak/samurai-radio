@@ -116,10 +116,7 @@ fn ledger_path(home: &Path) -> PathBuf {
 }
 
 fn load_ledger(home: &Path) -> Ledger {
-    std::fs::read_to_string(ledger_path(home))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+    crate::util::read_state(&ledger_path(home))
 }
 
 fn save_ledger(home: &Path, l: &Ledger) -> Result<()> {

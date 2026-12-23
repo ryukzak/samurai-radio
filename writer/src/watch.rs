@@ -19,7 +19,7 @@ use crate::settings::WatchSettings;
 use crate::speak;
 use crate::status::{self, State};
 use crate::util::write_atomic;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use chrono::{DateTime, Duration, Local, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -81,16 +81,11 @@ impl Seen {
         state_dir(home).join("seen.json").exists()
     }
 
+    /// A broken seen.json is moved aside ([`crate::util::read_state`]): a fresh start.
     pub fn load(home: &Path) -> Result<Seen> {
-        let p = state_dir(home).join("seen.json");
-        match std::fs::read_to_string(&p) {
-            Ok(t) => serde_json::from_str(&t).with_context(|| format!("parse {}", p.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Seen {
-                v: 1,
-                ..Default::default()
-            }),
-            Err(e) => Err(e).with_context(|| format!("read {}", p.display())),
-        }
+        let mut s: Seen = crate::util::read_state(&state_dir(home).join("seen.json"));
+        s.v = 1;
+        Ok(s)
     }
 
     pub fn save(&mut self, home: &Path, now: DateTime<Utc>) -> Result<()> {
