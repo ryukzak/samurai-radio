@@ -1407,3 +1407,23 @@ fn a_history_how_this_build_does_not_know_still_loads() {
         "{items:?}"
     );
 }
+
+#[test]
+fn muted_the_static_is_silent_too() {
+    let Rig { mut s, t0, dir } = rig_with("break-in", &["fx-003-station-id"]);
+    s.tick(t0, at(NOW));
+    run(&mut s, t0, 30, 600);
+    assert!(s.static_volume(ms(t0, 600)) > 1., "the static rises");
+    // Muted mid-static: the static goes to 0 at once, and stays there.
+    let out = s.toggle_mute(ms(t0, 630));
+    assert_eq!(static_volumes(&out), [0.], "{out:?}");
+    let out = run(&mut s, t0, 660, 7200);
+    assert!(
+        static_volumes(&out).iter().all(|v| *v == 0.),
+        "{:?}",
+        static_volumes(&out)
+    );
+    assert_eq!(s.music_volume(ms(t0, 7200)), 0.);
+    assert_eq!(s.jingle_volume(), 0.);
+    std::fs::remove_dir_all(dir).unwrap();
+}

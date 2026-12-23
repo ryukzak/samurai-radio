@@ -675,6 +675,7 @@ impl Station {
         let mut out = vec![];
         self.volume_out(now, true, &mut out);
         out.push(Out::SegmentVolume(self.jingle_volume()));
+        self.static_out(now, true, &mut out);
         out
     }
 
@@ -688,6 +689,7 @@ impl Station {
         let mut out = vec![];
         self.volume_out(now, true, &mut out);
         out.push(Out::SegmentVolume(self.jingle_volume()));
+        self.static_out(now, true, &mut out);
         self.say(if self.muted {
             "muted: the station stays on air, you hear nothing (m unmutes)"
         } else {
@@ -827,6 +829,9 @@ impl Station {
     /// The static's mpv volume now: scaled like the music by the
     /// listener's volume and the pause fades.
     pub fn static_volume(&self, now: Instant) -> f64 {
+        if self.silent() {
+            return 0.;
+        }
         f64::from(self.app.volume) * self.noise.at(now) * self.fade.at(now)
     }
 
