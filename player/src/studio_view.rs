@@ -184,18 +184,8 @@ pub fn draw_wide(frame: &mut Frame, station: &mut Station, studio: &Studio, view
     mouse::add(now_area, Target::Pane(Pane::Now));
     mouse::add(timeline_area, Target::Pane(Pane::Timeline));
     draw_now(frame, station, &plan, view, now_area);
-    if station.slots_on() {
-        // The program clock: the RUNDOWN takes the TIMELINE's place.
-        crate::schedule_view::draw(
-            frame,
-            station,
-            studio,
-            view.local.with_timezone(&Utc),
-            timeline_area,
-        );
-    } else {
-        draw_timeline(frame, &plan, studio, timeline_area);
-    }
+    // (The program clock draws the day view above: never here.)
+    draw_timeline(frame, &plan, studio, timeline_area);
     mouse::add(studio_area, Target::Pane(Pane::Studio));
     draw_studio(
         frame,

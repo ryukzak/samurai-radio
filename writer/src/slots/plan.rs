@@ -80,7 +80,8 @@ pub struct Opts {
     pub refresh: bool,
     /// Weather CI from fixture files (tests).
     pub weather_fixtures: Option<PathBuf>,
-    /// The repo the command runs in (retro / weather when config.toml has no repos).
+    /// The repo the command runs in, only with `--cwd-repo` (news, retro and weather when
+    /// config.toml has no repos).
     pub cwd_repo: Option<PathBuf>,
     pub cancel: Option<Arc<AtomicBool>>,
 }
@@ -147,10 +148,7 @@ fn ledger_path(home: &Path) -> PathBuf {
 
 impl Ledger {
     fn load(home: &Path) -> Ledger {
-        std::fs::read_to_string(ledger_path(home))
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+        crate::util::read_state(&ledger_path(home))
     }
     fn save(&mut self, home: &Path, now: DateTime<Utc>) -> Result<()> {
         // Keep two days of weather slots (ids start with YYYYMMDD).
@@ -163,13 +161,42 @@ impl Ledger {
     }
 }
 
+/// The slot changed while its words were written (skipped, locked, edited): no script.
+#[derive(Debug)]
+struct Changed;
+
+impl std::fmt::Display for Changed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the slot changed meanwhile")
+    }
+}
+
+impl std::error::Error for Changed {}
+
+/// Withdraw a script already in the spool: `expires_at` = now (the voice skips an expired
+/// script, the player never airs one).
+fn withdraw(path: &Path, now: DateTime<Utc>) {
+    let Ok(t) = std::fs::read_to_string(path) else {
+        return;
+    };
+    let Ok(mut v) = serde_json::from_str::<Value>(&t) else {
+        return;
+    };
+    v["expires_at"] = json!(day::ts(now));
+    let mut j = serde_json::to_string_pretty(&v).unwrap_or_default();
+    j.push('\n');
+    if let Err(e) = crate::util::write_atomic(path, j.as_bytes()) {
+        eprintln!("plan: withdraw {}: {e:#}", path.display());
+    }
+}
+
 pub fn lock_path(home: &Path) -> PathBuf {
     crate::watch::state_dir(home).join("plan.lock")
 }
 
 /// One run, events to `sink` (the `--json-progress` objects, `"v":1` included).
 pub fn run(home: &Path, opts: &Opts, sink: &mut dyn FnMut(&Value)) -> Result<Summary> {
-    let sched = Schedule::load(home)?;
+    let sched = Schedule::load_or_last_good(home);
     if opts.regenerate && opts.slots.is_empty() {
         anyhow::bail!("--regenerate needs --slot ID");
     }
@@ -191,7 +218,10 @@ pub fn run(home: &Path, opts: &Opts, sink: &mut dyn FnMut(&Value)) -> Result<Sum
     let programs = match Programs::load(home) {
         Ok(p) => Some(p),
         Err(e) => {
-            eprintln!("plan: [[program]]: {e:#}; programs are off until it is fixed");
+            crate::util::warn_once(&format!(
+                "plan: [[program]]: {}; programs are off until it is fixed",
+                crate::util::one_line(&format!("{e:#}"))
+            ));
             None
         }
     };
@@ -377,16 +407,22 @@ impl Planner<'_> {
         let sched = self.sched.clone();
         let recover = !self.live_other;
         let peek = day::read(&self.home, date)?;
-        self.load_events(peek.as_ref(), date);
+        let today = local_date(now) == date;
+        // The day before: a program across midnight still on air (no second auto start).
+        let prev = match (&self.programs, today, date.pred_opt()) {
+            (Some(_), true, Some(p)) => day::read(&self.home, p).ok().flatten(),
+            _ => None,
+        };
+        self.load_events(peek.as_ref(), prev.as_ref(), date);
         let programs = self.programs.clone();
         let events = self.events.clone().flatten();
-        let today = local_date(now) == date;
         let station = self.station.clone();
-        let fix = |d: &mut DayFile| {
+        let mut auto: Option<Running> = None;
+        let mut fix = |d: &mut DayFile| {
             match &programs {
                 Some(ps) => {
-                    if today && let Some(r) = rundown::auto_start(d, ps, now, &Local) {
-                        d.program = Some(r.day_program("auto"));
+                    if today {
+                        auto = rundown::auto_open(d, prev.as_ref(), ps, now, &Local);
                     }
                     let ctx = rundown::Ctx {
                         sched: &sched,
@@ -419,13 +455,38 @@ impl Planner<'_> {
             Ok(d)
         } else {
             let (d, _) = day::update(&self.home, date, now, || sched.new_day(date, &Local), fix)?;
+            // An auto start across midnight: its other dates carry it too (as `program start`
+            // writes them), so the day after does not auto-start it a second time.
+            if let (Some(r), Some(ps)) = (auto, &self.programs) {
+                let ctx = rundown::Ctx {
+                    sched: &sched,
+                    programs: ps,
+                    tz: &Local,
+                    now,
+                    events: None,
+                };
+                for other in r.dates(&Local).into_iter().filter(|x| *x != date) {
+                    day::update(
+                        &self.home,
+                        other,
+                        now,
+                        || sched.new_day(other, &Local),
+                        |o| {
+                            if !o.program.as_ref().is_some_and(|p| p.on_air(now)) {
+                                o.program = Some(r.day_program("auto"));
+                                rundown::refresh(o, &ctx);
+                            }
+                        },
+                    )?;
+                }
+            }
             Ok(d)
         }
     }
 
     /// The calendar's meetings over the span of the day's program (or the auto program about
     /// to start), once per run; only when it plans meeting silences.
-    fn load_events(&mut self, peek: Option<&DayFile>, date: NaiveDate) {
+    fn load_events(&mut self, peek: Option<&DayFile>, prev: Option<&DayFile>, date: NaiveDate) {
         if self.events.is_some() {
             return;
         }
@@ -439,8 +500,8 @@ impl Planner<'_> {
                 &fresh
             }
         };
-        let r =
-            rundown::running_of(d, ps, &Local).or_else(|| rundown::auto_start(d, ps, now, &Local));
+        let r = rundown::running_of(d, ps, &Local)
+            .or_else(|| rundown::auto_start(d, prev, ps, now, &Local));
         let Some(r) = r else { return };
         if r.prog.meetings != "silence" {
             return;
@@ -905,7 +966,7 @@ impl Planner<'_> {
         s.program.as_ref()?;
         let r = self.running(d)?;
         let at = s.at_utc()?;
-        r.inside(at).then(|| r.part_at(at).s.news_style.clone())
+        r.inside(at).then(|| r.settings_at(at).news_style.clone())
     }
 
     /// Stories in one news slot: brief 2, roundup 5, else [`MAX_ITEMS`].
@@ -1334,9 +1395,19 @@ impl Planner<'_> {
             &json!({"v": 1, "event": "slot", "id": id, "state": day::WRITING, "headline": headline}),
         );
         self.last_handoff = None;
-        let made = self.write_script(slot, &items);
+        let made = self.write_script(date, slot, &items);
         let made = match made {
             Ok(m) => m,
+            Err(e) if e.is::<Changed>() => {
+                // The user skipped, locked or edited it while we wrote: theirs wins, and no
+                // script reached the spool.
+                self.sum.unchanged += 1;
+                let (d, _) = self.update(date, |_| {})?;
+                sink(&json!({"v": 1, "event": "slot", "id": id,
+                             "state": d.slot(&id).map(|s| s.state.clone()),
+                             "note": "changed meanwhile; the new script was discarded"}));
+                return Ok(d);
+            }
             Err(e) => {
                 let msg = crate::util::truncate(&format!("{e:#}"), 300);
                 self.sum.errors += 1;
@@ -1422,8 +1493,10 @@ impl Planner<'_> {
                              "hand-off to {t} dropped: same speaker now; the kept text may still name the other speaker"))}),
             );
         } else {
-            // The user skipped, locked or edited it while we wrote: theirs wins.
-            let _ = std::fs::remove_file(&made.path);
+            // The user skipped, locked or edited it while we wrote: theirs wins. The script
+            // is withdrawn by expiring it now (the voice skips it), never deleted: a voice that
+            // already read it must not make a segment of a file that is gone.
+            withdraw(&made.path, self.now());
             self.sum.unchanged += 1;
             sink(&json!({"v": 1, "event": "slot", "id": id,
                          "state": d.slot(&id).map(|s| s.state.clone()),
@@ -1448,7 +1521,7 @@ impl Planner<'_> {
         unreachable!()
     }
 
-    fn write_script(&mut self, slot: &Slot, items: &[Item]) -> Result<news::Made> {
+    fn write_script(&mut self, date: NaiveDate, slot: &Slot, items: &[Item]) -> Result<news::Made> {
         let at = slot.at_utc().context("slot without a valid at")?;
         let real_now = self.now();
         let turn = self.cast_turn(slot)?;
@@ -1507,13 +1580,23 @@ impl Planner<'_> {
         if let Some(o) = v.as_object_mut() {
             o.remove("air_asap");
         }
-        crate::compose::write(
-            &self.home.join("scripts"),
-            &self.home,
-            v,
-            by.origin,
-            by.fallback,
-        )
+        let home = self.home.clone();
+        let write =
+            move || crate::compose::write(&home.join("scripts"), &home, v, by.origin, by.fallback);
+        if self.opts.dry_run {
+            return write();
+        }
+        // Re-checked under the day lock right before the script reaches the spool: a slot the
+        // user skipped, locked or edited meanwhile gets none ([`Changed`]).
+        let regen = self.opts.regenerate;
+        let mut out: Option<Result<news::Made>> = None;
+        self.update(date, |d| {
+            let still = d
+                .slot(&slot.id)
+                .is_some_and(|s| regen || (s.state == day::WRITING && !s.locked));
+            out = Some(if still { write() } else { Err(Changed.into()) });
+        })?;
+        out.unwrap_or_else(|| Err(Changed.into()))
     }
 
     /// Cast: who reads `slot` and how (speaker, duet, hand-off, take), from the day file as it
@@ -1900,7 +1983,6 @@ impl Planner<'_> {
                                 )
                             })
                         }),
-                    local(end),
                 );
                 let w = pw::SignOn {
                     id: &slot.id,
@@ -2168,7 +2250,7 @@ pub fn cast_pass(d: &mut DayFile, st: &Station, programs: Option<&Programs>) {
         let (Some(r), Some(at)) = (&r, s.at_utc()) else {
             return false;
         };
-        s.program.is_some() && r.inside(at) && r.part_at(at).s.news_style == "roundup"
+        s.program.is_some() && r.inside(at) && r.settings_at(at).news_style == "roundup"
     };
     speakers::assign(d, st, &roundup);
 }
@@ -2181,7 +2263,7 @@ pub fn read_cfg(home: &Path) -> crate::cfgfile::WriterConfig {
         Ok(t) => match crate::cfgfile::parse(&t, &base) {
             Ok((c, _)) => c,
             Err(e) => {
-                eprintln!("plan: {e}; using the default settings");
+                crate::util::warn_once(&format!("plan: {e}; using the default settings"));
                 crate::cfgfile::WriterConfig::defaults(&base)
             }
         },

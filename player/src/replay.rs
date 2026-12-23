@@ -47,6 +47,8 @@ pub enum ROut {
         volume: f64,
     },
     JingleStop,
+    /// Live again: the replay mpvs quit (started again at the next replay).
+    Close,
 }
 
 /// Shorter gaps are played as they were (silence); longer ones are skipped.
@@ -68,6 +70,9 @@ pub struct Replay {
     played: Option<usize>,
     /// A line for the log (a skipped gap).
     pub note: Option<String>,
+    /// The moment the plan was read from the log: nothing after it is in
+    /// `runs` / `spots` (the station went on live meanwhile).
+    planned_to: DateTime<Utc>,
 }
 
 /// The episode url of a logged episode number.
@@ -170,7 +175,38 @@ impl Replay {
             spot: None,
             played: None,
             note: None,
+            planned_to: utc,
         }
+    }
+
+    /// The listener has passed the end of the plan (the moment it was
+    /// read) and nothing in it sounds now or later: the plan must be read
+    /// again (or the listener go live).
+    pub fn past_plan(&self, now: Instant) -> bool {
+        self.position(now) >= self.planned_to && self.nothing_ahead(now)
+    }
+
+    /// Nothing in the plan sounds now or later.
+    pub fn nothing_ahead(&self, now: Instant) -> bool {
+        let pos = self.position(now);
+        !self.runs.iter().any(|r| r.to > pos) && !self.spots.iter().any(|s| s.to > pos)
+    }
+
+    /// Reads the plan again from the log (as of `utc`); what plays now
+    /// keeps playing (no reload of the same run or spot).
+    pub fn replan(&mut self, station: &Station, utc: DateTime<Utc>) {
+        let (runs, spots) = plan(station, utc);
+        let run = self.run.map(|i| self.runs[i].clone());
+        let spot = self.spot.map(|i| self.spots[i].clone());
+        let played = self.played.map(|i| self.spots[i].clone());
+        let same_run = |a: &Run, b: &Run| a.from == b.from && a.url == b.url;
+        let same_spot = |a: &Spot, b: &Spot| a.at == b.at && a.path == b.path;
+        self.run = run.and_then(|o| runs.iter().position(|r| same_run(r, &o)));
+        self.spot = spot.and_then(|o| spots.iter().position(|s| same_spot(s, &o)));
+        self.played = played.and_then(|o| spots.iter().position(|s| same_spot(s, &o)));
+        self.runs = runs;
+        self.spots = spots;
+        self.planned_to = utc;
     }
 
     /// Where in the day the listener is.
@@ -317,7 +353,20 @@ mod tests {
             spot: None,
             played: None,
             note: None,
+            planned_to: t(500),
         }
+    }
+
+    #[test]
+    fn past_the_plan_with_nothing_ahead_is_noticed() {
+        let mut r = rig();
+        let now = r.since;
+        r.at = t(450);
+        assert!(!r.past_plan(now), "music still runs");
+        r.at = t(520);
+        assert!(r.past_plan(now), "after the plan's last sound");
+        r.planned_to = t(600);
+        assert!(!r.past_plan(now), "the plan reaches further");
     }
 
     #[test]

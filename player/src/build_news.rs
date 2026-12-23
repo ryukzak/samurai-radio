@@ -28,13 +28,21 @@ fn remember(commit: &str) {
     }
 }
 
+/// How long `git log` may take (it runs on the UI thread).
+const GIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
+
 fn git_subjects(repo: &Path, range: &str, n: usize) -> Option<Vec<String>> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(["log", "--no-merges", "--format=%s", &format!("-{n}"), range])
-        .output()
-        .ok()?;
+    let out = crate::jobs::output_within(
+        Command::new("git").arg("-C").arg(repo).args([
+            "log",
+            "--no-merges",
+            "--format=%s",
+            &format!("-{n}"),
+            range,
+        ]),
+        GIT_LIMIT,
+    )
+    .ok()?;
     out.status.success().then(|| {
         String::from_utf8_lossy(&out.stdout)
             .lines()

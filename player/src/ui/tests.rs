@@ -2437,3 +2437,59 @@ fn mask_clock(s: &str) -> String {
     }
     out.into_iter().collect()
 }
+
+#[test]
+fn shift_a_never_switches_to_manual_on_any_screen() {
+    let mut r = rig("no-manual");
+    let before = r.ui.station.settings.air_mode;
+    assert_eq!(before, crate::player_settings::AirMode::Auto);
+    for size in [(170, 60), (100, 40)] {
+        r.ui.size = size;
+        r.ui.key(KeyCode::Char('A'), KeyModifiers::NONE, None);
+        assert_eq!(r.ui.station.settings.air_mode, before, "{size:?}");
+    }
+}
+
+#[test]
+fn a_replay_past_its_plan_with_nothing_more_goes_live() {
+    let mut r = rig("replay-past-plan");
+    r.ui.station.history.clear();
+    r.ui.station.music_since = None;
+    let utc = r.ui.clock_utc();
+    let now = Instant::now();
+    // Shifted 10 min back, 5 min ago: the plan (read then) ended 6.7 min ago.
+    let since = now.checked_sub(Duration::from_secs(300)).unwrap();
+    let mut rp = crate::replay::Replay::new(
+        &r.ui.station,
+        utc - chrono::TimeDelta::seconds(600),
+        since,
+        utc - chrono::TimeDelta::seconds(400),
+    );
+    rp.note = None;
+    r.ui.station.replay = Some(rp);
+    r.ui.replay_tick();
+    // Nothing aired since either: live, not an endless silence.
+    assert!(r.ui.station.replay.is_none(), "stuck in silence");
+    // Music that went on air since: the plan read again plays it.
+    r.ui.station.music_since = Some((
+        (utc - chrono::TimeDelta::seconds(350)).with_timezone(&chrono::Local),
+        0.,
+    ));
+    let rp = crate::replay::Replay::new(
+        &r.ui.station,
+        utc - chrono::TimeDelta::seconds(600),
+        since,
+        utc - chrono::TimeDelta::seconds(400),
+    );
+    r.ui.station.replay = Some(rp);
+    let outs = r.ui.replay_tick();
+    assert!(
+        r.ui.station.replay.is_some(),
+        "the music since: still shifted"
+    );
+    assert!(
+        outs.iter()
+            .any(|o| matches!(o, Out::Replay(crate::replay::ROut::Music { .. }))),
+        "{outs:?}"
+    );
+}

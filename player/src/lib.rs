@@ -40,6 +40,7 @@ pub mod segments;
 pub mod settings;
 pub mod settings_view;
 pub mod slots;
+pub mod spool_cache;
 pub mod state;
 pub mod station;
 pub mod station_log;

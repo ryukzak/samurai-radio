@@ -1020,8 +1020,13 @@ impl Running {
 
     /// From the day file's `program` (None when it does not parse), with the user's news grid
     /// for this run (`news_every`) in every part.
+    /// An empty span (`ends_at <= started_at`, a hand-edited or broken file) is `None` too.
     pub fn from_day<Tz: TimeZone>(prog: &Program, dp: &DayProgram, tz: &Tz) -> Option<Running> {
-        let mut r = Running::new(prog, dp.started()?, dp.ends()?, dp.stopped(), tz);
+        let (s, e) = (dp.started()?, dp.ends()?);
+        if e <= s {
+            return None;
+        }
+        let mut r = Running::new(prog, s, e, dp.stopped(), tz);
         if let Some(n) = dp.news_every {
             for p in r.parts.iter_mut() {
                 p.s.news_minutes = news_minutes(n);
@@ -1036,13 +1041,22 @@ impl Running {
             .map_or(self.ends_at, |s| s.min(self.ends_at))
     }
 
-    /// The part at `t` (the last one for the end instant).
-    pub fn part_at(&self, t: DateTime<Utc>) -> &RunPart {
+    /// The part at `t` (the last one for the end instant); `None` only for an empty span.
+    pub fn part_at(&self, t: DateTime<Utc>) -> Option<&RunPart> {
         self.parts
             .iter()
             .find(|p| p.from <= t && t < p.to)
             .or(self.parts.last())
-            .expect("a running program has a part")
+    }
+
+    /// The settings at `t`: its part's, else the program's own.
+    pub fn settings_at(&self, t: DateTime<Utc>) -> &PartSettings {
+        self.part_at(t).map_or(&self.prog.base, |p| &p.s)
+    }
+
+    /// The daypart name at `t`, if any.
+    pub fn daypart_at(&self, t: DateTime<Utc>) -> Option<String> {
+        self.part_at(t).and_then(|p| p.name.clone())
     }
 
     pub fn inside(&self, t: DateTime<Utc>) -> bool {
@@ -1050,7 +1064,7 @@ impl Running {
     }
 
     pub fn talk_cap_seconds(&self, t: DateTime<Utc>) -> f64 {
-        self.part_at(t).s.talk_cap_min_per_hour * 60.0
+        self.settings_at(t).talk_cap_min_per_hour * 60.0
     }
 
     fn spec_at<Tz: TimeZone>(&self, s: &str, tz: &Tz) -> Option<DateTime<Utc>> {
@@ -1095,7 +1109,7 @@ impl Running {
         let mut t = s;
         while t < e {
             let l = t.with_timezone(tz);
-            let p = self.part_at(t);
+            let ps = self.settings_at(t);
             // Not next to the sign-on or the sign-off: they say the station and the time.
             let near =
                 |x: Option<DateTime<Utc>>| x.is_some_and(|x| (t - x).abs() < Duration::minutes(10));
@@ -1103,7 +1117,7 @@ impl Running {
                 && t != s
                 && !near(sign_on)
                 && !(self.prog.sign_off && near(Some(e)))
-                && p.s.top_of_hour
+                && ps.top_of_hour
             {
                 out.push(slot_of(
                     id(t, "routine-time_check"),
@@ -1112,7 +1126,7 @@ impl Running {
                     Some("time_check"),
                 ));
             }
-            if p.s.news_minutes.contains(&l.minute()) {
+            if ps.news_minutes.contains(&l.minute()) {
                 out.push(slot_of(id(t, "news"), t, "news", None));
             }
             t += Duration::minutes(1);
@@ -1166,7 +1180,7 @@ impl Running {
         for sl in out.iter_mut() {
             let at = sl.at_utc().unwrap_or(s);
             sl.program = Some(name.clone());
-            sl.daypart = self.part_at(at).name.clone();
+            sl.daypart = self.daypart_at(at);
         }
         if let Some(st) = self.stopped_at {
             out.retain(|x| x.at_utc().is_some_and(|a| a < st));
@@ -1242,7 +1256,7 @@ impl Running {
                 title_hidden: None,
                 label: Some(crate::util::truncate(&label, 40)),
                 event_uid: None,
-                daypart: self.part_at(f).name.clone(),
+                daypart: self.daypart_at(f),
                 updated_at: None,
                 extra: Default::default(),
             });

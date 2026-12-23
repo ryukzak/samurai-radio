@@ -54,6 +54,10 @@ pub struct PlanFlags {
     /// Weather CI from <dir>/<owner>__<name>.{runs,prs}.json instead of `gh` (tests).
     #[arg(long, hide = true)]
     weather_fixtures: Option<PathBuf>,
+    /// When config.toml has no repos, read the git repo of the current folder (never
+    /// implicitly: the player starts plan from wherever it was started).
+    #[arg(long)]
+    cwd_repo: bool,
 }
 
 fn json_line(v: &Value) {
@@ -168,10 +172,14 @@ pub fn plan_cmd(home: &Path, f: PlanFlags) -> Result<()> {
     o.no_llm = f.no_llm;
     o.refresh = !f.no_refresh;
     o.weather_fixtures = f.weather_fixtures;
-    o.cwd_repo = std::env::current_dir()
-        .ok()
-        .and_then(|d| radio_writer::gitlog::Repo::open(&d).ok())
-        .map(|r| r.path);
+    o.cwd_repo = if f.cwd_repo {
+        std::env::current_dir()
+            .ok()
+            .and_then(|d| radio_writer::gitlog::Repo::open(&d).ok())
+            .map(|r| r.path)
+    } else {
+        None
+    };
     o.cancel = Some(radio_writer::progress::cancel_flag());
     let jp = f.json_progress;
     let quiet_doc = f.dry_run && f.json;

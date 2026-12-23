@@ -59,14 +59,10 @@ OPTIONS:
                    and after this track, delete; uses the radio-writer /
                    radio-voice it finds; exit 0 only if every check passed
 
-KEYS: space play/pause (fades), ←/→ -30s/+30s, n/b next (older)/previous
-      (newer) episode, +/- volume, p playlist, s settings, q quit.
-      Jingle studio (j focuses it; tab moves focus; below 120 columns j
-      opens it over the screen): ↑/↓ choose, enter air now, t schedule
-      (after this track | in N min | at HH:MM), g git news, i intro,
-      w write your own, e edit, v voice, x delete (or unschedule), esc back.
-      Ready jingles air by themselves at their time. An episode that ends is followed by
-      the next older one. tab moves focus: timeline, studio, log.
+";
+
+/// The part of --help after the KEYS list.
+const USAGE_TAIL: &str = "\
 MOUSE: click a pane to focus it; the wheel scrolls the timeline, studio,
       playlist, log and settings. Timeline: click picks a row (the studio
       shows its text), double-click plays it now (an episode: plays it; a
@@ -88,6 +84,15 @@ ENV:  RADIO_HOME (default ~/.samurai-radio): the feed cache is cache/mfp.json,
       radio-writer / radio-voice on PATH, else <git top level>/<track>/
       target/release/radio-<track>) for the studio and the settings tabs.
 ";
+
+/// --help: the options, the day view's keys (the same list as its `?`
+/// panel), then the mouse and the environment.
+fn usage() -> String {
+    format!(
+        "{USAGE}KEYS (the day view; ? shows them on screen):\n{}{USAGE_TAIL}",
+        radio_player::ui::keys_help()
+    )
+}
 
 #[derive(Debug, Default)]
 struct Args {
@@ -349,7 +354,9 @@ fn run(mut args: Args) -> Result<ExitCode> {
         mpv,
         ao: args.ao.clone(),
     };
-    let (deck, events) = Deck::start(&options)?;
+    let (mut deck, events) = Deck::start(&options)?;
+    // The TUI never waits for mpv's filter verdicts (they are logged later).
+    deck.wait_verdicts = false;
     // Creates config.toml (from the old files) before the player reads it.
     let form = Form::discover();
     let station = Station::new(
@@ -394,6 +401,7 @@ fn run(mut args: Args) -> Result<ExitCode> {
         choice.start,
         state_path.as_deref(),
     );
+    radio_player::music_cache::stop();
     drop(deck); // quits both mpvs before we return
     result.map(restarted)
 }
@@ -424,7 +432,7 @@ fn main() -> ExitCode {
     let args = match parse_args(argv.into_iter()) {
         Ok(Some(args)) => args,
         Ok(None) => {
-            print!("{USAGE}");
+            print!("{}", usage());
             return ExitCode::SUCCESS;
         }
         Err(e) => {

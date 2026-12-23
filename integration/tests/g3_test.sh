@@ -3,7 +3,8 @@
 # with fake player/writer/voice binaries and a stub cargo. No audio, no real build, no Claude: runs unattended.
 #   master moves -> build -> control/restart.json -> player exits 75 -> relaunched -> merge news --since-commit;
 #   build failure -> no restart, status error; first start -> no news; player ignores the request -> SIGTERM
-#   fallback; RESTART_MODE=kill; old writer -> --since fallback; quit -> no leftover processes.
+#   fallback; RESTART_MODE=kill; old writer -> --since fallback; quit -> no leftover processes; kill -9 -> the
+#   helpers exit by themselves, a reused pid in the stale lock is left alone; a checked-out branch is on air.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd); REPO=$(dirname "$(dirname "$HERE")")
 ST=$REPO/integration/station.sh
@@ -201,10 +202,26 @@ ok "voice worker killed: logged, restarted after the backoff"
 # 10. ST-5: the station is killed hard; the next start stops what it left and runs one player, one voice.
 kill -9 "$SPID"; wait "$SPID" 2>/dev/null || true; SPID=""
 pgrep -f "$R/player/target/release/radio-player" >/dev/null || fail "expected an orphaned player"
+# The voice loop sees the station gone, stops its worker and exits; the watcher exits too.
+wait_for "voice worker gone with the station" is_running "$R/voice/target/release/radio-voice" 0
+wait_for "helpers gone with the station" is_running "$ST" 0
+ok "station killed hard: the voice loop stopped its worker and the watcher exited by themselves"
+# A pid in the stale lock that now belongs to another process is never signalled: one with the expected
+# command but another start time (a pid reused after a reboot), one with the right start time but not radio-voice.
+sh -c "sleep 300; : mpv $TAG" </dev/null >/dev/null 2>&1 & REUSED=$!
+sh -c "sleep 300; : $TAG" </dev/null >/dev/null 2>&1 & OTHER=$!
+printf '%s\nThu Jan  1 00:00:00 1970\n' "$REUSED" >"$H/state/station.lock/tune.pid"
+printf '%s\n%s\n' "$OTHER" "$(ps -o lstart= -p "$OTHER")" >"$H/state/station.lock/library.pid"
 n=$(count "player start")
 start_station NO_BUILD=1
 wait_for "relaunch after kill -9" is_count "player start" $((n + 1))
 has "killed hard" "$H/logs/station.log" || fail "stale lock not logged"
+kill -0 "$REUSED" 2>/dev/null || fail "a reused pid (another start time) was killed"
+kill -0 "$OTHER" 2>/dev/null || fail "a pid of another command was killed"
+has "leftover pid $REUSED " "$H/logs/station.log" && fail "a reused pid was taken for a leftover"
+has "leftover pid $OTHER " "$H/logs/station.log" && fail "a pid of another command was taken for a leftover"
+pkill -P "$REUSED" 2>/dev/null || true; pkill -P "$OTHER" 2>/dev/null || true; kill "$REUSED" "$OTHER" 2>/dev/null || true
+ok "stale lock: pids now owned by other processes (another start time, another command) are left alone"
 # The leftovers get SIGTERM and take a moment to go: poll until exactly one of each is left.
 wait_for "one player after kill -9" is_running "$R/player/target/release/radio-player" 1
 wait_for "one voice worker after kill -9" is_running "$R/voice/target/release/radio-voice" 1
@@ -227,6 +244,18 @@ wait_for "news asked again" is_count "writer git-news --repo $R --since-commit $
 wait_for "state moved on" has "$C7" "$H/state/station.json"
 stop_station
 ok "writer failed: logged, $(printf '%.9s' "$PREV")..$(printf '%.9s' "$C7") asked again on the next start"
+
+# 12. the branch on air: the station watches the branch checked out at start, and says so.
+g checkout -q -b feature/x
+start_station NO_BUILD=1
+wait_for "branch in status" has "branch feature/x" "$H/status/station.status.json"
+n=$(count "player start")
+C8=$(merge "track/feature")
+wait_for "built the branch" is_count "player start" $((n + 1))
+has "feature/x moved to $(printf '%.9s' "$C8")" "$H/logs/station.log" || fail "branch move not logged"
+stop_station
+g checkout -q master
+ok "on branch feature/x: status names it, a commit on it is built and goes on air"
 
 echo "--- station.log (real output)"; cat "$H/logs/station.log"
 echo "--- fake binaries were called with"; cat "$CALLS"

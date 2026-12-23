@@ -291,6 +291,31 @@ impl Schedule {
         }
     }
 
+    /// [`Schedule::load`] for the planner: a config.toml that does not parse or validate never
+    /// stops planning. One line on stderr (once per process), then the last good clock of
+    /// this process, else the default clock.
+    pub fn load_or_last_good(home: &Path) -> Schedule {
+        static LAST: std::sync::Mutex<Option<Schedule>> = std::sync::Mutex::new(None);
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        match Schedule::load(home) {
+            Ok(s) => {
+                *last = Some(s.clone());
+                s
+            }
+            Err(e) => {
+                let (s, what) = match last.as_ref() {
+                    Some(s) => (s.clone(), "the last good [schedule]"),
+                    None => (Schedule::default(), "the default [schedule]"),
+                };
+                crate::util::warn_once(&format!(
+                    "plan: {}; using {what} until it is fixed",
+                    crate::util::one_line(&format!("{e:#}"))
+                ));
+                s
+            }
+        }
+    }
+
     /// The day file's `clock_hash`: 12 hex of sha256 over the table with defaults applied.
     pub fn hash(&self) -> String {
         let j = serde_json::to_string(self).unwrap_or_default();

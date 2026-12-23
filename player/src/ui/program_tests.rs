@@ -862,3 +862,26 @@ fn a_after_a_row_click_adds_a_news_slot_not_the_rows_jingle() {
     assert!(new.segment_id.is_none(), "no jingle copied: {new:?}");
     std::fs::remove_dir_all(r.home).unwrap();
 }
+
+#[test]
+fn q_closes_the_help_list_instead_of_quitting() {
+    let mut r = rig("help-q", t(14, 12), |_| {});
+    r.key(KeyCode::Char('?'));
+    assert!(r.ui.help);
+    let outs = r.key(KeyCode::Char('q'));
+    assert!(!r.ui.help, "q closed the list");
+    assert!(
+        !outs
+            .iter()
+            .any(|o| matches!(o, Out::Music(crate::app::Command::Quit))),
+        "q quit with the list up: {outs:?}"
+    );
+    // With the list closed, q quits.
+    let outs = r.key(KeyCode::Char('q'));
+    assert!(
+        outs.iter()
+            .any(|o| matches!(o, Out::Music(crate::app::Command::Quit))),
+        "{outs:?}"
+    );
+    std::fs::remove_dir_all(r.home).unwrap();
+}

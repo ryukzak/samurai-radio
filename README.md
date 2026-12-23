@@ -70,8 +70,12 @@ comes next is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 `make station` stays on air. When a new build of the station lands, it rebuilds in the background
 while the music plays, restarts in a moment, and tells you what changed on air. It also manages
-memory on smaller Macs: the voice and writing models are unloaded when idle and never load at the
-same time on a 16 GB machine. See [integration/README.md](integration/README.md#live-station-g3-make-station).
+memory on smaller Macs: both models load only when needed and let go again. The voice unloads its
+model after an idle time, or at once when a render leaves it over its memory limit; on a 16 GB Mac the
+writer's local model leaves right after each reply, and its process quits at once when memory runs
+low (for example while the voice renders). The player holds writer jobs while the voice is recording
+or still has its model loaded (breaking news never waits), and only one writer model runs on the
+machine at a time. They can still overlap for a moment. See [integration/README.md](integration/README.md#live-station-g3-make-station).
 
 ## How it fits together
 
@@ -91,7 +95,8 @@ Files are written as `<name>.tmp` and then renamed, so a reader never sees a hal
 ## Requirements
 
 - macOS on Apple Silicon (arm64). The voice uses Metal; the player is tested on macOS.
-- [Rust](https://rustup.rs/) stable, 1.85 or newer (edition 2024).
+- [Rust](https://rustup.rs/): the toolchain pinned in `rust-toolchain.toml` (rustup picks it up;
+  CI and releases use it). The code needs at least 1.88 (edition 2024 and let-chains).
 - `mpv` and `ffmpeg`: `brew install mpv ffmpeg`.
 - For the writer: the local model, by default (`radio-writer models download qwen3-4b`: Qwen3-4B
   GGUF, about 2.5 GB, into `~/.samurai-radio/models/llm/`). Optional: the
@@ -113,7 +118,7 @@ Files are written as `<name>.tmp` and then renamed, so a reader never sees a hal
 ```sh
 brew install ryukzak/tap/samurai-radio   # builds from source (Rust); Apple Silicon only
 samurai-radio models                     # once: the voice model, ~2.5 GB, into ~/.samurai-radio/models
-samurai-radio doctor                     # checks mpv, ffmpeg, claude, the model, the terminal size
+samurai-radio doctor                     # checks mpv, ffmpeg, the models, the station voice, the terminal size
 samurai-radio                            # the station (same as `make radio`)
 samurai-radio jingle [NAME|all|--text "..."]
 ```
@@ -141,7 +146,7 @@ make jingle TEXT="Extra, extra!"   # the announcer reads any text
 make demo-news                     # intro + a news jingle from this repo's git history (OFFLINE=1: no LLM)
 ```
 
-`VOICE=B|D` picks the announcer take. Each track also has its own `make demo-<step>` targets
+`VOICE=<name>` picks the station voice of the jingles: C (the default), B, D or G. Each track also has its own `make demo-<step>` targets
 (see each track's `Makefile` and `CHECKPOINT.md`).
 
 ## Development

@@ -51,7 +51,8 @@ pub fn join(parts: &[(Vec<f32>, u32)], rate: u32) -> Vec<f32> {
     out
 }
 
-/// Peak-normalize to `peak` (linear) if the signal is louder than that or much quieter.
+/// Peak-normalize: scale the signal (up or down) so its loudest sample is `peak` (linear).
+/// Digital silence (peak at or below 1e-6) is left as it is.
 pub fn normalize_peak(samples: &mut [f32], peak: f32) {
     let max = samples.iter().fold(0.0f32, |m, x| m.max(x.abs()));
     if max > 1e-6 {

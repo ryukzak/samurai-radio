@@ -2,7 +2,7 @@
 # SILENT=1 makes every demo decode audio through mpv --ao=null instead of playing it.
 BIN := ./target/release/radio-voice
 
-.PHONY: build test fmt clippy demo-cast-voice models-design models-base spike spike-design spike-blind \
+.PHONY: build test test-real fmt clippy demo-cast-voice models-design models-base spike spike-design spike-blind \
         demo-v1 demo-v2c demo-v2d demo-v2e demo-r11 preview clean-spike \
         spike-female spike-female-2 spike-female-3 listen-female demo-vf \
         spike-male listen-male demo-vm1 demo-vm1-pick
@@ -10,10 +10,15 @@ BIN := ./target/release/radio-voice
 build:
 	cargo build --release
 
-# Unit tests (no model) + one real-model render of fx-003 (marked ignored when the weights are
-# absent). Release profile shares the build. Silent: nothing is played.
+# Unit tests (no model; the real-model tests are marked ignored). Release profile shares the
+# build. Silent: nothing is played.
 test:
 	cargo test --release
+
+# The real-model tests too (fx-003 render, a three-language preview): loads the TTS model
+# (~2 GB RAM, needs make models-base).
+test-real:
+	RADIO_VOICE_REAL_TESTS=1 cargo test --release
 
 fmt:
 	cargo fmt --check

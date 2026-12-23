@@ -30,6 +30,16 @@ pub const MARQUEE_GAP: &str = "  ·  ";
 /// The bar is never narrower than this (else the title goes).
 const MIN_BAR: usize = 8;
 
+/// A marquee drawn since the last [`take_scrolled`] moved (its text is
+/// wider than its room): the event loop then wakes often enough for it to
+/// scroll smoothly, and sleeps longer otherwise.
+static SCROLLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a moving marquee was drawn since the last call (and clears it).
+pub fn take_scrolled() -> bool {
+    SCROLLED.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// `text` (one line) in exactly `width` display columns, scrolled
 /// `elapsed × MARQUEE_CPS` columns to the left and looping with
 /// [`MARQUEE_GAP`]. Text that fits does not move. A wide character cut
@@ -38,6 +48,9 @@ pub fn marquee(text: &str, width: usize, elapsed: Duration) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.width() <= width {
         return fit(&text, width);
+    }
+    if width > 0 {
+        SCROLLED.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     // The loop's columns: a character on its first column, None on the
     // second column of a wide one. Zero-width marks ride with the

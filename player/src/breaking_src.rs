@@ -48,15 +48,20 @@ fn writer() -> Result<PathBuf, String> {
     crate::settings::locate("writer")
 }
 
+/// How long `radio-writer focus` may take.
+const FOCUS_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// `radio-writer focus --json`.
 pub fn focus_json(home: &Path) -> Result<Value, String> {
-    let out = Command::new(writer()?)
-        .arg("focus")
-        .arg("--json")
-        .arg("--home")
-        .arg(home)
-        .output()
-        .map_err(|e| format!("radio-writer focus: {e}"))?;
+    let out = crate::jobs::output_within(
+        Command::new(writer()?)
+            .arg("focus")
+            .arg("--json")
+            .arg("--home")
+            .arg(home),
+        FOCUS_LIMIT,
+    )
+    .map_err(|e| format!("radio-writer focus: {e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(err
@@ -149,8 +154,7 @@ impl Picker {
                 }
             }
         }
-        let out = cmd
-            .output()
+        let out = crate::jobs::output_within(&mut cmd, FOCUS_LIMIT)
             .map_err(|e| format!("radio-writer focus: {e}"))?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);

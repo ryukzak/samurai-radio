@@ -1,5 +1,10 @@
 # Rundown: programs, the program clock and slots
 
+> **Historical design doc.** Written for the P1 rundown milestone and kept as the record of that design.
+> Some of it no longer describes the station: manual mode (`air_mode = "manual"`, slots waiting as
+> suggestions) was removed on 2026-12-22 (the day view; the station prepares and airs each slot itself).
+> For what is true now, read contracts/README.md and the player's CHECKPOINT.md.
+
 Status: design for review (P1, branch `track/prog-contract`). Contract: `contracts/slots.v1.schema.json`
 (additive, still v1) and contracts/README.md "Programs (rundown, v1 additive)". This file was
 `docs/slots-design.md`; the view SCHEDULE is now called RUNDOWN.

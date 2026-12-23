@@ -259,21 +259,31 @@ impl Repo {
     }
 
     fn git(&self, args: &[&str]) -> Result<String> {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(&self.path)
-            .args(args)
-            .env("GIT_PAGER", "cat")
-            .output()
-            .context("run git (is it installed?)")?;
+        let out = crate::subproc::output(
+            Command::new("git")
+                .arg("-C")
+                .arg(&self.path)
+                .args(args)
+                .env("GIT_PAGER", "cat"),
+            crate::subproc::GIT,
+        )
+        .context("run git (is it installed?)")?;
         if !out.status.success() {
             bail!(
                 "git {}: {}",
                 args.join(" "),
-                String::from_utf8_lossy(&out.stderr).trim()
+                crate::subproc::stderr_line(&out)
             );
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    /// What the events of this clone are made of, in short: every ref with its commit, and the
+    /// worktrees. Unchanged = the same events (`watch` skips the rescan).
+    pub fn fingerprint(&self) -> Result<String> {
+        let refs = self.git(&["for-each-ref", "--format=%(refname) %(objectname)"])?;
+        let wt = self.git(&["worktree", "list", "--porcelain"])?;
+        Ok(format!("{refs}\n{wt}"))
     }
 
     /// `master`, else `main`, else whatever HEAD points at.
@@ -317,6 +327,8 @@ impl Repo {
             "--format=%H%x1f%P%x1f%aI%x1f%aN%x1f%aE%x1f%(trailers:key=Co-authored-by,valueonly,separator=%x1e)%x1f%s",
         ];
         a.extend_from_slice(args);
+        // Revisions only, never paths: `--` keeps a branch named like a file a revision.
+        a.push("--");
         let out = self.git(&a)?;
         let mut v = Vec::new();
         for l in out.lines() {

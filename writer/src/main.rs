@@ -230,6 +230,8 @@ fn run(cli: Cli) -> Result<()> {
         .clone()
         .unwrap_or_else(radio_writer::paths::default_radio_home);
     let home = home.as_path();
+    // One local model per machine: the writer processes of this home take turns.
+    radio_writer::llm::local::set_lock_home(home);
     if cli.cmd.generates() {
         progress::install_signals().context("install signal handler")?;
     }

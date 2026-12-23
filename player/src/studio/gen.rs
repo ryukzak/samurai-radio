@@ -586,8 +586,11 @@ impl Studio {
     /// retried in its row (the same id).
     pub fn fill_slot(&mut self, slot: &crate::slots::Slot, regenerate: bool) -> Result<(), String> {
         let job = JobKind::Plan(slot.id.clone(), regenerate);
+        // Breaking news has a minute or two of lead: it never holds for
+        // the voice's model to go.
+        let hold = slot.kind != "breaking";
         self.jobs
-            .start(job.clone(), jobs::plan_args(&slot.id, regenerate))?;
+            .start_held(job.clone(), jobs::plan_args(&slot.id, regenerate), hold)?;
         let again = self
             .pending
             .iter()

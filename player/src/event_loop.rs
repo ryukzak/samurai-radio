@@ -45,10 +45,17 @@ pub fn run(
     state_path: Option<&Path>,
 ) -> Result<crate::restart::Exit> {
     let mut logs = vec![];
+    // A failed mpv command (a dead mpv, a broken pipe) is a LOG line, not
+    // the end of the TUI: the deck starts a dead mpv again once.
     let run_all = |outs: Vec<Out>, logs: &mut Vec<serde_json::Value>| -> Result<bool> {
         for out in &outs {
-            if !deck.run(out, logs)? {
-                return Ok(false);
+            match deck.run(out, logs) {
+                Ok(true) => {}
+                Ok(false) => return Ok(false),
+                Err(e) => logs.push(serde_json::json!({
+                    "event": "deck_error",
+                    "message": format!("{e:#}"),
+                })),
             }
         }
         Ok(true)
@@ -152,7 +159,14 @@ pub fn run(
             run_all(ui.replay_tick(), &mut logs)?;
             // The deck's verdicts on filter changes: shown as a note.
             for log in logs.drain(..) {
-                if log["mpv"].as_str().is_some_and(|v| v != "success") {
+                if log["event"] == "deck_error" {
+                    let m = log["message"].as_str().unwrap_or("?");
+                    ui.station.say(format!("mpv: {m}"));
+                } else if log["event"] == "mpv_restarted" {
+                    let which = log["which"].as_str().unwrap_or("an");
+                    ui.station
+                        .say(format!("the {which} mpv had died: started again"));
+                } else if log["mpv"].as_str().is_some_and(|v| v != "success") {
                     ui.form
                         .say_now(format!("mpv refused a filter change: {}", log["mpv"]));
                 }
@@ -162,6 +176,7 @@ pub fn run(
                 last_save = Instant::now();
             }
             ui.sense(&home);
+            crate::nowline::take_scrolled();
             if let Err(e) = terminal.draw(|f| ui.draw(f)) {
                 // A terminal that went away: leave as q does.
                 if wait_input(Duration::ZERO) == Input::Gone {
@@ -171,8 +186,9 @@ pub fn run(
             }
             let wait = if ui.station.busy(now) || ui.studio.jobs.any_running() {
                 RAMP_TICK
-            } else if ui.station.jingle_now().is_some() || ui.station.slots_on() {
-                // The headline (the day view: its rolling line) scrolls smoothly.
+            } else if crate::nowline::take_scrolled() {
+                // A headline (the jingle's, or the day view's rolling line)
+                // wider than its room scrolls smoothly; else the idle tick.
                 MARQUEE_TICK
             } else {
                 IDLE_TICK
@@ -219,5 +235,5 @@ pub fn run(
 /// Poll timeouts: fast while a volume ramp runs, else a few times a second.
 const RAMP_TICK: Duration = Duration::from_millis(30);
 const IDLE_TICK: Duration = Duration::from_millis(200);
-/// While a jingle airs: its headline moves a column every 1/8 s.
+/// While a marquee scrolls: it moves a column every 1/8 s.
 const MARQUEE_TICK: Duration = Duration::from_millis(60);

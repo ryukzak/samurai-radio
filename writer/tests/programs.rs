@@ -476,6 +476,146 @@ fn a_program_across_midnight_writes_both_days() {
     assert!(has(&b, "20261215-0030-news") && has(&b, "20261215-0200-routine-sign_off"));
 }
 
+/// Review fix: an auto program across midnight signs on once (it used to sign on again after
+/// midnight: the day after had no program on air, so the auto start fired a second time).
+#[test]
+fn an_auto_program_across_midnight_signs_on_once() {
+    let sign_ons = |d: &Value| -> Vec<String> {
+        d["slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|s| s["id"].as_str())
+            .filter(|id| id.ends_with("routine-sign_on"))
+            .map(String::from)
+            .collect()
+    };
+    let cfg = "[[program]]\nname = \"Night shift\"\nstart = \"22:00\"\nend = \"02:00\"\nauto = true\nnews_every = 60\n";
+    // Started by itself at 22:00: both dates carry it; at 00:30 no second sign-on.
+    let h = home("auto-midnight");
+    std::fs::write(h.join("config.toml"), cfg).unwrap();
+    plan(&h, "2026-12-23T21:00:30Z");
+    plan(&h, "2026-12-23T23:30:00Z");
+    let (a, b) = (day(&h, "2026-12-23"), day(&h, "2026-12-24"));
+    assert_eq!(a["program"]["started_at"], "2026-12-23T21:00:00Z");
+    assert_eq!(b["program"]["started_at"], "2026-12-23T21:00:00Z");
+    assert_eq!(sign_ons(&a), ["20261223-2200-routine-sign_on"]);
+    assert!(sign_ons(&b).is_empty(), "{:?}", sign_ons(&b));
+    assert!(has(&b, "20261224-0200-routine-sign_off"));
+    // Only the first date written (a run before the fix): the day after takes it over.
+    let h = home("auto-midnight-old");
+    std::fs::write(h.join("config.toml"), cfg).unwrap();
+    plan(&h, "2026-12-23T21:00:30Z");
+    std::fs::remove_file(h.join("state/slots-2026-12-24.json")).unwrap();
+    plan(&h, "2026-12-23T23:30:00Z");
+    let b = day(&h, "2026-12-24");
+    assert_eq!(b["program"]["started_at"], "2026-12-23T21:00:00Z");
+    assert!(sign_ons(&b).is_empty(), "{:?}", sign_ons(&b));
+}
+
+/// Review fix: a config.toml that does not parse (or a bad [schedule]) never stops planning:
+/// one line, then the default clock.
+#[test]
+fn a_broken_config_does_not_stop_planning() {
+    for (name, cfg) in [
+        ("broken-toml", "[schedule\nenabled = tru"),
+        ("broken-schedule", "[schedule]\nhours = \"25-99\"\n"),
+    ] {
+        let h = home(name);
+        std::fs::write(h.join("config.toml"), cfg).unwrap();
+        let out = plan(&h, "2026-12-14T08:00:30Z");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("using the default [schedule]"),
+            "{name}: {err}"
+        );
+        assert_eq!(
+            err.matches("using the default [schedule]").count(),
+            1,
+            "{name}: {err}"
+        );
+        assert!(h.join("state/slots-2026-12-14.json").exists(), "{name}");
+    }
+}
+
+/// Review fix: a slot the user locks while its words are written gets no script: the slot is
+/// re-checked under the day lock right before the script reaches the spool (it used to be
+/// written, then deleted, racing the voice).
+#[test]
+fn a_slot_locked_while_its_words_are_written_gets_no_script() {
+    // Not under test-programs/: a locked slot stuck in `writing` is this test's own state.
+    let h = out_dir("test-review", "locked-meanwhile");
+    calendar(&h, &[]);
+    let day_file = h.join("state/slots-2027-01-08.json");
+    let reply = serde_json::json!({"type": "result", "is_error": false,
+        "result": serde_json::json!({"text": "Good morning, folks, the station is on the air.",
+                                      "title": "x"}).to_string()});
+    // The stub "user": locks the slot being written, then answers.
+    let claude = script(
+        &h.join("bin/claude"),
+        &format!(
+            "#!/bin/sh\nperl -0pi -e 's/(\"state\": \"writing\",(?:\\n[^\\n{{}}]*?)*?\\n\\s*\"locked\": )false/${{1}}true/g' '{}'\ncat <<'EOF'\n{reply}\nEOF\n",
+            day_file.display()
+        ),
+    );
+    start(&h, "Workday", "2027-01-08T08:00:00Z");
+    ok(rw(
+        &h,
+        &["plan", "--no-refresh", "--now", "2027-01-08T08:00:00Z"],
+    )
+    .env("RADIO_WRITER_CLAUDE", &claude)
+    .env("RADIO_WRITER_BACKEND", "claude"));
+    let d = day(&h, "2027-01-08");
+    let s = slot(&d, "20270108-0900-routine-sign_on");
+    assert_eq!(s["locked"], true, "the stub locked it: {s}");
+    assert!(s.get("script_id").is_none_or(|x| x.is_null()), "{s}");
+    let scripts: Vec<String> = std::fs::read_dir(h.join("scripts"))
+        .map(|r| {
+            r.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(
+        !scripts.iter().any(|f| f.contains("0900-routine-sign_on")),
+        "{scripts:?}"
+    );
+}
+
+/// Review fix: the repo of the current folder is read only with --cwd-repo (the player starts
+/// plan from wherever it was started).
+#[test]
+fn plan_reads_the_current_folders_repo_only_when_asked() {
+    let h = home("cwd-repo");
+    let repo = h.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let who = ("Ann", "ann@example.invalid");
+    common::git(
+        &repo,
+        who,
+        "2026-12-14T08:00:00Z",
+        &["init", "-q", "-b", "master"],
+    );
+    std::fs::write(repo.join("a.txt"), "a").unwrap();
+    common::git(&repo, who, "2026-12-14T08:00:00Z", &["add", "."]);
+    common::git(
+        &repo,
+        who,
+        "2026-12-14T08:00:00Z",
+        &["commit", "-qm", "first"],
+    );
+    let items = h.join("inbox/items.json");
+    let run = |extra: &[&str]| {
+        let mut args = vec!["plan", "--no-llm", "--now", "2026-12-14T09:00:00Z"];
+        args.extend_from_slice(extra);
+        ok(rw(&h, &args).current_dir(&repo));
+    };
+    run(&[]);
+    assert!(!items.exists(), "no repo read without --cwd-repo");
+    run(&["--cwd-repo"]);
+    assert!(items.exists(), "--cwd-repo reads it");
+}
+
 #[test]
 fn programs_list_and_documented_toml() {
     let h = home("list");

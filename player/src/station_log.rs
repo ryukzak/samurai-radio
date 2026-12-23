@@ -71,6 +71,12 @@ pub fn append_from(path: &Path, at: DateTime<Local>, source: Source, text: &str)
     }
 }
 
+/// Drops the lines older than 48 hours before `now` from the file (the
+/// station does this every hour, not only at start).
+pub fn prune(path: &Path, now: DateTime<Utc>) {
+    let _ = load_all(path, now);
+}
+
 /// The player's lines of the last 48 hours before `now`, oldest first
 /// ([`load_all`]).
 pub fn load(path: &Path, now: DateTime<Utc>) -> Vec<(DateTime<Local>, String)> {
@@ -154,6 +160,30 @@ mod tests {
         // Appending goes on after a prune.
         append(&path, Local::now(), "after");
         assert_eq!(load(&path, now + TimeDelta::seconds(1)).len(), 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_prune_while_running_drops_lines_that_aged_past_48_h() {
+        let dir = home("prune");
+        let path = dir.join("logs/player-log.jsonl");
+        let now = Utc::now();
+        append(
+            &path,
+            (now - TimeDelta::hours(47)).with_timezone(&Local),
+            "aging",
+        );
+        append(&path, now.with_timezone(&Local), "fresh");
+        // Two hours later (the station prunes every hour).
+        prune(&path, now + TimeDelta::hours(2));
+        let body = std::fs::read_to_string(&path).unwrap();
+        assert!(!body.contains("aging") && body.contains("fresh"), "{body}");
+        let left: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(left.len(), 1, "no tmp left: {left:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

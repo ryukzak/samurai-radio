@@ -148,10 +148,14 @@ pub fn template(u: &Upcoming, s: &Said) -> String {
 /// The claude prompt. A hidden title is never in it.
 pub fn prompt(u: &Upcoming, s: &Said) -> String {
     let what = match &u.title_on_air {
-        Some(t) => format!(
-            "the meeting \"{t}\" begins {}, at {}. Say the meeting's name exactly as \"{t}\"",
-            s.when, s.clock
-        ),
+        Some(t) => {
+            let t = crate::prompts::data(t);
+            format!(
+                "the meeting {t} begins {}, at {}. Say the meeting's name exactly as written \
+                 inside the data markers",
+                s.when, s.clock
+            )
+        }
         None => format!(
             "their next meeting begins {}, at {}. Call it simply \"a meeting\" or \"your next \
              meeting\"; do not invent a name or a topic for it",

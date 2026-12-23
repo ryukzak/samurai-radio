@@ -135,12 +135,14 @@ pub fn github_of_url(url: &str) -> Option<String> {
 
 /// The GitHub repo the folder's `origin` remote points at.
 pub fn origin_of(dir: &Path) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["config", "--get", "remote.origin.url"])
-        .output()
-        .ok()?;
+    let out = crate::subproc::output(
+        Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["config", "--get", "remote.origin.url"]),
+        crate::subproc::GIT,
+    )
+    .ok()?;
     if !out.status.success() {
         return None;
     }

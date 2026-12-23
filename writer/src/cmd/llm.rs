@@ -222,7 +222,10 @@ pub fn doctor(home: &std::path::Path) -> Result<()> {
         .iter()
         .map(|&(b, implicit)| {
             if implicit {
-                format!("{} (if signed in)", b.as_str())
+                format!(
+                    "{} (if the local model is missing and it is signed in)",
+                    b.as_str()
+                )
             } else {
                 b.as_str().to_string()
             }

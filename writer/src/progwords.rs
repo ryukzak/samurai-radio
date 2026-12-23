@@ -107,12 +107,10 @@ pub struct SignOn<'a> {
 }
 
 /// The day after the sign-on in a few phrases, from its slots (local time, kind, routine):
-/// the news, the weather, the look ahead, the retro, the sign-off. Time checks, station ids
+/// the news, the weather, the look ahead, the retro, the sign-off (only when the day has a
+/// sign-off slot: a program without one has no sign-off to promise). Time checks, station ids
 /// and reminders are left out (the meetings are said on their own).
-pub fn later_overview(
-    slots: impl Iterator<Item = (NaiveDateTime, String, String)>,
-    ends: NaiveDateTime,
-) -> Vec<String> {
+pub fn later_overview(slots: impl Iterator<Item = (NaiveDateTime, String, String)>) -> Vec<String> {
     let mut news = vec![];
     let mut weather = vec![];
     let mut out = vec![];
@@ -149,10 +147,9 @@ pub fn later_overview(
     if let Some(t) = retro {
         out.push(format!("the day's retro at {}", clock(t)));
     }
-    out.push(format!(
-        "the sign-off at {}",
-        clock(sign_off.unwrap_or(ends))
-    ));
+    if let Some(t) = sign_off {
+        out.push(format!("the sign-off at {}", clock(t)));
+    }
     out
 }
 
@@ -225,7 +222,7 @@ impl SignOn<'_> {
                 "Name today's meetings, exactly as listed, with their times said exactly as \
                  written: {}. A meeting listed without a name is simply \"a meeting\" or \"one \
                  more\": do not invent a name or a topic for it.{}",
-                self.meeting_list(m),
+                crate::prompts::data(&self.meeting_list(m)),
                 if m.iter().any(|x| x.maybe) {
                     " A meeting listed with \"maybe\" is not confirmed: keep the \"maybe\"."
                 } else {
@@ -561,9 +558,9 @@ mod tests {
                     (t(10, 5), "routine".to_string(), "weather".to_string()),
                     (t(10, 0), "routine".to_string(), "time_check".to_string()),
                     (t(14, 45), "retro".to_string(), String::new()),
+                    (t(15, 0), "routine".to_string(), "sign_off".to_string()),
                 ]
                 .into_iter(),
-                t(15, 0),
             ),
         };
         let w = s.template();
@@ -580,6 +577,9 @@ mod tests {
         assert!(p.contains("the weather at five past ten"), "{p}");
         assert!(p.contains("the sign-off at three o'clock"), "{p}");
         assert!(!p.contains("ten o'clock"), "time checks are left out: {p}");
+        // Review fix: no sign-off slot (a program without one): no sign-off is promised.
+        let none = later_overview([(t(9, 15), "news".to_string(), String::new())].into_iter());
+        assert!(!none.iter().any(|x| x.contains("sign-off")), "{none:?}");
         // The calendar unreadable: meetings are not mentioned (never "no meetings").
         let blind = SignOn {
             meetings: None,

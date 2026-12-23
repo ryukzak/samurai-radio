@@ -108,6 +108,8 @@ pub struct Studio {
     /// The repo `g` reads (None: no git top level and no setting).
     pub repo: Option<PathBuf>,
     next_refresh: Instant,
+    /// When the folders were last read, and their stamp then.
+    refreshed: Option<(Instant, crate::spool_cache::Stamp)>,
     /// The first press of a destructive key (R, x) on a jingle, and when.
     confirm: Option<(char, String, Instant)>,
     pending_note: Option<String>,
@@ -191,6 +193,7 @@ impl Studio {
             log_filter: crate::log_story::Filter::All,
             repo,
             next_refresh: Instant::now(),
+            refreshed: None,
             confirm: None,
             pending_note: None,
             list_top: std::cell::Cell::new(0),
@@ -229,6 +232,8 @@ impl Studio {
 
     /// Reads the folders again (and notes the jingles that became voiced).
     pub fn refresh(&mut self) {
+        // The stamp before the read: a change meanwhile shows next time.
+        self.refreshed = Some((Instant::now(), self.spool_stamp()));
         let list = jingles::list(&self.dirs);
         for j in list.iter().filter(|j| j.voiced()) {
             if self.list.iter().any(|o| o.key == j.key && !o.voiced()) {
@@ -254,6 +259,12 @@ impl Studio {
             }
         }
         self.next_refresh = Instant::now() + REFRESH_EVERY;
+    }
+
+    /// The spool folders the studio lists from, as mtimes.
+    fn spool_stamp(&self) -> crate::spool_cache::Stamp {
+        let d = &self.dirs;
+        crate::spool_cache::stamp(&[&d.scripts, &d.segments, &d.library, &d.aired])
     }
 
     /// The voice's work for the screen: who is voicing, who waits.
@@ -514,8 +525,21 @@ impl Studio {
                 station.note_from(crate::station_log::Source::Writer, Local::now(), text);
             }
         }
-        if !done.is_empty() || now >= self.next_refresh {
+        if !done.is_empty() {
             self.refresh();
+        } else if now >= self.next_refresh {
+            // Only when a spool folder changed (or now and then anyway).
+            let stamp = self.spool_stamp();
+            let stale = self.refreshed.as_ref().is_none_or(|(at, seen)| {
+                *seen != stamp
+                    || !crate::spool_cache::settled(seen)
+                    || now.saturating_duration_since(*at) >= crate::spool_cache::MAX_AGE
+            });
+            if stale {
+                self.refresh();
+            } else {
+                self.next_refresh = now + REFRESH_EVERY;
+            }
         }
         for d in &done {
             if let JobKind::Render(id) = &d.kind {

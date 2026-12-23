@@ -125,6 +125,8 @@ pub struct Jobs {
     /// The binary per tool ("writer", "voice") when set (tests and demos
     /// point these at the stand-ins); else it is looked up.
     pub bins: HashMap<&'static str, PathBuf>,
+    /// Overrides [`WRITER_DEADLINE`] / [`VOICE_DEADLINE`] (tests).
+    pub deadline: Option<Duration>,
     children: Arc<Mutex<Children>>,
 }
 
@@ -141,9 +143,19 @@ struct Children {
 /// How long a writer job holds for the voice at most (then it runs anyway).
 pub const VOICE_WAIT_MAX: std::time::Duration = std::time::Duration::from_secs(180);
 
-/// The voice is recording now: `status/voice.status.json` (next to `logs/`)
-/// says `working` and is fresh. The writer's model and the voice's are not
-/// loaded together (16 GB machines freeze), so writer jobs wait for this.
+/// How long a writer job may run before it is stopped (a hung writer must
+/// not hold the station's preparing forever).
+pub const WRITER_DEADLINE: Duration = Duration::from_secs(10 * 60);
+/// How long a render (voice) job may run before it is stopped.
+pub const VOICE_DEADLINE: Duration = Duration::from_secs(15 * 60);
+/// How long the `render --help` probe may take.
+const PROBE_DEADLINE: Duration = Duration::from_secs(20);
+
+/// The voice holds memory now: `status/voice.status.json` (next to `logs/`)
+/// is fresh and says `working`, or its model is still loaded
+/// (`counters.model_loaded == 1`, kept warm between renders). The writer's
+/// model and the voice's are not loaded together (16 GB machines freeze),
+/// so writer jobs wait for this.
 pub fn voice_busy(logs: &Path) -> bool {
     let Some(home) = logs.parent() else {
         return false;
@@ -158,7 +170,8 @@ pub fn voice_busy(logs: &Path) -> bool {
         .as_str()
         .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
         .is_some_and(|t| (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_seconds() < 90);
-    fresh && v["state"].as_str() == Some("working")
+    let loaded = v["counters"]["model_loaded"].as_u64() == Some(1);
+    fresh && (v["state"].as_str() == Some("working") || loaded)
 }
 
 fn signal_groups(pids: &[u32], sig: libc::c_int) {
@@ -195,6 +208,7 @@ impl Jobs {
             progress_rx,
             render_available: None,
             bins: HashMap::new(),
+            deadline: None,
             children: Arc::default(),
         }
     }
@@ -307,8 +321,20 @@ impl Jobs {
     }
 
     /// Starts `radio-<tool> args...` for `kind`. Err: a one-line reason
-    /// (the binary is missing, or it is already running).
+    /// (the binary is missing, or it is already running). A writer job
+    /// holds while the voice is busy ([`voice_busy`]).
     pub fn start(&mut self, kind: JobKind, args: Vec<String>) -> Result<(), String> {
+        self.start_held(kind, args, true)
+    }
+
+    /// [`Jobs::start`]; `hold` false: a writer job runs at once even while
+    /// the voice is busy (breaking news has only a minute or two of lead).
+    pub fn start_held(
+        &mut self,
+        kind: JobKind,
+        args: Vec<String>,
+        hold: bool,
+    ) -> Result<(), String> {
         if self.running(&kind) {
             return Err(format!("{} is already running", kind.name()));
         }
@@ -326,7 +352,7 @@ impl Jobs {
             }
             Err(why) => return Err(format!("{}: {why}", kind.tool())),
         };
-        self.start_bin(kind, bin, args)
+        self.launch(kind, bin, args, hold)
     }
 
     /// Starts `bin args...` for `kind` (the binary already found).
@@ -335,6 +361,16 @@ impl Jobs {
         kind: JobKind,
         bin: PathBuf,
         args: Vec<String>,
+    ) -> Result<(), String> {
+        self.launch(kind, bin, args, true)
+    }
+
+    fn launch(
+        &mut self,
+        kind: JobKind,
+        bin: PathBuf,
+        args: Vec<String>,
+        hold: bool,
     ) -> Result<(), String> {
         std::fs::create_dir_all(&self.logs).map_err(|e| format!("logs/: {e}"))?;
         let log_path = self.logs.join(format!("{}.log", kind.tool()));
@@ -352,7 +388,12 @@ impl Jobs {
         let out_dir = out_dir_of(&args).unwrap_or_else(|| self.scripts.clone());
         let children = Arc::clone(&self.children);
         let progress = matches!(kind, JobKind::Plan(..)).then(|| self.progress_tx.clone());
-        let hold = (kind.tool() == "writer").then(|| self.logs.clone());
+        let hold = (hold && kind.tool() == "writer").then(|| self.logs.clone());
+        let deadline = self.deadline.unwrap_or(if kind.tool() == "writer" {
+            WRITER_DEADLINE
+        } else {
+            VOICE_DEADLINE
+        });
         std::thread::spawn(move || {
             // A writer job waits while the voice records (never both models at once).
             if let Some(logs) = hold {
@@ -378,7 +419,10 @@ impl Jobs {
                 &args,
                 &log_path,
                 &k,
-                probe_render,
+                Limits {
+                    probe_render,
+                    deadline,
+                },
                 &children,
                 progress,
             );
@@ -474,15 +518,26 @@ impl Drop for Jobs {
 /// Runs one job to its end. Returns (succeeded, one line, render missing).
 /// With `progress`, its stdout is read line by line (still copied to the
 /// log) and every JSON object line is sent there.
+/// How a job is checked: the voice's `render` is probed first; the job is
+/// stopped past its deadline.
+struct Limits {
+    probe_render: bool,
+    deadline: Duration,
+}
+
 fn run_one(
     bin: &Path,
     args: &[String],
     log_path: &Path,
     kind: &JobKind,
-    probe_render: bool,
+    limits: Limits,
     children: &Mutex<Children>,
     progress: Option<Sender<serde_json::Value>>,
 ) -> (bool, String, bool) {
+    let Limits {
+        probe_render,
+        deadline,
+    } = limits;
     let open_log = || {
         std::fs::OpenOptions::new()
             .create(true)
@@ -506,8 +561,11 @@ fn run_one(
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
-        if !probe.is_ok_and(|s| s.success()) {
+            .process_group(0)
+            .spawn();
+        let ok = probe
+            .is_ok_and(|mut c| exit_within(&mut c, PROBE_DEADLINE).is_some_and(|s| s.success()));
+        if !ok {
             let _ = writeln!(log, "{NO_RENDER}: `render --help` failed");
             return (false, NO_RENDER.into(), true);
         }
@@ -541,6 +599,26 @@ fn run_one(
             Err(e) => return (false, format!("cannot run {}: {e}", bin.display()), false),
         }
     };
+    // The deadline: past it the job's whole group gets SIGTERM, then
+    // SIGKILL; it is reported "timed out".
+    let timed_out = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (done_tx, done_rx) = channel::<()>();
+    let watchdog = {
+        let pid = child.id();
+        let timed_out = Arc::clone(&timed_out);
+        std::thread::spawn(move || {
+            if done_rx.recv_timeout(deadline) != Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                return;
+            }
+            timed_out.store(true, std::sync::atomic::Ordering::SeqCst);
+            signal_groups(&[pid], libc::SIGTERM);
+            if done_rx.recv_timeout(Duration::from_secs(3))
+                == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            {
+                signal_groups(&[pid], libc::SIGKILL);
+            }
+        })
+    };
     let reader = match (child.stdout.take(), progress) {
         (Some(out), Some(tx)) => {
             let mut copy = open_log().ok();
@@ -570,11 +648,18 @@ fn run_one(
         let _ = r.join();
     }
     let waited = child.wait();
+    let _ = done_tx.send(());
+    let _ = watchdog.join();
     children
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .pids
         .remove(kind);
+    if timed_out.load(std::sync::atomic::Ordering::SeqCst) {
+        let mins = deadline.as_secs().div_ceil(60);
+        let _ = writeln!(log, "--- {} timed out after {mins} min", kind.name());
+        return (false, format!("timed out after {mins} min"), false);
+    }
     match waited {
         Ok(status) if status.success() => (true, last, false),
         Ok(status) => {
@@ -587,6 +672,63 @@ fn run_one(
             (false, why, false)
         }
         Err(e) => (false, format!("{e}"), false),
+    }
+}
+
+/// Waits up to `limit` for `child` to end; past it its group is killed
+/// and None comes back.
+fn exit_within(
+    child: &mut std::process::Child,
+    limit: Duration,
+) -> Option<std::process::ExitStatus> {
+    let until = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) => return Some(s),
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                signal_groups(&[child.id()], libc::SIGKILL);
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+/// Runs `cmd` to its end like [`Command::output`], for at most `limit`:
+/// past it the process (its own group) is killed and an error comes back.
+/// For short tools run from the UI thread (`git log`, `radio-writer
+/// focus`): a hung one must not freeze the screen.
+pub fn output_within(cmd: &mut Command, limit: Duration) -> Result<std::process::Output, String> {
+    use std::io::Read as _;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let drain = |r: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut buf = vec![];
+            if let Some(mut r) = r {
+                let _ = r.read_to_end(&mut buf);
+            }
+            buf
+        })
+    };
+    let out = drain(child.stdout.take().map(|o| Box::new(o) as _));
+    let err = drain(child.stderr.take().map(|e| Box::new(e) as _));
+    let status = exit_within(&mut child, limit);
+    let stdout = out.join().unwrap_or_default();
+    let stderr = err.join().unwrap_or_default();
+    match status {
+        Some(status) => Ok(std::process::Output {
+            status,
+            stdout,
+            stderr,
+        }),
+        None => Err(format!("timed out after {} s", limit.as_secs())),
     }
 }
 
@@ -776,5 +918,107 @@ mod voice_wait_tests {
         put("working", now - chrono::TimeDelta::minutes(5));
         assert!(!voice_busy(&logs), "stale: not busy");
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    fn put_loaded(home: &Path, loaded: u8, at: chrono::DateTime<chrono::Utc>) {
+        std::fs::create_dir_all(home.join("status")).unwrap();
+        std::fs::write(
+            home.join("status/voice.status.json"),
+            format!(
+                r#"{{"v":1,"track":"voice","state":"idle","updated_at":"{}","counters":{{"model_loaded":{loaded}}}}}"#,
+                at.to_rfc3339()
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn an_idle_voice_with_its_model_loaded_is_busy() {
+        let home = crate::settings::tests::temp_dir("voice-loaded");
+        let logs = home.join("logs");
+        let now = chrono::Utc::now();
+        put_loaded(&home, 1, now);
+        assert!(voice_busy(&logs), "model loaded: busy");
+        put_loaded(&home, 0, now);
+        assert!(!voice_busy(&logs), "model unloaded: free");
+        put_loaded(&home, 1, now - chrono::TimeDelta::minutes(5));
+        assert!(!voice_busy(&logs), "stale: not busy");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    fn wait_done(jobs: &mut Jobs, secs: u64) -> Vec<Done> {
+        let until = Instant::now() + Duration::from_secs(secs);
+        let mut done = vec![];
+        while done.is_empty() && Instant::now() < until {
+            done = jobs.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        done
+    }
+
+    #[test]
+    fn breaking_news_does_not_hold_for_a_loaded_voice() {
+        let home = crate::settings::tests::temp_dir("voice-breaking");
+        put_loaded(&home, 1, chrono::Utc::now());
+        let mut jobs = Jobs::new(home.join("logs"), home.join("scripts"));
+        jobs.bins.insert("writer", "/usr/bin/true".into());
+        jobs.start_held(JobKind::Plan("b1".into(), false), vec![], false)
+            .unwrap();
+        let done = wait_done(&mut jobs, 2);
+        assert!(done.first().is_some_and(|d| d.ok), "{done:?}");
+        // An ordinary fill holds meanwhile.
+        jobs.start(JobKind::Plan("n1".into(), false), vec![])
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(jobs.waits_for_voice(&JobKind::Plan("n1".into(), false)));
+        assert!(jobs.poll(Instant::now()).is_empty());
+        jobs.shutdown();
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_short_tool_that_hangs_is_cut_off() {
+        let t = Instant::now();
+        let r = output_within(
+            Command::new("/bin/sh").args(["-c", "sleep 30"]),
+            Duration::from_millis(300),
+        );
+        assert!(r.is_err_and(|e| e.contains("timed out")));
+        assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+        let ok = output_within(
+            Command::new("/bin/sh").args(["-c", "echo hi; echo err >&2"]),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert!(ok.status.success());
+        assert_eq!(ok.stdout, b"hi\n");
+        assert_eq!(ok.stderr, b"err\n");
+    }
+
+    #[test]
+    fn a_hung_job_is_stopped_at_its_deadline() {
+        let dir = crate::settings::tests::temp_dir("jobs-deadline");
+        let bin = dir.join("hung");
+        std::fs::write(
+            &bin,
+            "#!/bin/sh
+sleep 30
+",
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let mut jobs = Jobs::new(dir.join("logs"), dir.join("scripts"));
+        jobs.render_available = Some(true);
+        jobs.deadline = Some(Duration::from_millis(300));
+        let t = Instant::now();
+        jobs.start_bin(JobKind::Render("z".into()), bin, vec![])
+            .unwrap();
+        let done = wait_done(&mut jobs, 10);
+        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+        assert!(!done[0].ok, "{done:?}");
+        assert!(done[0].message.contains("timed out"), "{done:?}");
+        assert!(!jobs.any_running());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

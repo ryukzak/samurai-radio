@@ -1,13 +1,15 @@
-# Known CI issues (updated at R2 housekeeping, 2026-12-18, master `f4f321a`, after v0.0.1)
+# Known CI issues (first written at R2 housekeeping, 2026-12-18; review sweep 2026-12-23)
 
-**Master is green.** GitHub CI passed on `f4f321a`; `make ci` passes locally (fmt, clippy
-`-D warnings`, build, test and cargo-deny per crate; contracts; shellcheck; actionlint; hygiene;
-gitleaks). Tests: player 220, writer 182 + 1 ignored, voice 72 + 2 real-model tests ignored without
-weights. Nothing is `continue-on-error`.
+`make ci` runs the same checks as GitHub CI (fmt, clippy `-D warnings`, build, test and
+cargo-deny per crate; writer-nolocal on macOS; g3, tune-in and e2e; contracts; shellcheck;
+actionlint; hygiene; gitleaks). Nothing is `continue-on-error`. The test counts move with every
+milestone: see the latest run, not this file. The voice's 2 real-model tests are always ignored
+unless `RADIO_VOICE_REAL_TESTS=1` (`make -C voice test-real`), also where the weights exist.
 
-**Timing flakes (to be made deterministic in R1).** CI was red in 7 of the 10 runs before
-`f4f321a`, all from tests that race the clock or the machine, not from product bugs. They were
-fixed by loosening assertions, not by removing the race:
+**Timing flakes (history).** CI was red in 7 of the 10 runs before `f4f321a`, all from tests that
+race the clock or the machine, not from product bugs. They were first fixed by loosening
+assertions; R1 (merged with R0, `31828bf`) made them deterministic (readiness waits, a fake `gh`
+through `RADIO_WRITER_GH`, per-process tmp names, fixed time zones):
 
 | Test (file renamed in R2) | What failed on CI | Fixed for now by |
 |---|---|---|
@@ -17,9 +19,9 @@ fixed by loosening assertions, not by removing the race:
 | writer `tests/config_weather.rs` (was t3b.rs) `concurrent_first_starts_create_the_file_once` | the fixed `<file>.tmp` name lets two processes clobber each other | R10: a per-process tmp name (a real race fix) |
 | writer `tests/names.rs` (was t3d.rs) fixture | BSD-only `date -v` on ubuntu (CI-3) | `ago()` in writer/t3d_fixture.sh works with both |
 
-**Not in CI yet (R0):** the g3 station test (`make demo-g3`) and the end-to-end merge-news test
-(`make demo-e2e`) run only locally; CI also uses a floating `stable` toolchain, so a new clippy can
-add lints with no code change. R0 adds both tests to `make ci` and CI and pins the toolchain.
+**In CI since R0:** the g3 station test (`make demo-g3`), the tune-in test and the end-to-end
+merge-news test (`make demo-e2e`) run in the `integration` job, and the toolchain is pinned
+(rust-toolchain.toml).
 
 **Parity gap (CI-7):** GitHub runs the writer's tests on `ubuntu-latest`; `ci/run.sh` runs them
 on the host (macOS). A shell fixture that uses BSD-only or GNU-only flags (`date -v`, `date -d`,
@@ -34,7 +36,7 @@ writer's clippy + tests with `--no-default-features` (Linux compiles out `local-
 | `cargo fmt --check` | pass | pass | pass |
 | `cargo clippy --all-targets -- -D warnings` | pass | pass | pass |
 | build (release) | pass | pass | pass |
-| test | pass (220, mpv silent) | pass (182 + 1 ignored; offline runs validated) | pass (72; 2 real-model tests ignored without weights) |
+| test | pass (mpv silent) | pass (offline runs validated) | pass (segments validated with jsonschema; 2 real-model tests ignored unless `RADIO_VOICE_REAL_TESTS=1`) |
 | `cargo deny` advisories | pass | pass | pass (with documented ignores) |
 | `cargo deny` bans/licenses/sources | pass | pass | pass |
 | shellcheck (tracked `*.sh`), actionlint, hygiene, gitleaks, contracts | pass | | |
@@ -67,6 +69,4 @@ SQLite 3.55.0); no code change needed, `make test` passes.
   checks they agree). Homebrew's rust ignores the file: a newer local clippy can still add lints.
 - voice: GitHub's macOS runners have no usable Metal GPU; the non-ignored tests do not touch it.
 - player `tests/seek_resume.rs` (was p2.rs) `resumes_the_saved_episode_a_little_early_and_saves_on_exit`
-  (CI-6) failed once under load; made robust with a 6 s budget. Watch it until R1.
-- writer `src/llm.rs` unit test sets `RADIO_WRITER_CLAUDE` with `set_var` while other unit tests
-  run in the same process (a race; R1 fixes it).
+  (CI-6) failed once under load; made robust with a 6 s budget.

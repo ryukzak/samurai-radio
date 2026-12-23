@@ -242,7 +242,7 @@ pub struct Station {
     between: Option<Break>,
     next_due_check: Instant,
     /// The episode on now: since when, from where.
-    music_since: Option<(DateTime<Local>, f64)>,
+    pub(crate) music_since: Option<(DateTime<Local>, f64)>,
     paused_since: Option<DateTime<Local>>,
     /// What happened (oldest first), for the timeline; earlier runs too
     /// when `history_path` is set.
@@ -262,6 +262,8 @@ pub struct Station {
     /// Where every log line is appended ([`crate::station_log`]); None in
     /// tests and headless runs.
     log_path: Option<PathBuf>,
+    /// When the LOG file was last pruned to 48 hours.
+    log_pruned: Instant,
     /// Recent notes with their time, newest last.
     pub log_lines: VecDeque<(DateTime<Local>, String)>,
     /// The writer's and the voice's story lines ([`crate::log_story`]),
@@ -351,6 +353,7 @@ impl Station {
             after_update: None,
             history_path: None,
             log_path: None,
+            log_pruned: Instant::now(),
             log_lines: VecDeque::new(),
             track_lines: VecDeque::new(),
             voice_tail: None,

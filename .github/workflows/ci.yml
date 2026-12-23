@@ -89,8 +89,9 @@ jobs:
           # Offline: recorded fixtures + throwaway git repos, then the binary's own output is
           # checked by contracts/validate.py. Never calls claude, gh or the network.
           - { crate: writer, os: ubuntu-latest, test: make test }
-          # Metal build. Model weights are never present in CI: build.rs then marks the
-          # real-model test (tests/render_fixture.rs) #[ignore]. Needs ffmpeg.
+          # Metal build. The real-model tests (tests/render_fixture.rs) run only with
+          # RADIO_VOICE_REAL_TESTS=1 (build.rs marks them #[ignore]). Needs ffmpeg; the render tests
+          # check their segments with contracts/validate.py and fail without jsonschema in CI.
           - { crate: voice, os: macos-latest, test: cargo test --locked --release }
     steps:
       - uses: actions/checkout@v4
@@ -119,11 +120,11 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: brew install ffmpeg && ffmpeg -hide_banner -version | head -n 1
       - uses: actions/setup-python@v5
-        if: matrix.crate == 'writer'
+        if: matrix.crate == 'writer' || matrix.crate == 'voice'
         with:
           python-version: "3.12"
       - name: Install jsonschema (for contracts/validate.py)
-        if: matrix.crate == 'writer'
+        if: matrix.crate == 'writer' || matrix.crate == 'voice'
         run: python3 -m pip install jsonschema
       - name: Build (release)
         working-directory: ${{ matrix.crate }}

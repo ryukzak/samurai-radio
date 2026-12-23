@@ -160,13 +160,14 @@ player applies the 1930s radio chain live (mpv lavfi), using the "Radio sound" g
 - Merge news: the supervisor keeps `$RADIO_HOME/state/station.json` (`station.v1.schema.json`: `last_commit`,
   `last_start`, and `news_since` while merge news is on its way; `v` optional, the file predates the schema).
   Only the supervisor writes it; the player reads it to show "merge news: writing / voicing". On every
-  start where `master` moved since `last_commit`, it asks the writer for news about the merges in between
+  start where the branch on air (the main checkout's at start, usually `master`) moved since `last_commit`, it asks the writer for news about the merges in between
   (`radio-writer git-news --since-commit <last_commit> --air-asap-if-focus`; an older writer without that
   flag gets `--air-asap`), and the voice renders them as usual. The merges are `air_asap` only when the
   station's repo is the breaking-news focus (below); otherwise they are regular news (no `air_asap`, priority
   50, a `station` source says why). The rebuild and restart on a master move do not depend on the focus.
-  Scripts and segments with `"air_asap": true` air as soon as they are voiced, even in manual mode.
-  This is the one automatic airing in manual mode, approved by the user.
+  Scripts and segments with `"air_asap": true` air as soon as they are voiced (after the current jingle).
+  Until manual mode was removed (2026-12-22) this was its one automatic airing, approved by the user; the
+  schemas' descriptions still say "even in manual mode".
 
 ## Breaking news focus (writer, v1 additive)
 
@@ -330,13 +331,14 @@ hard, optionally `brief` or a picked `segment_id`).
 
 **Compatibility.** Until the player milestone that reads slots lands, nothing changes: the player keeps
 `state/player-schedule.json` and ignores day files, and the writer's `plan` command only writes day files and
-scripts (the scripts air in manual mode like any other jingle). The slots milestone of the player migrates
+scripts (the scripts air like any other jingle). The slots milestone of the player migrates
 once: each entry of `player-schedule.json` becomes a `migrated` slot (`locked`, state ready,
 `segment_id` = its jingle; `at` = its time; "after this track" and "before episode N" keep it as `anchor`;
 a timed entry becomes `hard`), then renames the file `player-schedule.json.migrated`. `player-asap.json` stays
-the player's private ledger of merge news already scheduled. `air_mode` (manual | auto, [player]) keeps its
-meaning: manual = slots fill and wait as suggestions; auto = ready slots air by themselves. Merge news airs
-in both modes, as today.
+the player's private ledger of merge news already scheduled. `air_mode` (manual | auto, [player]) was the
+switch between slots that wait as suggestions (manual) and ready slots that air by themselves (auto); manual
+mode was removed from the TUI and `--help` on 2026-12-22, so ready slots air by themselves. Merge news airs as
+before.
 
 Fixtures: `fixtures/config/schedule.clock.json` (the default clock as JSON) and `fixtures/config/schedule.toml`
 (the same as TOML; checked when Python has `tomllib`/`tomli`), `fixtures/state/slots-2026-12-18.json` (an

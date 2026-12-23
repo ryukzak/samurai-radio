@@ -165,3 +165,81 @@ fn dropping_the_player_quits_mpv() {
     let last = std::iter::from_fn(|| events.recv_timeout(Duration::from_secs(3)).ok()).last();
     assert!(matches!(last, Some(Event::Exited(_))), "{last:?}");
 }
+
+#[test]
+fn a_dead_mpv_is_started_again_once() {
+    use radio_player::mpv::{Event, Options, Player, find_mpv};
+    let options = Options {
+        mpv: find_mpv().expect("mpv not found"),
+        ao: Some("null".into()),
+    };
+    let (player, events) = Player::start(&options).unwrap();
+    let first = player.pid();
+    let kill = |pid: u32| unsafe {
+        libc::kill(pid as libc::pid_t, libc::SIGKILL);
+    };
+    kill(first);
+    // Its reader tells it died.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !matches!(
+        events.recv_timeout(Duration::from_secs(10)),
+        Ok(Event::Exited(_))
+    ) {
+        assert!(Instant::now() < deadline, "no Exited");
+    }
+    // The next command starts a fresh mpv and goes through.
+    player.set_volume_f(50.).unwrap();
+    assert!(player.take_restarted());
+    assert_ne!(player.pid(), first);
+    assert!(alive(player.pid() as u64));
+    // A filter verdict asked for later arrives without waiting.
+    player
+        .set_filter_later(Some("volume@v=1"), serde_json::json!({"op": "set"}))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let verdicts = loop {
+        let v = player.late_verdicts();
+        if !v.is_empty() || Instant::now() > deadline {
+            break v;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(verdicts.len(), 1, "{verdicts:?}");
+    assert_eq!(verdicts[0]["op"], "set");
+    assert!(verdicts[0]["mpv"].is_string(), "{verdicts:?}");
+    // Only once: a second death is an error, not a loop of restarts.
+    let second = player.pid();
+    kill(second);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !matches!(
+        events.recv_timeout(Duration::from_secs(10)),
+        Ok(Event::Exited(_))
+    ) {
+        assert!(Instant::now() < deadline, "no second Exited");
+    }
+    let mut failed = false;
+    for _ in 0..20 {
+        if player.set_volume_f(40.).is_err() {
+            failed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(failed, "a second dead mpv still took commands");
+}
+
+#[test]
+fn help_lists_the_day_views_keys() {
+    let out = Command::new(BIN).arg("--help").output().unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success());
+    assert_eq!(text, {
+        let keys = radio_player::ui::keys_help();
+        assert!(text.contains(&keys), "{text}");
+        text.clone()
+    });
+    for k in ["THE PICKED ROW", "breaking news now", "back to live"] {
+        assert!(text.contains(k), "{k} not in --help:\n{text}");
+    }
+    assert!(!text.contains("Jingle studio (j focuses"), "{text}");
+}

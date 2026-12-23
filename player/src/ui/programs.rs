@@ -296,11 +296,7 @@ impl Ui {
             f.confirm = Some(name);
             return vec![];
         }
-        let before = self.station.settings.air_mode;
-        let mut outs = self.station.start_program(&name, utc);
-        if self.station.settings.air_mode != before {
-            outs.extend(self.save_air_mode());
-        }
+        let outs = self.station.start_program(&name, utc);
         let date = crate::slots::local_date(utc);
         let mut said = None;
         if let Some(p) = self
@@ -401,23 +397,4 @@ impl Ui {
         self.station.slots_soon();
         outs
     }
-
-    /// The program changed the air mode: saved like `A` saves it.
-    pub(super) fn save_air_mode(&mut self) -> Vec<Out> {
-        let to = match self.station.settings.air_mode {
-            AirMode::Manual => "manual",
-            AirMode::Auto => "auto",
-        };
-        let mode = self.station.settings.air_mode;
-        let out = self
-            .form
-            .set_setting("player", "air_mode", SettingValue::Text(to.into()));
-        let outs = self.form_out(out);
-        // The form may have no player tab (tests): keep the program's.
-        self.station.settings.air_mode = mode;
-        outs
-    }
 }
-
-use crate::player_settings::AirMode;
-use crate::settings::SettingValue;

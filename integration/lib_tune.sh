@@ -42,7 +42,8 @@ tune_kill_tree() {
 tune_player() {
   for _tf in "$RADIO_HOME/state/player.lock" ${TUNE_PLAYER_PIDFILE:+"$TUNE_PLAYER_PIDFILE"}; do
     [ -f "$_tf" ] || continue
-    _tp=$(tr -cd 0-9 <"$_tf" 2>/dev/null || true)
+    # The first line: station.sh's pid files carry the process start time on the second.
+    _tp=$(sed -n 1p "$_tf" 2>/dev/null | tr -cd 0-9)
     if [ -z "$_tp" ] || ! kill -0 "$_tp" 2>/dev/null; then continue; fi
     if ps -o command= -p "$_tp" 2>/dev/null | grep -q radio-player; then echo "$_tp"; return 0; fi
   done

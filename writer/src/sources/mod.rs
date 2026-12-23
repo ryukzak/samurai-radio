@@ -217,7 +217,8 @@ impl Target {
     }
 }
 
-/// The repos of config.toml (`--repo`-independent); none = the git repo of `cwd`, if any.
+/// The repos of config.toml (`--repo`-independent); none = the git repo of `cwd`, if any
+/// (callers pass one only when asked to: `--cwd-repo`).
 pub fn targets(cfg: &crate::cfgfile::WriterConfig, cwd: Option<&Path>) -> Vec<Target> {
     let mut v: Vec<Target> = cfg.repos.iter().cloned().map(Target::new).collect();
     let covered: BTreeSet<PathBuf> = cfg
@@ -251,13 +252,39 @@ pub fn gh_status(offline: bool) -> std::result::Result<(), String> {
     if offline {
         return Err("offline".into());
     }
-    match std::process::Command::new(github::gh_bin())
-        .args(["auth", "status"])
-        .output()
-    {
+    match crate::subproc::output(
+        std::process::Command::new(github::gh_bin()).args([
+            "auth",
+            "status",
+            "--hostname",
+            "github.com",
+        ]),
+        crate::subproc::GH,
+    ) {
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Err("gh timed out".into()),
         Err(_) => Err("gh not installed".into()),
-        Ok(o) if !o.status.success() => Err("gh not signed in".into()),
+        Ok(o) if !o.status.success() => Err(gh_auth_failure(&o)),
         Ok(_) => Ok(()),
+    }
+}
+
+/// Why `gh auth status` failed: a network error is not "not signed in".
+fn gh_auth_failure(o: &std::process::Output) -> String {
+    let err = crate::subproc::stderr_line(o).to_lowercase();
+    let net = [
+        "error connecting",
+        "could not resolve",
+        "dial tcp",
+        "timeout",
+        "timed out",
+        "network is unreachable",
+        "connection refused",
+        "no such host",
+    ];
+    if net.iter().any(|n| err.contains(n)) {
+        "gh cannot reach github.com (network)".into()
+    } else {
+        "gh not signed in".into()
     }
 }
 
@@ -759,4 +786,29 @@ pub fn table(items: &[Item], feeds: &[Feed], now: DateTime<Utc>) -> String {
 /// Default look-back of `sources`.
 pub fn default_since(now: DateTime<Utc>) -> DateTime<Utc> {
     now - Duration::days(7)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::{ExitStatus, Output};
+
+    #[test]
+    fn gh_auth_network_errors_are_not_signed_out() {
+        let o = |err: &str| Output {
+            status: ExitStatus::from_raw(256),
+            stdout: vec![],
+            stderr: err.as_bytes().to_vec(),
+        };
+        assert_eq!(
+            super::gh_auth_failure(&o(
+                "error connecting to api.github.com\ncheck your internet connection"
+            )),
+            "gh cannot reach github.com (network)"
+        );
+        assert_eq!(
+            super::gh_auth_failure(&o("You are not logged into any GitHub hosts.")),
+            "gh not signed in"
+        );
+    }
 }

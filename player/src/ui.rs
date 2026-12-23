@@ -33,6 +33,11 @@ use crate::timeline::Plan;
 
 mod click;
 mod day_keys;
+
+/// The day view's keys as plain text: the `?` panel's list, for `--help`.
+pub fn keys_help() -> String {
+    day_keys::help_text()
+}
 mod keys;
 mod music;
 mod programs;
@@ -117,6 +122,8 @@ pub struct Ui {
     prepare_seen: Option<Instant>,
     /// When the breaking chip was last read from the writer.
     chip_read: Option<Instant>,
+    /// The breaking-news chip being asked of the writer (a thread).
+    chip_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
 }
 
 impl Ui {
@@ -149,6 +156,7 @@ impl Ui {
             prepared: Default::default(),
             prepare_seen: None,
             chip_read: None,
+            chip_rx: None,
         }
     }
 
@@ -174,9 +182,21 @@ impl Ui {
                 .is_none_or(|t| t.elapsed() > Duration::from_secs(30))
         {
             self.chip_read = Some(Instant::now());
-            self.studio.breaking_chip = crate::breaking_src::focus_json(home)
-                .ok()
-                .map(|v| crate::breaking_src::chip(&v));
+            // Off the UI thread: the writer may take a while to answer.
+            let (tx, rx) = std::sync::mpsc::channel();
+            let home = home.to_path_buf();
+            std::thread::spawn(move || {
+                let _ = tx.send(
+                    crate::breaking_src::focus_json(&home)
+                        .ok()
+                        .map(|v| crate::breaking_src::chip(&v)),
+                );
+            });
+            self.chip_rx = Some(rx);
+        }
+        if let Some(chip) = self.chip_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.studio.breaking_chip = chip;
+            self.chip_rx = None;
         }
     }
 
@@ -218,6 +238,7 @@ impl Ui {
         let mut outs = vec![
             Out::Replay(crate::replay::ROut::MusicStop),
             Out::Replay(crate::replay::ROut::JingleStop),
+            Out::Replay(crate::replay::ROut::Close),
         ];
         outs.extend(self.station.volumes_out(Instant::now()));
         outs
@@ -246,6 +267,22 @@ impl Ui {
             .is_some_and(|r| r.caught_up(now, utc))
         {
             return self.go_live();
+        }
+        // Past the moment the plan was read: read the log again (what aired
+        // since); with nothing more to hear, live (no endless silence).
+        if self
+            .station
+            .replay
+            .as_ref()
+            .is_some_and(|r| r.past_plan(now))
+            && let Some(mut r) = self.station.replay.take()
+        {
+            r.replan(&self.station, utc);
+            let still = r.nothing_ahead(now);
+            self.station.replay = Some(r);
+            if still {
+                return self.go_live();
+            }
         }
         let (music, jingle, duck) = self.station.replay_levels();
         let graph = crate::station::jingle_graph(

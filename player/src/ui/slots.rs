@@ -15,7 +15,6 @@ pub const PREPARE_MINUTES: i64 = 10;
 /// How often it looks for one.
 const PREPARE_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 use crate::jobs::JobKind;
-use crate::settings::SettingValue;
 use crate::slots::{Hardness, SlotState};
 
 impl Ui {
@@ -681,37 +680,6 @@ impl Ui {
         }
         vec![]
     }
-
-    /// `A` / a click on [MANUAL|auto]: the air mode flips and is saved in
-    /// config.toml ([player] air_mode).
-    pub(super) fn toggle_air_mode(&mut self) -> Vec<Out> {
-        let to = match self.station.settings.air_mode {
-            AirMode::Manual => "auto",
-            AirMode::Auto => "manual",
-        };
-        let out = self
-            .form
-            .set_setting("player", "air_mode", SettingValue::Text(to.into()));
-        let outs = self.form_out(out);
-        if self.station.settings.air_mode.label().to_lowercase() != to {
-            // No player tab to save through (tests): this run only.
-            let mut s = self.station.settings.clone();
-            s.air_mode = if to == "auto" {
-                AirMode::Auto
-            } else {
-                AirMode::Manual
-            };
-            self.station.settings = s;
-        }
-        let what = if to == "auto" {
-            "AUTO: ready slots air by themselves"
-        } else {
-            "MANUAL: slots wait for you (merge news still airs)"
-        };
-        self.station.say(what);
-        self.station.slots_soon();
-        outs
-    }
 }
 
 /// "10:00", local.
@@ -727,5 +695,3 @@ fn round_minute(t: DateTime<chrono::Utc>) -> DateTime<chrono::Utc> {
     t - TimeDelta::seconds(i64::from(chrono::Timelike::second(&t)))
         - TimeDelta::nanoseconds(i64::from(chrono::Timelike::nanosecond(&t)))
 }
-
-use crate::player_settings::AirMode;

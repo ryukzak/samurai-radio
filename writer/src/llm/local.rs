@@ -25,9 +25,9 @@
 use super::{Llm, LlmCfg, Origin, Reply};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 /// Whether this build has the local model (feature `local-llm` on macOS).
@@ -192,6 +192,9 @@ impl Local {
             max_tokens: self.cfg.max_tokens,
             temperature: self.cfg.temperature,
         };
+        // One local model per machine: watch and the commands the player starts take turns
+        // (held until the reply, and the unload when idle_unload_secs = 0, are done).
+        let _turn = take_turn(lock_path().as_deref(), self.cfg.timeout(), cancel)?;
         match self.child_bin() {
             Some(bin) if imp::BUILT => child::complete(&bin, &self.cfg, &ask, cancel),
             _ => imp::complete(&self.cfg, &ask, cancel).map(|(text, stats)| {
@@ -199,6 +202,49 @@ impl Local {
                 text
             }),
         }
+    }
+}
+
+static LOCK_HOME: OnceLock<PathBuf> = OnceLock::new();
+
+/// The spool root whose `state/writer/llm.lock` makes the local-model requests of every
+/// writer process on this Mac take turns (the binary sets it from `--home`; unset: no lock).
+pub fn set_lock_home(home: &Path) {
+    let _ = LOCK_HOME.set(home.to_path_buf());
+}
+
+fn lock_path() -> Option<PathBuf> {
+    LOCK_HOME
+        .get()
+        .map(|h| crate::watch::state_dir(h).join("llm.lock"))
+}
+
+/// Wait for the machine's local-model turn (a cross-process flock on `path`); the wait counts
+/// against `timeout` and stops on `cancel`. No path, or a lock file that cannot be opened: no
+/// turn to wait for.
+pub fn take_turn(
+    path: Option<&Path>,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<crate::slots::day::Flock>> {
+    let Some(p) = path else { return Ok(None) };
+    let start = std::time::Instant::now();
+    loop {
+        match crate::slots::day::Flock::try_take(p) {
+            Ok(Some(l)) => return Ok(Some(l)),
+            Ok(None) => {}
+            Err(_) => return Ok(None),
+        }
+        if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst)) {
+            anyhow::bail!("cancelled (worker stopping)");
+        }
+        if start.elapsed() > timeout {
+            anyhow::bail!(
+                "the local model is busy in another writer process (waited {} s)",
+                timeout.as_secs()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -985,6 +1031,39 @@ mod tests {
             let f = memory_free_pct().expect("kern.memorystatus_level");
             assert!((1..=100).contains(&f), "{f}");
         }
+    }
+
+    /// Review fix: one local model per machine: a second writer process waits for its turn
+    /// (the wait counts against the timeout), then gets it.
+    #[test]
+    fn writer_processes_take_turns_with_the_local_model() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("state/writer/llm.lock");
+        let held = take_turn(Some(&p), Duration::from_secs(1), None)
+            .unwrap()
+            .unwrap();
+        let e = take_turn(Some(&p), Duration::from_millis(200), None)
+            .err()
+            .unwrap();
+        assert!(
+            format!("{e}").contains("busy in another writer process"),
+            "{e}"
+        );
+        let stop = AtomicBool::new(true);
+        let e = take_turn(Some(&p), Duration::from_secs(5), Some(&stop))
+            .err()
+            .unwrap();
+        assert!(format!("{e}").contains("cancelled"), "{e}");
+        let p2 = p.clone();
+        let waiter = std::thread::spawn(move || {
+            take_turn(Some(&p2), Duration::from_secs(5), None)
+                .unwrap()
+                .is_some()
+        });
+        std::thread::sleep(Duration::from_millis(150));
+        drop(held);
+        assert!(waiter.join().unwrap());
+        assert!(take_turn(None, Duration::ZERO, None).unwrap().is_none());
     }
 
     #[test]

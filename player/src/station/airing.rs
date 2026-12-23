@@ -39,6 +39,12 @@ impl Station {
             self.asap_tick(utc, &mut out);
             self.slots_tick(utc, now, &mut out);
         }
+        if now.saturating_duration_since(self.log_pruned) >= LOG_PRUNE_EVERY {
+            self.log_pruned = now;
+            if let Some(path) = &self.log_path {
+                crate::station_log::prune(path, utc);
+            }
+        }
         self.pause_when_faded(now, &mut out);
         self.skip_fade_step(now, &mut out);
         self.next_phase(now, utc, &mut out);
@@ -744,3 +750,6 @@ impl Station {
         );
     }
 }
+
+/// How often the LOG file drops its lines older than 48 hours.
+const LOG_PRUNE_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);

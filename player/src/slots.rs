@@ -572,19 +572,7 @@ impl Desk {
             self.day = None;
         }
         if !path.exists() {
-            let config = self.config.clone();
-            match store::update(&path, || config.expand(date), |_| false) {
-                Ok(day) => {
-                    self.day = Some(day);
-                    self.seen = stamp(&path);
-                    self.error = None;
-                    return true;
-                }
-                Err(e) => {
-                    self.error = Some(format!("{e:#}"));
-                    return false;
-                }
-            }
+            return self.recover(&path, date);
         }
         let now_seen = stamp(&path);
         if now_seen.is_some() && now_seen == self.seen && self.day.is_some() {
@@ -599,6 +587,22 @@ impl Desk {
                 changed
             }
             Ok(None) => false,
+            // It does not parse: kept aside, a fresh day from the clock.
+            Err(_) => self.recover(&path, date),
+        }
+    }
+
+    /// Makes the day file from the clock when it is missing (or moves a
+    /// broken one aside first: the LOG says so). True when it was made.
+    fn recover(&mut self, path: &Path, date: NaiveDate) -> bool {
+        let config = self.config.clone();
+        match store::update_noting(path, || config.expand(date), |_| false) {
+            Ok((day, note)) => {
+                self.day = Some(day);
+                self.seen = stamp(path);
+                self.error = note;
+                true
+            }
             Err(e) => {
                 self.error = Some(format!("{e:#}"));
                 false
@@ -619,7 +623,7 @@ impl Desk {
             .unwrap_or_else(|| Local::now().date_naive());
         let config = self.config.clone();
         let mut changed = false;
-        match store::update(
+        match store::update_noting(
             &self.path,
             || config.expand(date),
             |d| {
@@ -627,10 +631,10 @@ impl Desk {
                 changed
             },
         ) {
-            Ok(day) => {
+            Ok((day, note)) => {
                 self.day = Some(day);
                 self.seen = stamp(&self.path);
-                self.error = None;
+                self.error = note;
             }
             Err(e) => self.error = Some(format!("{e:#}")),
         }

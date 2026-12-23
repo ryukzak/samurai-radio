@@ -8,6 +8,7 @@ mod config;
 mod fsutil;
 mod lang;
 mod library;
+mod lock;
 mod memory;
 mod radio;
 mod render;

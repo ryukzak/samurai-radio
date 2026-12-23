@@ -24,7 +24,7 @@ The `.txt` is the exact transcript (needed for ICL cloning).
 Every `station-<NAME>.wav` + `station-<NAME>.txt` pair in this folder is a choice for the `voice`
 setting (the TUI lists them; `radio-voice settings --schema` shows them). `NAME` is 1 to 32 of
 `A-Z a-z 0-9 _ -`. `C` is the default (`voices::DEFAULT`, the `voice` setting's default, Kenta in
-the default cast); the `library` / `jingle` commands still default to `B`. To add a voice, copy its reference here as, say,
+the default cast); the `library` / `jingle` commands default to it too. To add a voice, copy its reference here as, say,
 `station-F1.wav` with its exact transcript as `station-F1.txt` (station-G is the VF round 3 reference
 `F11_seed1_ref.wav` + `.txt`, station-C the VM1 reference `M4_seed2_ref.wav` + `.txt`). Use only our own designed takes.
 

@@ -5,7 +5,7 @@
 //! quiet rows.
 
 use super::day::{Block, DayFile, Slot};
-use super::program::Running;
+use super::program::{RunPart, Running};
 use chrono::{DateTime, Duration, TimeZone, Timelike, Utc};
 
 fn hm<Tz: TimeZone>(tz: &Tz, t: DateTime<Utc>) -> String {
@@ -99,13 +99,12 @@ pub fn header<Tz: TimeZone>(
         );
     }
     match (r, &day.program) {
-        (Some(r), Some(dp)) if dp.on_air(now) => {
-            let p = r.part_at(now);
-            match &p.name {
-                Some(n) => format!("ON AIR: {} · {n} · until {}", r.prog.name, hm(tz, p.to)),
-                None => format!("ON AIR: {} · until {}", r.prog.name, hm(tz, r.end())),
-            }
-        }
+        (Some(r), Some(dp)) if dp.on_air(now) => match r.part_at(now) {
+            Some(RunPart {
+                name: Some(n), to, ..
+            }) => format!("ON AIR: {} · {n} · until {}", r.prog.name, hm(tz, *to)),
+            _ => format!("ON AIR: {} · until {}", r.prog.name, hm(tz, r.end())),
+        },
         (_, Some(dp)) if dp.started().is_some_and(|s| now < s) => format!(
             "NEXT: {} at {}",
             dp.name,

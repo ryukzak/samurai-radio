@@ -3,10 +3,10 @@ validate:
 	python3 contracts/validate.py
 
 # Each track adds its own demo-<step> targets in <track>/Makefile.
-radio:  ## THE station: one TUI; starts background workers, stops them on quit (VOICE=B|D; TUNE_IN=0: no tune-in sound during the build)
+radio:  ## THE station: one TUI; starts background workers, stops them on quit (VOICE=C|B|D|G, default C; TUNE_IN=0: no tune-in sound during the build)
 	@integration/radio.sh
 
-station:  ## the live station: make radio that stays on air; a merge to master rebuilds and restarts the player (G3; TUNE_IN=0: no tune-in sound during the build at start)
+station:  ## the live station: make radio that stays on air; a commit on the branch on air (the main checkout's at start, usually master) rebuilds and restarts the player (G3; TUNE_IN=0: no tune-in sound during the build at start)
 	@integration/station.sh
 
 demo-g3:  ## G3 demo: the station supervisor against a throwaway repo and fake binaries (silent, ~15 s)
@@ -27,10 +27,10 @@ demo-r0:  ## R0/R1 safety net: player air-test golden + screen snapshots, writer
 	@echo "== integration: g3 + e2e"
 	@ci/run.sh integration
 
-jingle:  ## list jingles; NAME=<name>|all plays one; TEXT="..." speaks any text (VOICE=B|D SILENT=1 FRESH=1)
+jingle:  ## list jingles; NAME=<name>|all plays one; TEXT="..." speaks any text (VOICE=C|B|D|G SILENT=1 FRESH=1)
 	@if [ -n "$(TEXT)" ]; then integration/jingle.sh --text "$(TEXT)" --sting $${STING:-chime}; else integration/jingle.sh $(NAME); fi
 
-demo-news:  ## intro + news jingle from local git history (VOICE=B|D SILENT=1 OFFLINE=1)
+demo-news:  ## intro + news jingle from local git history (VOICE=C|B|D|G SILENT=1 OFFLINE=1)
 	integration/demo_news.sh
 
 demo-%:

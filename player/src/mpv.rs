@@ -83,6 +83,7 @@ fn round3(x: f64) -> f64 {
     (x * 1000.).round() / 1000.
 }
 
+#[derive(Clone, Debug)]
 pub struct Options {
     pub mpv: PathBuf,
     /// mpv's `--ao`: `null` for silence. None: mpv's default output.
@@ -96,11 +97,26 @@ pub struct Player {
     /// a second); None while nothing plays.
     time_pos: Arc<Mutex<Option<f64>>>,
     child: Mutex<Option<Child>>,
-    pid: u32,
+    pid: std::sync::atomic::AtomicU32,
     next_request: AtomicU64,
     /// Requests waiting for mpv's reply, by request id.
     replies: Replies,
+    /// How it was started, and where its events go: a dead mpv is started
+    /// again (once) with these.
+    options: Options,
+    events: Sender<Event>,
+    /// It was started again already (only once per player).
+    restarted: std::sync::atomic::AtomicBool,
+    /// A restart not told about yet ([`Player::take_restarted`]).
+    restart_news: std::sync::atomic::AtomicBool,
+    /// Verdicts asked for without waiting ([`Player::request_later`]):
+    /// (what it was, request id, its reply, when sent).
+    late: Mutex<Vec<Late>>,
 }
+
+/// A verdict asked for without waiting: what it was, the request id, where
+/// its reply comes, when it was sent.
+type Late = (Value, u64, Receiver<Value>, std::time::Instant);
 
 /// Where the reader thread hands mpv's replies to [`Player::request`].
 type Replies = Arc<Mutex<HashMap<u64, Sender<Value>>>>;
@@ -128,75 +144,192 @@ impl Player {
     /// Starts mpv, idle; events arrive on the receiver until it exits
     /// (the last one is [`Event::Exited`]).
     pub fn start(options: &Options) -> Result<(Self, Receiver<Event>)> {
-        let (ours, theirs) = UnixStream::pair().context("cannot open a socket pair")?;
-        let mut args = vec![
-            "--idle=yes".to_string(),
-            "--no-video".to_string(),
-            "--force-window=no".to_string(),
-            // Not the user's mpv.conf, input.conf or scripts.
-            "--no-config".to_string(),
-            "--input-terminal=no".to_string(),
-            "--really-quiet".to_string(),
-            "--ytdl=no".to_string(),
-            "--input-ipc-client=fd://0".to_string(),
-            // Episodes are 100–450 MB mp3s: cache a few minutes ahead, not
-            // the whole file.
-            "--demuxer-max-bytes=32MiB".to_string(),
-            "--demuxer-max-back-bytes=8MiB".to_string(),
-        ];
-        if let Some(ao) = &options.ao {
-            args.push(format!("--ao={ao}"));
-        }
-        let mut child = {
-            let mut command = Command::new(&options.mpv);
-            command
-                .args(&args)
-                .stdin(Stdio::from(OwnedFd::from(theirs)))
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped());
-            // `command` (and with it our copy of mpv's end) is dropped here,
-            // so the reader sees the connection close when mpv exits.
-            command
-                .spawn()
-                .with_context(|| format!("cannot start `{}`", options.mpv.display()))?
-        };
-        let pid = child.id();
-        let last_words = Arc::new(Mutex::new(None));
-        if let Some(stderr) = child.stderr.take() {
-            let last_words = last_words.clone();
-            std::thread::Builder::new()
-                .name("radio-mpv-err".into())
-                .spawn(move || keep_last_line(stderr, &last_words))?;
-        }
         let (events, rx) = channel();
-        let reader = ours.try_clone().context("cannot share the socket")?;
         let time_pos = Arc::new(Mutex::new(None));
         let replies: Replies = Arc::default();
-        {
-            let time_pos = time_pos.clone();
-            let replies = replies.clone();
-            std::thread::Builder::new()
-                .name("radio-mpv".into())
-                .spawn(move || read_events(reader, &events, &last_words, &time_pos, &replies))?;
-        }
+        let (ours, child) = spawn(options, &events, &time_pos, &replies)?;
         let player = Self {
             socket: Mutex::new(ours),
             time_pos,
+            pid: std::sync::atomic::AtomicU32::new(child.id()),
             child: Mutex::new(Some(child)),
-            pid,
             next_request: AtomicU64::new(1),
             replies,
+            options: options.clone(),
+            events,
+            restarted: Default::default(),
+            restart_news: Default::default(),
+            late: Mutex::new(vec![]),
         };
-        for name in OBSERVED {
-            player.command(json!(["observe_property", 1, name]))?;
-        }
-        player.command(json!(["request_log_messages", "error"]))?;
+        player.hello()?;
         Ok((player, rx))
     }
 
+    /// The first commands to a fresh mpv: what it reports.
+    fn hello(&self) -> Result<()> {
+        for name in OBSERVED {
+            self.command(json!(["observe_property", 1, name]))?;
+        }
+        self.command(json!(["request_log_messages", "error"]))
+    }
+
+    /// The mpv is gone (a write failed): start a fresh one in its place,
+    /// its events on the same channel. Once per player.
+    fn restart(&self) -> Result<()> {
+        let (ours, child) = spawn(&self.options, &self.events, &self.time_pos, &self.replies)?;
+        let old = {
+            let mut socket = self.socket.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = socket.shutdown(Shutdown::Both);
+            *socket = ours;
+            self.pid.store(child.id(), Ordering::Relaxed);
+            self.child
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .replace(child)
+        };
+        if let Some(mut old) = old {
+            let _ = old.kill();
+            let _ = old.wait();
+        }
+        self.restart_news.store(true, Ordering::Relaxed);
+        self.hello()
+    }
+
+    /// The mpv was started again since the last call.
+    pub fn take_restarted(&self) -> bool {
+        self.restart_news.swap(false, Ordering::Relaxed)
+    }
+
+    /// Sends `command` without waiting; its reply is collected later by
+    /// [`Player::late_verdicts`], tagged with `what`.
+    pub fn request_later(&self, command: Value, what: Value) -> Result<()> {
+        let id = self.next_request.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = channel();
+        self.replies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, tx);
+        if let Err(e) = self.send(&command, id) {
+            self.replies
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&id);
+            return Err(e);
+        }
+        self.late.lock().unwrap_or_else(|e| e.into_inner()).push((
+            what,
+            id,
+            rx,
+            std::time::Instant::now(),
+        ));
+        Ok(())
+    }
+
+    /// The replies to [`Player::request_later`] that came (each its `what`
+    /// with `"mpv": <verdict>`), and those that never will ("no reply").
+    pub fn late_verdicts(&self) -> Vec<Value> {
+        let mut out = vec![];
+        let mut late = self.late.lock().unwrap_or_else(|e| e.into_inner());
+        late.retain(|(what, id, rx, at)| {
+            let verdict = match rx.try_recv() {
+                Ok(reply) => verdict(&reply),
+                Err(std::sync::mpsc::TryRecvError::Empty) if at.elapsed() < REPLY_TIMEOUT => {
+                    return true;
+                }
+                Err(_) => {
+                    self.replies
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(id);
+                    "no reply".into()
+                }
+            };
+            let mut v = what.clone();
+            v["mpv"] = json!(verdict);
+            out.push(v);
+            false
+        });
+        out
+    }
+
+    /// [`Player::set_filter`], its verdict later.
+    pub fn set_filter_later(&self, graph: Option<&str>, what: Value) -> Result<()> {
+        let value = graph.map(af_value).unwrap_or_default();
+        self.request_later(json!(["af", "set", value]), what)
+    }
+
+    /// [`Player::filter_command`], its verdict later.
+    pub fn filter_command_later(&self, c: &FilterCommand, what: Value) -> Result<()> {
+        self.request_later(
+            json!(["af-command", FILTER_LABEL, c.command, c.argument, c.target]),
+            what,
+        )
+    }
+}
+
+/// Starts an mpv on a socket pair, with a reader thread sending its events
+/// to `events` (the last one [`Event::Exited`]).
+fn spawn(
+    options: &Options,
+    events: &Sender<Event>,
+    time_pos: &Arc<Mutex<Option<f64>>>,
+    replies: &Replies,
+) -> Result<(UnixStream, Child)> {
+    let (ours, theirs) = UnixStream::pair().context("cannot open a socket pair")?;
+    let mut args = vec![
+        "--idle=yes".to_string(),
+        "--no-video".to_string(),
+        "--force-window=no".to_string(),
+        // Not the user's mpv.conf, input.conf or scripts.
+        "--no-config".to_string(),
+        "--input-terminal=no".to_string(),
+        "--really-quiet".to_string(),
+        "--ytdl=no".to_string(),
+        "--input-ipc-client=fd://0".to_string(),
+        // Episodes are 100–450 MB mp3s: cache a few minutes ahead, not
+        // the whole file.
+        "--demuxer-max-bytes=32MiB".to_string(),
+        "--demuxer-max-back-bytes=8MiB".to_string(),
+    ];
+    if let Some(ao) = &options.ao {
+        args.push(format!("--ao={ao}"));
+    }
+    let mut child = {
+        let mut command = Command::new(&options.mpv);
+        command
+            .args(&args)
+            .stdin(Stdio::from(OwnedFd::from(theirs)))
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        // `command` (and with it our copy of mpv's end) is dropped here,
+        // so the reader sees the connection close when mpv exits.
+        command
+            .spawn()
+            .with_context(|| format!("cannot start `{}`", options.mpv.display()))?
+    };
+    let last_words = Arc::new(Mutex::new(None));
+    if let Some(stderr) = child.stderr.take() {
+        let last_words = last_words.clone();
+        std::thread::Builder::new()
+            .name("radio-mpv-err".into())
+            .spawn(move || keep_last_line(stderr, &last_words))?;
+    }
+    let reader = ours.try_clone().context("cannot share the socket")?;
+    {
+        let time_pos = time_pos.clone();
+        let replies = replies.clone();
+        let events = events.clone();
+        std::thread::Builder::new()
+            .name("radio-mpv".into())
+            .spawn(move || read_events(reader, &events, &last_words, &time_pos, &replies))?;
+    }
+    Ok((ours, child))
+}
+
+impl Player {
     /// mpv's process id.
     pub fn pid(&self) -> u32 {
-        self.pid
+        self.pid.load(Ordering::Relaxed)
     }
 
     /// Plays `url` (or a file path) from its start, unpaused, replacing the
@@ -326,10 +459,22 @@ impl Player {
     fn send(&self, command: &Value, id: u64) -> Result<()> {
         let mut line = json!({ "command": command, "request_id": id }).to_string();
         line.push('\n');
-        let mut socket = self.socket.lock().unwrap_or_else(|e| e.into_inner());
-        socket
-            .write_all(line.as_bytes())
-            .context("mpv is not running")
+        let write = || {
+            self.socket
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .write_all(line.as_bytes())
+        };
+        if write().is_ok() {
+            return Ok(());
+        }
+        // Dead (EPIPE): started again once, then the command once more.
+        if self.restarted.swap(true, Ordering::Relaxed) {
+            anyhow::bail!("mpv is not running");
+        }
+        self.restart()
+            .context("mpv died and could not be started again")?;
+        write().context("mpv is not running")
     }
 }
 

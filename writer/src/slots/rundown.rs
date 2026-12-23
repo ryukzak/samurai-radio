@@ -192,7 +192,7 @@ pub fn hour_of<Tz: TimeZone>(tz: &Tz, t: DateTime<Utc>) -> DateTime<Utc> {
 fn style_at(r: &Running, s: &Slot) -> String {
     s.at_utc()
         .filter(|a| r.inside(*a))
-        .map(|a| r.part_at(a).s.news_style.clone())
+        .map(|a| r.settings_at(a).news_style.clone())
         .unwrap_or_else(|| "brief".into())
 }
 
@@ -304,9 +304,11 @@ pub fn fit_hour<Tz: TimeZone>(
 // ---------------------------------------------------------------- auto start
 
 /// The auto program starts now: the day has no program on air, and not this one today
-/// already (a user stop is respected). Returns the running program and `started_by`.
+/// already (a user stop is respected); nor does the day before (`prev`) have one still on air
+/// (a program across midnight: no second sign-on after midnight). Returns the running program.
 pub fn auto_start<Tz: TimeZone>(
     day: &DayFile,
+    prev: Option<&DayFile>,
     programs: &Programs,
     now: DateTime<Utc>,
     tz: &Tz,
@@ -314,6 +316,12 @@ pub fn auto_start<Tz: TimeZone>(
     let p = programs.auto()?;
     if let Some(dp) = &day.program
         && (dp.on_air(now) || dp.name.eq_ignore_ascii_case(&p.name))
+    {
+        return None;
+    }
+    if prev
+        .and_then(|d| d.program.as_ref())
+        .is_some_and(|dp| dp.on_air(now))
     {
         return None;
     }
@@ -329,6 +337,30 @@ pub fn auto_start<Tz: TimeZone>(
         return None;
     }
     Some(Running::new(p, s, e, None, tz))
+}
+
+/// The program part of opening `day` at `now`: a program of the day before (`prev`) still on
+/// air comes over (one started before this fix wrote only its first date), else the auto
+/// program starts ([`auto_start`]). Returns the program it auto-started, whose other dates the
+/// caller writes too.
+pub fn auto_open<Tz: TimeZone>(
+    day: &mut DayFile,
+    prev: Option<&DayFile>,
+    programs: &Programs,
+    now: DateTime<Utc>,
+    tz: &Tz,
+) -> Option<Running> {
+    if day.program.is_none()
+        && let Some(dp) = prev
+            .and_then(|d| d.program.as_ref())
+            .filter(|dp| dp.on_air(now))
+    {
+        day.program = Some(dp.clone());
+        return None;
+    }
+    let r = auto_start(day, prev, programs, now, tz)?;
+    day.program = Some(r.day_program("auto"));
+    Some(r)
 }
 
 // ---------------------------------------------------------------- the pass
@@ -479,7 +511,7 @@ fn meeting_blocks<Tz: TimeZone>(day: &mut DayFile, r: &Running, ctx: &Ctx<Tz>, d
                 title_hidden: e.title_hidden.map(String::from),
                 label: None,
                 event_uid: Some(e.uid.clone()),
-                daypart: r.part_at(s).name.clone(),
+                daypart: r.daypart_at(s),
                 updated_at: None,
                 extra: Default::default(),
             },
@@ -671,7 +703,7 @@ fn meeting_slots<Tz: TimeZone>(
                     s.event_uid = Some(uid.clone());
                     s.block_id = Some(bid.clone());
                     s.program = Some(p.name.clone());
-                    s.daypart = r.part_at(at.clamp(r.started_at, r.ends_at)).name.clone();
+                    s.daypart = r.daypart_at(at.clamp(r.started_at, r.ends_at));
                     s
                 };
                 let at_start = g.start <= r.started_at;
