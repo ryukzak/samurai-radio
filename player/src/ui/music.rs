@@ -17,8 +17,23 @@ impl Ui {
             && !self.station.app.episodes.is_empty()
     }
 
+    /// A meeting holds the music: nothing plays now (the playlist still
+    /// changes, for later). True: the LOG says so and the key does nothing.
+    pub(super) fn music_waits(&mut self) -> bool {
+        let Some(why) = crate::day_music::held_by_meeting(&self.station) else {
+            return false;
+        };
+        self.station.say(format!(
+            "the music is {why}: it waits for the meeting's end (⏎ on the meeting row ends the silence)"
+        ));
+        true
+    }
+
     /// `[` / `]`: live only (time-shifted, the music heard is the past's).
     pub(super) fn seek_music(&mut self, by: f64) -> Vec<Out> {
+        if self.music_waits() {
+            return vec![];
+        }
         if self.station.replay.is_some() {
             self.station.say("live only (l)");
             return vec![];
@@ -31,6 +46,7 @@ impl Ui {
         match code {
             KeyCode::Char('[') => return Some(self.seek_music(-MUSIC_STEP)),
             KeyCode::Char(']') => return Some(self.seek_music(MUSIC_STEP)),
+            KeyCode::Char('n') if self.music_waits() => return Some(vec![]),
             KeyCode::Char('n') => return Some(self.station.next_song(Instant::now())),
             _ => {}
         }
@@ -99,6 +115,9 @@ impl Ui {
 
     /// Plays song `at` of the list now (a playlist entry comes off it).
     pub(super) fn play_song(&mut self, at: usize) -> Vec<Out> {
+        if self.music_waits() {
+            return vec![];
+        }
         let list = songs(&self.station.app);
         let Some(song) = list.get(at) else {
             return vec![];

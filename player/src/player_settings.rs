@@ -191,7 +191,7 @@ pub fn descriptor() -> Descriptor {
             (0., 60., 1.),
             Some("s"),
             true,
-            "News about a merge (make station) goes on the timeline this long after it is voiced, then airs with the break-in, even in manual mode. Move or remove the row like any other.",
+            "News about a merge (make station) goes on the timeline this long after it is voiced, then airs with the break-in. Move or remove the row like any other.",
         )),
         whole(number(
             "duck_level",

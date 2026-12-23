@@ -258,6 +258,9 @@ impl Ui {
             Target::DayBar { .. } => vec![],
             Target::Live => self.go_live(),
             Target::MusicBar { x: x0, width } => {
+                if self.music_waits() {
+                    return vec![];
+                }
                 if self.station.replay.is_some() {
                     self.station.say("live only (l)");
                     return vec![];

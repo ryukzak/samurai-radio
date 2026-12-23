@@ -44,8 +44,8 @@
 ┃ 15:30 ♪ music    15 min · until 15:45                                █│  #52 Artist 52  1:00:52                                                                        │
 ┃ 15:45 · NEWS     news, if there is any                               █╰────────────────────────────────────────────────────────────────────────────────────────────────╯
 ┃ 15:45 ♪ music    15 min · until 16:00                                █╭─ LOG  all · player · writer · voice ───────────────────────────────────────────────────────────╮
-┃ 16:00 · ID       station id + time                                   █│ writer: writing 14:30 WEATHER · voice: idle · 9 jingles today · 2 waiting · player: music · ne │
-┃ 16:00 ♪ music    15 min · until 16:15                                █│                                                                                                │
+┃ 16:00 · ID       station id + time                                   █│ writer: writing 14:30 WEATHER · voice: idle · 9 jingles today · 2 waiting                      │
+┃ 16:00 ♪ music    15 min · until 16:15                                █│ player: music · next 14:15 NEWS (ready)                                                        │
 ┃ 16:15 · NEWS     news, if there is any                               █│                                                                                                │
 ┃ 16:15 ♪ music    15 min · until 16:30                                █│                                                                                                │
 ┃ 16:30 · WEATHER  repo & CI weather                                   █│                                                                                                │

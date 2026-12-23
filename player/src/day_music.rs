@@ -3,6 +3,11 @@
 //! the feed, newest first. ⏎ takes a cursor into the list: ↑/↓ move it,
 //! ⏎ plays the song now, `a` adds it to the playlist, `d` takes it off,
 //! esc leaves; `n` the next song, `[`/`]` a minute back / on.
+//!
+//! While a meeting holds the music (its silence), the pane says so and
+//! offers only the playlist: ⏎ still opens the list, `a` / `d` change
+//! the playlist for later, but nothing plays now (⏎ on a song, `n`,
+//! `[`/`]` say the music waits for the meeting's end).
 
 use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
@@ -18,6 +23,18 @@ use crate::station::Station;
 use crate::studio::Studio;
 use crate::style::{BOLD, dim, fit};
 use crate::timefmt::clock;
+
+/// The meeting holds the music now: "paused for Sprint review until
+/// 14:45". None: the music is the listener's (no silence, or Space gave
+/// it back).
+pub fn held_by_meeting(station: &Station) -> Option<String> {
+    let s = station.silence().filter(|s| s.music_held)?;
+    Some(format!(
+        "paused for {} until {}",
+        s.title,
+        crate::slots::program::hm(s.ends_at)
+    ))
+}
 
 /// One place in the song list.
 #[derive(Clone, Debug, PartialEq)]
@@ -80,7 +97,14 @@ pub fn draw(frame: &mut Frame, station: &Station, studio: &Studio, area: Rect, i
             Style::default().fg(Color::Green).add_modifier(BOLD),
         ))
     };
-    lines.push((head("MUSIC · on air now"), None));
+    let held = held_by_meeting(station);
+    lines.push((
+        head(match &held {
+            Some(_) => "MUSIC · paused for the meeting",
+            None => "MUSIC · on air now",
+        }),
+        None,
+    ));
     lines.push((
         Line::from(Span::styled(
             fit(&app.now_playing(), width),
@@ -110,16 +134,11 @@ pub fn draw(frame: &mut Frame, station: &Station, studio: &Studio, area: Rect, i
             width: bar_w as u16,
         }),
     ));
-    lines.push((
-        Line::from(Span::styled(
-            fit(
-                "[ / ] a minute back / on · click the bar · n next song",
-                width,
-            ),
-            dim(),
-        )),
-        None,
-    ));
+    let hint = match &held {
+        Some(why) => format!("{why} · ⏎ on the meeting row ends it early"),
+        None => "[ / ] a minute back / on · click the bar · n next song".into(),
+    };
+    lines.push((Line::from(Span::styled(fit(&hint, width), dim())), None));
     lines.push((Line::from(""), None));
     let list = songs(app);
     let queued = app.up_next.len();
@@ -217,7 +236,17 @@ pub fn draw(frame: &mut Frame, station: &Station, studio: &Studio, area: Rect, i
             mouse::add(r, t);
         }
     }
-    let buttons: Vec<(&str, KeyCode, Color)> = if cursor.is_some() {
+    let buttons: Vec<(&str, KeyCode, Color)> = if held.is_some() {
+        if cursor.is_some() {
+            vec![
+                (" a add to playlist ", KeyCode::Char('a'), Color::Gray),
+                (" d remove ", KeyCode::Char('d'), Color::Gray),
+                (" esc back ", KeyCode::Esc, Color::Gray),
+            ]
+        } else {
+            vec![(" ⏎ playlist for later ", KeyCode::Enter, Color::Gray)]
+        }
+    } else if cursor.is_some() {
         vec![
             (" ⏎ play now ", KeyCode::Enter, Color::Red),
             (" a add to playlist ", KeyCode::Char('a'), Color::Gray),

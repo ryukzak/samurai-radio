@@ -426,7 +426,7 @@ impl Ui {
     }
 
     /// The studio jingle in a slot, if any.
-    fn slot_jingle(&self, id: &str) -> Option<crate::jingles::Jingle> {
+    pub(super) fn slot_jingle(&self, id: &str) -> Option<crate::jingles::Jingle> {
         let s = self.station.slots.as_ref()?.slot(id)?;
         crate::slots::migrate::jingle_for(s, &self.studio.list).cloned()
     }
@@ -586,8 +586,12 @@ impl Ui {
             .filter(|at| *at > utc)
             .unwrap_or(utc);
         let at = round_minute(base + TimeDelta::minutes(5));
+        // The day view: always a new news slot (a row click selects its
+        // jingle in the hidden studio; that is no request to air it again).
         let jingle = match &self.studio.selected {
-            Some(Sel::Jingle(key)) => self.studio.find(key).filter(|j| j.voiced()).cloned(),
+            Some(Sel::Jingle(key)) if !self.day_mode() => {
+                self.studio.find(key).filter(|j| j.voiced()).cloned()
+            }
             _ => None,
         };
         let Some(desk) = self.station.slots.as_mut() else {

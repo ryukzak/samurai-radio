@@ -15,6 +15,7 @@ use crate::jobs::JobKind;
 use crate::log_story::{Filter, rows_rev};
 use crate::slots::{Slot, SlotState};
 use crate::station_log::Source;
+use unicode_width::UnicodeWidthStr;
 
 /// The panel: its pane, its buttons, the STATION line, then the list.
 pub fn draw_station_log(
@@ -43,8 +44,13 @@ pub fn draw_station_log(
     frame.render_widget(block, area);
     let filter = studio.log_filter;
     let back = studio.log_scroll;
-    let [top, rest] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(inner);
-    draw_station_line(frame, station, studio, view, top);
+    let rows = station_rows(
+        station_line_parts(station, studio, view),
+        inner.width as usize,
+    );
+    let [top, rest] =
+        Layout::vertical([Constraint::Length(rows.len() as u16), Constraint::Min(0)]).areas(inner);
+    draw_station_line(frame, rows, top);
     let shown_back = draw_log(frame, station, view, filter, back, rest);
     draw_buttons(frame, filter, shown_back, focused, area);
 }
@@ -137,30 +143,81 @@ fn draw_buttons(frame: &mut Frame, filter: Filter, back: usize, focused: bool, a
     }
 }
 
-/// The STATION line: its parts joined by " · ", a trouble in red.
-fn draw_station_line(
-    frame: &mut Frame,
-    station: &Station,
-    studio: &Studio,
-    view: &View,
-    area: Rect,
-) {
-    let mut spans = vec![];
-    for (i, (text, ok)) in station_line_parts(station, studio, view)
+/// The STATION line: its parts joined by " · ", a trouble in red; one
+/// row, two when the panel is narrow ([`station_rows`]).
+fn draw_station_line(frame: &mut Frame, rows: Vec<Vec<(String, bool)>>, area: Rect) {
+    let lines: Vec<Line> = rows
         .into_iter()
-        .enumerate()
-    {
-        if i > 0 {
-            spans.push(Span::styled(" · ", dim()));
-        }
-        let style = if ok {
-            Style::default()
-        } else {
-            red().add_modifier(BOLD)
-        };
-        spans.push(Span::styled(text, style));
+        .map(|row| {
+            let mut spans = vec![];
+            for (i, (text, ok)) in row.into_iter().enumerate() {
+                if i > 0 {
+                    spans.push(Span::styled(" · ", dim()));
+                }
+                let style = if ok {
+                    Style::default()
+                } else {
+                    red().add_modifier(BOLD)
+                };
+                spans.push(Span::styled(text, style));
+            }
+            Line::from(spans)
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+/// The STATION line's parts laid out in `width` columns: all on one row
+/// if they fit; else without the build; else wrapped between parts onto
+/// a second row. A part longer than its row, or the second row's last
+/// that has no room, ends in "…" (never cut silently).
+pub fn station_rows(parts: Vec<(String, bool)>, width: usize) -> Vec<Vec<(String, bool)>> {
+    const SEP: usize = 3; // " · "
+    let wide = |ps: &[(String, bool)]| -> usize {
+        ps.iter().map(|p| p.0.width()).sum::<usize>() + SEP * ps.len().saturating_sub(1)
+    };
+    if wide(&parts) <= width {
+        return vec![parts];
     }
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    let parts: Vec<(String, bool)> = parts
+        .into_iter()
+        .filter(|p| !(p.1 && p.0.starts_with("build ")))
+        .collect();
+    if wide(&parts) <= width {
+        return vec![parts];
+    }
+    let cut = |text: &str, w: usize| crate::style::fit(text, w).trim_end().to_string();
+    let mut rows: Vec<Vec<(String, bool)>> = vec![vec![]];
+    let mut used = 0;
+    for (text, ok) in parts {
+        let gap = if used == 0 { 0 } else { SEP };
+        let w = text.width();
+        if used + gap + w <= width {
+            used += gap + w;
+            rows.last_mut().unwrap().push((text, ok));
+            continue;
+        }
+        if used == 0 || rows.len() == 1 {
+            // Too long for any row: cut. Else a new row for it.
+            if used > 0 {
+                rows.push(vec![]);
+            }
+            let text = if w > width { cut(&text, width) } else { text };
+            used = text.width();
+            rows.last_mut().unwrap().push((text, ok));
+            continue;
+        }
+        // The last row: what room is left, with "…"; none: the end.
+        let room = width.saturating_sub(used + gap);
+        if room >= 2 {
+            rows.last_mut().unwrap().push((cut(&text, room), ok));
+        } else if let Some(last) = rows.last_mut().unwrap().last_mut() {
+            let w = last.0.width();
+            last.0 = cut(&format!("{} …", last.0), w.max(1));
+        }
+        break;
+    }
+    rows
 }
 
 /// The STATION line's parts, (text, fine): "writer: writing 12:55
