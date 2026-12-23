@@ -44,8 +44,8 @@
 ┃                                                                      ┃│  #52 Artist 52  1:00:52                                                                        │
 ┃                                                                      ┃╰────────────────────────────────────────────────────────────────────────────────────────────────╯
 ┃                                                                      ┃╭─ LOG  all · player · writer · voice ───────────────────────────────────────────────────────────╮
-┃                                                                      ┃│ writer: idle · last: 10:00 ID written 09:50 · voice: idle · 3 jingles today · 1 waiting · play │
-┃                                                                      ┃│                                                                                                │
+┃                                                                      ┃│ writer: idle · last: 10:00 ID written 09:50 · voice: idle · 3 jingles today · 1 waiting        │
+┃                                                                      ┃│ player: music · next 10:00 ID (voicing)                                                        │
 ┃                                                                      ┃│                                                                                                │
 ┃                                                                      ┃│                                                                                                │
 ┃                                                                      ┃│                                                                                                │

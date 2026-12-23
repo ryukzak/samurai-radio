@@ -54,7 +54,7 @@ OPTIONS:
                    segments/, move radio-effect sliders during an
                    am_1930s segment, then check the pause fade out and in;
                    exit 0 only if all of it worked (default 120 s at most)
-    --studio-test  headless: the jingle studio end to end (manual mode):
+    --studio-test  headless: the jingle studio end to end:
                    git news, voice, write, edit, air now, schedule in 1 s
                    and after this track, delete; uses the radio-writer /
                    radio-voice it finds; exit 0 only if every check passed
@@ -65,8 +65,7 @@ KEYS: space play/pause (fades), ←/→ -30s/+30s, n/b next (older)/previous
       opens it over the screen): ↑/↓ choose, enter air now, t schedule
       (after this track | in N min | at HH:MM), g git news, i intro,
       w write your own, e edit, v voice, x delete (or unschedule), esc back.
-      Manual first: nothing airs unless you play or schedule it
-      (Settings > On air > Air mode). An episode that ends is followed by
+      Ready jingles air by themselves at their time. An episode that ends is followed by
       the next older one. tab moves focus: timeline, studio, log.
 MOUSE: click a pane to focus it; the wheel scrolls the timeline, studio,
       playlist, log and settings. Timeline: click picks a row (the studio

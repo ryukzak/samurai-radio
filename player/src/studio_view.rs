@@ -39,7 +39,7 @@ mod station_panel;
 mod studio_panel;
 
 pub use dialogs::draw_dialogs;
-pub use station_panel::{name_ids, slot_name, station_line_parts, station_lines};
+pub use station_panel::{name_ids, slot_name, station_line_parts, station_lines, station_rows};
 pub use studio_panel::draw_studio;
 
 pub const WIDE_FROM: u16 = 120;

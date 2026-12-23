@@ -733,3 +733,132 @@ fn the_form_starts_schedules_and_stops_programs() {
     assert_eq!(r.ui.studio.program_form.cursor, Some(Field::Ends));
     std::fs::remove_dir_all(r.home).unwrap();
 }
+
+#[test]
+fn the_music_row_in_a_meeting_says_paused_and_plays_nothing_now() {
+    let mut r = rig("music-meeting", t(14, 12), |_| {});
+    in_the_meeting(&mut r);
+    r.ui.studio.row_pick = Some("onnow".into());
+    let s = r.screen(170, 60);
+    let until = crate::slots::program::hm(t(14, 45));
+    assert!(s.contains("MUSIC · paused for the meeting"), "{s}");
+    assert!(
+        s.contains(&format!("paused for Sprint review until {until}")),
+        "{s}"
+    );
+    assert!(!s.contains("choose a song"), "{s}");
+    assert!(!s.contains("n next song ─"), "{s}");
+    assert!(s.contains("⏎ playlist for later"), "{s}");
+    let current = r.ui.station.app.current;
+    // n, [ and ]: nothing plays, the LOG says why.
+    r.key(KeyCode::Char('n'));
+    assert_eq!(r.ui.station.app.current, current);
+    assert!(logged(&r, "waits for the meeting's end"));
+    // ⏎ opens the list; ⏎ on a song does not play it; a queues it.
+    r.key(KeyCode::Enter);
+    assert!(r.ui.studio.music_cursor.is_some());
+    let s = r.screen(170, 60);
+    assert!(!s.contains("play now"), "{s}");
+    r.key(KeyCode::Down);
+    r.key(KeyCode::Enter);
+    assert_eq!(r.ui.station.app.current, current, "played in the meeting");
+    assert!(r.ui.station.app.up_next.is_empty());
+    r.key(KeyCode::Char('a'));
+    assert_eq!(r.ui.station.app.up_next.len(), 1, "a queues for later");
+    // Space gave the music back: the usual keys again.
+    let mut sil = r.ui.station.silence().unwrap().clone();
+    sil.music_held = false;
+    r.ui.station.pin_silence(sil);
+    r.key(KeyCode::Esc);
+    let s = r.screen(170, 60);
+    assert!(s.contains("choose a song"), "{s}");
+    std::fs::remove_dir_all(r.home).unwrap();
+}
+
+#[test]
+fn the_station_line_fits_its_panel_drops_the_build_then_wraps() {
+    use crate::studio_view::station_rows;
+    let parts = || {
+        vec![
+            ("writer: writing 14:30 WEATHER".to_string(), true),
+            ("voice: idle · 3 jingles today".to_string(), true),
+            ("player: music · next 14:15 NEWS (ready)".to_string(), true),
+            ("build a2ba17e".to_string(), true),
+        ]
+    };
+    let width = |row: &[(String, bool)]| {
+        row.iter().map(|p| p.0.width()).sum::<usize>() + 3 * row.len().saturating_sub(1)
+    };
+    // Room for all: one row, the build too.
+    let rows = station_rows(parts(), 200);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].len(), 4);
+    // A little short: the build goes first.
+    let all = width(&parts());
+    let rows = station_rows(parts(), all - 5);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].iter().all(|p| !p.0.starts_with("build")));
+    // Narrow: two rows, cut between parts, nothing past the edge.
+    let rows = station_rows(parts(), 70);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for row in &rows {
+        assert!(width(row) <= 70, "{row:?}");
+    }
+    assert_eq!(rows[0][0].0, "writer: writing 14:30 WEATHER");
+    // Narrower still: what cannot fit ends in "…", never cut silently.
+    let rows = station_rows(parts(), 30);
+    assert_eq!(rows.len(), 2);
+    let last = &rows[1].last().unwrap().0;
+    assert!(last.ends_with('…'), "{rows:?}");
+    for row in &rows {
+        assert!(width(row) <= 30, "{row:?}");
+    }
+}
+
+#[test]
+fn no_setting_speaks_of_manual_mode() {
+    for s in crate::player_settings::descriptor().settings {
+        assert!(
+            !s.help.to_lowercase().contains("manual"),
+            "{}: {}",
+            s.label,
+            s.help
+        );
+    }
+}
+
+#[test]
+fn a_after_a_row_click_adds_a_news_slot_not_the_rows_jingle() {
+    // The 15:00 station id plays the library's take (voiced).
+    let mut r = rig("add-after-click", t(14, 12), |d| {
+        let s = d
+            .slots
+            .iter_mut()
+            .find(|s| s.id == "20270108-1500-routine-time_check")
+            .unwrap();
+        s.segment_id = Some("library/lib-station-id-B".into());
+    });
+    let ids: Vec<String> = r.day().slots.iter().map(|s| s.id.clone()).collect();
+    let id = ids
+        .iter()
+        .find(|id| r.ui.slot_jingle(id).is_some_and(|j| j.voiced()))
+        .cloned()
+        .expect("the 15:00 id plays a voiced jingle");
+    r.click(Target::RundownRow(format!("slot:{id}")));
+    assert!(
+        matches!(r.ui.studio.selected, Some(Sel::Jingle(_))),
+        "the click selects its jingle in the studio"
+    );
+    let before = r.day().slots.len();
+    r.key(KeyCode::Char('a'));
+    let day = r.day();
+    assert_eq!(day.slots.len(), before + 1);
+    let new = day
+        .slots
+        .iter()
+        .find(|s| !ids.contains(&s.id))
+        .expect("the new slot");
+    assert_eq!(new.kind, "news", "{new:?}");
+    assert!(new.segment_id.is_none(), "no jingle copied: {new:?}");
+    std::fs::remove_dir_all(r.home).unwrap();
+}

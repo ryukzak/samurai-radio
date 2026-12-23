@@ -152,7 +152,7 @@ pub fn how_it_airs(s: &Slot, station: &Station, studio: &Studio, utc: DateTime<U
             } else if armed {
                 parts.push("armed".into());
             } else if !airs_by_itself(s, mode) {
-                parts.push("waits for you (MANUAL)".into());
+                parts.push("waits for you (⏎ airs it)".into());
             }
         }
     }
