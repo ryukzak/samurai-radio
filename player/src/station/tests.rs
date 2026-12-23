@@ -1427,3 +1427,36 @@ fn muted_the_static_is_silent_too() {
     assert_eq!(s.jingle_volume(), 0.);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_preview_cancels_at_once_and_the_music_comes_back() {
+    let Rig { mut s, t0, dir } = rig_with("preview-cancel", &[]);
+    let audio = fixtures().join("fx-003-station-id.m4a");
+    let other = fixtures().join("fx-001-breaking.m4a");
+    let full = s.music_volume(t0);
+    // While the static rises (not on yet): the duck and the static go.
+    s.preview("voice", audio.clone(), false, t0);
+    assert!(s.playing(&audio).unwrap().coming);
+    assert!(s.playing(&other).is_none());
+    let out = s.cancel_preview(&audio, "listen of voice cancelled", ms(t0, 300));
+    assert_eq!(logs(&out), ["preview_cancelled"]);
+    assert_eq!(s.air, Air::Idle);
+    run(&mut s, t0, 330, 2000);
+    assert_eq!(s.music_volume(ms(t0, 2000)), full);
+    assert_eq!(s.static_volume(ms(t0, 2000)), 0.);
+    // On air: stopped at once, the static tail, the music back.
+    s.preview("voice", audio.clone(), false, ms(t0, 3000));
+    run(&mut s, t0, 3030, 7000);
+    let p = s.playing(&audio).unwrap();
+    assert!(!p.coming && p.break_in && p.how == How::Preview);
+    // Another file's cancel: left alone.
+    assert!(s.cancel_preview(&other, "x", ms(t0, 7000)).is_empty());
+    let out = s.cancel_preview(&audio, "x", ms(t0, 7000));
+    assert!(out.contains(&Out::SegmentStop));
+    assert_eq!(logs(&out), ["preview_cancelled", "unduck"]);
+    run(&mut s, t0, 7030, 12000);
+    assert_eq!(s.air, Air::Idle);
+    assert_eq!(s.music_volume(ms(t0, 12000)), full);
+    assert!(!dir.join("aired").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}

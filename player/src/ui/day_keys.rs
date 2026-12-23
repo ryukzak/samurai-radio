@@ -35,6 +35,10 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("↑ ↓ PgUp PgDn Home End", "pick a row"),
             ("⏎", "air now · play again · end a meeting's silence"),
             ("o", "listen (not aired)"),
+            (
+                "esc · ⏎ · o (while it plays)",
+                "stop the replay / listen, back to the radio",
+            ),
             ("r", "write it · write again · get again"),
             ("e", "edit the text"),
             ("t", "change its time · a meeting: 5 more minutes"),
@@ -191,6 +195,14 @@ impl Ui {
         }
         // The music: [ ] n, and the music row's song list.
         if let Some(outs) = self.music_key(code) {
+            return Some(outs);
+        }
+        // The picked row's own replay (or listen) on: esc, ⏎ or o stops
+        // it, back to the radio.
+        if matches!(code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('o'))
+            && !self.meeting_picked()
+            && let Some(outs) = self.cancel_picked_replay()
+        {
             return Some(outs);
         }
         let row =

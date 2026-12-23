@@ -143,6 +143,22 @@ pub enum Air {
     },
 }
 
+/// Where an airing of one audio file is (the DETAIL's timeline).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Playing {
+    pub how: How,
+    /// The music is still going down (the static rising): the voice is
+    /// not on yet.
+    pub coming: bool,
+    /// The radio break-in is on (static in, static tail) rather than a
+    /// plain duck.
+    pub break_in: bool,
+    /// The voice's position, in seconds (0 while it is coming).
+    pub position: f64,
+    /// The length mpv reported, if it did.
+    pub length: Option<f64>,
+}
+
 /// How the segment on air ended.
 #[derive(Clone, Debug, PartialEq)]
 pub enum End {

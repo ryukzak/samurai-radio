@@ -30,7 +30,7 @@ mod airing;
 pub mod blocks;
 pub mod music;
 mod slotting;
-pub use air::{Air, Break, How, OnAir};
+pub use air::{Air, Break, How, OnAir, Playing};
 
 /// How often `segments/` is read while nothing airs.
 pub const SCAN_EVERY: Duration = Duration::from_secs(1);

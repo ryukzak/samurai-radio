@@ -424,6 +424,28 @@ impl Ui {
         vec![]
     }
 
+    /// The picked slot's own recording is on as a preview (⏎ play again,
+    /// o listen, or the studio's o): esc, ⏎ or o stops it and the music
+    /// comes back. None: nothing of the picked row plays as a preview.
+    pub(super) fn cancel_picked_replay(&mut self) -> Option<Vec<Out>> {
+        let id = self.picked_slot()?;
+        let j = self.slot_jingle(&id)?;
+        let audio = j.ready.as_ref()?.audio_path.clone();
+        let how = self.station.playing(&audio)?.how;
+        if how != crate::station::How::Preview {
+            return None;
+        }
+        let aired = self
+            .station
+            .slots
+            .as_ref()
+            .and_then(|d| d.slot(&id))
+            .is_some_and(|s| s.state == SlotState::Aired);
+        let what = if aired { "replay" } else { "listen" };
+        let text = format!("{what} of {} cancelled · back to the radio", j.title);
+        Some(self.station.cancel_preview(&audio, &text, Instant::now()))
+    }
+
     /// The studio jingle in a slot, if any.
     pub(super) fn slot_jingle(&self, id: &str) -> Option<crate::jingles::Jingle> {
         let s = self.station.slots.as_ref()?.slot(id)?;
