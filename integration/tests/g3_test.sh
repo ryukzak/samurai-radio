@@ -247,9 +247,12 @@ ok "writer failed: logged, $(printf '%.9s' "$PREV")..$(printf '%.9s' "$C7") aske
 
 # 12. the branch on air: the station watches the branch checked out at start, and says so.
 g checkout -q -b feature/x
+n=$(count "player start")
 start_station NO_BUILD=1
 wait_for "branch in status" has "branch feature/x" "$H/status/station.status.json"
-n=$(count "player start")
+# Count from the first player of this start: the status can come before it.
+wait_for "player started" is_count "player start" $((n + 1))
+n=$((n + 1))
 C8=$(merge "track/feature")
 wait_for "built the branch" is_count "player start" $((n + 1))
 has "feature/x moved to $(printf '%.9s' "$C8")" "$H/logs/station.log" || fail "branch move not logged"
