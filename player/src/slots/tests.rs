@@ -408,3 +408,55 @@ fn a_slot_of_an_old_library_take_finds_the_station_voice_take() {
     );
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn a_broken_day_file_is_kept_aside_and_a_fresh_day_made() {
+    let dir = temp_dir("slots-broken");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = store::path(&dir, friday());
+    std::fs::write(&path, "{ not json").unwrap();
+    let mut desk = Desk::new(dir.clone(), ClockConfig::default());
+    let utc = local_at(friday(), 14, 11);
+    assert!(desk.refresh(utc), "a fresh day");
+    assert_eq!(desk.slots().len(), 36);
+    let note = desk.error.clone().expect("the LOG is told");
+    assert!(
+        note.contains("was broken") && note.contains(".broken-"),
+        "{note}"
+    );
+    let aside: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains(".broken-"))
+        .collect();
+    assert_eq!(aside.len(), 1, "{aside:?}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join(&aside[0])).unwrap(),
+        "{ not json"
+    );
+    assert!(store::read(&path).unwrap().is_some(), "the new file parses");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_held_lock_makes_a_write_give_up_instead_of_hanging() {
+    use std::os::fd::AsRawFd as _;
+    let dir = temp_dir("slots-busy");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = store::path(&dir, friday());
+    let lock = std::fs::File::create(dir.join("slots-2026-12-18.json.lock")).unwrap();
+    // SAFETY: flock on a descriptor we own.
+    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
+    let t = std::time::Instant::now();
+    let r = store::update(&path, || ClockConfig::default().expand(friday()), |_| false);
+    assert!(r.is_err());
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(1),
+        "{:?}",
+        t.elapsed()
+    );
+    drop(lock);
+    assert!(store::update(&path, || ClockConfig::default().expand(friday()), |_| false).is_ok());
+    std::fs::remove_dir_all(dir).unwrap();
+}
