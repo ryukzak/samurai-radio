@@ -683,6 +683,43 @@ fn exit_within(
     }
 }
 
+/// Runs `cmd` to its end like [`Command::output`], for at most `limit`:
+/// past it the process (its own group) is killed and an error comes back.
+/// For short tools run from the UI thread (`git log`, `radio-writer
+/// focus`): a hung one must not freeze the screen.
+pub fn output_within(cmd: &mut Command, limit: Duration) -> Result<std::process::Output, String> {
+    use std::io::Read as _;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let drain = |r: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut buf = vec![];
+            if let Some(mut r) = r {
+                let _ = r.read_to_end(&mut buf);
+            }
+            buf
+        })
+    };
+    let out = drain(child.stdout.take().map(|o| Box::new(o) as _));
+    let err = drain(child.stderr.take().map(|e| Box::new(e) as _));
+    let status = exit_within(&mut child, limit);
+    let stdout = out.join().unwrap_or_default();
+    let stderr = err.join().unwrap_or_default();
+    match status {
+        Some(status) => Ok(std::process::Output {
+            status,
+            stdout,
+            stderr,
+        }),
+        None => Err(format!("timed out after {} s", limit.as_secs())),
+    }
+}
+
 /// `radio-writer git-news --repo <repo> --max 1 --out-dir <scripts>`.
 pub fn git_news_args(repo: &Path, scripts: &Path) -> Vec<String> {
     vec![
@@ -925,6 +962,25 @@ mod voice_wait_tests {
         assert!(jobs.poll(Instant::now()).is_empty());
         jobs.shutdown();
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_short_tool_that_hangs_is_cut_off() {
+        let t = Instant::now();
+        let r = output_within(
+            Command::new("/bin/sh").args(["-c", "sleep 30"]),
+            Duration::from_millis(300),
+        );
+        assert!(r.is_err_and(|e| e.contains("timed out")));
+        assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+        let ok = output_within(
+            Command::new("/bin/sh").args(["-c", "echo hi; echo err >&2"]),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert!(ok.status.success());
+        assert_eq!(ok.stdout, b"hi\n");
+        assert_eq!(ok.stderr, b"err\n");
     }
 
     #[test]

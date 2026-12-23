@@ -117,6 +117,8 @@ pub struct Ui {
     prepare_seen: Option<Instant>,
     /// When the breaking chip was last read from the writer.
     chip_read: Option<Instant>,
+    /// The breaking-news chip being asked of the writer (a thread).
+    chip_rx: Option<std::sync::mpsc::Receiver<Option<String>>>,
 }
 
 impl Ui {
@@ -149,6 +151,7 @@ impl Ui {
             prepared: Default::default(),
             prepare_seen: None,
             chip_read: None,
+            chip_rx: None,
         }
     }
 
@@ -174,9 +177,21 @@ impl Ui {
                 .is_none_or(|t| t.elapsed() > Duration::from_secs(30))
         {
             self.chip_read = Some(Instant::now());
-            self.studio.breaking_chip = crate::breaking_src::focus_json(home)
-                .ok()
-                .map(|v| crate::breaking_src::chip(&v));
+            // Off the UI thread: the writer may take a while to answer.
+            let (tx, rx) = std::sync::mpsc::channel();
+            let home = home.to_path_buf();
+            std::thread::spawn(move || {
+                let _ = tx.send(
+                    crate::breaking_src::focus_json(&home)
+                        .ok()
+                        .map(|v| crate::breaking_src::chip(&v)),
+                );
+            });
+            self.chip_rx = Some(rx);
+        }
+        if let Some(chip) = self.chip_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.studio.breaking_chip = chip;
+            self.chip_rx = None;
         }
     }
 
