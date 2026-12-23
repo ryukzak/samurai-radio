@@ -229,7 +229,9 @@ fn the_rundown_shows_the_program_its_dayparts_blocks_and_held_rows() {
     for part in [
         "MEETING · 14:00–14:45",
         "silence: the music fades out, no jingles",
-        "⏎ end now · t 5 more minutes · d no silence",
+        "⏎ end now (welcome back) · t 5 more minutes",
+        "d remove it: the program goes on",
+        " d remove ",
     ] {
         assert!(s.contains(part), "missing `{part}`:\n{s}");
     }
@@ -1084,5 +1086,50 @@ fn the_host_field_offers_random() {
     assert_eq!(desk.programs.find("Lucky").unwrap().hosts(), "random");
     let s = r.screen(170, 60);
     assert!(s.contains("Hanzō/Gogo · random"), "{s}");
+    std::fs::remove_dir_all(r.home).unwrap();
+}
+
+#[test]
+fn d_in_a_meeting_removes_it_and_the_program_goes_on() {
+    let mut r = rig("meeting-remove", t(14, 12), |_| {});
+    in_the_meeting(&mut r);
+    r.ui.studio.focus = crate::studio::Focus::Timeline;
+    r.ui.studio.row_pick = Some("block:20270108-1400-meeting-5e1f0a2b".into());
+    let s = r.screen(170, 60);
+    assert!(s.contains(" d remove "), "{s}");
+    r.key(KeyCode::Char('d'));
+    let d = r.day();
+    let b = d.block("20270108-1400-meeting-5e1f0a2b").unwrap();
+    assert_eq!((b.state, b.locked), (BlockState::Cancelled, true));
+    // No welcome back; the 14:30 news is back to its rules.
+    let after = d.get("20270108-1445-reminder-5e1f0a2b-after").unwrap();
+    assert_eq!(after.state, crate::slots::SlotState::Skipped);
+    assert_eq!(
+        d.get("20270108-1430-news").unwrap().state,
+        crate::slots::SlotState::Empty
+    );
+    // The station lets go of the silence: the music plays again.
+    let now = std::time::Instant::now();
+    let mut outs = r.ui.station.tick(now, t(14, 12));
+    outs.extend(
+        r.ui.station
+            .tick(now + std::time::Duration::from_secs(5), t(14, 12)),
+    );
+    assert!(r.ui.station.silence().is_none(), "the silence is gone");
+    assert!(
+        outs.iter()
+            .any(|o| matches!(o, Out::Music(crate::app::Command::SetPaused(false)))),
+        "the music plays again: {outs:?}"
+    );
+    let s = r.screen(170, 60);
+    assert!(
+        !s.lines()
+            .any(|l| l.contains("┃ 14:00") && l.contains("Sprint review")),
+        "the meeting left the rundown: {s}"
+    );
+    assert!(
+        logged(&r, "removed: the program goes on from now"),
+        "the LOG says so"
+    );
     std::fs::remove_dir_all(r.home).unwrap();
 }

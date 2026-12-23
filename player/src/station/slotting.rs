@@ -779,7 +779,7 @@ impl Station {
             ),
             _ => (
                 desk.edit(|d| d.cancel_silence(&b.id, utc)),
-                format!("meeting {}: no silence, the music plays on", b.name()),
+                format!("meeting {} removed: the program goes on from now", b.name()),
             ),
         };
         if ok {
