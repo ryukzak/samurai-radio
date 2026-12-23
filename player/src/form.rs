@@ -490,7 +490,7 @@ impl Form {
     }
 
     /// Sets one setting of a track (as if picked and changed here), e.g.
-    /// the player's `air_mode` from the screen's `A`. Nothing when that
+    /// the player's `air_mode`. Nothing when that
     /// tab is not ready.
     pub fn set_setting(&mut self, track: &str, key: &str, value: SettingValue) -> FormOut {
         let Some(t) = self.tabs.iter().position(|t| t.track == track) else {

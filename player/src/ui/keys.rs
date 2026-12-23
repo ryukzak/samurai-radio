@@ -196,10 +196,6 @@ impl Ui {
                 None => Step::Next,
             };
         }
-        // A: MANUAL / AUTO (no dialog open).
-        if code == KeyCode::Char('A') && self.studio.dialog.is_none() {
-            return Step::Done(self.toggle_air_mode());
-        }
         // P: the program is the PROGRAM row of the day view (wide screen).
         if code == KeyCode::Char('P') && self.studio.dialog.is_none() && self.station.slots_on() {
             self.station

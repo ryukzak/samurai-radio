@@ -302,7 +302,6 @@ impl Ui {
                 self.focus(Focus::Timeline);
                 self.form_hit(h)
             }
-            Target::AirMode => self.toggle_air_mode(),
             Target::LogFilter(f) => {
                 self.focus(Focus::Log);
                 self.studio.log_filter = f;

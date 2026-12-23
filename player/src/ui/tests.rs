@@ -2437,3 +2437,15 @@ fn mask_clock(s: &str) -> String {
     }
     out.into_iter().collect()
 }
+
+#[test]
+fn shift_a_never_switches_to_manual_on_any_screen() {
+    let mut r = rig("no-manual");
+    let before = r.ui.station.settings.air_mode;
+    assert_eq!(before, crate::player_settings::AirMode::Auto);
+    for size in [(170, 60), (100, 40)] {
+        r.ui.size = size;
+        r.ui.key(KeyCode::Char('A'), KeyModifiers::NONE, None);
+        assert_eq!(r.ui.station.settings.air_mode, before, "{size:?}");
+    }
+}
