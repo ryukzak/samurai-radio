@@ -56,8 +56,8 @@ crate_test() {
   case $1 in
     # writer's make test also runs the binary offline and validates its output with contracts/validate.py.
     writer) make -C writer test ;;
-    # Needs ffmpeg. Without weights in voice/models/, build.rs marks the real-model test #[ignore]
-    # (with weights present, e.g. in the main checkout, that test runs the model).
+    # Needs ffmpeg. The real-model tests load the TTS model only with RADIO_VOICE_REAL_TESTS=1
+    # (make -C voice test-real); here build.rs marks them #[ignore], also where the weights exist.
     voice) (cd voice && cargo test --locked --release) ;;
     # Integration tests drive a real mpv, always with --ao null (silent).
     player) (cd player && cargo test --locked) ;;
