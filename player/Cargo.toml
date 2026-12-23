@@ -2,6 +2,7 @@
 name = "radio-player"
 version = "0.0.1"
 edition = "2024"
+rust-version = "1.88"
 description = "Samurai Radio player: music for programming, played by mpv, in a terminal UI"
 license = "BSD-3-Clause"
 publish = false

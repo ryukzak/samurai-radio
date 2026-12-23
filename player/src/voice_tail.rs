@@ -205,12 +205,24 @@ pub fn story(line: &str, cast: &Cast) -> Option<String> {
         let why = why
             .trim_end_matches(" (skipped until the script changes)")
             .trim();
+        // A retryable failure: "... (tried again in N min, attempt K)".
+        let (why, retry) = match why.rsplit_once(" (tried again in ") {
+            Some((w, tail)) if tail.ends_with(')') => {
+                let when = tail.split(',').next().unwrap_or("").trim();
+                (w.trim(), Some(format!("retry in {when}")))
+            }
+            _ => (why, None),
+        };
         let why: String = why.chars().take(100).collect();
-        return Some(if why.is_empty() {
+        let mut line = if why.is_empty() {
             format!("{id}: failed")
         } else {
             format!("{id}: failed · {why}")
-        });
+        };
+        if let Some(r) = retry {
+            line.push_str(&format!(" · {r}"));
+        }
+        return Some(line);
     }
     if let Some(rest) = line.strip_prefix("skip ") {
         if let Some(err) = rest.strip_prefix("invalid script: ") {
@@ -277,6 +289,19 @@ device: Metal
                 "station-intro-1fe3: failed · ffmpeg failed (exit status: 255):".into(),
                 "slot-20261222-0900-news: skipped · expired".into(),
             ]
+        );
+    }
+
+    #[test]
+    fn a_retryable_failure_says_when_it_is_tried_again() {
+        let cast = Cast::builtin();
+        assert_eq!(
+            story(
+                "voice: FAILED slot-a: model load failed: out of memory (tried again in 5 min, attempt 2)",
+                &cast
+            )
+            .as_deref(),
+            Some("slot-a: failed · model load failed: out of memory · retry in 5 min")
         );
     }
 
