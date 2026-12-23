@@ -375,7 +375,7 @@ pub struct WatchArgs {
     pub interval: Option<u64>,
     /// Templates only, never claude (tests).
     pub offline: bool,
-    /// The repo the worker was started in (default for `repos`).
+    /// The repo of the folder the worker was started in, only with `--cwd-repo` (default for `repos`).
     pub start_repo: Option<PathBuf>,
     /// S2: fill the day's slots every minute (`radio-writer plan`); `--no-plan` turns it off.
     pub plan: bool,
@@ -558,7 +558,7 @@ pub fn run(args: WatchArgs, stop: Arc<AtomicBool>) -> Result<()> {
 impl Worker {
     /// Local clones to scan: every `[[writer.repos]]` path (several clones of one repo give
     /// the same commits, collapsed by event id), else the old `repos` / `--repo`, else the repo
-    /// the worker was started in.
+    /// the worker was started in (`--cwd-repo`).
     fn repos(&self) -> Vec<PathBuf> {
         let mut seen = BTreeSet::new();
         let mut v: Vec<PathBuf> = self

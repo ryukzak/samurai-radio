@@ -80,7 +80,8 @@ pub struct Opts {
     pub refresh: bool,
     /// Weather CI from fixture files (tests).
     pub weather_fixtures: Option<PathBuf>,
-    /// The repo the command runs in (retro / weather when config.toml has no repos).
+    /// The repo the command runs in, only with `--cwd-repo` (news, retro and weather when
+    /// config.toml has no repos).
     pub cwd_repo: Option<PathBuf>,
     pub cancel: Option<Arc<AtomicBool>>,
 }

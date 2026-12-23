@@ -10,10 +10,13 @@ use std::sync::atomic::AtomicBool;
 
 #[derive(Args)]
 pub struct WatchFlags {
-    /// Repo to watch (repeatable). Default: the repo the worker was started in.
-    /// The paths of config.toml [[writer.repos]] win when set.
+    /// Repo to watch (repeatable). The paths of config.toml [[writer.repos]] win when set.
     #[arg(long = "repo")]
     repos: Vec<PathBuf>,
+    /// With no repo set (config.toml or --repo): watch the git repo of the current folder
+    /// (never implicitly).
+    #[arg(long)]
+    cwd_repo: bool,
     /// Seconds between scans (default 60; the `interval_seconds` setting wins when set).
     #[arg(long)]
     interval: Option<u64>,
@@ -31,15 +34,20 @@ pub fn watch(home: &Path, f: WatchFlags) -> Result<()> {
         interval,
         offline,
         no_plan,
+        cwd_repo,
     } = f;
     let stop = Arc::new(AtomicBool::new(false));
     for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
         signal_hook::flag::register(sig, stop.clone()).context("install signal handler")?;
     }
-    let start_repo = std::env::current_dir()
-        .ok()
-        .and_then(|d| gitlog::Repo::open(&d).ok())
-        .map(|r| r.path);
+    let start_repo = if cwd_repo {
+        std::env::current_dir()
+            .ok()
+            .and_then(|d| gitlog::Repo::open(&d).ok())
+            .map(|r| r.path)
+    } else {
+        None
+    };
     watch::run(
         WatchArgs {
             home: home.to_path_buf(),

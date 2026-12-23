@@ -582,6 +582,40 @@ fn a_slot_locked_while_its_words_are_written_gets_no_script() {
     );
 }
 
+/// Review fix: the repo of the current folder is read only with --cwd-repo (the player starts
+/// plan from wherever it was started).
+#[test]
+fn plan_reads_the_current_folders_repo_only_when_asked() {
+    let h = home("cwd-repo");
+    let repo = h.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let who = ("Ann", "ann@example.invalid");
+    common::git(
+        &repo,
+        who,
+        "2026-12-14T08:00:00Z",
+        &["init", "-q", "-b", "master"],
+    );
+    std::fs::write(repo.join("a.txt"), "a").unwrap();
+    common::git(&repo, who, "2026-12-14T08:00:00Z", &["add", "."]);
+    common::git(
+        &repo,
+        who,
+        "2026-12-14T08:00:00Z",
+        &["commit", "-qm", "first"],
+    );
+    let items = h.join("inbox/items.json");
+    let run = |extra: &[&str]| {
+        let mut args = vec!["plan", "--no-llm", "--now", "2026-12-14T09:00:00Z"];
+        args.extend_from_slice(extra);
+        ok(rw(&h, &args).current_dir(&repo));
+    };
+    run(&[]);
+    assert!(!items.exists(), "no repo read without --cwd-repo");
+    run(&["--cwd-repo"]);
+    assert!(items.exists(), "--cwd-repo reads it");
+}
+
 #[test]
 fn programs_list_and_documented_toml() {
     let h = home("list");

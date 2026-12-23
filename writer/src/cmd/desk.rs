@@ -152,8 +152,8 @@ pub struct RegenFlags {
 
 fn targets(home: &Path) -> Result<Vec<sources::Target>> {
     let cfg = radio_writer::cfgfile::load_or_exit(home)?;
-    let cwd = std::env::current_dir().ok();
-    Ok(sources::targets(&cfg, cwd.as_deref()))
+    // Never the current folder's repo: the player runs this from wherever it was started.
+    Ok(sources::targets(&cfg, None))
 }
 
 /// A refresh of every feed (at least the last 7 days).

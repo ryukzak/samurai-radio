@@ -217,7 +217,8 @@ impl Target {
     }
 }
 
-/// The repos of config.toml (`--repo`-independent); none = the git repo of `cwd`, if any.
+/// The repos of config.toml (`--repo`-independent); none = the git repo of `cwd`, if any
+/// (callers pass one only when asked to: `--cwd-repo`).
 pub fn targets(cfg: &crate::cfgfile::WriterConfig, cwd: Option<&Path>) -> Vec<Target> {
     let mut v: Vec<Target> = cfg.repos.iter().cloned().map(Target::new).collect();
     let covered: BTreeSet<PathBuf> = cfg
