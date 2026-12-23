@@ -217,7 +217,7 @@ pub fn prompt(s: &Summary, target: f64, label: &str) -> String {
         head: format!("Write a look back at {label} for Samurai Radio,"),
         target,
         about: format!(", about {}.", prompts::WORKSHOP_REPO),
-        lines: vec![format!("Facts for {label}:\n{facts}")],
+        lines: vec![format!("Facts for {label}:\n{}", prompts::data_block(&facts))],
         open: &open,
         middle: ", give the numbers in one brisk sentence, tell one or two headlines in plain words \
                  a listener understands, thank the people by first name (at most three, then \"and \

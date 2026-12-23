@@ -279,10 +279,12 @@ pub fn prompt(
 ) -> String {
     let mut lines = vec![
         format!(
-            "{}{}",
-            facts_block(items, clock),
+            "{}\n{}",
+            prompts::data_block(&facts_block(items, clock)),
             crate::people::prompt_rule(who)
-        ),
+        )
+        .trim_end()
+        .to_string(),
         clock.rule(),
         "Turn the technical details into plain words a listener understands; never read out \
          hashes, links, file names or pull request numbers. A red CI build is a setback reported \

@@ -377,6 +377,8 @@ pub use crate::prompts::{HOUSE_STYLE, SYSTEM_PROMPT};
 /// (the older plain-text format: the caller derives the headline). A `"phrase"` field
 /// ([`Reply::WordsPhrase`]) comes back as the words' last line, `PHRASE: ...`.
 pub fn split_reply(raw: &str) -> (String, Option<String>) {
+    // A <data> marker the model echoed is never read aloud.
+    let raw = crate::prompts::strip_markers(raw);
     let t = raw.trim();
     if let (Some(a), Some(b)) = (t.find('{'), t.rfind('}'))
         && a < b
